@@ -26,7 +26,7 @@ This skill assumes you've already got:
   ```
   (`ssh_config` does not expand environment variables — write your actual username literally, not `$USER`.)
 - SSH enabled on the Mac (System Settings → General → Sharing → Remote Login), with the other machine's public key added.
-- Your repo lives under `$HOME` on the source machine (any relative path). This skill mirrors it onto the target Mac under `$HOME/mirror/<same relative path>` — a dedicated namespace so every mirrored checkout is easy to find on either machine and never collides with (or silently overwrites) a normal checkout that happens to already exist at that same path. A repo outside `$HOME` on the source side isn't supported — step 1 below checks for this and stops rather than silently producing a wrong path.
+- Your repo lives under `$HOME` on the source machine (any relative path). This skill resolves a writable target root with the target host's canonical `diskm scratch-dir` command, then mirrors the checkout under that Scratch root. Agent output and disposable tool files use a separate Scratch output directory. If the configured Scratch volume is unavailable, the resolver failure is fatal; do not fall back to `/tmp` or `$HOME/mirror`. A repo outside `$HOME` on the source side isn't supported — step 1 below checks for this and stops rather than silently producing a wrong path.
 - (Optional, for off-LAN/travel use) Both machines joined to the same Tailscale tailnet — same caveat as linux-mirror: the bare alias won't fail over to Tailscale automatically, target the Tailscale IP + explicit `-i` when off-LAN.
 - (Optional, for SSH-fully-down fallback) A messaging-gateway agent running on the Mac, watching a Slack channel (or similar) you can post to.
 
@@ -86,7 +86,27 @@ REL_PATH=$(printf '%s' "$1" | base64 -d)
 BRANCH=$(printf '%s' "$2" | base64 -d)
 REMOTE_URL=$(printf '%s' "$3" | base64 -d)
 CONTEXT=$(printf '%s' "$4" | base64 -d)
-TARGET="$HOME/mirror/$REL_PATH"
+
+# Scratch is the only mirror destination. `diskm scratch-dir` performs the
+# host-specific volume, availability, and admission checks. Keep the checkout
+# and the agent's generated output in separate paths. A resolver failure is
+# fatal; do not fall back to HOME or /tmp.
+SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
+  echo "FAILED:$REL_PATH — canonical Scratch resolver failed; refusing HOME/tmp fallback" >&2
+  exit 75
+}
+[ -n "$SCRATCH_ROOT" ] && [ -d "$SCRATCH_ROOT" ] || {
+  echo "FAILED:$REL_PATH — canonical Scratch resolver returned no usable root" >&2
+  exit 75
+}
+MIRROR_KEY=$(printf '%s' "$REL_PATH" | cksum | cut -d' ' -f1)
+BRANCH_KEY=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
+TARGET="$SCRATCH_ROOT/mirrors/$MIRROR_KEY/$REL_PATH"
+OUTPUT_ROOT="$SCRATCH_ROOT/mirror-output/$MIRROR_KEY/$BRANCH_KEY"
+mkdir -p "$OUTPUT_ROOT"
+export DISKM_SCRATCH="$SCRATCH_ROOT"
+export CLAUDE_CODE_TMPDIR="$OUTPUT_ROOT"
+export PYTEST_DEBUG_TEMPROOT="$OUTPUT_ROOT"
 
 # $CONTEXT is a required briefing for the coding agent step 4 launches, not
 # optional bookkeeping (see step 1) — an empty value falling through to a
@@ -137,7 +157,7 @@ SESSION="mirror-${BRANCH_SAFE}-${BRANCH_HASH}"
 # tmux has-session prefix-matches by default — the leading "=" forces an
 # exact match so a shorter branch name doesn't false-match a longer one.
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
-  echo "RESUMED:$SESSION:$TARGET:$(git rev-parse HEAD)"
+  echo "RESUMED:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
 else
   # A bare shell in a checked-out repo is not "continuing the work session"
   # — launch the coding agent as the session's actual command, with
@@ -236,7 +256,7 @@ else
   if tmux has-session -t "=$SESSION" 2>/dev/null \
      && [ "$(tmux display-message -p -t "$SESSION" '#{pane_dead}')" = "0" ] \
      && ! tmux capture-pane -p -t "$SESSION" 2>/dev/null | grep -q "Yes, I trust this folder"; then
-    echo "READY:$SESSION:$TARGET:$(git rev-parse HEAD)"
+    echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
   else
     echo "FAILED:$SESSION:$TARGET — session did not survive launch (check that \`claude\` is on the remote PATH); pane retained by remain-on-exit for inspection: tmux capture-pane -p -t $SESSION" >&2
     exit 1
@@ -266,7 +286,8 @@ If a PR is open for `$BRANCH`, pushes update its head automatically. Otherwise p
 ## Caveats
 
 - Committed-state-only mirror — see "What this carries over" above.
-- Source repo must live under `$HOME` (see Setup) — step 1 fails loudly rather than silently mirroring to the wrong place. The target-side checkout always lands under `$HOME/mirror/`, not at the identical path as the source.
+- Source repo must live under `$HOME` (see Setup) — step 1 fails loudly rather than silently mirroring to the wrong place. The target-side checkout and agent output land under the target's configured Scratch root; existing `$HOME/mirror` paths are not reused or modified.
+- Tool-owned auth, transcripts, and tmux state remain in their normal HOME locations; generated agent output and disposable test files use the Scratch output path reported by `READY`/`RESUMED`.
 - Step 4 auto-launches `claude` (hardcoded) as the session's command with `$CONTEXT` passed as its argv (not typed via `send-keys`), but only on a freshly created session — edit the hardcoded command if you use a different CLI. Never assume a `RESUMED` session is idle just because this skill didn't launch anything into it.
 - macOS SSH keychain may prompt on first connection; `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` caches it.
 - A bare host alias is typically LAN-only; off-LAN, target the Tailscale IP + explicit `-i` per Tier 2 — and make sure step 4 actually uses the resolved `$SSH_ARGS`/`$SSH_TARGET`, not a re-hardcoded alias.
