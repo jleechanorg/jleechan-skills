@@ -1,12 +1,12 @@
 ---
 name: instinct
-description: Use when the user invokes /instinct or /in, or asks to "message Instinct", "ask Instinct", "tell Instinct", "check Instinct", or read WhatsApp replies from the contact "Instinct WhatsApp" on the jleechan@gmail.com account.
+description: Use when the user invokes /instinct or /in, or asks to "message Instinct", "ask Instinct", "tell Instinct", "check Instinct", or read WhatsApp replies from the contact "Instinct WhatsApp" on the <account-email> account.
 ---
 
 # /instinct (`/in`)
 
 Talk to the **Instinct** assistant over **WhatsApp Web**, in an agent-owned Chrome profile, on the
-`jleechan@gmail.com` account. Modelled on `/dot`, but the transport is WhatsApp instead of ChatGPT.
+`<account-email>` account. Modelled on `/dot`, but the transport is WhatsApp instead of ChatGPT.
 
 `scripts/instinct.mjs` is a thin mechanical I/O pointer: `probe`, `read`, `open`, `send`, `whoami`.
 Every judgment call lives in this file.
@@ -25,7 +25,7 @@ $NODE $S send  --contact "Instinct WhatsApp" --file /tmp/msg.txt
 
 ## Profile: shared with `/dot` (dot's verdict, applied)
 
-**This skill shares `~/.config/dot-headless-chrome-jeffrey` with `/dot`.** That was a deliberate decision,
+**This skill shares `~/.config/dot-headless-chrome-<account>` with `/dot`.** That was a deliberate decision,
 not a default: `/dot` was asked directly and its verdict was that sequential sharing *is* technically
 sound and the requirement is **"serialized ownership plus clean shutdown, not separate profiles per
 website."** An independent reviewer separately confirmed the Chromium mechanism is sound. Both are
@@ -91,7 +91,7 @@ live Chrome still holds the profile past the window.
 
 ### The account is still shared, the session is not
 
-`jleechan@gmail.com` is the identity behind both: the `jleechan` Dot account and this WhatsApp link.
+`<account-email>` is the identity behind both: the `jleechan` Dot account and this WhatsApp link.
 The profile is the browser state; the WhatsApp device link lives in that profile's IndexedDB for
 `web.whatsapp.com` and is the same linked device on every run.
 
@@ -313,7 +313,7 @@ its own pairing:
 ```bash
 # headless host: give it a virtual display, screenshot the QR, scan from the phone
 xvfb-run -a --server-args="-screen 0 1280x900x24" \
-  /home/jleechan/.nvm/versions/node/v22.23.1/bin/node \
+  /home/<user>/.nvm/versions/node/v22.23.1/bin/node \
   ~/.claude/skills/instinct/scripts/instinct.mjs login
 ```
 
