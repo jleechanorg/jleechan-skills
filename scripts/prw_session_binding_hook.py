@@ -20,6 +20,21 @@ SHA_RE = re.compile(r"[0-9a-fA-F]{7,64}")
 PR_URL_RE = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)")
 PR_URL_FULL_RE = re.compile(r"(?:https?://)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)/?")
 HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S)
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ENV_ASSIGN_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=.*", re.S)
+TIMEOUT_DUR_RE = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?")
+SIGNAL_RE = re.compile(r"(?:[A-Za-z][A-Za-z0-9+-]*|[0-9]+)")
+BLOCKED_ENV_VARS = frozenset({
+    "GH_REPO",
+    "GH_HOST",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+})
 SEP_CHARS = set(";&|()\n")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 MAX_BYTES = 1024
@@ -106,6 +121,93 @@ def _segments(command):
     return segs, [_norm_sep(s) for s in seps], grouped
 
 
+def _unwrap_command(seg):
+    """Strip benign leading VAR=val, env, and timeout/gtimeout wrappers, or return None."""
+    i, n = 0, len(seg)
+    while i < n:
+        m = ENV_ASSIGN_RE.fullmatch(seg[i])
+        if not m:
+            break
+        if m.group(1) in BLOCKED_ENV_VARS:
+            return None
+        i += 1
+    while i < n:
+        prog = seg[i]
+        if prog == "env":
+            i += 1
+            while i < n and seg[i].startswith("-") and seg[i] != "--":
+                tok = seg[i]
+                if tok in ("-i", "-", "--ignore-environment"):
+                    i += 1
+                elif tok in ("-u", "--unset"):
+                    if i + 1 >= n or not ENV_NAME_RE.fullmatch(seg[i + 1]):
+                        return None
+                    i += 2
+                elif tok.startswith("--unset="):
+                    if not ENV_NAME_RE.fullmatch(tok.split("=", 1)[1]):
+                        return None
+                    i += 1
+                elif tok.startswith("-u") and len(tok) > 2:
+                    if not ENV_NAME_RE.fullmatch(tok[2:]):
+                        return None
+                    i += 1
+                else:
+                    return None
+            if i < n and seg[i] == "--":
+                i += 1
+            while i < n:
+                m = ENV_ASSIGN_RE.fullmatch(seg[i])
+                if not m:
+                    break
+                if m.group(1) in BLOCKED_ENV_VARS:
+                    return None
+                i += 1
+            if i >= n:
+                return None
+        elif prog in ("timeout", "gtimeout"):
+            i += 1
+            while i < n and seg[i].startswith("-") and seg[i] != "--":
+                tok = seg[i]
+                if tok in ("--preserve-status", "--foreground", "-v", "--verbose"):
+                    i += 1
+                elif tok in ("-k", "--kill-after"):
+                    if i + 1 >= n or not TIMEOUT_DUR_RE.fullmatch(seg[i + 1]):
+                        return None
+                    i += 2
+                elif tok.startswith("--kill-after="):
+                    if not TIMEOUT_DUR_RE.fullmatch(tok.split("=", 1)[1]):
+                        return None
+                    i += 1
+                elif tok.startswith("-k") and len(tok) > 2:
+                    if not TIMEOUT_DUR_RE.fullmatch(tok[2:]):
+                        return None
+                    i += 1
+                elif tok in ("-s", "--signal"):
+                    if i + 1 >= n or not SIGNAL_RE.fullmatch(seg[i + 1]):
+                        return None
+                    i += 2
+                elif tok.startswith("--signal="):
+                    if not SIGNAL_RE.fullmatch(tok.split("=", 1)[1]):
+                        return None
+                    i += 1
+                elif tok.startswith("-s") and len(tok) > 2:
+                    if not SIGNAL_RE.fullmatch(tok[2:]):
+                        return None
+                    i += 1
+                else:
+                    return None
+            if i < n and seg[i] == "--":
+                i += 1
+            if i >= n or not TIMEOUT_DUR_RE.fullmatch(seg[i]):
+                return None
+            i += 1
+            if i >= n:
+                return None
+        else:
+            break
+    return seg[i:] if i < n else None
+
+
 def _classify(seg):
     """Return (tool, verb, args, git -C directory or None) for a gh/git segment, or None."""
     prog, rest = seg[0], seg[1:]
@@ -185,10 +287,11 @@ def records_for(payload, runtime, git, now=None):
         return []
     output = _output_text(resp)
 
-    # Coverage is a deliberate lower bound: only one simple command (no other
-    # command, condition, grouping, assignment, alias, path or substitution)
-    # counts, and a PR is bound only from a fully qualified URL, never from a
-    # number or from gh's repository resolution.
+    # Coverage is a deliberate lower bound: only one simple command (with
+    # optional benign VAR=val, env, or timeout/gtimeout prefixes; no other
+    # command, condition, grouping, alias, path or substitution) counts, and a
+    # PR is bound only from a fully qualified URL, never from a number or from
+    # gh's repository resolution.
     if "`" in command or "$(" in command:
         return []
     try:
@@ -200,7 +303,8 @@ def records_for(payload, runtime, git, now=None):
     seg = segs[0]
     if any("<" in a or ">" in a for a in seg):
         return []
-    c = _classify(seg) if seg[0] in ("gh", "git") else None
+    seg = _unwrap_command(seg)
+    c = _classify(seg) if seg and seg[0] in ("gh", "git") else None
     if not c:
         return []
     tool, verb, args, cdir = c

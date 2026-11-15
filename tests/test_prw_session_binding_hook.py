@@ -64,6 +64,84 @@ class TestRecords(unittest.TestCase):
         self.assertEqual([(r["kind"], r["pr"], r["source"]) for r in recs],
                          [("pr_binding", "acme/app#42", "gh_pr_create")])
 
+    def test_benign_env_and_timeout_wrappers_bind_pr_and_branch(self):
+        create_out = "https://github.com/acme/app/pull/42\n"
+        checkout_url = "https://github.com/acme/web/pull/9"
+        pr_cases = [
+            (
+                'GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER="" timeout 60s '
+                'gh pr create --title "fix" --body-file /tmp/pr.md',
+                create_out,
+                ("pr_binding", "acme/app#42", "gh_pr_create"),
+            ),
+            (
+                f'env GH_PROMPT_DISABLED=1 GH_PAGER="" timeout --kill-after=5 60s gh pr checkout {checkout_url}',
+                "",
+                ("pr_binding", "acme/web#9", "gh_pr_checkout"),
+            ),
+            (
+                f"env -i -u CLAUDECODE --unset=GH_REPO gtimeout -k 5s -s TERM "
+                f"--preserve-status --foreground -v 60 gh pr checkout {checkout_url};",
+                "",
+                ("pr_binding", "acme/web#9", "gh_pr_checkout"),
+            ),
+            (
+                "timeout --signal=KILL --kill-after 2.5s -- 30s env -- GH_PROMPT_DISABLED=1 gh pr create --fill",
+                create_out,
+                ("pr_binding", "acme/app#42", "gh_pr_create"),
+            ),
+            (
+                f"env -uCLAUDECODE gtimeout -k5s -s9 .5m gh pr checkout {checkout_url}",
+                "",
+                ("pr_binding", "acme/web#9", "gh_pr_checkout"),
+            ),
+        ]
+        for cmd, out, expected in pr_cases:
+            with self.subTest(cmd=cmd):
+                recs, _ = run(post(cmd, out))
+                self.assertEqual([(r["kind"], r["pr"], r["source"]) for r in recs], [expected])
+
+        git_cases = [
+            ("GIT_TERMINAL_PROMPT=0 timeout 60s git push -u origin feat/x", "/somewhere", "git_push"),
+            ("env -u GIT_DIR gtimeout -k 5 30s git -C /srv/r switch feat/x", "/srv/r", "git_switch"),
+        ]
+        for cmd, where, expected_source in git_cases:
+            with self.subTest(cmd=cmd):
+                recs, git = run(post(cmd))
+                self.assertEqual([(r["kind"], r["source"]) for r in recs], [("branch", expected_source)])
+                self.assertEqual(git.calls, [where])
+
+    def test_unsafe_or_malformed_wrappers_give_nothing(self):
+        u = "https://github.com/acme/app/pull/42"
+        bad_cmds = [
+            'env -S "gh pr create --fill"',
+            'env --split-string="gh pr create --fill"',
+            "env -C /other git switch feat/x",
+            "env -u",
+            "env --unset= gh pr create --fill",
+            "env --unknown gh pr create --fill",
+            "GH_REPO=a/b timeout 60s gh pr create --fill",
+            "GH_HOST=ghe.example.com gh pr create --fill",
+            f"env GH_REPO=a/b gh pr checkout {u}",
+            "GIT_WORK_TREE=/tmp git switch feat/x",
+            "env GIT_DIR=/tmp/.git git push",
+            "timeout --help gh pr create --fill",
+            "timeout -k bad 60s gh pr create --fill",
+            'timeout -s "" 60s gh pr create --fill',
+            "timeout gh pr create --fill",
+            "timeout 60s FOO=1 gh pr create --fill",
+            "timeout 60s",
+            "env FOO=1",
+            "FOO=1",
+            "GH_PROMPT_DISABLED=1 timeout 60s gh pr create --fill && echo ok",
+            "GH_PROMPT_DISABLED=1 timeout 60s gh pr create --fill | cat",
+            "GH_PROMPT_DISABLED=1 timeout 60s gh pr checkout 42",
+            "GH_PROMPT_DISABLED=1 timeout 60s gh pr create -R acme/app --fill",
+        ]
+        for cmd in bad_cmds:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(post(cmd, u))[0], [])
+
     def test_pr_create_without_one_url_gives_nothing(self):
         for out in ("error: something",
                     "https://github.com/acme/app/pull/7\nhttps://github.com/acme/app/pull/8\n"):

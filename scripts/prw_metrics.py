@@ -5003,6 +5003,8 @@ def main():
     history_data = None
     repository_map = None
     pr_lookup_cache = None
+    collected = None
+    branch_prs = None
     if args.session_bindings and not history_roots:
         parser.error("--session-bindings requires --history-root")
     if history_roots and args.history_replay:
@@ -5097,6 +5099,18 @@ def main():
                 enrich_replay_state(history_data["usage_records"], args.state_db)
                 enrich_replay_state(history_data["human_records"], args.state_db)
         else:
+            collector = Collector(repos=repos, cutoff_dt=cutoff_dt)
+            collected = collector.collect_all(
+                input_dir=args.input_dir,
+                state_dir=args.state_dir,
+                offline=args.offline,
+                telemetry_dir=args.telemetry_dir,
+                roadmap_repo=args.roadmap_repo,
+                receipts_dir=args.receipts_dir,
+            )
+            branch_prs = _merge_pr_branch_metadata(
+                collected["prs"], pr_lookup_cache.get("prs", []) if pr_lookup_cache else []
+            )
             history_data = collect_native_history(
                 history_roots,
                 cutoff=history_cutoff,
@@ -5105,6 +5119,7 @@ def main():
                 repository_map=repository_map,
                 state_db=args.state_db,
                 session_bindings=args.session_bindings,
+                pr_lookup=branch_prs if args.session_bindings else None,
                 entire_parser=args.entire_parser,
                 entire_agent=args.entire_agent,
             )
@@ -5120,15 +5135,16 @@ def main():
     ):
         parser.error("history annotations, exports, and PR lookup inputs require --history-root")
 
-    collector = Collector(repos=repos, cutoff_dt=cutoff_dt)
-    collected = collector.collect_all(
-        input_dir=args.input_dir,
-        state_dir=args.state_dir,
-        offline=args.offline,
-        telemetry_dir=args.telemetry_dir,
-        roadmap_repo=args.roadmap_repo,
-        receipts_dir=args.receipts_dir,
-    )
+    if collected is None:
+        collector = Collector(repos=repos, cutoff_dt=cutoff_dt)
+        collected = collector.collect_all(
+            input_dir=args.input_dir,
+            state_dir=args.state_dir,
+            offline=args.offline,
+            telemetry_dir=args.telemetry_dir,
+            roadmap_repo=args.roadmap_repo,
+            receipts_dir=args.receipts_dir,
+        )
     prs = collected["prs"]
     timeline = collected["timeline"]
     sources = collected["sources"]
@@ -5185,9 +5201,10 @@ def main():
         summary_data["status"] = collected["status"]
     query_prs = prs
     if history_data:
-        branch_prs = _merge_pr_branch_metadata(
-            prs, pr_lookup_cache.get("prs", []) if pr_lookup_cache else []
-        )
+        if branch_prs is None:
+            branch_prs = _merge_pr_branch_metadata(
+                prs, pr_lookup_cache.get("prs", []) if pr_lookup_cache else []
+            )
         query_prs = branch_prs
         if usage_summary is not None:
             _attach_usage_snapshot_attributions(

@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.prw_session_bindings import binding_at, binding_record_at, load
+from scripts.prw_session_bindings import binding_at, binding_record_at, build_branch_pr_map, load
 
 
 def T(h, m=0):
@@ -29,10 +29,10 @@ class SessionBindingTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name) / "ledger.jsonl"
 
-    def index(self, records, extra_lines=()):
+    def index(self, records, extra_lines=(), branch_pr_map=None):
         lines = [json.dumps(r) if isinstance(r, dict) else r for r in records]
         self.path.write_text("\n".join(list(lines) + list(extra_lines)) + "\n")
-        return load([self.path])
+        return load([self.path], branch_pr_map=branch_pr_map)
 
     def test_window_start(self):
         idx, _ = self.index([pr("2026-11-09T10:00:00Z")])
@@ -135,6 +135,80 @@ class SessionBindingTests(unittest.TestCase):
         idx, stats = load([Path(self.tmp.name) / "nope.jsonl"])
         self.assertEqual(stats["session_binding_missing_files"], 1)
         self.assertIsNone(binding_at(idx, "s1", T(11)))
+
+    def test_branch_pr_lookup_binds_unique_session_start_and_updates_on_switch(self):
+        bmap = build_branch_pr_map([
+            {"repo": "acme/app", "number": 42, "headRefName": "feat/x"},
+            {"repo": "acme/app", "number": 43, "headRefName": "feat/y"},
+        ])
+        idx, _ = self.index([
+            rec("2026-11-09T09:00:00Z", "session_start", repo="Acme/App", branch="feat/x"),
+            rec("2026-11-09T09:30:00Z", "branch", repo="acme/app", branch="feat/x"),
+            rec("2026-11-09T10:00:00Z", "branch", repo="acme/app", branch="feat/y"),
+            rec("2026-11-09T10:30:00Z", "branch", repo="acme/app", branch="main"),
+        ], branch_pr_map=bmap)
+        self.assertIsNone(binding_record_at(idx, "s1", T(8, 59)))
+        self.assertEqual(
+            binding_record_at(idx, "s1", T(9, 45)),
+            ("acme/app#42", "2026-11-09T09:00:00Z", "branch_pr_lookup"),
+        )
+        self.assertEqual(
+            binding_record_at(idx, "s1", T(10, 15)),
+            ("acme/app#43", "2026-11-09T10:00:00Z", "branch_pr_lookup"),
+        )
+        self.assertIsNone(binding_record_at(idx, "s1", T(10, 30)))
+
+    def test_branch_pr_lookup_excludes_defaults_ambiguous_and_cross_repo(self):
+        prs = [
+            {"repo": "acme/app", "number": 1, "headRefName": "main"},
+            {"repo": "acme/app", "number": 2, "headRefName": "master"},
+            {"repo": "acme/app", "number": 3, "headRefName": "develop"},
+            {"repo": "acme/app", "number": 4, "headRefName": "trunk"},
+            {"repo": "acme/app", "number": 5, "headRefName": "HEAD"},
+            {"repo": "acme/app", "number": 10, "headRefName": "reused"},
+            {"repo": "acme/app", "number": 11, "headRefName": "reused"},
+            {"repo": "acme/app", "number": 20, "headRefName": "dup-same-pr"},
+            {"repo": "Acme/App", "number": 20, "headRefName": "dup-same-pr"},
+            {"repo": "other/repo", "number": 99, "headRefName": "shared-name"},
+        ]
+        bmap = build_branch_pr_map(prs)
+        self.assertEqual(bmap, {
+            ("acme/app", "dup-same-pr"): "acme/app#20",
+            ("other/repo", "shared-name"): "other/repo#99",
+        })
+        for branch in ("main", "master", "develop", "trunk", "HEAD", "reused", "shared-name"):
+            with self.subTest(branch=branch):
+                idx, _ = self.index(
+                    [rec("2026-11-09T09:00:00Z", "session_start", repo="acme/app", branch=branch)],
+                    branch_pr_map=bmap,
+                )
+                self.assertIsNone(binding_at(idx, "s1", T(9, 5)))
+        idx_dup, _ = self.index(
+            [rec("2026-11-09T09:00:00Z", "session_start", repo="acme/app", branch="dup-same-pr")],
+            branch_pr_map=bmap,
+        )
+        self.assertEqual(binding_at(idx_dup, "s1", T(9, 5)), "acme/app#20")
+
+    def test_direct_pr_binding_precedes_branch_pr_lookup(self):
+        bmap = {("acme/app", "feat"): "acme/app#42", ("acme/app", "next"): "acme/app#43"}
+        idx, _ = self.index([
+            rec("2026-11-09T09:00:00Z", "session_start", repo="acme/app", branch="feat"),
+            pr("2026-11-09T09:30:00Z", 99, repo="acme/app", branch="feat") | {"source": "gh_pr_create"},
+            rec("2026-11-09T09:45:00Z", "branch", repo="acme/app", branch="feat"),
+            rec("2026-11-09T10:00:00Z", "branch", repo="acme/app", branch="next"),
+        ], branch_pr_map=bmap)
+        self.assertEqual(
+            binding_record_at(idx, "s1", T(9, 15)),
+            ("acme/app#42", "2026-11-09T09:00:00Z", "branch_pr_lookup"),
+        )
+        self.assertEqual(
+            binding_record_at(idx, "s1", T(9, 50)),
+            ("acme/app#99", "2026-11-09T09:30:00Z", "gh_pr_create"),
+        )
+        self.assertEqual(
+            binding_record_at(idx, "s1", T(10, 5)),
+            ("acme/app#43", "2026-11-09T10:00:00Z", "branch_pr_lookup"),
+        )
 
 
 if __name__ == "__main__":

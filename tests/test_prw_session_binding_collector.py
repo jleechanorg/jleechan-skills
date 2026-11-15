@@ -172,6 +172,88 @@ class SessionBindingCollectorTests(SessionBindingCollectorBase):
         for key in ("session_bound_usage_records", "pr_bound_usage_records"):
             self.assertEqual(replay.get(key, 0), data["stats"][key], key)
 
+    def test_branch_pr_lookup_attributes_unique_session_start_and_skips_ambiguous(self):
+        branch_ledger = Path(self.tmp.name) / "branch-only-ledger.jsonl"
+        write_jsonl(branch_ledger, [
+            {"v": 1, "ts": "2026-11-09T08:30:00Z", "runtime": "claude",
+             "session_id": "sess-claude", "kind": "session_start",
+             "repo": "Acme/App", "branch": "feat/unique", "source": "session_start"},
+            {"v": 1, "ts": "2026-11-09T08:30:00Z", "runtime": "codex",
+             "session_id": "sess-codex", "kind": "session_start",
+             "repo": "acme/app", "branch": "feat/reused", "source": "session_start"},
+        ])
+        pr_lookup = {
+            "prs": [
+                {"repo": "acme/app", "number": 77, "headRefName": "feat/unique"},
+                {"repo": "acme/app", "number": 80, "headRefName": "feat/reused"},
+                {"repo": "acme/app", "number": 81, "headRefName": "feat/reused"},
+            ]
+        }
+        data = self.collect(session_bindings=[branch_ledger], pr_lookup=pr_lookup)
+        attrs = self.attrs(data)
+        expected_branch_attr = [{
+            "pr": "acme/app#77",
+            "weight": 1.0,
+            "method": "convention",
+            "convention_ref": "prw-session-binding.v1",
+            "basis": "branch_pr_lookup",
+            "receipt_refs": ["prw-session-binding.v1:sess-claude:acme/app#77:2026-11-09T08:30:00Z"],
+            "rationale": "session bound to this PR by unique repository+branch lookup from the hook ledger",
+        }]
+        for req in ("r1", "r2", "r3"):
+            self.assertEqual(attrs[req], expected_branch_attr)
+        for req in ("c1", "c2", "c3"):
+            self.assertFalse(attrs[req])
+        self.assertEqual(data["stats"]["session_bound_usage_records"], 3)
+
+    def test_prw_metrics_and_collector_cli_join_session_start_via_pr_lookup(self):
+        branch_ledger = Path(self.tmp.name) / "start-only.jsonl"
+        write_jsonl(branch_ledger, [
+            {"v": 1, "ts": "2026-11-09T08:30:00Z", "runtime": "claude",
+             "session_id": "sess-claude", "kind": "session_start",
+             "repo": "acme/app", "branch": "feat/from-start", "source": "session_start"},
+        ])
+        lookup_path = Path(self.tmp.name) / "pr_lookup.json"
+        lookup_path.write_text(json.dumps({
+            "prs": [{"repo": "acme/app", "number": 88, "headRefName": "feat/from-start"}]
+        }), encoding="utf-8")
+
+        collector_out = Path(self.tmp.name) / "collector-lookup.jsonl"
+        subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "native_usage_collector.py"),
+             "--history-root", str(self.root), "--cutoff", "2026-11-09T12:00:00Z",
+             "--session-bindings", str(branch_ledger),
+             "--pr-lookup-cache", str(lookup_path),
+             "--output", str(collector_out)],
+            check=True, capture_output=True, text=True, timeout=60, cwd=self.tmp.name)
+        collector_rows = [json.loads(line) for line in collector_out.read_text().splitlines()]
+        r1_row = next(r for r in collector_rows if r.get("request_id") == "r1")
+        self.assertEqual(r1_row["attributions"][0]["pr"], "acme/app#88")
+        self.assertEqual(r1_row["attributions"][0]["basis"], "branch_pr_lookup")
+
+        exported = Path(self.tmp.name) / "prw-cli-export.jsonl"
+        report = Path(self.tmp.name) / "prw-cli-dashboard.md"
+        argv = [
+            "prw_metrics.py", "--repos", "acme/app", "--offline",
+            "--history-root", str(self.root),
+            "--session-bindings", str(branch_ledger),
+            "--cutoff", "2026-11-09T12:00:00Z", "--days", "14",
+            "--history-export", str(exported), "--output", str(report),
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch.object(prw_metrics.Collector, "collect_all", return_value={
+                "prs": [{"repo": "acme/app", "number": 88, "headRefName": "feat/from-start",
+                         "state": "OPEN", "createdAt": "2026-11-09T08:00:00Z"}],
+                "timeline": [], "sources": [],
+            }),
+        ):
+            prw_metrics.main()
+        prw_rows = [json.loads(line) for line in exported.read_text(encoding="utf-8").splitlines()]
+        prw_r1 = next(r for r in prw_rows if r.get("request_id") == "r1")
+        self.assertEqual(prw_r1["attributions"][0]["pr"], "acme/app#88")
+        self.assertEqual(prw_r1["attributions"][0]["basis"], "branch_pr_lookup")
+
 
 class DownstreamValidationTests(SessionBindingCollectorBase):
     """Real path: collector export -> load_usage_events -> aggregate_usage."""

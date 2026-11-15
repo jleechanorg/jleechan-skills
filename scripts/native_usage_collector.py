@@ -14,9 +14,17 @@ from urllib.parse import urlparse
 
 if __package__:
     from .prw_metrics import _parse_utc_instant, _safe_pr_id, _usage_count, _usage_label, format_iso_utc
-    from .prw_session_bindings import binding_record_at as _session_binding_record_at, load as _load_session_bindings
+    from .prw_session_bindings import (
+        binding_record_at as _session_binding_record_at,
+        build_branch_pr_map as _build_branch_pr_map,
+        load as _load_session_bindings,
+    )
 else:
-    from prw_session_bindings import binding_record_at as _session_binding_record_at, load as _load_session_bindings
+    from prw_session_bindings import (
+        binding_record_at as _session_binding_record_at,
+        build_branch_pr_map as _build_branch_pr_map,
+        load as _load_session_bindings,
+    )
     from prw_metrics import _parse_utc_instant, _safe_pr_id, _usage_count, _usage_label, format_iso_utc
 
 
@@ -520,6 +528,7 @@ def enrich_replay_state(records, state_db):
 
 def collect_native_history(history_roots, *, cutoff, days=14, annotation_path=None,
                            repository_map=None, state_db=None, session_bindings=None,
+                           branch_pr_map=None, pr_lookup=None,
                            entire_parser=None, entire_agent=None):
     if cutoff.tzinfo is None or days <= 0:
         raise ValueError("An aware cutoff and positive window are required")
@@ -551,7 +560,13 @@ def collect_native_history(history_roots, *, cutoff, days=14, annotation_path=No
     stats["runtime_coverage"] = "Claude and Codex configured roots; other runtimes not collected"
     session_index = None
     if session_bindings:
-        session_index, join_stats = _load_session_bindings(session_bindings)
+        resolved_branch_map = branch_pr_map
+        if resolved_branch_map is None and pr_lookup is not None:
+            prs = pr_lookup.get("prs", []) if isinstance(pr_lookup, dict) else pr_lookup
+            resolved_branch_map = _build_branch_pr_map(prs)
+        session_index, join_stats = _load_session_bindings(
+            session_bindings, branch_pr_map=resolved_branch_map
+        )
         stats.update(join_stats, session_bound_usage_records=0)
     usage, humans, exported, packet_records, seen_files, seen_usage = [], [], [], [], set(), set()
     for root in history_roots:
@@ -755,13 +770,23 @@ def collect_native_history(history_roots, *, cutoff, days=14, annotation_path=No
                             elif session_index is not None:
                                 found = _session_binding_record_at(session_index, namespace, at)
                                 if found:
-                                    session_pr, ledger_ts, _source = found
+                                    session_pr, ledger_ts, source = found
                                     stats["session_bound_usage_records"] += 1
+                                    basis = (
+                                        "branch_pr_lookup"
+                                        if source == "branch_pr_lookup"
+                                        else "hook_session_binding"
+                                    )
+                                    rationale = (
+                                        "session bound to this PR by unique repository+branch lookup from the hook ledger"
+                                        if source == "branch_pr_lookup"
+                                        else "session bound to this PR by the hook ledger"
+                                    )
                                     record["attributions"] = [{"pr": session_pr, "weight": 1.0,
                                         "method": "convention", "convention_ref": "prw-session-binding.v1",
-                                        "basis": "hook_session_binding",
+                                        "basis": basis,
                                         "receipt_refs": [f"prw-session-binding.v1:{namespace}:{session_pr}:{ledger_ts}"],
-                                        "rationale": "session bound to this PR by the hook ledger"}]
+                                        "rationale": rationale}]
                             key = (provider, request)
                             if request and key in seen_usage:
                                 stats["duplicate_usage_records"] += 1
@@ -866,6 +891,8 @@ def main():
     parser.add_argument("--state-db", help="Optional read-only Codex thread snapshot database")
     parser.add_argument("--session-bindings", action="append", default=None,
                         help="Session-to-PR binding ledger (JSONL); repeatable")
+    parser.add_argument("--pr-lookup-cache", default=None,
+                        help="Optional cached PR branch and lifecycle metadata JSON")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     cutoff = _parse_utc_instant(args.cutoff)
@@ -875,8 +902,14 @@ def main():
         parser.error("--entire-parser requires --entire-agent")
     if args.nudge_packets and not args.entire_parser:
         parser.error("--nudge-packets requires --entire-parser")
+    pr_lookup = None
+    if args.pr_lookup_cache:
+        pr_lookup = json.loads(Path(args.pr_lookup_cache).read_text(encoding="utf-8"))
+        if not isinstance(pr_lookup, dict) or not isinstance(pr_lookup.get("prs"), list):
+            parser.error("--pr-lookup-cache must contain a JSON object with a prs list")
     data = collect_native_history(args.history_root, cutoff=cutoff, days=args.days, annotation_path=args.annotations, state_db=args.state_db,
                                   session_bindings=args.session_bindings,
+                                  pr_lookup=pr_lookup,
                                   entire_parser=args.entire_parser, entire_agent=args.entire_agent)
     write_normalized_history(args.output, data["export_records"])
     if args.nudge_packets:
