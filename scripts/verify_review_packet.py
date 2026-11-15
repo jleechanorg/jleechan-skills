@@ -333,11 +333,12 @@ def check_packet_dir(
     verified = 0
     for source_name, rel_path, expected_digest in manifest_entries:
         member_path, path_err = _resolve_packet_member(packet_dir, rel_path)
+        detail = path_err if path_err is not None else f"invalid path {rel_path!r}"
         if path_err is not None or member_path is None:
             errors.append(
                 {
                     "code": "MANIFEST_INVALID",
-                    "message": f"{source_name}: {path_err or f'invalid path {rel_path!r}'}",
+                    "message": f"{source_name}: {detail}",
                 }
             )
             continue

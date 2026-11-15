@@ -302,8 +302,10 @@ class VerifyReviewPacketTests(unittest.TestCase):
         self.assertEqual(len(mismatch_payload["errors"]), 2)
 
     def test_packet_dir_rejects_traversal_and_symlinks(self) -> None:
+        secret_bytes = b"secret\n"
+        secret_digest = _sha256_bytes(secret_bytes)
         outside = self.root / "secret.txt"
-        outside.write_text("secret\n", encoding="utf-8")
+        outside.write_bytes(secret_bytes)
 
         packet = self.root / "escape_packet"
         packet.mkdir()
@@ -311,8 +313,8 @@ class VerifyReviewPacketTests(unittest.TestCase):
         (packet / "base.diff").write_bytes(diff_bytes)
         (packet / "link.txt").symlink_to(outside)
         (packet / "SHA256SUMS").write_text(
-            f"{_sha256_bytes(b'secret\n')}  ../secret.txt\n"
-            f"{_sha256_bytes(b'secret\n')}  link.txt\n",
+            f"{secret_digest}  ../secret.txt\n"
+            f"{secret_digest}  link.txt\n",
             encoding="utf-8",
         )
 
