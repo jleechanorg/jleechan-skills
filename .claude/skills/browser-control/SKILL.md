@@ -20,7 +20,9 @@ Use the agent automation browser or a separate isolated context.
 - In Aside, inspect only tabs relevant to the requested task. Do not read, print,
   or interact with unrelated tabs. Use Aside in background mode per
   [aside-browser-default § Background mode](../aside-browser-default/SKILL.md#background-mode)
-  and verify the frontmost app is unchanged.
+  and verify the frontmost app is unchanged. If it changed, the user may explicitly
+  permit continuing the existing agent-owned Aside session in the current thread;
+  do not activate it or other apps again.
 - For other browser runtimes, verify the target browser, process/profile, and
   task-owned context before attaching. Never auto-discover or auto-connect to
   personal/default desktop Chrome, including agent-browser `--auto-connect`.
@@ -30,10 +32,12 @@ Use the agent automation browser or a separate isolated context.
 - Prefer bundled Playwright Chromium for headless launches; a separate profile
   alone does not prevent macOS launch/window interference when launching the
   installed Google Chrome application. If Aside cannot run in the background,
-  use isolated headless Chromium.
+  use isolated headless Chromium unless the user explicitly permits continuing the
+  existing agent-owned Aside session in the current thread.
 - Keep Chromium headless by default. A current-thread explicit request for visible
-  automation permits a headed window only in a separate, verified task-owned
-  browser process/profile/context. Never use a personal/default desktop-browser
+  automation permits a headed window in a separate, verified task-owned browser
+  process/profile/context; explicit permission also permits continuing the existing
+  agent-owned Aside session. Never use a personal/default desktop-browser
   profile, a bare system/default-browser launch, `open -a "Google Chrome"`, or AppleScript
   activation/quit. Do not bring a desktop browser to the foreground as
   recovery (Aside background mode is the only launch exception), change default-browser registration, or enable a continuous relaunch
@@ -57,7 +61,8 @@ Use the agent automation browser or a separate isolated context.
 - Verify the launched executable, dedicated profile or isolated context, endpoint
   ownership when attaching, and headless mode by default before navigation. For
   explicitly requested headed automation, verify the separate task-owned process
-  and profile instead. If ownership cannot be verified, do not attach to another
+  and profile instead, or the agent-owned Aside profile for an explicitly permitted
+  existing Aside session. If ownership cannot be verified, do not attach to another
   browser as a fallback. Report instruction checks separately from runtime proof
   that the main window stayed untouched.
 
@@ -92,22 +97,23 @@ Use a supported runtime API only for an isolated task-owned context. Otherwise
 follow the numbered **Routing order** below. A personal signed-in tab is never a
 route or fallback.
 
-- **Live websites, authenticated sessions, account settings, OAuth:** use Aside in background mode on an agent-owned profile (default); otherwise use isolated headless Chromium and the provider-supported authentication flow.
+- **Live websites, authenticated sessions, account settings, OAuth:** use Aside in background mode on an agent-owned profile by default. Explicit current-thread permission also permits continuing its existing visible agent-owned session; otherwise use isolated headless Chromium and the provider-supported authentication flow.
 - **Authenticated fallback on fingerprint-TOLERANT sites:** use the guarded browserclaw decrypt → headless inject lifecycle only after both Aside paths fail to complete the authenticated task, AND only when the user has explicitly authorized local cookie transfer for the requested authenticated-content task. **Fingerprint-sensitive sites (LinkedIn, banks/brokerages, Cloudflare/Akamai-protected, user-declared no-headless) NEVER advance past Aside.** When Aside is unavailable on a fingerprint-sensitive target, post a ONE-LINE display/input blocker; do not fall through to cookie injection, capture, learn, reverse, or Playwright.
 - **Deterministic local-app testing, CI, isolated profiles, traces, video, multi-browser:** use Playwright headless / `playwright-ui-testing` after the authenticated routes are inapplicable.
-- **Visible/headed browser:** not a default fallback. Use headless by default; if the current thread explicitly requests visible automation, use only a separate verified task-owned browser/profile. Never access the personal desktop browser.
+- **Visible/headed browser:** not a default fallback. Use headless by default; explicit current-thread permission permits continuing the existing agent-owned Aside session, or using a separate verified task-owned browser/profile. Never access the personal desktop browser.
 
 ## Routing order (operational, in priority order)
 
 Apply these in order. Aside runs in background mode on a verified agent-owned
-profile (aside-browser-default § Background mode). No route may use personal desktop
-browser state.
+profile by default; explicit current-thread permission permits continuing that
+existing session visibly (aside-browser-default § Background mode). No route may
+use personal desktop browser state.
 
 1. **Aside-MCP in background mode on an agent-owned profile.** Tool availability or account-list output is not proof of a connected agent profile; check `aside host profiles`.
-2. **Aside CLI in background mode** (start or reconnect per aside-browser-default § Background mode; never activate it or use a personal profile). If background mode cannot be verified, skip to isolated headless Chromium.
+2. **Aside CLI in background mode** (start or reconnect per aside-browser-default § Background mode; never activate it or use a personal profile). If background mode cannot be verified, use isolated headless Chromium unless the user explicitly permits continuing the existing agent-owned Aside session in the current thread.
 3. **browserclaw cookies decrypt → inject** — for fingerprint-tolerant sites where Aside is unavailable, not signed-in, or on a headless host, and the user has explicitly authorized local cookie transfer from exactly one named agent-owned source for the task. The fingerprint-sensitive Aside-only exception below overrides this fallback. Never sweep personal browser profiles or enumerate source candidates; use only that authorized source, its matching Safe Storage service/account, and the guarded lifecycle below.
 4. **Playwright headless in an isolated context** — for unauthenticated/deterministic flows, public pages, scripted checks, and authorized agent-owned cookie transfer. Use `playwright-ui-testing` for real tests.
-5. **Visible/headed mode is exceptional.** Keep Chromium headless by default. If the current thread explicitly requests visible automation, use only a separate verified task-owned browser/profile; report a blocker if that isolation cannot be established.
+5. **Visible/headed mode is exceptional.** Keep Chromium headless by default. Explicit current-thread permission permits continuing the existing agent-owned Aside session, or using a separate verified task-owned browser/profile; report a blocker if the applicable ownership cannot be established.
 
 > **`browserclaw capture` / `learn` / `reverse` are public, non-sensitive discovery only.** They persist full traffic to HAR, so never use them with credentials, cookies, tokens, private content, or secret-bearing pages. Explicitly authorized transfer from one named agent-owned profile only feeds an isolated browser context; it never authorizes direct API requests with copied cookies, headers, or bearer tokens.
 
