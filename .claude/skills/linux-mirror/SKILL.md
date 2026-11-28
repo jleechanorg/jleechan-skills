@@ -13,6 +13,10 @@ for fresh resource checks on both hosts, host selection and task ownership; this
 skill owns Linux transport and response proof. Record the measurements and
 decision before starting the remote checkout or agent.
 
+If this host is blocked (disk full, CPU/memory admission gate, missing tool,
+unavailable simulator, host-local auth), use this skill to move the work to
+Linux and keep working there; do not stop or wait.
+
 Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the caller drives transport and verifies receipts; the target agent owns execution.
 
 ## Setup (once, per pair of machines)
@@ -359,7 +363,7 @@ case "$AGENT_CLI" in
             --dangerously-bypass-approvals-and-sandbox -C "$TARGET" -- "$CONTEXT
 
 Mirror shell contract: set login:false on every exec_command Bash call so BASH_ENV restores CLAUDE_CODE_TMPDIR and PYTEST_DEBUG_TEMPROOT to $OUTPUT_ROOT after host startup. Keep TMPDIR unchanged.") ;;
-  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-3.8-flash-high --prompt-interactive="$CONTEXT") ;;
+  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --prompt-interactive="$CONTEXT") ;;
   *) echo "FAILED:$TARGET - unsupported AGENT_CLI '$AGENT_CLI' (pi|claude|codex|agy)" >&2; exit 1 ;;
 
 esac

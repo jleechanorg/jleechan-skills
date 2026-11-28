@@ -15,6 +15,7 @@ SYSTEMD_SERVICE="prw-local-usage.service"
 SYSTEMD_TIMER="prw-local-usage.timer"
 OS="$(uname -s)"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CREDENTIAL_CHECKER="$REPO_DIR/scripts/check_prw_remote_credentials.sh"
 TEMPLATE="$REPO_DIR/launchd/$LABEL.plist.template"
 SOURCE_REPO="$REPO_DIR" SOURCE_REV="origin/main"
 REMOTE="" BRANCH="main" MACHINE=""
@@ -38,26 +39,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$REMOTE" ]] || die "--roadmap-remote is required"
 [[ -f "$TEMPLATE" ]] || die "template not found: $TEMPLATE"
+[[ -x "$CREDENTIAL_CHECKER" ]] || die "credential checker not found: $CREDENTIAL_CHECKER"
 
-# Same rule as prw_metrics.embeds_credentials.
-if python3 - "$REMOTE" <<'PY'
-import re, sys
-url = sys.argv[1]
-m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/]*)", url)
-if not m:
-    user = re.match(r"^([^@/]*)@", url)
-    bad = bool(user and ":" in user.group(1))
-elif "@" not in m.group(2):
-    bad = False
-else:
-    user = m.group(2).rsplit("@", 1)[0]
-    bad = ":" in user or m.group(1).lower().split("+")[-1] in ("http", "https")
-sys.exit(0 if bad else 1)
-PY
-then
-  echo "ERROR: --roadmap-remote must not embed credentials" >&2
-  exit 2
-fi
+"$CREDENTIAL_CHECKER" "--roadmap-remote" "$REMOTE" || exit $?
 
 SHA="$(git -C "$SOURCE_REPO" rev-parse --verify "${SOURCE_REV}^{commit}")" || die "cannot resolve $SOURCE_REV"
 RELEASE_DIR="$HOME/.local/share/prw-local-usage/releases/$SHA"
