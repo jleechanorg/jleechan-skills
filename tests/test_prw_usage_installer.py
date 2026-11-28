@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,7 @@ def env(tmp_path):
 
     ctx = Ctx()
     ctx.home, ctx.marker, ctx.sha, ctx.env = home, marker, sha, full_env
+    ctx.bin_dir = bin_dir
     ctx.calls = lambda: calls.read_text().splitlines() if calls.exists() else []
     ctx.release = home / ".local/share/prw-local-usage/releases" / sha
     ctx.plist = home / "Library/LaunchAgents" / (LABEL + ".plist")
@@ -121,6 +123,31 @@ def test_credential_remote_exits_2(env, bad):
     assert env.calls() == [] and not env.release.exists()
 
 
+def test_print_crontab_fails_closed_when_python_credential_probe_fails(env, tmp_path):
+    bad = "https://user:password@example.invalid/roadmap.git"
+    marker = tmp_path / "python-called.marker"
+    real_python = sys.executable
+    shim = env.bin_dir / "python3"
+    shim.write_text(
+        '#!/bin/sh\n'
+        'if [ ! -e "$PYTHON_FAIL_MARKER" ]; then\n'
+        '  : > "$PYTHON_FAIL_MARKER"\n'
+        '  exit 73\n'
+        'fi\n'
+        'exec "$PYTHON_REAL" "$@"\n'
+    )
+    shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
+    env.env["PYTHON_FAIL_MARKER"] = str(marker)
+    env.env["PYTHON_REAL"] = real_python
+
+    done = env.run("--print-crontab", remote=bad)
+
+    assert done.returncode != 0
+    assert bad not in done.stdout and bad not in done.stderr
+    assert marker.exists()
+    assert env.calls() == [] and not env.release.exists()
+
+
 def test_requires_remote(env):
     assert env.run(remote="").returncode != 0
 
@@ -186,6 +213,28 @@ def test_wrapper_exits_0_without_running_collector_when_lock_held(tmp_path):
     assert done.returncode == 0 and "lock" in done.stdout and not ran.exists()
     again = subprocess.run(["bash", str(wrapper)], env=env, capture_output=True, text=True)
     assert again.returncode == 0 and ran.exists()
+
+
+def test_wrapper_reports_python_lock_probe_failure(tmp_path):
+    home = tmp_path / "home"
+
+    rel = tmp_path / "rel"
+    (rel / "scripts").mkdir(parents=True)
+    wrapper = rel / "scripts" / "run_prw_local_usage.sh"
+    fake_python = tmp_path / "python-fails"
+    fake_python.write_text("#!/bin/sh\nexit 73\n")
+    fake_python.chmod(fake_python.stat().st_mode | stat.S_IEXEC)
+    wrapper_text = (ROOT / "scripts" / "run_prw_local_usage.sh").read_text()
+    wrapper_text = wrapper_text.replace("python3 -c 'import fcntl", "%s -c 'import fcntl" % fake_python, 1)
+    wrapper.write_text(wrapper_text)
+    (rel / "scripts" / "prw_local_usage.py").write_text("open(%r, 'w').close()\n" % str(tmp_path / "ran"))
+    done = subprocess.run(
+        ["bash", str(wrapper)], env=dict(os.environ, HOME=str(home)), capture_output=True, text=True
+    )
+
+    assert done.returncode == 73
+    assert "another prw-local-usage run holds the lock" not in done.stdout
+    assert not (tmp_path / "ran").exists()
 
 
 def test_print_crontab_and_systemd_text_round_trip_awkward_words(env, tmp_path):

@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,7 @@ def env(tmp_path):
 
     ctx = Ctx()
     ctx.home, ctx.marker, ctx.sha, ctx.env = home, marker, sha, full_env
+    ctx.bin_dir = bin_dir
     ctx.calls = lambda: calls.read_text().splitlines() if calls.exists() else []
     ctx.release = home / ".local/share/prw-metrics-slim/releases" / sha
     ctx.plist = home / "Library/LaunchAgents" / (LABEL + ".plist")
@@ -144,3 +146,27 @@ def test_credential_remotes_rejected_without_echoing_url(env, flag):
     assert done.returncode == 2
     assert bad not in done.stdout and bad not in done.stderr
     assert env.calls() == []
+
+
+def test_dry_run_fails_closed_when_python_credential_probe_fails(env, tmp_path):
+    bad = "https://user:password@example.invalid/roadmap.git"
+    marker = tmp_path / "python-called.marker"
+    shim = env.bin_dir / "python3"
+    shim.write_text(
+        '#!/bin/sh\n'
+        'if [ ! -e "$PYTHON_FAIL_MARKER" ]; then\n'
+        '  : > "$PYTHON_FAIL_MARKER"\n'
+        '  exit 73\n'
+        'fi\n'
+        'exec "$PYTHON_REAL" "$@"\n'
+    )
+    shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
+    env.env["PYTHON_FAIL_MARKER"] = str(marker)
+    env.env["PYTHON_REAL"] = sys.executable
+
+    done = env.run("--dry-run", "--roadmap-remote", bad)
+
+    assert done.returncode != 0
+    assert bad not in done.stdout and bad not in done.stderr
+    assert marker.exists()
+    assert env.calls() == [] and not env.release.exists()
