@@ -28,7 +28,7 @@ An unqualified `/prw` (`/pr-workflow`) defaults to driving the PR to **`FINAL_RE
 1. Complete the discovery bootstrap above.
 2. Make the single goal-activation decision below and print its `Goal:` line before the first PR-mutating action.
 3. Capture `accepted_at` (UTC time the task was accepted) in the task context; copy it unchanged into the [execution record](../pr-lifecycle/review-records.md#execution-record) when that record is first written, never substituting PR creation time. Use `UNKNOWN` when acceptance was not observed, and keep the original value on resume.
-4. Preflight the route and record it in the execution record: the selected [route](../pr-lifecycle/review-routing.md) and the evidence kind each claim needs under [evidence standards](../evidence-standards/SKILL.md) (for example video for an interaction claim); the coverage each source vote's `COVERAGE:` must show before it counts ([static-review § Scope](../static-review/SKILL.md#scope): the complete diff and every changed path at both revisions); and the votes required, with each candidate seat's account and current availability from a timestamped probe or quota hint (never a review dispatch), counting each eligible separate cold seat once ([advice § Identity](../advice/SKILL.md#identity)). If available eligible seats cannot fill the quorum, report that now with the `UNAVAILABLE` lines and earliest reset; the gate stays open and independent work continues. Record `merge_authorization` from authority already in hand: `authorized` only with a quoted source that [pr-lifecycle's merge authorization rule](../pr-lifecycle/SKILL.md#merge-authorization) accepts (an operator statement covering merging this PR, a standing approval whose stated conditions apply, or that rule's tier needing no human approval, citing the tier and counted delta); a request to drive the PR or general goodwill never counts. Only when none applies, ask once whether merge is authorized and record `not authorized`, or `not asked` when the question cannot be posed; continue without waiting and update the record if an answer arrives. `authorized` is required for the final step to merge and waives no gate or other merge-authority check; without it the run ends at `FINAL_READY` unmerged and reports that, without a separate stop to ask. Redo the route preflight when the route changes; retain applicable authorization and re-evaluate its conditions against the current candidate.
+4. Preflight the route and record it in the execution record: the selected [route](../pr-lifecycle/review-routing.md) and the evidence kind each claim needs under [evidence standards](../evidence-standards/SKILL.md) (for example video for an interaction claim); the coverage each source vote's `COVERAGE:` must show before it counts ([static-review § Scope](../static-review/SKILL.md#scope): the complete diff and every changed path at both revisions); and the votes required, with each candidate seat's account and current availability from a timestamped probe or quota hint (never a review dispatch), counting each eligible separate cold seat once ([advice § Identity](../advice/SKILL.md#identity)). If available eligible seats cannot fill the quorum, report that now with the `UNAVAILABLE` lines and earliest reset; the gate stays open and independent work continues; once every seat in the order of attempts has a receipt or an evidenced skip reason, [pr-lifecycle's self-review fallback](../pr-lifecycle/review-recovery.md#self-review-fallback-when-independent-votes-cannot-be-obtained) keeps the PR moving with final approval withheld. Record `merge_authorization` from authority already in hand: `authorized` only with a quoted source that [pr-lifecycle's merge authorization rule](../pr-lifecycle/SKILL.md#merge-authorization) accepts (an operator statement covering merging this PR, a standing approval whose stated conditions apply, or that rule's tier needing no human approval, citing the tier and counted delta); a request to drive the PR or general goodwill never counts. Only when none applies, ask once whether merge is authorized and record `not authorized`, or `not asked` when the question cannot be posed; continue without waiting and update the record if an answer arrives. `authorized` is required for the final step to merge and waives no gate or other merge-authority check; without it the run ends at `FINAL_READY` unmerged and reports that, without a separate stop to ask. Redo the route preflight when the route changes; retain applicable authorization and re-evaluate its conditions against the current candidate.
    Carry the [advice candidate roster and attempt report](../advice/SKILL.md#candidate-checks-fan-out-and-fallback) into orchestration delegates' task briefs (not cold reviewer prompts), including authorized backups and the remaining dispatch budget. Record the reason for each unattempted candidate; a health check is not a review launch.
 5. Name the earliest unmet obligation and start it in the same turn; for an opted-in six-stage repository, a newly created draft gets its current stage label then.
 
@@ -41,6 +41,13 @@ An unqualified `/prw` (`/pr-workflow`) defaults to driving the PR to **`FINAL_RE
 
 Before selecting a branch, stage, or gate, inspect the target repository's `AGENTS.md`, `CLAUDE.md`, and scoped instructions. Local repository instructions take precedence within their domain. Where local instructions are silent, apply the canonical [pr-lifecycle](../pr-lifecycle/SKILL.md) completion loop.
 
+**Repository overlay.** Then load the repository's PR overlay, if any: `.claude/pr-overlay.md` read from the PR's actual base ref (for example `git show origin/<base>:.claude/pr-overlay.md`), so a PR cannot loosen its own rules; if the PR edits the file, the base version still governs. If there is none, use the operator overlay at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-skills/pr-overlays/<owner>/<repo>.md` when it exists. An overlay is plain Markdown with up to three headings:
+- `## Proof route`: how this repository produces behavior proof;
+- `## Preview`: `required`, `opportunistic` or `none`;
+- `## CI`: which stages wait on remote CI, and when a slow required check is replaced by the [local-equivalent record](../pr-green-definition/SKILL.md#backlogged-ci--local-equivalent-gate-1-evidence).
+
+Precedence, highest first: target `AGENTS.md`/`CLAUDE.md`, then the repository overlay, then the operator overlay, then the shared defaults. Either overlay may relax a repository rule only by quoting the operator instruction that grants the exception, with its date and where it was given (session, PR comment or message), so a reviewer can trace it. If the PR's reviewer cannot locate the cited message, the grant counts for nothing. A repository overlay's grant counts once it has merged through the repository's normal review. An operator overlay's grant lapses when a repository overlay lands. Otherwise the repository rule wins. In the PR's stage or execution record, name the overlay and its commit or file hash, and copy verbatim every repository rule it relaxed and the grant quoted for it.
+
 ## Verify ownership and exact branch
 
 - Read target repository `AGENTS.md`/`CLAUDE.md`, current user scope, existing PR, and source-owner/hold records. Reconcile with any sole writer before writing to prevent competing updates.
@@ -49,6 +56,34 @@ Before selecting a branch, stage, or gate, inspect the target repository's `AGEN
 - Fetch the verified branch using the existing authorized remote. Work in the incumbent checkout or an explicitly coordinated isolated worktree; preserve dirty state and unrelated changes.
 - Never use hard resets, force-pushes, deleted branches, or discarded work as routine verification; this skill grants none of those actions and no new writer. Re-read remote head before publication; unexpected remote movement requires reconciliation, not overwrite.
 - For upstream mechanics and branch tracking verification, follow [git-branch-tracking](../git-branch-tracking/SKILL.md).
+
+### Per-PR execution ownership
+
+The persistent driver owns the single native session goal under the
+manager's start contract. Each PR-specific task objective belongs in its worker
+brief and execution record, not in a separate subagent native goal.
+
+For every accepted PR, create a row in the existing execution record and name
+at least one execution subagent. Give it a PR-specific task objective, primary
+obligation, candidate SHA, permitted actions, and expected artifact. This task
+objective is an assignment brief, not a requirement to activate a separate
+native goal for the subagent. Use one writer per branch and retain independent
+review roles.
+Follow [review-records](../pr-lifecycle/review-records.md#per-pr-ownership-and-independent-intake)
+for per-PR execution, verified waits, and failure recovery.
+
+A worker assignment or acknowledgment does not prove start. Confirm a start from
+an observed task-scoped action or verified live job against the PR revision.
+Keep the driver accountable until execution ownership is observed and recorded.
+If a worker fails to start or exits, inspect its output and side effects,
+then take the next bounded safe action as driver or recover on an eligible host.
+Prefer the current host when it has task-specific headroom. For a host-specific
+blocker, measure the alternate host and use /lm for Mac-to-Linux or /mac-mirror
+for Linux-to-Mac portable work when that route is eligible; verify the worker's
+actual start on the intended PR SHA. Apply the existing safe-retry limit and
+never loop on assignments, polls, or sleeps. Record an exact blocker, owner,
+next action, and real resumption trigger when work cannot start. A wait or
+failure on one PR does not gate intake of independent PRs.
 
 ## Practical publication guidance
 
@@ -67,7 +102,11 @@ Apply these compact defaults where explicit repository instructions are silent; 
 
 ## Autonomous execution and boundaries
 
-Drive the PR through the [pr-lifecycle completion loop](../pr-lifecycle/SKILL.md#the-autonomous-completion-loop), which owns route selection, gate order, obligation records, asynchronous work, evidence applicability and final claim-to-proof checks. Load [six-stage.md](../pr-lifecycle/six-stage.md) stage rules only when the target repository opts into that workflow; its [evidence publication section](../pr-lifecycle/six-stage.md#evidence-attached-to-every-stage-exit) applies to every PR under the selected route. Load the relevant [on-demand routing/recovery references](../pr-lifecycle/SKILL.md#review-obligations-by-changed-claim-and-risk) when their decisions are needed. Open new PRs as drafts; undraft only after its applicable draft gates pass, except an early undraft under the [preview-deploy exception](../pr-lifecycle/SKILL.md#draft-phase-final-acceptance-gates-in-order) when a repository's preview workflow (e.g. a GCP preview gated on non-draft PRs) must run to produce evidence.
+Drive the PR through the [pr-lifecycle completion loop](../pr-lifecycle/SKILL.md#the-autonomous-completion-loop), which owns route selection, gate order, obligation records, asynchronous work, evidence applicability and final claim-to-proof checks. Load [six-stage.md](../pr-lifecycle/six-stage.md) stage rules only when the target repository opts into that workflow; its [evidence publication section](../pr-lifecycle/six-stage.md#evidence-attached-to-every-stage-exit) applies to every PR under the selected route. Load the relevant [on-demand routing/recovery references](../pr-lifecycle/SKILL.md#review-obligations-by-changed-claim-and-risk) when their decisions are needed. Open new PRs as drafts; undraft only after its applicable draft gates pass, except an early undraft under the [preview-deploy exception](../pr-lifecycle/SKILL.md#draft-phase-final-acceptance-gates-in-order) when a repository's preview workflow (e.g. a GCP preview gated on non-draft PRs) must run to produce evidence. The [self-review fallback](../pr-lifecycle/review-recovery.md#self-review-fallback-when-independent-votes-cannot-be-obtained) is the other case: once every seat in the order of attempts has a receipt or an evidenced skip reason and the source votes are still short, undraft after every other draft gate passes.
+
+## Headless PR owner (`--nudge`)
+
+`/pr --nudge <PR>` hands execution to a headless PR owner under [pr-owner-nudger](../pr-owner-nudger/SKILL.md): resolve the `jleechan-skills` source checkout holding `scripts/pr_nudger_round.py`, verify or create a dedicated checkout on the PR head branch, write the per-PR scope from the PR's `/ironclad` contract, run `scripts/pr_nudger_round.py enroll` with the chosen `--cli` (`codex` or `agy`) and `--model`, start the first tick with `scripts/pr_nudger_round.py retry-now --kick`, and turn the current session into the independent Stage 5 verifier rather than writing on the branch. `/pr --nudge --stop <PR>` retires the target via `scripts/pr_nudger_round.py retire`. Enabling dispatch (`enabled: true`) and merging stay with the operator.
 
 ## Boundaries
 
