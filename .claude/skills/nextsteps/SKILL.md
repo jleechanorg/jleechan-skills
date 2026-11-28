@@ -61,7 +61,6 @@ Mode: --full (beads + ~/roadmap + Claude memory + mem0 + GH Issues)
 
 Before carrying forward a hold, pause, or restriction, verify it comes from an
 applicable user instruction or governing policy, and record its source and date.
-Authority: shared user policy, `~/.codex/AGENTS.md:13,58`.
 Authorization for the same action, target, and outcome continues across
 checkpoints unless changed or withdrawn, subject to any expiry, usage, and other
 bounds in the original authorization. A summary or reviewer preference alone
