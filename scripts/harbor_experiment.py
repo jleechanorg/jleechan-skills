@@ -2087,7 +2087,9 @@ def run_harbor(experiment, arm, output, baseline, *, derivative=None, not_after=
         env = {key: os.environ[key] for key in PROCESS_ENV if key in os.environ}
         env['HOME'] = str(directory / 'home')
         if derivative is not None:
-            env = access_docker_env(directory / 'home')
+            launcher_home = directory.parent / f'.harbor-home-{directory.name}'
+            launcher_home.mkdir(mode=0o700)
+            env = access_docker_env(launcher_home)
         common = {'cwd': directory / 'work', 'env': env}
         timeout = wall_budget(experiment, arm)
         with (

@@ -1820,6 +1820,7 @@ def test_access_interruption_unlinks_before_docker_reconciliation(monkeypatch, t
     prefix = 'codex-' + 'a' * 24 + '__'
     output = tmp_path / 'acquisition'
     invocations = []
+    launcher_homes = []
     experiment = SimpleNamespace(path=tmp_path / 'manifest', snapshot=tmp_path / 'snapshot',
                                  runtime={'auth_mode': adapter.ACCESS_MODE, 'harbor_version': '0.25.0',
                                           'concurrency': 1, 'timeout_sec': 1},
@@ -1833,7 +1834,11 @@ def test_access_interruption_unlinks_before_docker_reconciliation(monkeypatch, t
                                  argv=lambda *_args, **_kwargs: ['synthetic-harbor', 'run'])
     monkeypatch.setattr(adapter.shutil, 'which', lambda *_: '/synthetic/bin/harbor')
     monkeypatch.setattr(adapter, 'qualified_harbor_install', lambda *_: None)
-    monkeypatch.setattr(adapter, 'access_docker_env', lambda *_: {'PATH': '/usr/bin'})
+    def docker_env(home):
+        launcher_homes.append(Path(home))
+        return {'PATH': '/usr/bin', 'HOME': str(home)}
+
+    monkeypatch.setattr(adapter, 'access_docker_env', docker_env)
     monkeypatch.setattr(adapter, 'access_harbor_command', lambda *_: ['/synthetic/bin/harbor'])
     monkeypatch.setattr(adapter, 'qualified_docker_prefix', lambda *_: prefix)
     monkeypatch.setattr(adapter, 'docker_quiescent', lambda *_: True)
@@ -1845,6 +1850,14 @@ def test_access_interruption_unlinks_before_docker_reconciliation(monkeypatch, t
             stdout.write(b'0.25.0\n')
             stdout.flush()
             return 'SUCCEEDED', 0
+        launcher_home = Path(env['HOME'])
+        for relative in ('.cache/harbor/notifications.json', '.config/harbor/telemetry_id'):
+            residue = launcher_home / relative
+            residue.parent.mkdir(parents=True, exist_ok=True)
+            residue.write_text('synthetic Harbor cache state')
+        adapter.verify_acquisition_scope(output, adapter.staged_name(experiment, output))
+        assert launcher_home != output / 'home'
+        assert launcher_home.parent == output.parent
         assert env['CODEX_AUTH_JSON_PATH'] == str(secret) and secret.exists()
         invocations.append('interrupted')
         return 'INTERRUPTED', -15
@@ -1855,6 +1868,7 @@ def test_access_interruption_unlinks_before_docker_reconciliation(monkeypatch, t
 
     def reconcile(scope, env, acquisition, daemon, **_):
         assert (scope, acquisition, daemon) == (prefix, tmp_path, 'same-daemon')
+        assert Path(env['HOME']).is_dir()
         assert not secret.exists() and 'CODEX_AUTH_JSON_PATH' not in env
         invocations.append('reconciled')
         return True
@@ -1869,6 +1883,11 @@ def test_access_interruption_unlinks_before_docker_reconciliation(monkeypatch, t
     actual = adapter.run_harbor(experiment, 'baseline', output, None, derivative=secret, not_after=float('inf'))
     assert actual['status'] == 'UNSEALED' and actual['cleanup'] == 'docker_reconciled'
     assert invocations == ['interrupted', 'reconciled']
+    assert len(launcher_homes) == 1
+    assert launcher_homes[0].is_dir()
+    assert (launcher_homes[0] / '.cache/harbor/notifications.json').is_file()
+    assert (launcher_homes[0] / '.config/harbor/telemetry_id').is_file()
+    assert not (output / 'home' / '.cache').exists()
     assert not secret.exists()
 
 
