@@ -13,6 +13,7 @@ on:
       - ".github/workflows/tests.yml"
       - "tests/**"
       - "scripts/entire_transcript_bridge/**"
+      - "scripts/harbor_*.py"
       - "scripts/prw_metrics.py"
       - ".codex/hooks/**"
       - ".claude/skills/swarm/SKILL.md"
@@ -26,6 +27,7 @@ on:
       - ".github/workflows/tests.yml"
       - "tests/**"
       - "scripts/entire_transcript_bridge/**"
+      - "scripts/harbor_*.py"
       - "scripts/prw_metrics.py"
       - ".codex/hooks/**"
       - ".claude/skills/swarm/SKILL.md"
@@ -96,8 +98,8 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "Dot transport suites: run=$run"
-      - name: Run PRW metrics tests (pytest-style, not found by unittest discovery)
-        run: python3 -m pytest tests/test_prw_metrics_*.py -q
+      - name: Run PRW metrics and Harbor adapter tests (pytest-style, not found by unittest discovery)
+        run: python3 -m pytest tests/test_prw_metrics_*.py tests/test_harbor_*.py -q
       - name: Run repo contract tests
         if: steps.dot.outputs.run == 'true'
         run: python3 -m unittest discover -s tests -p "test_*.py" -v

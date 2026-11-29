@@ -387,6 +387,8 @@ def test_access_capture_overflow_stops_writer_without_claiming_it_is_unsealed(mo
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'harbor_experiment.py'
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
 
 spec = importlib.util.spec_from_file_location('harbor_experiment', SCRIPT)
 adapter = importlib.util.module_from_spec(spec)
@@ -1271,6 +1273,38 @@ def test_access_failure_cleanup_does_not_disclose_private_filename(tmp_path, mon
         result = adapter.run_access(incident, 'baseline', output, auth, fd.fileno())
     capture = capsys.readouterr()
     assert result['private_recovery_id'] == holder.name
+    assert canary not in capture.out + capture.err + (output / 'launch.json').read_text()
+
+
+def test_access_existing_holder_reports_recovery_without_removing_holder(tmp_path, monkeypatch, capsys):
+    import harbor_codex_access
+
+    case_sha256 = 'b' * 64
+    incident = SimpleNamespace(runtime={'auth_mode': adapter.ACCESS_MODE, 'timeout_sec': 900, 'concurrency': 1},
+                               trials={'baseline': 5}, manifest_sha256='a' * 64, case_sha256=case_sha256,
+                               snapshot=tmp_path / 'snapshot', tasks={})
+    reference = tmp_path / 'reference'
+    reference.write_text('synthetic-account-reference\n')
+    reference.chmod(0o600)
+    auth = tmp_path / 'fake-auth'
+    auth.write_text('{}')
+    output = tmp_path / 'output'
+    private_root = tmp_path / 'private'
+    private_root.mkdir()
+    monkeypatch.setattr(adapter, 'ACCESS_PRIVATE_ROOT', private_root)
+    holder = adapter.reserve_access_holder(case_sha256)
+    (holder / 'existing').write_text('keep')
+    canary = 'fixture-fake-private-token'
+    monkeypatch.setattr(harbor_codex_access, 'prepare_derivative', lambda *_: (b'{}', (canary,)))
+    monkeypatch.setattr(harbor_codex_access, 'read_account_reference', lambda *_: 'synthetic-account-reference')
+    monkeypatch.setattr(harbor_codex_access, 'derivative_not_after', lambda *_: float('inf'))
+    with reference.open('rb') as fd:
+        result = adapter.run_access(incident, 'baseline', output, auth, fd.fileno())
+    capture = capsys.readouterr()
+    assert result['status'] == 'ACCESS_OR_RELEASE_REJECTED'
+    assert result['private_recovery_id'] == holder.name
+    assert holder.exists() and (holder / 'existing').read_text() == 'keep'
+    assert 'FileExistsError' in capture.err
     assert canary not in capture.out + capture.err + (output / 'launch.json').read_text()
 
 

@@ -10,6 +10,8 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'harbor_codex_access.py'
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location('harbor_codex_access', SCRIPT)
 access = importlib.util.module_from_spec(SPEC)
 

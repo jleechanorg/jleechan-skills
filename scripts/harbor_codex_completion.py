@@ -486,8 +486,6 @@ CLI_USAGE_FIELDS = ('input_tokens', 'cached_input_tokens', 'cache_write_input_to
 
 def cli_usage(trace):
     records = jsonl(read_regular(trace))
-    if not records:
-        return None
     terminal = records[-1]
     usage = terminal.get('usage')
     if terminal.get('type') != 'turn.completed' or not isinstance(usage, dict):

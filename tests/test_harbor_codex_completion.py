@@ -10,6 +10,8 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'harbor_codex_completion.py'
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
 THREAD = '11111111-2222-4333-8444-555555555555'
 
 

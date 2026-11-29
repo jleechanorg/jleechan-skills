@@ -51,6 +51,8 @@ def load_reviewed_helpers(sources):
 
 
 CODEX_IMAGE_EXECUTABLES = ('/usr/local/bin/codex', '/opt/harbor-codex/codex-real')
+DISALLOWED_AGENT_KEYS = ('import_path', 'load_trajectory', 'skills', 'resume_trajectory', 'skip_model_parsing',
+                         'mcp_servers', 'env')
 ACCESS_PRIVATE_ROOT = Path('/dev/shm')
 SIDECAR_TAG_SCRIPT = '''
 import asyncio
@@ -1581,8 +1583,7 @@ def access_json_projection(relative, record, *, expected_agent_config=None):
         check_fresh_config(config_input)
         native_agents = config_input.get('agents', [config_input.get('agent', {})])
         expected_config = ACCESS_AGENT_CONFIG if expected_agent_config is None else expected_agent_config
-        require(all(isinstance(entry, dict) and not any(entry.get(key) for key in (
-            'import_path', 'load_trajectory', 'skills', 'resume_trajectory', 'skip_model_parsing', 'mcp_servers', 'env'))
+        require(all(isinstance(entry, dict) and not any(entry.get(key) for key in DISALLOWED_AGENT_KEYS)
             and isinstance(entry.get('kwargs') or {}, dict)
             and set(entry.get('kwargs') or {}) <= {'version', 'reasoning_effort', 'config'}
             and (entry.get('kwargs') or {}).get('config') == expected_config
@@ -1778,8 +1779,7 @@ def release_access_run(experiment, arm, raw, stage, output, private_values, laun
     for entry in launch['staged_before']:
         path = entry['path']
         source = safe_path(raw_task, path)
-        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
-            data = read_artifact(stream.fileno())
+        data = access_bytes(source)
         verify_frozen_release(path, data, private_values)
         require(digest(data) == entry['sha256'], 'frozen task changed')
     verify_acquisition_scope(raw, name)
@@ -1881,7 +1881,14 @@ def run_access(experiment, arm, output, auth_file, account_fd):
         verify_private_path(directory, private_values)
         destination_checked = True
         not_after = derivative_not_after(derivative_bytes, wall_budget(experiment, arm))
-        holder = reserve_access_holder(experiment.case_sha256)
+        try:
+            holder = reserve_access_holder(experiment.case_sha256)
+        except FileExistsError:
+            existing = access_holder(experiment.case_sha256)
+            verify_private_path(existing.name, private_values)
+            recovery = existing.name
+            cleanup_failed = True
+            raise
         verify_private_path(holder.name, private_values)
         recovery = holder.name
         derivative = holder / 'secret'
@@ -1919,7 +1926,8 @@ def run_access(experiment, arm, output, auth_file, account_fd):
         cleanup_remaining(cleanup_clock['deadline'])
         stage.rename(directory)
         return {**launch, 'run_dir': str(directory)}
-    except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt):
+    except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
+        sys.stderr.write(f'harbor_experiment: access run rejected ({type(exc).__name__})\n')
         if not acquisition_unsealed and not cleanup_failed:
             cleanup_failed = not remove(holder)
         if not destination_checked:
@@ -2201,9 +2209,7 @@ def check_agent_config(config, runtime):
             and config.get('model_name') == runtime['model']
             and config.get('kwargs') == expected
             and config.get('extra_allowed_hosts', []) == (['chatgpt.com'] if runtime.get('auth_mode') == ACCESS_MODE else [])
-            and not any(config.get(key) for key in ('import_path', 'load_trajectory', 'skills',
-                                                    'resume_trajectory', 'skip_model_parsing',
-                                                    'mcp_servers', 'env')),
+            and not any(config.get(key) for key in DISALLOWED_AGENT_KEYS),
             'job or trial has a mismatched agent configuration')
 
 
