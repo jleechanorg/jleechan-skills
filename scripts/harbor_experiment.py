@@ -1145,7 +1145,7 @@ def qualified_access_executables(experiment, arm, command, env):
     image = experiment.images[arm]['agent_image_digest']
     output = docker_query(env, 'run', '--rm', '--pull=never', '--network=none', '--read-only',
                           '--cap-drop=ALL', '--security-opt=no-new-privileges', '--entrypoint=sha256sum',
-                          image, *CODEX_IMAGE_EXECUTABLES)
+                          image, *CODEX_IMAGE_EXECUTABLES, timeout=30)
     expected = (file_digest(Path(harbor_codex_completion.__file__)), experiment.codex_binary_sha256)
     require(output.splitlines() == [f'{value}  {path}' for value, path in zip(expected, CODEX_IMAGE_EXECUTABLES, strict=True)],
             'qualified agent image does not contain the reviewed shim and Codex binary')
