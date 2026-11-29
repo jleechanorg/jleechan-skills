@@ -72,6 +72,7 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 | `OPERATOR_GH_LOGIN` | GitHub login of the human operator | `gh api user -q .login` | — |
 | `MEM0_HOOKS_DIR` / `MEM0_PYTHON` | mem0 hook directory / interpreter | — | unset: skip mem0 steps / `python3` |
 | `COMFYUI_HOME` | ComfyUI install | — | required where used |
+| `HARBOR_VENV` | Path to the dedicated Harbor `0.25.0` virtualenv for `harbor-experiment` / `harbor_codex_egress` | — | required where used |
 | `PR_NUDGER_EXIT_FILE` | Internal child-exit receipt file set by `scripts/pr_nudger_routes.py` for detached nudger spawns | internal runtime | unset |
 | `PR_NUDGER_MODEL` | Model `/pr --nudge` inherits for its enrolled PR owner; highest-priority override of the caller-model lookup | calling agent's runtime environment | unset (falls through to the caller-model list below) |
 | `PI_MODEL` / `CLAUDEWA_MODEL` / `CLAUDE_MODEL` / `CODEX_MODEL` / `AGY_MODEL` / `GEMINI_MODEL` | Calling agent's own model, in lookup order; `/pr --nudge enroll` derives both its `--cli` and `--model` from whichever is set first (`gemini-*` → `agy`, non-Claude else → `codex`; Claude-family models such as `CLAUDE_MODEL` have no enrolled nudger CLI and fall back to `agy` + `gemini-4-hydrogen-high` when inherited), so the PR owner runs as the agent that dispatched it unless no enrolled CLI supports it | the calling agent's own runtime | unset or Claude-family (`agy` + `gemini-4-hydrogen-high` when inherited without `--cli`) |
@@ -79,6 +80,23 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 The retired dark-factory and auto-factory tooling is gone from the catalog
 (`docs/specs/2026-11-06-factory-tool-retirement.md`); its variables are not part of this
 registry.
+
+## Harbor experiment execution
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `DOCKER_HOST` | Explicit Docker daemon endpoint forwarded in API-key mode only; access-only mode ignores ambient Docker settings and uses the qualified local Unix socket | unset: Docker's normal endpoint discovery within the isolated process |
+| `OPENAI_API_KEY` / `CODEX_API_KEY` | Explicit provider credentials forwarded only to an authorized Harbor trial, never to its version probe; values are not written to the launch receipt | unset: no live user credential/profile fallback supplied by the adapter |
+| `CODEX_AUTH_JSON_PATH` | Harbor 0.25.0 input for Codex auth-file delivery; in access-only execution the adapter sets it to the isolated, short-lived derivative, never to the host profile | unset except for an explicitly authorized access-only invocation; never inherited from the caller |
+| `PATH` | Discovers Harbor from the caller; API-key children inherit it, while access-only children use the system default executable path | access-only Docker and its Compose plugin must resolve from the qualified system paths |
+| `LANG` / `LC_ALL` / `LC_CTYPE` / `TZ` | Locale and timezone settings forwarded to Harbor | inherited when set |
+| `HARBOR_EXPERIMENT_CASE_SHA256` / `HARBOR_EXPERIMENT_ARM` / `HARBOR_EXPERIMENT_RUN_SHA256` | Internal case, arm and invocation identity supplied by the adapter through Harbor's verifier-only environment overrides; read by the reviewed task verifier | generated from the frozen manifest and new run location; never inherited from the caller |
+
+The adapter creates a task-owned child home and working directory. It does not
+inherit `CODEX_HOME`, `CODEX_SQLITE_HOME` or other user profile/configuration
+overrides. Forwarding provider credentials does not itself prove container
+credential isolation; the case's qualification evidence must establish that
+boundary before execution.
 
 ## Messaging and accounts
 
