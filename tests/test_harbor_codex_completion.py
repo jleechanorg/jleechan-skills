@@ -597,3 +597,17 @@ def test_native_patch_capture_preserves_change_order(tmp_path):
         entry['item']['changes'] = list(reversed(entry['item']['changes']))
     with pytest.raises(ValueError):
         verify_patch_fixture(tmp_path, records, stdout)
+
+
+def test_verify_completion_accepts_openai_provider_prefix_and_rejects_others(tmp_path):
+    records, stdout = patch_capture_fixture()
+    native = runpy.run_path(str(SCRIPT))
+    sessions = tmp_path / 'sessions'
+    sessions.mkdir()
+    trace, receipt = tmp_path / 'trace.jsonl', tmp_path / 'receipt.json'
+    jsonl(sessions / 'rollout.jsonl', records)
+    jsonl(trace, stdout)
+    receipt.write_text(json.dumps(native['make_completion'](0, sessions)))
+    assert native['verify_completion'](receipt, trace, sessions, 'openai/gpt-6.2-sol', 'medium')[0] == THREAD
+    with pytest.raises(ValueError):
+        native['verify_completion'](receipt, trace, sessions, 'anthropic/gpt-6.2-sol', 'medium')

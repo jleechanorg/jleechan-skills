@@ -427,7 +427,11 @@ def verify_completion(receipt_file, trace, sessions, model, effort):
     payloads = [row.get('payload') for row in rollout]
     require(all(isinstance(payload, dict) for payload in payloads))
     turns = [row['payload'] for row in rollout if row.get('type') == 'turn_context']
-    require(turns and all(turn.get('model') == model and turn.get('effort') == effort for turn in turns))
+    provider, separator, bare_model = model.partition('/')
+    if separator:
+        require(provider == 'openai')
+    expected_models = (bare_model, model) if separator else (model,)
+    require(turns and all(turn.get('model') in expected_models and turn.get('effort') == effort for turn in turns))
     events = [row['payload'] for row in rollout if row.get('type') == 'event_msg']
     require(not any(event.get('type') == 'error' for event in events))
     terminals = [event for event in events if event.get('type') in ('task_complete', 'turn_complete', 'turn_aborted')]

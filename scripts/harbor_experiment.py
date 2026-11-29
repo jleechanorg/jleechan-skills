@@ -2311,6 +2311,7 @@ def check_observation(experiment, arm, trial, run_sha256, *, bounded=False, expe
     require(len(evidence_paths) == len(evidence), 'duplicate exposure evidence')
     if expected_thread is not None:
         result = parse_json(access_bytes(safe_path(trial, 'result.json')), 'observed trial')
+        require(isinstance(result, dict), 'observed trial result must be an object')
         trial_id = uuid_string(result.get('id'), 'trial id')
         require(exposure['trial'] == trial.name and exposure['trial_id'] == trial_id
                 and exposure['thread_id'] == expected_thread,

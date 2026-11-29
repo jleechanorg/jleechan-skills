@@ -180,6 +180,7 @@ Install the reviewed `scripts/harbor_codex_egress.py` into the task-owned
 Harbor virtual environment, not on `PYTHONPATH` (the job uses isolated mode):
 
 ```bash
+: "${HARBOR_VENV:?HARBOR_VENV not configured: Harbor 0.25.0 virtualenv path. Example: export HARBOR_VENV=/path/to/harbor-venv}"
 site_dir=$("$HARBOR_VENV/bin/python" -I -B -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 install -m 0644 scripts/harbor_codex_egress.py "$site_dir/harbor_codex_egress.py"
 cmp scripts/harbor_codex_egress.py "$site_dir/harbor_codex_egress.py"

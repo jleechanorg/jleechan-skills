@@ -2366,3 +2366,50 @@ def test_other_outputs_cannot_nest_in_retained_evidence(harbor, command):
     assert len(harbor.calls) == 1
     assert not nested.exists()
     assert not nested.with_name('nested.receipt.json').exists()
+
+
+def test_collect_private_completions_rejects_non_object_trial_result_without_aborting(tmp_path, monkeypatch):
+    import harbor_codex_completion as completion
+
+    raw = tmp_path / 'raw'
+    staged_task = raw / 'staged' / 'task'
+    trial = raw / 'jobs' / 'baseline' / 'trial-bad'
+    agent = trial / 'agent'
+    verifier = trial / 'verifier'
+    for directory in (staged_task / 'environment/workspace', agent / 'sessions', verifier):
+        directory.mkdir(parents=True)
+    (staged_task / 'environment/workspace/AGENTS.md').write_text('control')
+    (staged_task / 'instruction.md').write_text('prompt')
+    (trial / 'result.json').write_text('[]')
+    trace = agent / 'sessions' / 'rollout.jsonl'
+    trace.write_text('{"rollout":1}\n')
+    (agent / completion.PRIVATE_RECEIPT).write_text('{}')
+    (agent / 'codex.txt').write_text('')
+    (verifier / 'exposure-observation.json').write_text(json.dumps({
+        'schema': 'experiment-exposure-observation.v1',
+        'arm': 'baseline',
+        'case_sha256': 'b' * 64,
+        'run_sha256': 'a' * 64,
+        'instructions': [{'path': 'environment/workspace/AGENTS.md',
+                          'sha256': sha((staged_task / 'environment/workspace/AGENTS.md').read_bytes())}],
+        'trajectory': {'path': trace.relative_to(trial).as_posix(), 'sha256': sha(trace.read_bytes())},
+        'evidence': [],
+        'trial': trial.name,
+        'trial_id': '11111111-2222-4333-8444-555555555555',
+        'thread_id': 'thread-1',
+    }))
+    monkeypatch.setattr(completion, 'verify_completion', lambda *_: ('thread-1', sha(trace.read_bytes()), trace))
+    monkeypatch.setattr(completion, 'cli_usage', lambda *_: None)
+    experiment = SimpleNamespace(
+        runtime={'model': 'gpt-example', 'effort': 'medium'},
+        case_sha256='b' * 64,
+        intervention_paths=['environment/workspace/AGENTS.md'],
+        inventories={'baseline': {'environment/workspace/AGENTS.md': {
+            'sha256': sha((staged_task / 'environment/workspace/AGENTS.md').read_bytes())}}},
+    )
+    completions = adapter._collect_private_completions(
+        experiment, 'baseline', raw, 'task', trial.parent, {'run_sha256': 'a' * 64}, set(), None,
+    )
+    _, proof = completions[(agent / completion.PRIVATE_RECEIPT).relative_to(raw)]
+    assert proof['verified'] is True
+    assert proof['raw_observation_verified'] is False
