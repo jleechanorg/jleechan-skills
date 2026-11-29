@@ -2065,20 +2065,26 @@ def test_access_checks_sidecar_and_actual_image_files(monkeypatch, tmp_path):
                                  images={'baseline': {'agent_image_digest': 'sha256:' + qualified}})
     tag = 'harbor-prebuilt:harbor-docker-egress-control-sidecar--' + qualified
     calls = []
+    timeouts = []
     monkeypatch.setattr(adapter, 'access_docker_identity', lambda env: qualified)
     monkeypatch.setattr(adapter.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(stdout=tag + '\n'))
 
-    def query(env, *args):
+    def query(env, *args, timeout=10):
         calls.append(args)
+        timeouts.append(timeout)
         if args[0] == 'image':
             assert args[-1] == tag
             return experiment.egress_image_id
         assert '--network=none' in args and '--pull=never' in args
+        assert '--read-only' in args and '--cap-drop=ALL' in args
+        assert args[args.index('--entrypoint=sha256sum') + 1] == experiment.images['baseline']['agent_image_digest']
+        assert args[-2:] == adapter.CODEX_IMAGE_EXECUTABLES
         return '\n'.join(f'{digest}  {path}' for digest, path in zip((shim, qualified), adapter.CODEX_IMAGE_EXECUTABLES))
 
     monkeypatch.setattr(adapter, 'docker_query', query)
     assert adapter.qualified_access_executables(experiment, 'baseline', ['python', '-I', '-B', 'harbor'], {}) == tag
     assert [call[0] for call in calls] == ['image', 'run']
+    assert timeouts == [10, 30]
     experiment.codex_binary_sha256 = 'b' * 64
     with pytest.raises(ValueError, match='reviewed shim and Codex binary'):
         adapter.qualified_access_executables(experiment, 'baseline', ['python', '-I', '-B', 'harbor'], {})
