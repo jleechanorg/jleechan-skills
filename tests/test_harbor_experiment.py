@@ -44,7 +44,7 @@ def test_access_job_refuses_unreadable_subtree(monkeypatch, tmp_path):
         return original(path)
 
     monkeypatch.setattr(Path, 'iterdir', unreadable)
-    assert adapter.access_job_hash(tmp_path) is None
+    assert adapter.access_job_inventory(tmp_path) is None
 
 
 def test_access_review_binds_egress_plugin_bytes(tmp_path):
@@ -354,10 +354,10 @@ def test_access_job_freeze_bounds_bytes_and_separates_observed_count(tmp_path):
     trial = job / 'trial'
     trial.mkdir(parents=True)
     (trial / 'result.json').write_text('{}')
-    assert adapter.access_job_hash(job)
+    assert adapter.access_job_inventory(job)[0]
     with (trial / 'oversize').open('wb') as stream:
         stream.truncate(MAX_ARTIFACT_BYTES + 1)
-    assert adapter.access_job_hash(job) is None
+    assert adapter.access_job_inventory(job) is None
     assert adapter.sealed_trial_count(tmp_path, 'baseline', 5) == 1
     (trial / 'result.json').rename(trial / 'real.json')
     (trial / 'result.json').symlink_to('real.json')
@@ -370,7 +370,7 @@ def test_access_inventory_does_not_apply_unisolated_job_budget_to_independent_tr
         trial.mkdir()
         for child in range(1650):
             (trial / str(child)).mkdir()
-    assert adapter.access_job_hash(tmp_path) is None
+    assert adapter.access_job_inventory(tmp_path) is None
     _, withheld = adapter.access_job_inventory(tmp_path, isolate_trials=True)
     assert withheld == set()
 
@@ -1327,7 +1327,7 @@ def test_access_release_checks_raw_capture_but_does_not_publish_it(tmp_path):
     incident = SimpleNamespace(tasks={'baseline': task}, runtime={'model': 'gpt-example', 'effort': 'medium'},
                                trials={'baseline': 1})
     launch = {'staged_after': adapter.staged_inventory(raw), 'staged_before': adapter.staged_inventory(raw),
-              'job_sha256': adapter.access_job_hash(trial.parent), 'run_sha256': 'a' * 64,
+              'job_sha256': adapter.access_job_inventory(trial.parent)[0], 'run_sha256': 'a' * 64,
               'capture_sha256': adapter.access_capture_hashes(raw)}
     adapter.write_json(raw / 'launch.json', launch)
     stage = tmp_path / 'stage'
@@ -1354,7 +1354,7 @@ def test_access_release_checks_raw_capture_but_does_not_publish_it(tmp_path):
     assert record['job_sha256'] == adapter.tree_hash_if_available(retained.parent.parent)
     (task / 'instruction.md').write_text('Fixture with fake-access-bearer')
     launch['staged_before'] = launch['staged_after'] = adapter.staged_inventory(raw)
-    launch['job_sha256'] = adapter.access_job_hash(trial.parent)
+    launch['job_sha256'] = adapter.access_job_inventory(trial.parent)[0]
     launch['capture_sha256'] = adapter.access_capture_hashes(raw)
     launch.pop('retained_root')
     launch.pop('release_status')
@@ -1382,7 +1382,7 @@ def test_release_cannot_use_observation_for_unrelated_native_trace(monkeypatch, 
     incident = SimpleNamespace(tasks={'baseline': task}, runtime={'model': 'gpt-example', 'effort': 'medium'},
                                trials={'baseline': 1})
     launch = {'staged_before': adapter.staged_inventory(raw), 'staged_after': adapter.staged_inventory(raw),
-              'job_sha256': adapter.access_job_hash(agent.parent.parent), 'run_sha256': 'b' * 64,
+              'job_sha256': adapter.access_job_inventory(agent.parent.parent)[0], 'run_sha256': 'b' * 64,
               'capture_sha256': adapter.access_capture_hashes(raw)}
     adapter.write_json(raw / 'launch.json', launch)
     monkeypatch.setattr(harbor_codex_completion, 'verify_completion',
@@ -2076,9 +2076,9 @@ def test_access_output_roles_are_not_guessed_by_extension():
 
 
 def test_access_seal_includes_empty_directories(tmp_path):
-    original = adapter.access_job_hash(tmp_path)
+    original = adapter.access_job_inventory(tmp_path)[0]
     (tmp_path / 'new-work').mkdir()
-    assert adapter.access_job_hash(tmp_path) != original
+    assert adapter.access_job_inventory(tmp_path)[0] != original
 
 
 def test_access_lifetime_covers_entire_serial_cohort():

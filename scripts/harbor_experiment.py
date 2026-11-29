@@ -946,11 +946,6 @@ def access_job_inventory(root, *, isolate_trials=False, max_trials=None):
         return None
 
 
-def access_job_hash(root):
-    result = access_job_inventory(root)
-    return result[0] if result is not None else None
-
-
 def access_capture_hashes(root):
     return {name: digest(access_bytes(root / name)) for name in ACCESS_CAPTURES
             if (root / name).exists() or (root / name).is_symlink()}
@@ -1085,9 +1080,9 @@ def reconcile_access_docker(prefix, env, acquisition, daemon, *, deadline=None):
     def query(*argv):
         return docker_query(env, *argv, timeout=cleanup_remaining(deadline))
 
-    scopes = (('container', ('ps', '-aq', '--no-trunc'), ('ps', '-a'), '{{.Names}}', ('rm', '-f'), '.Config.Labels'),
-              ('network', ('network', 'ls', '-q', '--no-trunc'), ('network', 'ls'), '{{.Name}}', ('network', 'rm'), '.Labels'),
-              ('volume', ('volume', 'ls', '-q'), ('volume', 'ls'), '{{.Name}}', ('volume', 'rm'), '.Labels'))
+    scopes = (('container', ('ps', '-aq', '--no-trunc'), ('rm', '-f'), '.Config.Labels'),
+              ('network', ('network', 'ls', '-q', '--no-trunc'), ('network', 'rm'), '.Labels'),
+              ('volume', ('volume', 'ls', '-q'), ('volume', 'rm'), '.Labels'))
 
     def owned(kind, listing, label_field):
         identities = query(*listing, '--filter', 'label=' + label).splitlines()
@@ -1110,14 +1105,13 @@ def reconcile_access_docker(prefix, env, acquisition, daemon, *, deadline=None):
     try:
         require(re.fullmatch(r'codex-[0-9a-f]{24}__', prefix) is not None
                 and query('info', '--format', '{{.ID}}') == daemon, 'unqualified Docker cleanup scope')
-        planned = [owned(kind, ids, labels) for kind, ids, _, _, _, labels in scopes]
-        for (_, _, _, _, remove, _), identities in zip(scopes, planned, strict=True):
+        planned = [owned(kind, ids, labels) for kind, ids, _, labels in scopes]
+        for (_, _, remove, _), identities in zip(scopes, planned, strict=True):
             if identities:
                 query(*remove, *identities)
         return (query('info', '--format', '{{.ID}}') == daemon
-                and all(not owned(kind, ids, labels) and not any(name.lstrip('/').startswith(prefix) for name in
-                            query(*names, '--format', name_field).splitlines())
-                        for kind, ids, names, name_field, _, labels in scopes)
+                and all(not owned(kind, ids, labels) for kind, ids, _, labels in scopes)
+                and docker_quiescent(prefix, env, query=query)
                 and docker_mounts_clear(query, acquisition))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return False
@@ -1620,16 +1614,146 @@ def access_json_projection(relative, record, *, expected_agent_config=None):
     return project_fields(record, schema)
 
 
+def _check_access_deadline(deadline):
+    if deadline is not None:
+        cleanup_remaining(deadline)
+
+
+def _collect_private_completions(experiment, arm, raw, name, job, launch, withheld_names, deadline):
+    from harbor_codex_completion import (PRIVATE_RECEIPT, PUBLIC_RECEIPT, cli_usage, native_control_seen,
+                                         verify_completion)
+
+    completions = {}
+    if not job.is_dir():
+        return completions
+    for trial in job.iterdir():
+        _check_access_deadline(deadline)
+        if not trial.is_dir() or trial.is_symlink() or trial.name in withheld_names:
+            continue
+        private = trial / 'agent' / PRIVATE_RECEIPT
+        public = trial / 'agent' / PUBLIC_RECEIPT
+        rollout_path = None
+        try:
+            thread, rollout_hash, rollout_path = verify_completion(
+                private, private.with_name('codex.txt'), private.with_name('sessions'),
+                experiment.runtime['model'], experiment.runtime['effort'],
+            )
+            usage = cli_usage(private.with_name('codex.txt'))
+            proof = {'verified': True, 'thread_id': thread, **({'usage': usage} if usage else {})}
+        except (OSError, TypeError, ValueError, KeyError):
+            rollout_hash = None
+            proof = {'verified': False, 'thread_id': None}
+        observation_verified = False
+        try:
+            require(rollout_path is not None, 'raw trajectory is not verified')
+            _, observed_rollout = check_observation(experiment, arm, trial, launch['run_sha256'],
+                                                    bounded=True, expected_trace=rollout_path,
+                                                    expected_thread=proof['thread_id'])
+            staged_control = safe_path(raw / 'staged' / name, 'environment/workspace/AGENTS.md')
+            staged_prompt = safe_path(raw / 'staged' / name, 'instruction.md')
+            control, prompt = access_bytes(staged_control), access_bytes(staged_prompt)
+            exposure = native_control_seen(rollout_path, control, prompt) if observed_rollout == rollout_hash else False
+            if exposure:
+                witness_path = safe_path(trial, 'artifacts/approved/exposure.json')
+                witness = parse_json(access_bytes(witness_path), 'private acquisition witness')
+                require(isinstance(witness, dict) and witness.get('first_turn') == exposure
+                        and witness.get('control_sha256') == digest(control)
+                        and witness.get('prompt_sha256') == digest(prompt), 'acquisition exposure does not match')
+                proof['first_turn'] = {**exposure, 'instructions_sha256': digest(control),
+                                       'task_input_sha256': digest(prompt), 'raw_rollout_sha256': rollout_hash}
+                observation_verified = True
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        proof['raw_observation_verified'] = observation_verified
+        completions[private.relative_to(raw)] = (public.relative_to(raw), proof)
+    return completions
+
+
+def _release_access_file(raw, name, source, target, relative, private_values, expected_agent_config, deadline):
+    from harbor_codex_access import safe_artifact_format, sanitize_bytes, verify_scoring_release
+    from harbor_codex_completion import scoring_projection
+
+    _check_access_deadline(deadline)
+    form = retained_native_format(relative)
+    if form is None:
+        return
+    safe_artifact_format(relative.as_posix(), private_values)
+    data = access_bytes(source)
+    task = raw / 'staged' / name
+    if form == 'json':
+        raw_object = parse_json(data, 'private Harbor record')
+        if len(relative.parts) == 4 and relative.name == 'result.json':
+            check_trial_result_envelope(raw_object, source.parent, task)
+        data = canonical(access_json_projection(relative, raw_object,
+                                                 expected_agent_config=expected_agent_config)) + b'\n'
+    released = sanitize_bytes(data, private_values, form)
+    if form == 'native_rollout':
+        released = scoring_projection(data)
+        verify_scoring_release(released, private_values)
+    if form == 'log':
+        require(released == data, 'required fixture evidence would change under masking')
+    if len(relative.parts) == 4 and relative.name == 'result.json':
+        check_trial_result_envelope(parse_json(released, 'released Harbor trial result'), source.parent, task,
+                                    projected=True)
+    if form == 'json':
+        require(parse_json(released, 'held JSON record') == parse_json(data, 'projected JSON record'),
+                'required Harbor evidence would change under masking')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open('xb') as stream:
+        stream.write(released)
+
+
+def _withhold_access_trial(trial, target):
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    result = trial / 'result.json'
+    write_json(target / 'access-withheld.json', {'result_present': result.is_file() and not result.is_symlink()})
+
+
+def _release_access_trial(trial, target, raw, stage, name, withheld_names, eligible, with_private_completions,
+                          private_values, expected_agent_config, deadline):
+    from harbor_codex_access import safe_artifact_format, sanitize_bytes
+    from harbor_codex_completion import PRIVATE_RECEIPT
+
+    private = trial / 'agent' / PRIVATE_RECEIPT
+    raw_observation = trial / OBSERVATION_PATH
+    try:
+        require(trial.name not in withheld_names, 'trial has no bounded sealed inventory')
+        require(not (trial / 'access-withheld.json').exists(), 'unexpected release marker')
+        require(not (trial / 'result.json').exists() or trial.name in eligible,
+                'trial has no qualified live egress receipt')
+        relative, proof = with_private_completions[private.relative_to(raw)]
+        for source, info in walk_tree(trial):
+            source_relative = source.relative_to(raw)
+            if stat.S_ISDIR(info.st_mode):
+                safe_artifact_format(source_relative.as_posix(), private_values, directory=True)
+            elif source not in (private, raw_observation):
+                if retained_native_format(source_relative) == 'native_rollout':
+                    require(proof['verified'], 'unverified or ambiguous native output')
+                _release_access_file(raw, name, source, stage / source_relative, source_relative,
+                                     private_values, expected_agent_config, deadline)
+        safe_artifact_format(relative.as_posix(), private_values)
+        public = stage / relative
+        public.parent.mkdir(parents=True, exist_ok=True)
+        if proof['raw_observation_verified']:
+            observation_path = target / OBSERVATION_PATH
+            observation = parse_json(access_bytes(safe_path(trial, OBSERVATION_PATH)), 'sealed exposure observation')
+            for reference in (observation['trajectory'], *observation['evidence']):
+                reference['sha256'] = file_digest(safe_path(target, reference['path']))
+            proof['first_turn']['scoring_sha256'] = observation['trajectory']['sha256']
+            safe_artifact_format(observation_path.relative_to(stage).as_posix(), private_values)
+            observation_path.parent.mkdir(parents=True, exist_ok=True)
+            observation_path.write_bytes(sanitize_bytes(canonical(observation) + b'\n', private_values, 'json'))
+        public.write_bytes(sanitize_bytes(canonical(proof) + b'\n', private_values, 'json'))
+    except (OSError, ValueError, TypeError, KeyError):
+        _withhold_access_trial(trial, target)
+
+
 def release_access_run(experiment, arm, raw, stage, output, private_values, launch, *, deadline=None,
                        expected_agent_config=None):
-    from harbor_codex_access import (read_artifact, safe_artifact_format, sanitize_bytes, verify_frozen_release,
-                                    verify_scoring_release)
-    from harbor_codex_completion import (PRIVATE_RECEIPT, PUBLIC_RECEIPT, cli_usage, native_control_seen,
-                                         scoring_projection, verify_completion)
-
-    def check_deadline():
-        if deadline is not None:
-            cleanup_remaining(deadline)
+    from harbor_codex_access import safe_artifact_format, sanitize_bytes, verify_frozen_release
+    from harbor_codex_completion import PUBLIC_RECEIPT
 
     job = raw / 'jobs' / arm
     eligible = set(launch.get('docker_sealed_resources', {}).get('eligible_trials', ()))
@@ -1643,93 +1767,17 @@ def release_access_run(experiment, arm, raw, stage, output, private_values, laun
     require(not (raw / 'jobs').is_symlink() and (not (raw / 'jobs').exists()
             or all(path == job for path in (raw / 'jobs').iterdir())), 'unexpected job scope')
     require(not job.exists() or before[1] is not None, 'job has no sealed inventory')
-    with_private_completions = {}
-    if job.is_dir():
-        for trial in job.iterdir():
-            check_deadline()
-            if not trial.is_dir() or trial.is_symlink() or trial.name in withheld_names:
-                continue
-            private = trial / 'agent' / PRIVATE_RECEIPT
-            public = trial / 'agent' / PUBLIC_RECEIPT
-            rollout_path = None
-            try:
-                thread, rollout_hash, rollout_path = verify_completion(
-                    private, private.with_name('codex.txt'), private.with_name('sessions'),
-                    experiment.runtime['model'], experiment.runtime['effort'],
-                )
-                usage = cli_usage(private.with_name('codex.txt'))
-                proof = {'verified': True, 'thread_id': thread, **({'usage': usage} if usage else {})}
-            except (OSError, TypeError, ValueError, KeyError):
-                rollout_hash = None
-                proof = {'verified': False, 'thread_id': None}
-            observation_verified = False
-            try:
-                require(rollout_path is not None, 'raw trajectory is not verified')
-                _, observed_rollout = check_observation(experiment, arm, trial, launch['run_sha256'],
-                                                        bounded=True, expected_trace=rollout_path,
-                                                        expected_thread=proof['thread_id'])
-                staged_control = safe_path(raw / 'staged' / name, 'environment/workspace/AGENTS.md')
-                staged_prompt = safe_path(raw / 'staged' / name, 'instruction.md')
-                control, prompt = access_bytes(staged_control), access_bytes(staged_prompt)
-                exposure = native_control_seen(rollout_path, control, prompt) if observed_rollout == rollout_hash else False
-                if exposure:
-                    witness_path = safe_path(trial, 'artifacts/approved/exposure.json')
-                    witness = parse_json(access_bytes(witness_path), 'private acquisition witness')
-                    require(isinstance(witness, dict) and witness.get('first_turn') == exposure
-                            and witness.get('control_sha256') == digest(control)
-                            and witness.get('prompt_sha256') == digest(prompt), 'acquisition exposure does not match')
-                    proof['first_turn'] = {**exposure, 'instructions_sha256': digest(control),
-                                           'task_input_sha256': digest(prompt), 'raw_rollout_sha256': rollout_hash}
-                    observation_verified = True
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
-            proof['raw_observation_verified'] = observation_verified
-            with_private_completions[private.relative_to(raw)] = (public.relative_to(raw), proof)
-    def release_file(source, target, relative):
-        check_deadline()
-        form = retained_native_format(relative)
-        if form is None:
-            return
-        safe_artifact_format(relative.as_posix(), private_values)
-        data = access_bytes(source)
-        if form == 'json':
-            raw_object = parse_json(data, 'private Harbor record')
-            if len(relative.parts) == 4 and relative.name == 'result.json':
-                check_trial_result_envelope(raw_object, source.parent, raw / 'staged' / name)
-            data = canonical(access_json_projection(relative, raw_object,
-                                                     expected_agent_config=expected_agent_config)) + b'\n'
-        released = sanitize_bytes(data, private_values, form)
-        if form == 'native_rollout':
-            released = scoring_projection(data)
-            verify_scoring_release(released, private_values)
-        if form == 'log':
-            require(released == data, 'required fixture evidence would change under masking')
-        if len(relative.parts) == 4 and relative.name == 'result.json':
-            task = raw / 'staged' / name
-            check_trial_result_envelope(parse_json(released, 'released Harbor trial result'), source.parent, task,
-                                        projected=True)
-        if form == 'json':
-            require(parse_json(released, 'held JSON record') == parse_json(data, 'projected JSON record'),
-                    'required Harbor evidence would change under masking')
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open('xb') as stream:
-            stream.write(released)
-
-    def withhold_trial(trial, target):
-        if target.exists():
-            shutil.rmtree(target)
-        target.mkdir(parents=True)
-        result = trial / 'result.json'
-        write_json(target / 'access-withheld.json', {'result_present': result.is_file() and not result.is_symlink()})
-
+    with_private_completions = _collect_private_completions(experiment, arm, raw, name, job, launch,
+                                                            withheld_names, deadline)
     unsafe_trial_names = set()
     if job.is_dir():
         for trial in sorted(job.iterdir()):
-            check_deadline()
+            _check_access_deadline(deadline)
             trial_relative = trial.relative_to(raw)
             target = stage / trial_relative
             if not trial.is_dir():
-                release_file(trial, target, trial_relative)
+                _release_access_file(raw, name, trial, target, trial_relative, private_values,
+                                     expected_agent_config, deadline)
                 continue
             try:
                 safe_artifact_format(trial_relative.as_posix(), private_values, directory=True)
@@ -1739,41 +1787,10 @@ def release_access_run(experiment, arm, raw, stage, output, private_values, laun
                 require(not (job / alias).exists() and not (job / alias).is_symlink(), 'withheld trial alias collision')
                 relative = job.relative_to(raw) / alias
                 safe_artifact_format(relative.as_posix(), private_values, directory=True)
-                withhold_trial(trial, stage / relative)
+                _withhold_access_trial(trial, stage / relative)
                 continue
-            private = trial / 'agent' / PRIVATE_RECEIPT
-            raw_observation = trial / OBSERVATION_PATH
-            marker = 'access-withheld.json'
-            try:
-                require(trial.name not in withheld_names, 'trial has no bounded sealed inventory')
-                require(not (trial / marker).exists(), 'unexpected release marker')
-                require(not (trial / 'result.json').exists() or trial.name in eligible,
-                        'trial has no qualified live egress receipt')
-                relative, proof = with_private_completions[private.relative_to(raw)]
-                for source, info in walk_tree(trial):
-                    source_relative = source.relative_to(raw)
-                    if stat.S_ISDIR(info.st_mode):
-                        safe_artifact_format(source_relative.as_posix(), private_values, directory=True)
-                    elif source not in (private, raw_observation):
-                        form = retained_native_format(source_relative)
-                        if form == 'native_rollout':
-                            require(proof['verified'], 'unverified or ambiguous native output')
-                        release_file(source, stage / source_relative, source_relative)
-                safe_artifact_format(relative.as_posix(), private_values)
-                public = stage / relative
-                public.parent.mkdir(parents=True, exist_ok=True)
-                if proof['raw_observation_verified']:
-                    observation_path = target / OBSERVATION_PATH
-                    observation = parse_json(access_bytes(safe_path(trial, OBSERVATION_PATH)), 'sealed exposure observation')
-                    for reference in (observation['trajectory'], *observation['evidence']):
-                        reference['sha256'] = digest(safe_path(target, reference['path']).read_bytes())
-                    proof['first_turn']['scoring_sha256'] = observation['trajectory']['sha256']
-                    safe_artifact_format(observation_path.relative_to(stage).as_posix(), private_values)
-                    observation_path.parent.mkdir(parents=True, exist_ok=True)
-                    observation_path.write_bytes(sanitize_bytes(canonical(observation) + b'\n', private_values, 'json'))
-                public.write_bytes(sanitize_bytes(canonical(proof) + b'\n', private_values, 'json'))
-            except (OSError, ValueError, TypeError, KeyError):
-                withhold_trial(trial, target)
+            _release_access_trial(trial, target, raw, stage, name, withheld_names, eligible,
+                                  with_private_completions, private_values, expected_agent_config, deadline)
 
     raw_task = raw / 'staged' / name
     for entry in launch['staged_before']:
@@ -1950,6 +1967,57 @@ def run(experiment, arm, output, baseline, *, auth_file=None, account_fd=None):
     return run_harbor(experiment, arm, output, baseline)
 
 
+def _prepare_access_scope(experiment, arm, staged, directory, command, env, timeout, not_after, derivative, receipt):
+    event_stream = None
+    try:
+        qualified_harbor_install(experiment, command[-1])
+        prefix = qualified_docker_prefix(experiment, arm, staged, env)
+        require(docker_quiescent(prefix, env), 'qualified Docker namespace is not empty')
+        egress_tag = qualified_access_executables(experiment, arm, command, env)
+        event_stream = DockerEvents(env, timeout)
+        event_stream.verifier_spec = (prefix, directory / 'jobs' / arm,
+                                      experiment.images[arm]['verifier_image_digest'],
+                                      experiment.egress_image_id)
+        event_stream.thread.start()
+        event_stream.fence(event_stream.first)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, None, event_stream, 'QUALIFICATION_MISMATCH'
+    if not_after is None or time.time() >= not_after:
+        return None, egress_tag, event_stream, 'BEARER_WINDOW_ELAPSED'
+    receipt['docker_scope'] = prefix
+    receipt['harbor_install_sha256'] = experiment.harbor_install_sha256
+    receipt['docker_client_sha256'] = experiment.docker_client_sha256
+    receipt['egress_image_id'] = experiment.egress_image_id
+    env['CODEX_AUTH_JSON_PATH'] = str(derivative)
+    return prefix, egress_tag, event_stream, None
+
+
+def _finalize_access_docker(docker_scope, env, directory, experiment, arm, status, event_lines, event_stream,
+                          cleanup_clock, egress_tag, process_drained, receipt):
+    resources = None if status == 'UNSEALED' or event_lines is None else docker_seal(
+        docker_scope, env, directory.parent, experiment.docker_server_id,
+        experiment.trials[arm], event_lines, job=directory / 'jobs' / arm,
+        deadline=cleanup_clock['deadline'], verified_verifiers=event_stream.verified_verifiers,
+    )
+    if resources is None:
+        if process_drained:
+            reconciled = reconcile_access_docker(docker_scope, env, directory.parent,
+                                                 experiment.docker_server_id, deadline=cleanup_clock['deadline'])
+            no_remaining_mounts = event_lines is not None and docker_fenced_volumes_clear(
+                docker_scope, env, event_lines, cleanup_clock['deadline'])
+            receipt['cleanup'] = 'docker_reconciled' if reconciled and no_remaining_mounts else 'unverified'
+        return 'UNSEALED'
+    receipt['docker_sealed_resources'] = resources
+    receipt['cleanup'] = 'docker_sealed'
+    try:
+        require(docker_query(env, 'image', 'inspect', '--format', '{{.Id}}', egress_tag,
+                             timeout=cleanup_remaining(cleanup_clock['deadline']))
+                == experiment.egress_image_id, 'sidecar image changed during the job')
+        return status
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 'QUALIFICATION_MISMATCH'
+
+
 def run_harbor(experiment, arm, output, baseline, *, derivative=None, not_after=None, cleanup_clock=None):
     from harbor_codex_access import CLEANUP_SECONDS
 
@@ -2035,34 +2103,19 @@ def run_harbor(experiment, arm, output, baseline, *, derivative=None, not_after=
             if status == 'SUCCEEDED':
                 actual = (directory / 'version.stdout.log').read_bytes().strip()
                 desired = experiment.runtime['harbor_version']
-                if actual == desired.encode():
+                if actual != desired.encode():
+                    status = 'VERSION_MISMATCH'
+                else:
                     receipt['harbor_version'] = desired
                     if derivative is None:
                         env.update({key: os.environ[key] for key in PROVIDER_ENV if key in os.environ})
                     else:
-                        try:
-                            qualified_harbor_install(experiment, command[-1])
-                            prefix = qualified_docker_prefix(experiment, arm, staged, env)
-                            require(docker_quiescent(prefix, env), 'qualified Docker namespace is not empty')
-                            egress_tag = qualified_access_executables(experiment, arm, command, env)
-                            event_stream = DockerEvents(env, timeout)
-                            event_stream.verifier_spec = (prefix, directory / 'jobs' / arm,
-                                                          experiment.images[arm]['verifier_image_digest'],
-                                                          experiment.egress_image_id)
-                            event_stream.thread.start()
-                            event_stream.fence(event_stream.first)
-                        except (OSError, ValueError, subprocess.SubprocessError):
-                            status = 'QUALIFICATION_MISMATCH'
+                        docker_scope, egress_tag, event_stream, prep_error = _prepare_access_scope(
+                            experiment, arm, staged, directory, command, env, timeout, not_after, derivative, receipt,
+                        )
+                        if prep_error is not None:
+                            status = prep_error
                             return receipt
-                        if not_after is None or time.time() >= not_after:
-                            status = 'BEARER_WINDOW_ELAPSED'
-                            return receipt
-                        docker_scope = prefix
-                        receipt['docker_scope'] = prefix
-                        receipt['harbor_install_sha256'] = experiment.harbor_install_sha256
-                        receipt['docker_client_sha256'] = experiment.docker_client_sha256
-                        receipt['egress_image_id'] = experiment.egress_image_id
-                        env['CODEX_AUTH_JSON_PATH'] = str(derivative)
                     try:
                         status, code = invoke(
                             argv, **common, stdout=stdout, stderr=stderr, timeout=timeout,
@@ -2082,8 +2135,6 @@ def run_harbor(experiment, arm, output, baseline, *, derivative=None, not_after=
                             event_lines = event_stream.finish(deadline=cleanup_clock['deadline'])
                         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
                             status = 'UNSEALED'
-                else:
-                    status = 'VERSION_MISMATCH'
     except KeyboardInterrupt:
         status = 'UNSEALED' if derivative is not None else 'INTERRUPTED'
     finally:
@@ -2099,29 +2150,10 @@ def run_harbor(experiment, arm, output, baseline, *, derivative=None, not_after=
             except (OSError, ValueError, KeyboardInterrupt):
                 status = 'UNSEALED'
         if docker_scope is not None:
-            resources = None if status == 'UNSEALED' or event_lines is None else docker_seal(
-                docker_scope, env, directory.parent, experiment.docker_server_id,
-                experiment.trials[arm], event_lines, job=directory / 'jobs' / arm,
-                deadline=cleanup_clock['deadline'],
-                verified_verifiers=event_stream.verified_verifiers,
+            status = _finalize_access_docker(
+                docker_scope, env, directory, experiment, arm, status, event_lines, event_stream,
+                cleanup_clock, egress_tag, process_drained, receipt,
             )
-            if resources is None:
-                status = 'UNSEALED'
-                if process_drained:
-                    reconciled = reconcile_access_docker(docker_scope, env, directory.parent,
-                                                         experiment.docker_server_id, deadline=cleanup_clock['deadline'])
-                    no_remaining_mounts = event_lines is not None and docker_fenced_volumes_clear(
-                        docker_scope, env, event_lines, cleanup_clock['deadline'])
-                    receipt['cleanup'] = 'docker_reconciled' if reconciled and no_remaining_mounts else 'unverified'
-            else:
-                receipt['docker_sealed_resources'] = resources
-                receipt['cleanup'] = 'docker_sealed'
-                try:
-                    require(docker_query(env, 'image', 'inspect', '--format', '{{.Id}}', egress_tag,
-                                         timeout=cleanup_remaining(cleanup_clock['deadline']))
-                            == experiment.egress_image_id, 'sidecar image changed during the job')
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    status = 'QUALIFICATION_MISMATCH'
         if status != 'UNSEALED':
             receipt['staged_after'] = staged_inventory(directory, name)
         jobs = directory / 'jobs'
@@ -2577,14 +2609,12 @@ def trial_reports(experiment, arm, directory, native_dir, job_sha, errors, *, ad
             if experiment.runtime.get('auth_mode') == ACCESS_MODE:
                 require(PRIVATE_DETECTOR in experiment.inventories[arm], 'frozen detector is missing')
                 fixture_required = semantic_fixture_required(experiment, arm)
-                fixture_log = safe_path(trial, FIXTURE_EVIDENCE) if fixture_required else None
                 require(adjudications is not None and row['trial_id'] in adjudications,
                         'independent semantic verdict not delivered')
                 grade = adjudications[row['trial_id']]
                 evidence = read_object(safe_path(trial, OBSERVATION_PATH), 'released exposure observation')
                 trace = safe_path(trial, evidence['trajectory']['path'])
-                if fixture_log is None and 'fixture_evidence' in grade:
-                    fixture_log = safe_path(trial, FIXTURE_EVIDENCE)
+                fixture_log = safe_path(trial, FIXTURE_EVIDENCE) if fixture_required or 'fixture_evidence' in grade else None
                 metrics = bound_semantic_verdict(grade, row, experiment.inventories[arm][PRIVATE_DETECTOR]['sha256'], trace,
                                                  fixture_log=fixture_log, fixture_required=fixture_required)
                 row['rewards'].update({'valid': 1, **metrics})

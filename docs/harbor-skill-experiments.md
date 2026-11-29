@@ -187,7 +187,8 @@ cmp scripts/harbor_codex_egress.py "$site_dir/harbor_codex_egress.py"
 Pin `network_mode = "no-network"` for environment setup and both verifier
 settings, and the agent-phase allowlist to `chatgpt.com`. The immutable agent
 image must define the non-root `baseline` user (used by `harbor_codex_egress`
-for `--user baseline` probes) and install the Codex shim at `/usr/local/bin/codex`. Set
+for `--user baseline` probes), install the Codex shim at `/usr/local/bin/codex`,
+and place the real Codex binary at `/opt/harbor-codex/codex-real`. Set
 `environment.healthcheck.command` to `/usr/local/bin/codex --harbor-check-denied`
 with `retries = 1`: Harbor checks the setup network before agent setup and
 credential delivery. Before Harbor uploads auth, the launcher checks the live

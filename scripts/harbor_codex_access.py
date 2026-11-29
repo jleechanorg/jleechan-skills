@@ -615,9 +615,121 @@ def _response_metadata(metadata):
              and identity['role'] in ('user', 'assistant'), 'unsupported native retained source identity')
 
 
-def _rollout_records(records, pattern):
+def _rollout_response_item(payload, pattern, calls, sessions, stdin_buf, stdout_buf):
     from harbor_codex_completion import COMMAND_RESPONSE_HEADER
 
+    kind = _field(payload, 'type')
+    partial_output = False
+    if kind in {'function_call', 'custom_tool_call'}:
+        call_id = _identifier(payload, 'call_id')
+        identity = (kind, call_id)
+        _require(identity not in calls, 'duplicate native tool call')
+        name = payload.get('name') if kind == 'function_call' else None
+        origin, session = call_id, None
+        if name == 'write_stdin':
+            session, text = _terminal_input(_parse_json(_field(payload, 'arguments')))
+            origin = sessions.get(session)
+            _require(origin is not None, 'uncorrelated native terminal input')
+            stdin_buf.setdefault(origin, []).append(text)
+        calls[identity] = (name, origin, session)
+    elif kind in {'function_call_output', 'custom_tool_call_output'}:
+        identity = (kind.removesuffix('_output'), _identifier(payload, 'call_id'))
+        _require(identity in calls, 'uncorrelated or duplicate native tool output')
+        name, origin, session = calls.pop(identity)
+        output = payload.get('output')
+        header = COMMAND_RESPONSE_HEADER.match(output) if isinstance(output, str) else None
+        if name in {'exec_command', 'write_stdin'} and header:
+            running = int(header['session']) if header['session'] else None
+            if name == 'exec_command' and running is not None:
+                _require(running not in sessions, 'ambiguous native terminal session')
+                sessions[running] = origin
+                session = running
+            if session is not None:
+                _require(running == session or header['exit'] is not None,
+                         'uncorrelated native terminal output')
+                stdout_buf.setdefault(origin, []).append(output[header.end():])
+                partial_output = True
+                if header['exit'] is not None:
+                    del sessions[session]
+    _response_item(payload, pattern, partial_output=partial_output)
+
+
+def _rollout_completed_item(item, messages, completed_messages, command_items, legacy_outputs, pattern):
+    item_id = _identifier(item, 'id')
+    item_kind = _field(item, 'type')
+    _require(not (item.keys() & FRAGMENT_FIELDS), 'unsupported native completed fragment')
+    if item_kind == 'AgentMessage':
+        _require(item_id not in completed_messages, 'duplicate native message completion')
+        completed_messages.add(item_id)
+        fragments = messages.pop(item_id, None)
+        joined = _check_fragments(fragments, pattern) if fragments is not None else None
+        final = _content({'Text'}, item.get('content'), pattern)
+        if fragments is not None:
+            _require(joined == final, 'native message copies disagree')
+        return
+    if item_kind == 'CommandExecution':
+        _require(item_id not in command_items, 'duplicate native command completion')
+        output = item.get('aggregated_output')
+        command_items[item_id] = '' if output is None else _field(item, 'aggregated_output')
+        _tool_output(command_items[item_id], pattern)
+        if item_id in legacy_outputs:
+            _require(command_items[item_id] == legacy_outputs[item_id], 'native tool copies disagree')
+        return
+    if item_kind == 'Plan':
+        _field(item, 'text')
+    elif item_kind == 'FileChange':
+        for stream in ('stdout', 'stderr'):
+            _tool_output(_field(item, stream), pattern)
+        _check_fragments(list(_json_leaf_values(_object(item, 'changes'))), pattern)
+    elif item_kind == 'FunctionCallOutput':
+        _tool_output(item.get('output'), pattern)
+    elif item_kind == 'McpToolCall':
+        _mcp_result(item.get('result'), pattern)
+    elif item_kind == 'Reasoning':
+        groups = []
+        for key in ('summary_text', 'raw_content'):
+            value = item.get(key, [])
+            _require(isinstance(value, list) and all(isinstance(fragment, str) for fragment in value),
+                     'unsupported native reasoning item fragment')
+            groups.append(_check_fragments(value, pattern))
+        _check_fragments(groups, pattern)
+    else:
+        _require(item_kind in COMPLETED_ITEMS, 'unsupported native completed item')
+
+
+def _rollout_exec_event(kind, payload, thread, turn, commands, completed_commands, command_items, legacy_outputs, pattern):
+    call = _identifier(payload, 'call_id')
+    if kind in {'exec_command_begin', 'exec_command_end'}:
+        _require(thread is not None and _identifier(payload, 'turn_id') == turn, 'uncorrelated native tool call')
+    if kind == 'exec_command_begin':
+        _require(call not in commands and call not in completed_commands, 'duplicate native tool call')
+        commands[call] = ([], [])
+        return
+    _require(call in commands, 'uncorrelated native tool fragment')
+    if kind == 'exec_command_end':
+        _close_command(payload, commands.pop(call), pattern)
+        completed_commands.add(call)
+        output = payload.get('aggregated_output')
+        legacy_outputs[call] = '' if output is None else _field(payload, 'aggregated_output')
+        if call in command_items:
+            _require(legacy_outputs[call] == command_items[call], 'native tool copies disagree')
+    elif kind == 'terminal_interaction':
+        process = _identifier(payload, 'process_id')
+        _, inputs = commands[call]
+        _require(not inputs or inputs[0][0] == process, 'ambiguous native terminal process')
+        inputs.append((process, _field(payload, 'stdin')))
+    else:
+        stream, encoded = _field(payload, 'stream'), _field(payload, 'chunk')
+        _require(stream in {'stdout', 'stderr'}, 'unsupported native command stream')
+        try:
+            chunk = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            chunk = None
+        _require(chunk is not None, 'invalid native command fragment encoding')
+        commands[call][0].append((stream, chunk))
+
+
+def _rollout_records(records, pattern):
     thread = turn = None
     messages, commands, completed_messages, completed_commands = {}, {}, set(), set()
     command_items, legacy_outputs = {}, {}
@@ -638,40 +750,7 @@ def _rollout_records(records, pattern):
             _response_metadata(_object(record, 'metadata'))
         payload = _object(record, 'payload')
         if record_kind == 'response_item':
-            kind = _field(payload, 'type')
-            partial_output = False
-            if kind in {'function_call', 'custom_tool_call'}:
-                call_id = _identifier(payload, 'call_id')
-                identity = (kind, call_id)
-                _require(identity not in response_calls, 'duplicate native tool call')
-                name = payload.get('name') if kind == 'function_call' else None
-                origin, session = call_id, None
-                if name == 'write_stdin':
-                    session, text = _terminal_input(_parse_json(_field(payload, 'arguments')))
-                    origin = response_sessions.get(session)
-                    _require(origin is not None, 'uncorrelated native terminal input')
-                    response_stdin.setdefault(origin, []).append(text)
-                response_calls[identity] = (name, origin, session)
-            elif kind in {'function_call_output', 'custom_tool_call_output'}:
-                identity = (kind.removesuffix('_output'), _identifier(payload, 'call_id'))
-                _require(identity in response_calls, 'uncorrelated or duplicate native tool output')
-                name, origin, session = response_calls.pop(identity)
-                output = payload.get('output')
-                header = COMMAND_RESPONSE_HEADER.match(output) if isinstance(output, str) else None
-                if name in {'exec_command', 'write_stdin'} and header:
-                    running = int(header['session']) if header['session'] else None
-                    if name == 'exec_command' and running is not None:
-                        _require(running not in response_sessions, 'ambiguous native terminal session')
-                        response_sessions[running] = origin
-                        session = running
-                    if session is not None:
-                        _require(running == session or header['exit'] is not None,
-                                 'uncorrelated native terminal output')
-                        response_stdout.setdefault(origin, []).append(output[header.end():])
-                        partial_output = True
-                        if header['exit'] is not None:
-                            del response_sessions[session]
-            _response_item(payload, pattern, partial_output=partial_output)
+            _rollout_response_item(payload, pattern, response_calls, response_sessions, response_stdin, response_stdout)
             continue
         if record_kind in ROLLOUT_METADATA:
             _require(not (payload.keys() & FRAGMENT_FIELDS), 'unsupported native rollout metadata fragment')
@@ -696,84 +775,20 @@ def _rollout_records(records, pattern):
             _require(not messages and not commands, 'unclosed native logical fragments')
             _require(_identifier(payload, 'turn_id') == turn, 'uncorrelated native turn')
             turn = None
-        elif kind in {'agent_message_content_delta', 'item_completed'}:
+        elif kind == 'agent_message_content_delta':
             _require(_identifier(payload, 'thread_id') == thread and _identifier(payload, 'turn_id') == turn,
                      'uncorrelated native message')
-            if kind == 'agent_message_content_delta':
-                item_id = _identifier(payload, 'item_id')
-                _require(item_id not in completed_messages, 'native message fragment after completion')
-                messages.setdefault(item_id, []).append(_field(payload, 'delta'))
-                continue
-            item = _object(payload, 'item')
-            item_id = _identifier(item, 'id')
-            item_kind = _field(item, 'type')
-            _require(not (item.keys() & FRAGMENT_FIELDS), 'unsupported native completed fragment')
-            if item_kind == 'AgentMessage':
-                _require(item_id not in completed_messages, 'duplicate native message completion')
-                completed_messages.add(item_id)
-                fragments = messages.pop(item_id, None)
-                if fragments is not None:
-                    joined = _check_fragments(fragments, pattern)
-                final = _content({'Text'}, item.get('content'), pattern)
-                if fragments is not None:
-                    _require(joined == final, 'native message copies disagree')
-            elif item_kind == 'CommandExecution':
-                _require(item_id not in command_items, 'duplicate native command completion')
-                output = item.get('aggregated_output')
-                command_items[item_id] = '' if output is None else _field(item, 'aggregated_output')
-                _tool_output(command_items[item_id], pattern)
-                if item_id in legacy_outputs:
-                    _require(command_items[item_id] == legacy_outputs[item_id], 'native tool copies disagree')
-            elif item_kind == 'Plan':
-                _field(item, 'text')
-            elif item_kind == 'FileChange':
-                for stream in ('stdout', 'stderr'):
-                    _tool_output(_field(item, stream), pattern)
-                _check_fragments(list(_json_leaf_values(_object(item, 'changes'))), pattern)
-            elif item_kind == 'FunctionCallOutput':
-                _tool_output(item.get('output'), pattern)
-            elif item_kind == 'McpToolCall':
-                _mcp_result(item.get('result'), pattern)
-            elif item_kind == 'Reasoning':
-                groups = []
-                for key in ('summary_text', 'raw_content'):
-                    value = item.get(key, [])
-                    _require(isinstance(value, list) and all(isinstance(fragment, str) for fragment in value),
-                             'unsupported native reasoning item fragment')
-                    groups.append(_check_fragments(value, pattern))
-                _check_fragments(groups, pattern)
-            else:
-                _require(item_kind in COMPLETED_ITEMS, 'unsupported native completed item')
+            item_id = _identifier(payload, 'item_id')
+            _require(item_id not in completed_messages, 'native message fragment after completion')
+            messages.setdefault(item_id, []).append(_field(payload, 'delta'))
+        elif kind == 'item_completed':
+            _require(_identifier(payload, 'thread_id') == thread and _identifier(payload, 'turn_id') == turn,
+                     'uncorrelated native message')
+            _rollout_completed_item(_object(payload, 'item'), messages, completed_messages,
+                                    command_items, legacy_outputs, pattern)
         elif kind in {'exec_command_begin', 'exec_command_output_delta', 'terminal_interaction', 'exec_command_end'}:
-            call = _identifier(payload, 'call_id')
-            if kind in {'exec_command_begin', 'exec_command_end'}:
-                _require(thread is not None and _identifier(payload, 'turn_id') == turn, 'uncorrelated native tool call')
-            if kind == 'exec_command_begin':
-                _require(call not in commands and call not in completed_commands, 'duplicate native tool call')
-                commands[call] = ([], [])
-                continue
-            _require(call in commands, 'uncorrelated native tool fragment')
-            if kind == 'exec_command_end':
-                _close_command(payload, commands.pop(call), pattern)
-                completed_commands.add(call)
-                output = payload.get('aggregated_output')
-                legacy_outputs[call] = '' if output is None else _field(payload, 'aggregated_output')
-                if call in command_items:
-                    _require(legacy_outputs[call] == command_items[call], 'native tool copies disagree')
-            elif kind == 'terminal_interaction':
-                process = _identifier(payload, 'process_id')
-                _, inputs = commands[call]
-                _require(not inputs or inputs[0][0] == process, 'ambiguous native terminal process')
-                inputs.append((process, _field(payload, 'stdin')))
-            else:
-                stream, encoded = _field(payload, 'stream'), _field(payload, 'chunk')
-                _require(stream in {'stdout', 'stderr'}, 'unsupported native command stream')
-                try:
-                    chunk = base64.b64decode(encoded, validate=True)
-                except ValueError:
-                    chunk = None
-                _require(chunk is not None, 'invalid native command fragment encoding')
-                commands[call][0].append((stream, chunk))
+            _rollout_exec_event(kind, payload, thread, turn, commands, completed_commands,
+                                command_items, legacy_outputs, pattern)
         elif kind == 'mcp_tool_call_end':
             result = _object(payload, 'result')
             _require(result.keys() in ({'Ok'}, {'Err'}), 'invalid native tool result')
