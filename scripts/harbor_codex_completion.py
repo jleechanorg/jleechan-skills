@@ -201,7 +201,7 @@ def completed_rollout_items(events, terminals, thread):
 COMMAND_RESPONSE_HEADER = re.compile(
     r'(?:Chunk ID: [a-f0-9]+\n)?Wall time: (?P<wall>\d+\.\d{4}) seconds\n'
     r'(?:Process exited with code (?P<exit>-?\d+)\n|Process running with session ID (?P<session>[1-9]\d*)\n)?'
-    r'(?:Original token count: \d+\n)?Output:\n'
+    r'(?:Original token count: (?P<token_count>\d+)\n)?Output:\n'
 )
 COMMAND_TOOLS = {'exec_command', 'shell', 'shell_command'}
 LOCAL_RESPONSE_TOOLS = COMMAND_TOOLS | {'write_stdin', 'update_plan'}
@@ -338,7 +338,7 @@ def bound_command_responses(records):
         elif kind == 'function_call_output' and (call in openings or call in closed):
             require(call in openings and isinstance(payload.get('output'), str))
             name, origin, session, fields = openings.pop(call)
-            completed_at, command = commands[origin]
+            _, command = commands[origin]
             aggregate = command.get('aggregated_output')
             require(isinstance(aggregate, str))
             response = payload['output']
@@ -359,12 +359,14 @@ def bound_command_responses(records):
                 require(aggregate.startswith(body, offset))
                 state['length'] += len(body)
                 if exit_code is not None:
-                    require(completed_at < ordinal and state['length'] == len(aggregate))
+                    # The native terminal poll and its completed item can be recorded in either order.
+                    require(state['length'] == len(aggregate))
                     state['closed'] = True
                 truncated = False
                 fields = {**fields, 'session_id': session, 'process_running': running is not None}
             else:
-                truncated = visible_output(body, aggregate)
+                original_tokens = int(header['token_count']) if header and header['token_count'] else None
+                truncated = visible_output(body, aggregate, original_tokens=original_tokens)
             closed.add(call)
             projected[ordinal] = ('model_visible_result', {'call_id': call, 'output': body,
                 'truncated': truncated, **({'command_wall_seconds': float(header['wall'])} if header else {}), **fields})
@@ -376,9 +378,29 @@ def bound_command_responses(records):
     return projected
 
 
-def visible_output(body, aggregate):
+def visible_output(body, aggregate, *, original_tokens=None):
     if body == aggregate:
         return False
+    prelude = re.match(
+        r'\AWarning: truncated output \(original token count: (?P<tokens>\d+)\)\n'
+        r'Total output lines: (?P<lines>\d+)\n\n', body
+    )
+    if prelude:
+        tokens = int(prelude['tokens'])
+        aggregate_bytes = aggregate.encode()
+        lines = aggregate.count('\n') + bool(aggregate and not aggregate.endswith('\n'))
+        snippet = body[prelude.end():]
+        marker = re.search(r'…([1-9]\d*) tokens truncated…', snippet)
+        require(tokens == original_tokens == (len(aggregate_bytes) + 3) // 4
+                and int(prelude['lines']) == lines and marker is not None)
+        retained_tokens = tokens - int(marker[1])
+        require(retained_tokens > 0)
+        # Codex 0.172.0 retains half of the four-byte-per-token budget at each UTF-8 boundary.
+        edge_bytes = 2 * retained_tokens
+        prefix = aggregate_bytes[:edge_bytes].decode(errors='ignore')
+        suffix = aggregate_bytes[-edge_bytes:].decode(errors='ignore')
+        require(snippet == prefix + marker[0] + suffix)
+        return True
     marker = re.search(r'\n\n…([1-9]\d*) (chars|tokens) truncated…\n\n', body)
     require(marker is not None and len(body) < len(aggregate))
     prefix, suffix = body[:marker.start()], body[marker.end():]

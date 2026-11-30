@@ -112,6 +112,46 @@ def test_projected_command_preserves_actual_visible_output(tmp_path):
         native['scoring_projection'](session.read_bytes())
 
 
+def test_native_codex_token_truncation_preserves_the_visible_excerpt():
+    native = runpy.run_path(str(SCRIPT))
+    aggregate = 'start\n' + ''.join(f'{index}\n' for index in range(1, 3001)) + 'end\n'
+    prefix, suffix = aggregate[:200], aggregate[-200:]
+    visible = (f'Warning: truncated output (original token count: 3476)\n'
+               f'Total output lines: {len(aggregate.splitlines())}\n\n'
+               f'{prefix}…3376 tokens truncated…{suffix}')
+    response = ('Wall time: 0.2515 seconds\nOriginal token count: 3476\nOutput:\n' + visible)
+    header = native['COMMAND_RESPONSE_HEADER'].match(response)
+    assert header and int(header['token_count']) == 3476
+    assert native['visible_output'](response[header.end():], aggregate,
+                                    original_tokens=int(header['token_count']))
+
+    records = [
+        {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'exec_command',
+         'call_id': 'call_1', 'arguments': json.dumps({'cmd': 'fixture-command'})}},
+        {'type': 'event_msg', 'payload': {'type': 'item_completed', 'item': {
+         'type': 'CommandExecution', 'id': 'call_1', 'command': ['fixture-command'],
+         'status': 'completed', 'exit_code': 0, 'aggregated_output': aggregate}}},
+        {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'call_1',
+         'output': response}},
+    ]
+    projected = native['bound_command_responses'](records)
+    assert projected[2] == ('model_visible_result', {
+        'call_id': 'call_1', 'output': visible, 'truncated': True, 'command_wall_seconds': 0.2515})
+
+    mismatched = [
+        response.replace('Original token count: 3476', 'Original token count: 3475'),
+        response.replace('original token count: 3476', 'original token count: 3475', 1),
+        response.replace('Total output lines: 3002', 'Total output lines: 3001'),
+        response.replace(prefix, prefix[:-1] + 'y'),
+        response.replace('3376 tokens truncated', '3375 tokens truncated'),
+        response.replace('3376 tokens truncated', '3476 tokens truncated'),
+    ]
+    for output in mismatched:
+        records[2]['payload']['output'] = output
+        with pytest.raises(ValueError):
+            native['bound_command_responses'](records)
+
+
 def test_command_projection_preserves_explicit_permission_and_tty():
     command_input = runpy.run_path(str(SCRIPT))['command_input']
     argv = ['/bin/bash', '-lc', 'echo fixture']
@@ -146,14 +186,16 @@ def test_native_command_polls_bind_to_one_origin_without_inventing_completions(t
              rollout('turn_context', cwd='/workspace', turn_id='turn', root_turn_id='turn',
                      model='gpt-6.2-sol', effort='medium')]
     flow = [origin, origin_output, poll, poll_output, completion, terminal_poll, terminal_output]
-    for records, visible in ((flow, ['hello', ' again', '!']), (flow[:5], ['hello', ' again'])):
+    delayed_completion = [*flow[:4], terminal_poll, terminal_output, completion]
+    for records, visible in ((flow, ['hello', ' again', '!']), (delayed_completion, ['hello', ' again', '!']),
+                             (flow[:5], ['hello', ' again'])):
         jsonl(session, [*start, *records])
         rows = native['jsonl'](native['scoring_projection'](session.read_bytes()))
         assert [row['output'] for row in rows if row['event'] == 'model_visible_result'] == visible
         assert [row['call_id'] for row in rows if row['event'] == 'command_result'] == ['origin']
         command = next(row for row in rows if row['event'] == 'command_result')
         assert command['output'] == 'hello again!'
-        assert command.get('terminal_output_unobserved', False) == (records != flow)
+        assert command.get('terminal_output_unobserved', False) == (records == flow[:5])
         assert rows[4]['origin_call_id'] == 'origin'
         assert rows[5]['origin_call_id'] == 'origin'
     bad_poll = rollout('response_item', **{**poll['payload'], 'arguments': '{"session_id":99,"chars":""}'})
