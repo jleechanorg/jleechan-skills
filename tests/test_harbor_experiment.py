@@ -20,7 +20,7 @@ def test_access_argv_preserves_typed_harbor_options(tmp_path):
     egress_image, agent_image = ('sha256:' + char * 64 for char in 'ab')
     experiment = SimpleNamespace(runtime={'auth_mode': adapter.ACCESS_MODE, 'agent': 'codex',
         'agent_version': '0.172.0', 'model': 'gpt-fixture', 'effort': 'medium', 'concurrency': 1},
-        case_sha256='3' * 64, trials={'baseline': 2}, egress_image_id=egress_image,
+        case_sha256='3' * 64, trials={'baseline': 2}, purpose=None, egress_image_id=egress_image,
         images={'baseline': {'agent_image_digest': agent_image}}, verifier_env=lambda *_: {})
     argv = adapter.Experiment.argv(experiment, 'baseline', tmp_path, run_sha256=run_hash)
     agent_kwargs = dict(argv[index + 1].split('=', 1) for index, arg in enumerate(argv) if arg == '--agent-kwarg')
@@ -74,6 +74,126 @@ def test_access_launch_matches_frozen_campaign_policy(changed, tmp_path):
     else:
         with pytest.raises(ValueError, match='requested launch does not match frozen campaign policy'):
             adapter.check_launch_policy(tmp_path, reference, 'fixture', requested, 6 if changed == 'trials' else 5)
+
+
+def diagnostic_manifest(case, monkeypatch, *, count=1, concurrency=1):
+    manifest = case.manifest
+    manifest['purpose'] = adapter.DIAGNOSTIC_CANARY
+    manifest['incident_kind'] = 'constructed'
+    manifest['runtime'].update({'agent_version': '0.172.0', 'auth_mode': adapter.ACCESS_MODE,
+                                'concurrency': concurrency})
+    manifest['trials'] = {'baseline': count, 'treatment': count}
+    manifest['snapshot']['selection_receipt'] = {'path': 'fixture-selection.json', 'sha256': 'a' * 64}
+    control = 'environment/workspace/AGENTS.md'
+    manifest['intervention_paths'] = [control]
+    for arm in ('baseline', 'treatment'):
+        previous = case.root / arm / case.instruction
+        if previous.is_file():
+            target = case.root / arm / control
+            target.parent.mkdir(parents=True, exist_ok=True)
+            previous.rename(target)
+        case.file(f'{arm}/tests/detector.md', 'frozen detector')
+    case.refresh_tasks()
+    policy = {'schema': 'experiment-launch-policy.v1', 'cases': {
+        manifest['incident_id']: {'arm': 'baseline', 'runtime': manifest['runtime'],
+                                  'trials': count, 'purpose': adapter.DIAGNOSTIC_CANARY}}}
+    manifest['launch_policy'] = case.json('launch-policy.json', policy)
+    case.bind_case()
+
+    monkeypatch.setattr(adapter, 'verify_snapshot', lambda _root, _manifest: _root / 'snapshot')
+    monkeypatch.setattr(adapter.Experiment, 'check_provenance', lambda _self, _manifest: None)
+    monkeypatch.setattr(adapter.Experiment, 'check_packaging', lambda _self, _packaging: 'fixture-coordinator')
+    monkeypatch.setattr(adapter.Experiment, 'check_reviews', lambda _self, _manifest, _coordinator: 'fixture-bundle')
+
+    def qualification(experiment, _qualification, _bundle):
+        experiment.egress_image_id = 'sha256:' + '9' * 64
+        return {'baseline': {'agent_image_digest': 'sha256:' + '1' * 64}}
+
+    monkeypatch.setattr(adapter.Experiment, 'check_qualification', qualification)
+    return manifest
+
+
+def test_diagnostic_manifest_plans_one_baseline_attempt(case, monkeypatch):
+    diagnostic_manifest(case, monkeypatch)
+    experiment = adapter.Experiment(case.path)
+    assert experiment.purpose == adapter.DIAGNOSTIC_CANARY
+    assert experiment.trials == {'baseline': 1, 'treatment': 1}
+    plan = adapter.plan(experiment)
+    assert plan['purpose'] == adapter.DIAGNOSTIC_CANARY
+    assert plan['treatment_argv'] is None
+    assert plan['treatment_gate'] == 'reserved; not runnable in access-only mode'
+    assert plan['interpretation'] == 'single diagnostic attempt; no cohort or treatment inference'
+    assert plan['baseline_argv'][plan['baseline_argv'].index('--n-attempts') + 1] == '1'
+    assert plan['baseline_argv'][plan['baseline_argv'].index('--n-concurrent') + 1] == '1'
+
+
+def test_diagnostic_manifest_requires_exactly_one_serial_attempt(case, monkeypatch):
+    diagnostic_manifest(case, monkeypatch, count=2)
+    with pytest.raises(ValueError, match='exactly one serial attempt'):
+        adapter.Experiment(case.path)
+
+    diagnostic_manifest(case, monkeypatch, concurrency=2)
+    with pytest.raises(ValueError, match='exactly one serial attempt'):
+        adapter.Experiment(case.path)
+
+
+def test_legacy_manifest_keeps_five_trial_minimum(case):
+    result = cli('plan', case.path)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['manifest_sha256'] == sha(case.path.read_bytes())
+
+    case.manifest['trials'] = {'baseline': 1, 'treatment': 1}
+    case.save()
+    result = cli('plan', case.path)
+    assert result.returncode != 0
+    assert 'trials.baseline must be an integer >= 5' in result.stderr
+
+
+def test_diagnostic_canary_requires_exact_frozen_launch_policy(tmp_path):
+    runtime = {'model': 'example-model', 'effort': 'low', 'timeout_sec': 777}
+    purpose = adapter.DIAGNOSTIC_CANARY
+    def reference(record, name):
+        policy_path = tmp_path / name
+        adapter.write_json(policy_path, record)
+        return {'path': policy_path.name, 'sha256': sha(policy_path.read_bytes())}
+
+    policy = {'schema': 'experiment-launch-policy.v1', 'cases': {
+        'fixture': {'arm': 'baseline', 'runtime': runtime, 'trials': 1, 'purpose': purpose}}}
+    adapter.check_launch_policy(tmp_path, reference(policy, 'valid-policy.json'), 'fixture', runtime, 1, purpose=purpose)
+
+    unbound = {'schema': 'experiment-launch-policy.v1', 'cases': {
+        'fixture': {'arm': 'baseline', 'runtime': runtime, 'trials': 1}}}
+    with pytest.raises(ValueError, match='requested launch does not match frozen campaign policy'):
+        adapter.check_launch_policy(tmp_path, reference(unbound, 'unbound-policy.json'), 'fixture', runtime, 1, purpose=purpose)
+
+    wrong_purpose = {'schema': 'experiment-launch-policy.v1', 'cases': {
+        'fixture': {'arm': 'baseline', 'runtime': runtime, 'trials': 1, 'purpose': 'other-purpose'}}}
+    with pytest.raises(ValueError, match='requested launch does not match frozen campaign policy'):
+        adapter.check_launch_policy(tmp_path, reference(wrong_purpose, 'wrong-purpose-policy.json'), 'fixture', runtime, 1,
+                                    purpose=purpose)
+
+
+def test_diagnostic_collection_status_separates_complete_and_incomplete():
+    purpose = adapter.DIAGNOSTIC_CANARY
+    metrics = {'incident_failure': 0, 'task_completed': 0, 'regression_failed': 0}
+    assert adapter.collection_status(purpose, 'baseline', 1, 0, metrics) == 'INCOMPLETE'
+    assert adapter.collection_status(purpose, 'baseline', 1, 1, metrics) == 'CANARY_COMPLETE'
+    assert adapter.collection_status(None, 'baseline', 1, 1, metrics) == 'NOT_REPRODUCED'
+    assert adapter.collection_status(None, 'baseline', 5, 4, metrics) == 'INCOMPLETE'
+    with pytest.raises(ValueError, match='baseline collection only'):
+        adapter.collection_status(purpose, 'treatment', 1, 1, metrics)
+
+
+def test_diagnostic_access_failure_remains_incomplete_and_labeled(tmp_path):
+    incident = SimpleNamespace(runtime={'auth_mode': adapter.ACCESS_MODE}, trials={'baseline': 1},
+        manifest_sha256='a' * 64, case_sha256='b' * 64, incident_id='case',
+        incident_kind='constructed', purpose=adapter.DIAGNOSTIC_CANARY)
+    output = tmp_path / 'withheld'
+    adapter.emit_access_failure(incident, 'baseline', output, 'QUALIFICATION_MISMATCH', 0)
+    report, _ = adapter.assess(incident, 'baseline', output)
+    assert report['status'] == 'INCOMPLETE'
+    assert report['purpose'] == adapter.DIAGNOSTIC_CANARY
+    assert report['valid_trials'] == 0
 
 
 @pytest.mark.parametrize('delay,budget,expected', [(0.12, 5, 'SUCCEEDED'), (5, 0.15, 'TIMED_OUT')])

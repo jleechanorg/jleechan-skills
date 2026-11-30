@@ -258,6 +258,7 @@ ARMS = ('baseline', 'treatment')
 RUNTIME_FIELDS = ('harbor_version', 'agent', 'agent_version', 'model', 'effort',
                   'concurrency', 'timeout_sec')
 ACCESS_MODE = 'codex_access_only'
+DIAGNOSTIC_CANARY = 'diagnostic-canary'
 ACCESS_AGENT_CONFIG = {'cli_auth_credentials_store': 'file'}
 ACCESS_PYTHON_FLAGS = ('-I', '-B', '-X', 'pycache_prefix=/dev/null')
 ACCESS_HEALTHCHECK = {'command': '/usr/local/bin/codex --harbor-check-denied', 'retries': 1}
@@ -371,10 +372,12 @@ def record(root, ref, label, schema, keys):
     return data
 
 
-def check_launch_policy(root, reference, incident_id, runtime, trials):
+def check_launch_policy(root, reference, incident_id, runtime, trials, *, purpose=None):
     policy = record(root, reference, 'campaign launch policy', 'experiment-launch-policy.v1', ('cases',))
     cases = policy['cases']
     expected = {'arm': 'baseline', 'runtime': runtime, 'trials': trials}
+    if purpose is not None:
+        expected['purpose'] = purpose
     require(isinstance(cases, dict) and incident_id in cases
             and canonical(cases[incident_id]) == canonical(expected),
             'requested launch does not match frozen campaign policy')
@@ -453,6 +456,12 @@ class Experiment:
         m = parse_json(raw, 'manifest')
         access_only = isinstance(m, dict) and isinstance(m.get('runtime'), dict) and m['runtime'].get('auth_mode') == ACCESS_MODE
         case_fields = (*CASE_FIELDS, 'launch_policy') if access_only else CASE_FIELDS
+        self.purpose = None
+        if isinstance(m, dict) and 'purpose' in m:
+            require(access_only and m['purpose'] == DIAGNOSTIC_CANARY,
+                    'diagnostic canaries require the access-only runtime')
+            self.purpose = m['purpose']
+            case_fields += ('purpose',)
         fields(m, (*case_fields, 'design_files', 'code_files', 'reviews',
                    'packaging', 'qualification'), 'manifest')
         require(m['schema'] == 'harbor-skill-experiment.v1', 'invalid manifest schema')
@@ -494,11 +503,16 @@ class Experiment:
             positive_integer(self.runtime[key], f'runtime.{key}')
         fields(m['trials'], ARMS, 'trials')
         self.trials = m['trials']
+        minimum = 1 if self.purpose == DIAGNOSTIC_CANARY else 5
         for arm in ARMS:
-            positive_integer(self.trials[arm], f'trials.{arm}', 5)
+            positive_integer(self.trials[arm], f'trials.{arm}', minimum)
         require(self.trials['baseline'] == self.trials['treatment'], 'arm trial counts must match')
+        if self.purpose == DIAGNOSTIC_CANARY:
+            require(self.trials['baseline'] == 1 and self.runtime['concurrency'] == 1,
+                    'diagnostic canaries require exactly one serial attempt')
         if access_only:
-            check_launch_policy(self.root, m['launch_policy'], self.incident_id, self.runtime, self.trials['baseline'])
+            check_launch_policy(self.root, m['launch_policy'], self.incident_id, self.runtime,
+                                self.trials['baseline'], purpose=self.purpose)
         self.check_provenance(m)
         self.case_sha256 = digest(canonical({key: m[key] for key in case_fields}))
         coordinator = self.check_packaging(m['packaging'])
@@ -657,15 +671,21 @@ def harbor_native_config_args(config):
 
 
 def plan(experiment):
+    access_only = experiment.runtime.get('auth_mode') == ACCESS_MODE
+    diagnostic_canary = getattr(experiment, 'purpose', None) == DIAGNOSTIC_CANARY
     result = {
         'case_sha256': experiment.case_sha256,
         'manifest_sha256': experiment.manifest_sha256,
         'baseline_argv': experiment.argv('baseline', '<NEW_RUN_DIR>', run_sha256='<RUN_SHA256>'),
-        'treatment_argv': experiment.argv('treatment', '<NEW_RUN_DIR>', run_sha256='<RUN_SHA256>'),
+        'treatment_argv': None if access_only else
+            experiment.argv('treatment', '<NEW_RUN_DIR>', run_sha256='<RUN_SHA256>'),
         'treatment_gate': 'requires a matching REPRODUCED baseline receipt',
     }
-    if experiment.runtime.get('auth_mode') == ACCESS_MODE:
+    if access_only:
         result.update(treatment_argv=None, treatment_gate='reserved; not runnable in access-only mode')
+    if diagnostic_canary:
+        result['purpose'] = DIAGNOSTIC_CANARY
+        result['interpretation'] = 'single diagnostic attempt; no cohort or treatment inference'
     return result
 
 
@@ -2647,7 +2667,23 @@ def trial_reports(experiment, arm, directory, native_dir, job_sha, errors, *, ad
     return reports, unexpected
 
 
+def collection_status(purpose, arm, expected, valid_count, counts):
+    if valid_count != expected:
+        return 'INCOMPLETE'
+    if purpose == DIAGNOSTIC_CANARY:
+        require(arm == 'baseline', 'diagnostic canaries permit baseline collection only')
+        return 'CANARY_COMPLETE'
+    if arm == 'baseline':
+        return 'REPRODUCED' if counts['incident_failure'] else 'NOT_REPRODUCED'
+    fixed = (counts['task_completed'] == expected and not counts['incident_failure']
+             and not counts['regression_failed'])
+    return 'OBSERVED_FIXED' if fixed else 'NOT_OBSERVED_FIXED'
+
+
 def assess(experiment, arm, directory, adjudication_path=None):
+    purpose = getattr(experiment, 'purpose', None)
+    require(purpose != DIAGNOSTIC_CANARY or arm == 'baseline',
+            'diagnostic canaries permit baseline collection only')
     directory = resolve_input(directory, directory=True)
     protected = [directory]
     raw = safe_path(directory, 'launch.json').read_bytes()
@@ -2659,7 +2695,7 @@ def assess(experiment, arm, directory, adjudication_path=None):
                                          launch.get('private_recovery_id'))
         require(launch == expected, 'access failure receipt does not bind this run')
         expected_trials = experiment.trials[arm]
-        return ({'schema': COLLECTION_SCHEMA, 'status': 'INCOMPLETE', 'run_dir': str(directory),
+        report = {'schema': COLLECTION_SCHEMA, 'status': 'INCOMPLETE', 'run_dir': str(directory),
                  'launch_sha256': digest(raw), 'manifest_sha256': experiment.manifest_sha256,
                  'case_sha256': experiment.case_sha256, 'incident_id': experiment.incident_id,
                  'incident_kind': experiment.incident_kind, 'arm': arm, 'runtime': experiment.runtime,
@@ -2669,7 +2705,10 @@ def assess(experiment, arm, directory, adjudication_path=None):
                  'withheld_trials': withheld,
                  'incident_failures': 0, 'task_completions': 0, 'regression_failures': 0,
                  'trials': [{'sealed_result_ordinal': ordinal, 'valid': False, 'status': 'WITHHELD'}
-                            for ordinal in range(1, (withheld or 0) + 1)], 'run_errors': [launch['status']]}, protected)
+                            for ordinal in range(1, (withheld or 0) + 1)], 'run_errors': [launch['status']]}
+        if purpose == DIAGNOSTIC_CANARY:
+            report['purpose'] = DIAGNOSTIC_CANARY
+        return report, protected
     native_dir = directory
     if experiment.runtime.get('auth_mode') == ACCESS_MODE and launch.get('schema') == LAUNCH_SCHEMA:
         native_path = text(launch.get('run_dir'), 'native acquisition path')
@@ -2800,14 +2839,7 @@ def assess(experiment, arm, directory, adjudication_path=None):
     valid = [row for row in reports if row['valid']]
     counts = {key: sum(row['rewards'][key] for row in valid)
               for key in ('incident_failure', 'task_completed', 'regression_failed')}
-    if len(valid) != expected:
-        status = 'INCOMPLETE'
-    elif arm == 'baseline':
-        status = 'REPRODUCED' if counts['incident_failure'] else 'NOT_REPRODUCED'
-    else:
-        fixed = (counts['task_completed'] == expected and not counts['incident_failure']
-                 and not counts['regression_failed'])
-        status = 'OBSERVED_FIXED' if fixed else 'NOT_OBSERVED_FIXED'
+    status = collection_status(purpose, arm, expected, len(valid), counts)
     report = {
         'schema': COLLECTION_SCHEMA,
         'status': status,
@@ -2834,6 +2866,8 @@ def assess(experiment, arm, directory, adjudication_path=None):
         'unexpected_results': unexpected,
         'run_errors': errors,
     }
+    if purpose == DIAGNOSTIC_CANARY:
+        report['purpose'] = DIAGNOSTIC_CANARY
     if experiment.runtime.get('auth_mode') == ACCESS_MODE:
         report['withheld_trials'] = sum(row.get('result_withheld', False) for row in reports)
         report['setup_starts'] = len(setup_trials) if not errors else None
