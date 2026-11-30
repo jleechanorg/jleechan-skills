@@ -72,6 +72,8 @@ name/data hashing protocol; pin that dependency when preparing the runtime.
 
 ### Access-only baseline
 
+The optional one-attempt diagnostic contract is defined in [Harbor diagnostic canary](harbor-diagnostic-canary.md).
+
 For a constructed baseline on Linux, opt in with runtime `auth_mode` set to
 `codex_access_only` and agent version `0.172.0`. Provide `--codex-auth-file`
 with the selected normal managed ChatGPT file and `--expected-account-fd` with
