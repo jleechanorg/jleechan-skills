@@ -429,6 +429,7 @@ def test_private_completion_requires_byte_exact_rollout(tmp_path):
         module['verify_completion'](receipt, trace, sessions, 'gpt-6.2-sol', 'medium')
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux child subreaper')
 def test_engine_checks_detached_adopted_writer_before_receipt(tmp_path):
     script = r'''
 from pathlib import Path
@@ -467,6 +468,7 @@ sys.argv = [sys.argv[1], 'exec']
 subprocess.Popen = native_stub
 shim.__globals__['AGENT_LOGS'] = Path(os.environ['CODEX_HOME'])
 shim.__globals__['check_network'] = lambda enabled: enabled
+shim.__globals__['supervise_engine_writers'] = lambda: True
 raise SystemExit(shim())
 '''
     result = subprocess.run(['bash', '-c', '"$1" -c "$2" "$3" | tee "$4"', 'test', sys.executable,

@@ -197,6 +197,7 @@ def test_diagnostic_access_failure_remains_incomplete_and_labeled(tmp_path):
 
 
 @pytest.mark.parametrize('delay,budget,expected', [(0.12, 5, 'SUCCEEDED'), (5, 0.15, 'TIMED_OUT')])
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_access_capture_waits_for_detached_output_writers(tmp_path, delay, budget, expected):
     child = f'import sys,time; time.sleep({delay}); print("late"); print("late error", file=sys.stderr)'
     parent = f'import subprocess,sys; subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True)'
@@ -209,6 +210,7 @@ def test_access_capture_waits_for_detached_output_writers(tmp_path, delay, budge
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_access_capture_waits_for_detached_file_writer(tmp_path, interrupt):
     import signal
     import threading
@@ -234,6 +236,7 @@ def test_access_capture_waits_for_detached_file_writer(tmp_path, interrupt):
         assert (tmp_path / 'late').read_bytes() == b'sealed'
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_capture_does_not_reap_a_collector_subprocess(tmp_path):
     ready, done = threading.Event(), threading.Event()
 
@@ -256,6 +259,7 @@ def test_capture_does_not_reap_a_collector_subprocess(tmp_path):
         collector.join(timeout=9)
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_listener_remains_live_through_capture_and_stops_before_final_seal(tmp_path):
     stop = threading.Event()
     listener = threading.Thread(target=stop.wait, daemon=True)
@@ -292,6 +296,7 @@ def test_reviewed_helper_executes_approved_bytes_not_preloaded_module(tmp_path, 
     assert importlib.import_module(name).marker == 'approved'
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_sealed_interruption_reaps_the_adopted_process_group_before_reporting(tmp_path):
     marker = tmp_path / 'child.pid'
     command = ('import os, signal, subprocess, sys, time\n'
@@ -318,6 +323,7 @@ def test_sealed_interruption_reaps_the_adopted_process_group_before_reporting(tm
 
 
 @pytest.mark.parametrize('status', ['SUCCEEDED', 'INTERRUPTED', 'TIMED_OUT'])
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_writer_cleanup_boundary_does_not_depend_on_listener_exit(tmp_path, monkeypatch, status):
     drained = []
 
@@ -495,6 +501,7 @@ def test_access_inventory_does_not_apply_unisolated_job_budget_to_independent_tr
     assert withheld == set()
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_access_capture_overflow_stops_writer_without_claiming_it_is_unsealed(monkeypatch, tmp_path):
     import harbor_codex_access
 
@@ -1292,6 +1299,7 @@ def test_dead_launcher_leaves_owner_private_reconcilable_holder(tmp_path, monkey
     assert (holder / 'secret').read_bytes() == b'synthetic'
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux sealed child accounting')
 def test_unsealed_access_process_does_not_collect_partial_output(tmp_path):
     script = ('import subprocess, sys; subprocess.Popen([sys.executable, "-c", '
               '"import time; time.sleep(10); print(123)"])')
@@ -1340,6 +1348,7 @@ def test_access_cleanup_failure_never_publishes_scoreable_release(tmp_path, monk
     assert holder.exists() and not stage.exists()
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux memfd seals')
 def test_private_reference_rejects_mutable_file_and_pipe(tmp_path):
     from harbor_codex_access import read_account_reference
     reference = tmp_path / 'reference'
