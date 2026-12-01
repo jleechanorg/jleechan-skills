@@ -92,6 +92,25 @@ Use this spec to design or evaluate a workflow; the target repository still owns
 
 A repository can also declare a short overlay: how its PRs get behavior proof, whether a preview server is required, opportunistic or absent, and which stages wait on remote CI versus local equivalents. The overlay refines defaults; it never adds authority, and it relaxes a repository rule only by citing the operator's dated grant.
 
-Models that lose track of work may need an explicit **goal** or scheduled **nudger**. A goal records the exact outcome, candidate, unmet gates, and stop condition and keeps them in the driver’s context. A nudger periodically rechecks the existing owner, current SHA, last verified result, and resume trigger; it asks the same owner to take the next permitted step when actionable, and to keep going until READY. The owner stops early only when a step needs authority it lacks, a step is shown to be impossible, the user pauses, holds, stops or cancels the work, or the record reports WITHHELD for a missing or lapsed reviewer or a blocker named under Decide, with a named resume trigger; the nudger resumes only when that trigger fires. A gap the owner can close itself is the next action, not a WITHHELD stop. READY ends the nudger's work until the head moves, which resets READY; it never extends to merge, release or spend. It does not create a second writer, repeat unchanged alerts, or turn a timer into execution proof. Stop after verified completion or cancellation; honor pauses, holds, and permissions. Use a native `/goal` command or cron only if the implementation supports and authorizes it.
+### Keep unfinished work moving
+
+A **goal** keeps the exact outcome, candidate, open gates, and stop conditions in the driver's context. An optional **nudger** rechecks enrolled work and asks the existing driver to take the next permitted step. It does not become the driver or choose another writer.
+
+```text
+Inspect enrollment, hold, current candidate, owner, and last verified result
+  ├─ cancelled or expired → stop; only explicit re-enrollment can restart
+  ├─ READY at this revision → quiet; recheck if the head changes
+  ├─ paused, blocked, busy, or uncertain → record why and what to recheck
+  └─ actionable and owner verified idle → nudge that same owner
+       ├─ delivery uncertain → reconcile the original attempt; don't resend
+       └─ delivery confirmed → await evidence of work; delivery is not progress
+```
+
+- **Eligibility.** Observe-only never sends. A hold, stop, unresolved authority or reviewer gap, or uncertain owner or writer state prevents a wake. Resume after the recorded trigger is verified and any hold is lifted. A gap the driver can close safely is the next action, not a blocker. Recheck ownership and the exact candidate before dispatch; do not wake a busy driver or start another writer.
+- **Timing and retries.** Honor the due time and the authorized operating window. A verified change, such as CI finishing at the current head, can make the next step actionable but cannot override a hold or retry an uncertain delivery. Start delivery cooldown only on confirmed receipt. Retry a known transient failure with bounded backoff within the original authorization; do not retry a denial, stop, or elapsed deadline. A deadline must not erase an already confirmed delivery or make it evidence of execution.
+- **Diagnostics.** For each decision, retain the PR and exact head (or explicitly unknown), observation time, verified owner or uncertainty, last verified result, reason for waking or skipping, and the next check or resume trigger. Keep dispatch attempted, receipt confirmed, work started, and gate satisfied distinct; link safe evidence for each asserted outcome. Expose changed blockers once without copying private session contents or credentials. Missing or stale information is unknown, never proof of readiness or inactivity.
+- **Readiness and authority.** Verify READY against the current revision and required evidence; head changes invalidate that readiness and require scope-aware re-evaluation. The nudger cannot change approval, merge, release, or spending authority. A scheduler or a message by itself is never execution proof.
+
+Acceptance examples: a due, idle owner receives one wake; a busy or unverifiable owner gets none; an uncertain delivery is reconciled without a duplicate; a verified resume trigger can unblock a held step only after the hold is lifted; and a head change neither inherits READY nor overrides a cancellation or expiry.
 
 [The jleechan-skills PR Workflow Manager](../../.claude/skills/pr-workflow-manager/SKILL.md) is one implementation. Its stages, review routes, and host tooling are optional for teams implementing this spec.
