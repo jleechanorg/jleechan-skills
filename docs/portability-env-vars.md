@@ -138,7 +138,7 @@ boundary before execution.
 
 | Variable | Meaning | Derived from | Default |
 |---|---|---|---|
-| `PRW_CODEX_AI_REVIEW_COUNT` | Optional maximum automatic independent AI reviewer assignments per PR for a Codex driver; see [review routing](../.claude/skills/pr-lifecycle/review-routing.md#codex-review-dispatch) | — | unset or empty: no assignment ceiling (three review rounds by default); `0`: disable automatic AI review without waiving required independent gates; invalid: stop automatic dispatch |
+| `PRW_CODEX_AI_REVIEW_COUNT` | Optional maximum automatic independent AI reviewer assignments per PR for a Codex driver; see [review routing](../.claude/skills/pr-lifecycle/review-routing.md#codex-review-dispatch) | — | unset or empty: no assignment ceiling (five review rounds by default); `0`: disable automatic AI review without waiving required independent gates; invalid: stop automatic dispatch |
 | `PRW_METRICS_REPOS` | Comma-separated list of `owner/repo` repositories to monitor | — | required (`--repos`) |
 | `PRW_METRICS_ROADMAP_REMOTE` | Git remote (URL or path, no embedded credentials) the dashboard is pushed to | — | required where publishing is enabled |
 | `PRW_METRICS_STATE_DIR` | Directory for the annotations file and the last-dashboard fallback | — | `$HOME/.local/share/prw-metrics-slim` |

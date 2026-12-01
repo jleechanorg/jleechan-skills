@@ -43,7 +43,7 @@ than duplicating its rules. The [`prw`](.claude/skills/prw/SKILL.md) and
 first and name this entry point for discovery.
 
 For a Codex-driven `/prw`, applicable automatic AI reviews run by default for
-up to three rounds per PR, with the full required review quorum for each round.
+up to five rounds per PR, with the full required review quorum for each round.
 Codex still collects applicable evidence and self-reviews. To cap automatic AI
 reviewer assignments for a Codex CLI session, set `PRW_CODEX_AI_REVIEW_COUNT`.
 For example, to cap the PR at two assignments, start it with:
