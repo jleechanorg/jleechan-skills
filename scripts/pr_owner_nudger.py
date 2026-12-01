@@ -386,6 +386,14 @@ def pr_status(pr):
     return "actionable"
 
 
+def readiness_status(status, ci_status):
+    # A published READY record asserts the owner's evidence; the scheduler must
+    # not suppress work as final if its separate exact-head CI read disagrees.
+    if status == "final_ready" and ci_status != "reported_success":
+        return "ready_unverified"
+    return status
+
+
 def repo_slug(value):
     if not re.fullmatch(REPO, value) or value.split("/")[1] in {".", ".."}:
         raise ValueError("Invalid repository name")
@@ -620,7 +628,7 @@ def worktrees(config, enrolled, errors):
             errors.append({"cwd": str(root), "status": "blocked_worktree_list"})
 
 
-def legacy_tick(config, receipts, enrolled, discovered, skip=(), read=None):
+def legacy_tick(config, receipts, enrolled, discovered, skip=(), read=None, *, ci_budget):
     candidates = defaultdict(list)
     inferred = {}
     inspection = receipts is None
@@ -653,6 +661,12 @@ def legacy_tick(config, receipts, enrolled, discovered, skip=(), read=None):
             if (repo, number) in skip:
                 continue
             result.update(repo=repo, pr=number, sha=sha)
+            if status == "final_ready":
+                ci_status = observe_ci(repo, number, sha, ci_budget)
+                result["ci_status"] = ci_status
+                status = readiness_status(status, ci_status)
+                if status == "ready_unverified":
+                    result["next_action"] = "refresh_pr"
         if status == "actionable":
             candidates[repo, number].append((cwd, result, local, pr, owners))
         else:
@@ -784,7 +798,7 @@ def _record_expired_enrollment(db, key, expected, enrollment):
                (*key, "expired", time.time(), sha, audit))
 
 
-def dispatch_target(key, target, pr, matches, store, config, read, *, wake_reason=None):
+def dispatch_target(key, target, pr, matches, store, config, read, *, wake_reason=None, ci_status=None):
     expected = identity(pr)
     _, _, head_repo, branch, sha = expected
     note = store.schedule
@@ -827,7 +841,7 @@ def dispatch_target(key, target, pr, matches, store, config, read, *, wake_reaso
             return note(key, "expired", "expired", progress=True)
         return note(key, status, "reconcile_bootstrap")
 
-    status_name = pr_status(pr)
+    status_name = readiness_status(pr_status(pr), ci_status)
     if status_name == "closed":
         return note(key, status_name, "refresh_pr", progress=True)
     previous = db.execute(
@@ -869,7 +883,7 @@ def dispatch_target(key, target, pr, matches, store, config, read, *, wake_reaso
                 return note(key, "enrollment_changed", "dispatch_owner")
         return _expired_outcome(row)
     if status_name != "actionable":
-        return note(key, status_name, "refresh_pr", progress=True)
+        return note(key, status_name, "refresh_pr", progress=status_name != "ready_unverified")
     if pending_delivery(previous):
         reconciled = reconcile_delivery(db, key, previous, store.now)
         if reconciled == "delivered":
@@ -1155,7 +1169,7 @@ def tick(config, receipts, state=None, *, config_path=None):
         try:
             outcome = dispatch_target(
                 key, targets[key], pr, owners_for_target(enrolled, discovered, expected),
-                store, config, read, wake_reason=wake_reason,
+                store, config, read, wake_reason=wake_reason, ci_status=ci_status,
             )
         except RateLimited as error:
             outcome = store.schedule(key, "blocked_github_rate", "refresh_pr", earliest=error.until)
@@ -1167,7 +1181,9 @@ def tick(config, receipts, state=None, *, config_path=None):
             if prune_config_targets(config_path, {key: targets[key]}, receipts):
                 row_out["pruned"] = True
         yield row_out
-    yield from legacy_tick(config, receipts, legacy_enrolled, discovered, targets, read if targets else None)
+    legacy_budget = store if targets else Intake(None, None, store.now)
+    yield from legacy_tick(config, receipts, legacy_enrolled, discovered, targets,
+                           read if targets else None, ci_budget=legacy_budget)
 
 
 def emit(status):

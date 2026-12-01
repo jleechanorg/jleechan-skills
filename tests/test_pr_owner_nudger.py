@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, nullcontext, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -750,12 +750,62 @@ class DispatcherTest(unittest.TestCase):
             (ready_title, [stage], published.replace(self.sha, "0" * 40), "busy"),
             (ready_title, [stage], published + "\n" + next_action, "busy"),
         ]
-        with patch.object(nudger, "route", return_value="busy") as route:
+        with patch.object(nudger, "route", return_value="busy") as route, \
+             patch.object(nudger, "observe_ci", return_value="reported_success"):
             for title, labels, record, expected in scenarios:
                 with self.subTest(title=title, expected=expected):
                     self.pr.update(title=title, labels=labels, body=record)
                     self.assertEqual(self.status(), expected)
         self.assertEqual(route.call_count, 7)
+
+    def test_ready_markers_do_not_hide_unverified_exact_head_ci(self):
+        self.pr.update(title="[ready] Example", labels=[{"name": "stage:5-final-approval"}],
+                       body=f"## Execution Record\ncandidate: {self.sha}\nowner: driver\nstatus: FINAL_READY")
+        states = ("failing", "pending", "stale_head", "no_checks_observed", "incomplete",
+                  "unavailable", "unverified_required_checks", "rate_limited", "reported_success")
+        for explicit_target in (False, True):
+            if explicit_target:
+                self.config["targets"] = [{"repo": "base/project", "number": 12}]
+            refresh = patch.object(nudger, "github", return_value=self.pr) if explicit_target else nullcontext()
+            with refresh, patch.object(nudger, "route") as route, \
+                 patch.object(nudger, "observe_ci", side_effect=states) as observe:
+                for ci in states:
+                    with self.subTest(explicit_target=explicit_target, ci=ci):
+                        result = self.target_tick()[0]
+                        expected = "final_ready" if ci == "reported_success" else "ready_unverified"
+                        self.assertEqual(result["status"], expected)
+                        self.assertEqual(result.get("ci_status"), ci)
+                        if ci != "reported_success":
+                            self.assertEqual(result.get("next_action"), "refresh_pr")
+                self.assertEqual(observe.call_count, len(states))
+                self.assertTrue(all(call.args[:3] == ("base/project", 12, self.sha)
+                                    for call in observe.call_args_list))
+                route.assert_not_called()
+
+    def test_legacy_ready_claim_fetches_live_check_rollup(self):
+        self.pr.update(title="[ready] Example", labels=[{"name": "stage:5-final-approval"}],
+                       body=f"## Execution Record\ncandidate: {self.sha}\nowner: driver\nstatus: FINAL_READY")
+
+        def command(cwd, *args):
+            if args[:3] != ("gh", "api", "graphql"):
+                return self.command(cwd, *args)
+            self.assertIn("owner=base", args)
+            self.assertIn("repo=project", args)
+            self.assertIn("number=12", args)
+            pr = {"headRefOid": self.sha, "commits": {"nodes": [{"commit": {
+                "oid": self.sha, "statusCheckRollup": {"contexts": {
+                    "pageInfo": {"hasNextPage": False}, "nodes": [{"conclusion": "FAILURE"}],
+                }},
+            }}]}}
+            return "HTTP/2 200 OK\n\n" + json.dumps({"data": {"repository": {"pullRequest": pr}}})
+
+        with patch.object(nudger, "command", side_effect=command), \
+             patch.object(nudger, "observe_ci", side_effect=real_observe_ci), \
+             patch.object(nudger, "route") as route:
+            result = self.target_tick()[0]
+            self.assertEqual(result.get("status"), "ready_unverified")
+            self.assertEqual(result.get("ci_status"), "failing")
+            route.assert_not_called()
 
     def test_rechecks_exact_pr_immediately_before_dispatch(self):
         def drift(owner, _prompt, _apply):
