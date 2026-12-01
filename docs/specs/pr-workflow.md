@@ -99,18 +99,18 @@ A **goal** keeps the exact outcome, candidate, open gates, and stop conditions i
 ```text
 Inspect enrollment, hold, current candidate, owner, and last verified result
   ├─ cancelled or expired → stop; only explicit re-enrollment can restart
-  ├─ READY at this revision → quiet; recheck if the head changes
+  ├─ readiness reported → verify gates; quiet only while READY still holds
   ├─ paused, blocked, busy, or uncertain → record why and what to recheck
   └─ actionable and owner verified idle → nudge that same owner
        ├─ delivery uncertain → reconcile the original attempt; don't resend
        └─ delivery confirmed → await evidence of work; delivery is not progress
 ```
 
-- **Eligibility.** Observe-only never sends. A hold, stop, unresolved authority or reviewer gap, or uncertain owner or writer state prevents a wake. Resume after the recorded trigger is verified and any hold is lifted. A gap the driver can close safely is the next action, not a blocker. Recheck ownership and the exact candidate before dispatch; do not wake a busy driver or start another writer.
+- **Eligibility.** Observe-only never sends. A hold, stop, or uncertain owner or writer state prevents a wake. When authority or an independent reviewer is missing, hold only the affected gate; continue safe independent work, without counting a fallback as final approval. Resume the held step only when its recorded trigger is verified and any hold is lifted. Recheck enrollment, ownership, the exact candidate, and authorization before dispatch; do not wake a busy driver. An implementation may start an owner only under separate, explicit enrollment authority and positive exclusion of another writer.
 - **Timing and retries.** Honor the due time and the authorized operating window. A verified change, such as CI finishing at the current head, can make the next step actionable but cannot override a hold or retry an uncertain delivery. Start delivery cooldown only on confirmed receipt. Retry a known transient failure with bounded backoff within the original authorization; do not retry a denial, stop, or elapsed deadline. A deadline must not erase an already confirmed delivery or make it evidence of execution.
 - **Diagnostics.** For each decision, retain the PR and exact head (or explicitly unknown), observation time, verified owner or uncertainty, last verified result, reason for waking or skipping, and the next check or resume trigger. Keep dispatch attempted, receipt confirmed, work started, and gate satisfied distinct; link safe evidence for each asserted outcome. Expose changed blockers once without copying private session contents or credentials. Missing or stale information is unknown, never proof of readiness or inactivity.
-- **Readiness and authority.** Verify READY against the current revision and required evidence; head changes invalidate that readiness and require scope-aware re-evaluation. The nudger cannot change approval, merge, release, or spending authority. A scheduler or a message by itself is never execution proof.
+- **Readiness and authority.** A stage label, title, or published readiness claim is a signal, not proof. Verify READY against the exact candidate, applicable checks and receipts. Failed, pending, stale, or unknown required checks do not establish READY; if the claim cannot be verified, record the missing prerequisite and keep following it. Re-evaluate on head or material gate changes; never extend the old verdict to a new candidate. The nudger cannot change approval, merge, release, or spending authority. A scheduler or a message by itself is never execution proof.
 
-Acceptance examples: a due, idle owner receives one wake; a busy or unverifiable owner gets none; an uncertain delivery is reconciled without a duplicate; a verified resume trigger can unblock a held step only after the hold is lifted; and a head change neither inherits READY nor overrides a cancellation or expiry.
+Acceptance examples: a due, idle owner receives one wake; a busy or unverifiable owner gets none; an uncertain delivery is reconciled without a duplicate; a verified resume trigger can unblock a held step only after the hold is lifted; a Stage 5 marker with a failed or unverified required check does not end monitoring; and a head change neither inherits READY nor overrides a cancellation or expiry.
 
 [The jleechan-skills PR Workflow Manager](../../.claude/skills/pr-workflow-manager/SKILL.md) is one implementation. Its stages, review routes, and host tooling are optional for teams implementing this spec.
