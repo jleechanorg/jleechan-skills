@@ -23,21 +23,22 @@ Apply existing [lifecycle exceptions](../pr-lifecycle/exceptions.md#proportional
 | Non-UI service, auth, persistence or integration | Exercise the real entry point and the dependencies needed for the claim; keep raw request/response and separate readback of claimed durable effects. No UI media unless there is also a UI claim. |
 | Live provider or deployed behavior | Exercise the actual provider or the actual serving revision/configuration, respectively. An emulator or replay does not prove that boundary. |
 
-### Strict UI Evidence Invariant: Mocks Forbidden — Real Server UI Required
+### Strict UI evidence: real app, no fabricated states
 
-Use a real running local server or deployed preview. For states
-driven by a backend, the real app must render responses from running backend
-code. Fixture injection, stubbed app endpoints or fabricated DOM do not prove
-UI integration. Seeded test data is fine; disclose every emulator, replay or
-substitute and limit the claim to the boundaries actually exercised. See
-[Backend comparison by claim](#backend-comparison-by-claim) for controlled data
-and external responses. Do not retest unrelated boundaries.
+Run the real app on the affected platform. For backend-driven states, render
+responses from running backend code on a local server or deployed preview.
+For offline native UI, capture the actual app build and, if claiming a save,
+verify it by loading it back from the real on-device store. Fixture injection,
+stubbed app endpoints or fabricated DOM do not prove UI integration. Seeded
+test data is fine; disclose any emulator, replay or substitute and limit the
+claim to the boundaries exercised. See [Backend comparison by claim](#backend-comparison-by-claim)
+for controlled data and external responses. Do not retest unrelated boundaries.
 
 ### UI changes require a genuine implementation BEFORE/AFTER comparison
 
 If no applicable baseline is safe to capture (or, for a non-fix claim, recover),
 record `BEFORE: WITHHELD — <reason>` and withhold the comparison claim. This
-waives no separate bug reproduction, real-server, review or publication requirement.
+waives no separate bug reproduction, applicable backend, review or publication requirement.
 
 After each evidence pass, state what it proves and what remains untested in
 both the bundle and the user update. An observed acceptance violation is a
