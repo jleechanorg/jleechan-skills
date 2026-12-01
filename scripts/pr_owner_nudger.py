@@ -662,7 +662,7 @@ def legacy_tick(config, receipts, enrolled, discovered, skip=(), read=None, *, c
                 continue
             result.update(repo=repo, pr=number, sha=sha)
             if status == "final_ready":
-                ci_status = observe_ci(repo, number, sha, ci_budget)
+                ci_status = observe_ci(repo, number, sha, ci_budget, for_readiness=True)
                 result["ci_status"] = ci_status
                 status = readiness_status(status, ci_status)
                 if status == "ready_unverified":
@@ -1064,7 +1064,7 @@ def _ci_states(checks):
     return states
 
 
-def observe_ci(repo, number, head, budget):
+def observe_ci(repo, number, head, budget, *, for_readiness=False):
     try:
         pr = _graphql(Path.cwd(), CI_QUERY, repo, number, budget)
         commit = pr["commits"]["nodes"][-1]["commit"]
@@ -1089,8 +1089,9 @@ def observe_ci(repo, number, head, budget):
         return "unavailable"
     if "SUCCESS" not in states:
         return "no_checks_observed"
-    # A passing optional check does not resolve an unknown or unclean PR.
-    if pr.get("mergeStateStatus") != "CLEAN":
+    # Ambiguous mergeability cannot corroborate READY, but is not a failed CI run.
+    merge_state = pr.get("mergeStateStatus")
+    if merge_state == "BLOCKED" or (for_readiness and merge_state != "CLEAN"):
         return "unverified_required_checks"
     return "reported_success"
 
@@ -1118,8 +1119,9 @@ def tick(config, receipts, state=None, *, config_path=None):
             stage, *others = [item["name"] for item in pr["labels"]
                               if item["name"].startswith("stage:")] or [None]
             head = identity(pr)[-1]
-            stage_changed = store.observation(key, head, pr_status(pr), None if others else stage)
-            ci_status = observe_ci(repo, number, head, store)
+            status = pr_status(pr)
+            stage_changed = store.observation(key, head, status, None if others else stage)
+            ci_status = observe_ci(repo, number, head, store, for_readiness=status == "final_ready")
             wake_reason = "stage_changed" if stage_changed else None
             if store.ci_observation(key, head, ci_status):
                 wake_reason = "ci_completed"

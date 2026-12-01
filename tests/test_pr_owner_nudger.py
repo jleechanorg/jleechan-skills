@@ -203,6 +203,14 @@ class DispatcherTest(unittest.TestCase):
         clock = [100.0]
         self.config["targets"] = [{"repo": "base/project", "number": 12}]
         self.config["cooldown_seconds"] = 600
+        self.pr["draft"] = True
+        check = {"status": "IN_PROGRESS", "conclusion": None}
+        observed = {"headRefOid": self.sha, "mergeStateStatus": "DRAFT",
+                    "commits": {"nodes": [{"commit": {
+                        "oid": self.sha, "statusCheckRollup": {"contexts": {
+                            "pageInfo": {"hasNextPage": False}, "nodes": [check],
+                        }},
+                    }}]}}
 
         def send(owner, prompt, _apply):
             self.assertTrue(owner["recheck"]("cmux"))
@@ -212,11 +220,13 @@ class DispatcherTest(unittest.TestCase):
 
         with patch.object(nudger, "github", return_value=self.pr), \
              patch.object(nudger, "legacy_tick", return_value=()), \
-             patch.object(nudger, "observe_ci", side_effect=["pending", "reported_success"]), \
+             patch.object(nudger, "_graphql", return_value=observed), \
+             patch.object(nudger, "observe_ci", side_effect=real_observe_ci), \
              patch.object(nudger.time, "time", side_effect=lambda: clock[0]), \
              patch.object(nudger, "route", side_effect=send) as route:
             self.assertEqual(self.target_tick()[0]["status"], "delivered")
             clock[0] = 200
+            check.update(status="COMPLETED", conclusion="SUCCESS")
             self.assertEqual(self.target_tick()[0]["status"], "delivered")
             self.assertEqual(route.call_count, 2)
 
