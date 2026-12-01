@@ -1089,7 +1089,8 @@ def observe_ci(repo, number, head, budget):
         return "unavailable"
     if "SUCCESS" not in states:
         return "no_checks_observed"
-    if pr.get("mergeStateStatus") == "BLOCKED":
+    # A passing optional check does not resolve an unknown or unclean PR.
+    if pr.get("mergeStateStatus") != "CLEAN":
         return "unverified_required_checks"
     return "reported_success"
 

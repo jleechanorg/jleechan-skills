@@ -782,6 +782,37 @@ class DispatcherTest(unittest.TestCase):
                                     for call in observe.call_args_list))
                 route.assert_not_called()
 
+    def test_ready_claim_requires_clean_merge_state_in_both_discovery_paths(self):
+        self.pr.update(title="[ready] Example", labels=[{"name": "stage:5-final-approval"}],
+                       body=f"## Execution Record\ncandidate: {self.sha}\nowner: driver\nstatus: FINAL_READY")
+        rollup = {"contexts": {"pageInfo": {"hasNextPage": False},
+                               "nodes": [{"name": "Optional check", "conclusion": "SUCCESS"}]}}
+        observed = {"headRefOid": self.sha, "commits": {"nodes": [{"commit": {
+            "oid": self.sha, "statusCheckRollup": rollup,
+        }}]}}
+        for explicit in (False, True):
+            if explicit:
+                self.config["targets"] = [{"repo": "base/project", "number": 12}]
+            refresh = patch.object(nudger, "github", return_value=self.pr) if explicit else nullcontext()
+            with refresh, patch.object(nudger, "_graphql", return_value=observed), \
+                 patch.object(nudger, "observe_ci", side_effect=real_observe_ci), \
+                 patch.object(nudger, "route") as route:
+                for state in (None, "UNKNOWN", "UNSTABLE", "BLOCKED", "CLEAN"):
+                    with self.subTest(explicit=explicit, merge_state=state):
+                        if state is None:
+                            observed.pop("mergeStateStatus", None)
+                        else:
+                            observed["mergeStateStatus"] = state
+                        result = self.target_tick()[0]
+                        if state == "CLEAN":
+                            self.assertEqual(result["status"], "final_ready")
+                            self.assertEqual(result["ci_status"], "reported_success")
+                        else:
+                            self.assertEqual(result["status"], "ready_unverified")
+                            self.assertEqual(result["ci_status"], "unverified_required_checks")
+                            self.assertEqual(result["next_action"], "refresh_pr")
+                route.assert_not_called()
+
     def test_legacy_ready_claim_fetches_live_check_rollup(self):
         self.pr.update(title="[ready] Example", labels=[{"name": "stage:5-final-approval"}],
                        body=f"## Execution Record\ncandidate: {self.sha}\nowner: driver\nstatus: FINAL_READY")
