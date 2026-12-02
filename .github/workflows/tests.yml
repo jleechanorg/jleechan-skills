@@ -13,10 +13,7 @@ on:
       - ".github/workflows/tests.yml"
       - "tests/**"
       - "scripts/entire_transcript_bridge/**"
-      - "scripts/human_nudge_adjudication.py"
-      - "scripts/prompts/human_nudge_adjudication.md"
-      - "scripts/prompts/human_nudge_adjudication.schema.json"
-      - "scripts/native_usage_collector.py"
+      - "scripts/harbor_*.py"
       - "scripts/prw_metrics.py"
       - ".codex/hooks/**"
       - ".claude/skills/swarm/SKILL.md"
@@ -30,10 +27,7 @@ on:
       - ".github/workflows/tests.yml"
       - "tests/**"
       - "scripts/entire_transcript_bridge/**"
-      - "scripts/human_nudge_adjudication.py"
-      - "scripts/prompts/human_nudge_adjudication.md"
-      - "scripts/prompts/human_nudge_adjudication.schema.json"
-      - "scripts/native_usage_collector.py"
+      - "scripts/harbor_*.py"
       - "scripts/prw_metrics.py"
       - ".codex/hooks/**"
       - ".claude/skills/swarm/SKILL.md"
@@ -68,7 +62,7 @@ jobs:
           go test -mod=readonly ./...
           go vet -mod=readonly ./...
       - name: Install test dependencies
-        run: python3 -m pip install --quiet pyyaml duckdb==1.5.0
+        run: python3 -m pip install --quiet pyyaml duckdb==1.5.0 pytest
       - name: Install br
         shell: bash
         run: |
@@ -104,6 +98,8 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "Dot transport suites: run=$run"
+      - name: Run PRW metrics and Harbor adapter tests (pytest-style, not found by unittest discovery)
+        run: python3 -m pytest tests/test_prw_metrics_*.py tests/test_harbor_*.py -q
       - name: Run repo contract tests
         if: steps.dot.outputs.run == 'true'
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
@@ -130,3 +126,4 @@ jobs:
         run: |
           bash .claude/skills/dot/scripts/check_budget.sh
           bash .claude/skills/dot/tests/test_run_chrome_timeout.sh
+          bash .claude/skills/dot/tests/test_dot_secondary_account.sh

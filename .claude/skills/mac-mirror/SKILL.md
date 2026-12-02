@@ -7,12 +7,17 @@ description: "Mirror the current git dir/worktree/branch onto a Mac and continue
 
 Companion to [linux-mirror](../linux-mirror/SKILL.md) (same flow, opposite direction). Unlike a plain SSH-steering skill, this mirrors the **current repo's committed state** onto the target Mac and resumes work there in a persistent tmux session.
 
-For capacity-driven handoffs, follow
+Before every handoff, follow
 [host load balancing](../parallelize-to-ceiling/references/host-load-balancing.md)
-for host selection and task ownership; this skill owns Mac transport and
-response proof.
+for fresh resource checks on both hosts, host selection and task ownership; this
+skill owns Mac transport and response proof. Record the measurements and
+decision before starting the remote checkout or agent.
 
 If you're already running locally on the target Mac, there's nothing to mirror — say so and stop.
+
+If the Linux host is blocked (disk full, CPU/memory admission gate, missing
+tool, host-local auth), use this skill to move the work to the Mac and keep
+working there; do not stop or wait.
 
 Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the caller drives transport and verifies receipts; the target agent owns execution.
 
@@ -228,7 +233,7 @@ case "$AGENT_CLI" in
             --dangerously-bypass-approvals-and-sandbox -C "$TARGET" -- "$CONTEXT
 
 Mirror shell contract: set login:false on every exec_command Bash call so BASH_ENV restores CLAUDE_CODE_TMPDIR and PYTEST_DEBUG_TEMPROOT to $OUTPUT_ROOT after host startup. Keep TMPDIR unchanged.") ;;
-  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-3.8-flash-high --prompt-interactive="$CONTEXT") ;;
+  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --prompt-interactive="$CONTEXT") ;;
   *) echo "FAILED:$TARGET - unsupported AGENT_CLI '$AGENT_CLI' (claude|pi|codex|agy)" >&2; exit 1 ;;
 
 esac
@@ -417,6 +422,8 @@ Pi treats each positional argument beginning with `@` as a file attachment, even
 Note: `printf` (not `echo`) for the session-name sanitizing is deliberate — piping `echo`'s output through `tr -c '...' '-'` turns the trailing newline into a literal `-`, corrupting the session name.
 
 ### 5. Hand off
+
+Follow the mandatory [agent submission and response proof contract](../linux-remote/SKILL.md#agent-submission-and-response-proof--mandatory). Before claiming work started, require a fresh response attributable to the dispatch and independently verify a task-specific first action or artifact produced by the remote agent. Report the first two or three response sentences verbatim, with secrets redacted, alongside the action and evidence reference. If either proof is missing, report the observed unconfirmed or blocked state and continue scoped recovery.
 
 Report the session name, target path, and commit SHA from the `READY:`/`RESUMED:` line — cross-check that SHA against your local `git rev-parse HEAD`. `READY` proves the pane passed the launch and liveness checks; it does not prove the agent received or acted on `$CONTEXT`. `RESUMED` means an existing session was found as-is and nothing was typed into it — inspect that work directly rather than assuming it is idle. The preflight rejects local branches that are ahead of or diverged from the fetched remote branch, and the final HEAD is checked for exact equality before READY. Then give the attach command:
 

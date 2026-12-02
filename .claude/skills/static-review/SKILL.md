@@ -17,11 +17,12 @@ the complete diff and inspect claim-relevant source and artifacts. Do not impose
 this full-code contract on evidence-only work or count an evidence verdict as a
 source/advice vote. Separately requested source correctness uses this contract.
 
-Each source approver reads the complete pinned diff and every changed path at
-both revisions, or verifies absence. Include binary, mode, symlink, submodule
-and LFS payloads. Verify unchanged spans before reusing a fully read version;
-changed hunks with small context do not establish full-file coverage. Missing
-or unretrievable required content means WITHHELD after bounded recovery with
+Each source approver reads the complete pinned diff, including binary, mode,
+symlink, submodule and LFS changes, plus the whole head-revision enclosing function, class or top-level block of every hunk in a changed production or runtime file (application code, prompts, schemas, configuration, workflows and scripts; `git diff -W`), or verifies its absence. Full files are not required; read more of a
+file only where a finding needs it. Test, fixture,
+evidence, documentation and generated files are covered by the complete diff;
+read surrounding context there only where a finding needs it. File size never
+expands this scope. Missing or unretrievable required content means WITHHELD after bounded recovery with
 narrower ranges inside the fixed attempt deadline (600 seconds for static review;
 advice §3's deadline for other seats; no timer reset). Never combine partial
 reviewers into one complete vote.
@@ -64,15 +65,20 @@ Shared revision template for clone, export, read-only and remote modes:
 ```text
 Review <PR URL> at head <SHA> (base <BASE SHA>). Assess the changed claims under
 the /prw stages; prior approval or a completed review is not a prerequisite. Read
-the complete base-to-head diff and full
-content of every changed path at both revisions, or verify its absence, including
-binary, mode, symlink, submodule and LFS payloads. Retrieve via bounded per-file or
+the complete base-to-head diff, including
+binary, mode, symlink, submodule and LFS changes, and the whole head-revision enclosing function, class or top-level block of every hunk in a changed production or runtime file (application code, prompts, schemas, configuration, workflows and scripts; `git diff -W`), or verify its absence; full files are not required. Test, fixture,
+evidence, documentation and generated files are covered by the diff. Retrieve via bounded per-file or
 range requests; if tool output truncates, recover remaining content with narrower
 ranges within the fixed attempt deadline (600s for static-review §4; 1800s for advice §3;
 no timer reset). The model must directly read all content (fetching bytes into a
 script variable or reading only a required-content subset is not coverage). If required content is missing
 or cannot be retrieved completely by the deadline, report incomplete COVERAGE and
 withhold.
+For each user-visible wait, gate, retry, timer, expiry, fallback or failure screen
+the change adds, state what the user sees when it waits or fails at cold start,
+resume and offline, and whether the PR body quotes the user's ask for it; report an
+unquoted one as P1 `unrequested behaviour`, and never propose adding more such
+behaviour as a fix.
 Report every supported finding in this one pass with file:line, tagged P0
 (blocking) or P1/P2 (nonblocking), and MODEL: for the reviewer's actual
 runtime/model when exposed, or `unreported` when hidden. Never name the
@@ -86,8 +92,9 @@ Revision packet template for web-provider seats:
 
 ```text
 Review the attached change packet for <PR URL> at head <SHA> (base <BASE SHA>),
-bundle sha256:<BUNDLE HASH>. Read its complete diff and full changed-path content
-at both revisions, or verified absence, including special-object payloads.
+bundle sha256:<BUNDLE HASH>. Read its complete diff, including special-object
+changes, and the whole head-revision enclosing function, class or top-level block of every hunk in a changed production or runtime file (application code, prompts, schemas, configuration, workflows and scripts; `git diff -W`), or verified absence; test, fixture, evidence, documentation and generated
+files are covered by the diff.
 Assess the changed claims under /prw; prior approval or a completed review is not
 a prerequisite. Retrieve via bounded per-file or range requests; if tool output
 truncates, recover remaining content with narrower ranges within the fixed attempt
@@ -95,7 +102,11 @@ deadline (600s for static-review §4; 1800s for advice §3; no timer reset). The
 model must directly read all content (fetching bytes into a script variable or
 reading only a required-content subset is not coverage). If required content is missing, unreadable or
 cannot be retrieved completely by the deadline, report incomplete COVERAGE and
-withhold. Report every supported finding in this one pass with file:line, tagged P0
+withhold. For each user-visible wait, gate, retry, timer, expiry, fallback or
+failure screen the change adds, state what the user sees when it waits or fails at
+cold start, resume and offline, and whether the PR body quotes the user's ask for
+it; report an unquoted one as P1 `unrequested behaviour`, and never propose adding
+more such behaviour as a fix. Report every supported finding in this one pass with file:line, tagged P0
 (blocking) or P1/P2 (nonblocking), and MODEL: for the reviewer's actual
 runtime/model when exposed, or `unreported` when hidden. Never name the
 reviewed system or scope as the model. Add COVERAGE: naming every file and diff actually read. Approve source only with
@@ -114,9 +125,9 @@ unbound packet uses exactly `DOCUMENTS sha256:<BUNDLE HASH>` and approves only
 its declared bundle. Incomplete claimed revision binding means WITHHELD; never
 use an abbreviated SHA or mutable HEAD. Read only the complete declared files and evidence; prior
 approval or a completed review is not a prerequisite. If the
-packet claims revision binding, also read its complete base-to-head diff and
-changed-path content at both revisions, including special objects or verified
-absence. Retrieve via bounded per-file or range requests; if tool output
+packet claims revision binding, also read its complete base-to-head diff, including
+special objects, and the whole head-revision enclosing function, class or top-level block of every hunk in a changed production or runtime file (application code, prompts, schemas, configuration, workflows and scripts; `git diff -W`), or verified absence; test, fixture, evidence, documentation and
+generated files are covered by the diff. Retrieve via bounded per-file or range requests; if tool output
 truncates, recover remaining content with narrower ranges within the fixed attempt
 deadline (600s for static-review §4; 1800s for advice §3; no timer reset). The
 model must directly read all content (fetching bytes into a script variable or
