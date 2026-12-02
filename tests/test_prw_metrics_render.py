@@ -66,3 +66,28 @@ def test_incomplete_repo_rendered_incomplete():
     assert rows and all("INCOMPLETE" in ln for ln in rows)
     assert prw_metrics.format_duration(m["merge_stats"][repo]["w2"]["all"]["p50"]) not in section1
     assert "INCOMPLETE" in out.split("## 7.")[1]
+
+
+def test_legacy_final_approval_title_is_a_stage_hint_not_status():
+    m = golden()
+    m["open_attention"] = [
+        dict(m["open_attention"][0], title=title, earliest_unmet=stage,
+             status=prw_metrics.parse_operational_title(title))
+        for title, stage in (
+            ("[fa] Old approval title", None),
+            ("[fa] Earlier observed stage", "stage:3-review"),
+            ("[waiting][fa] Canonical waiting title", None),
+            ("[ready] Canonical ready title", "stage:5-final-approval"),
+        )
+    ]
+    rows = [
+        [cell.strip() for cell in line.split("|")[1:-1]]
+        for line in prw_metrics.render(m).splitlines()
+        if line.startswith("| ") and "| [#100]" in line
+    ]
+    assert [row[5:7] for row in rows] == [
+        ["Stage 5 (title only)", "UNKNOWN"],
+        ["stage:3-review", "UNKNOWN"],
+        ["UNKNOWN", "waiting"],
+        ["stage:5-final-approval", "ready"],
+    ]
