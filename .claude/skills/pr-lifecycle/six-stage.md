@@ -30,7 +30,9 @@ When `status` transitions to `blocked` on a human-only gate (such as `MERGE APPR
 
 Keep existing `stage:*` labels (`stage:0-spec` through `stage:5-final-approval`) and PR-body stage/obligation records (`## PR Stage`) for historical reporting and gate verification. The label and body record must identify the same earliest unmet stage, while the title `[status][short detail]` reports live operational state. On migration, preserve unrelated labels, holds and all stage history.
 
-| Stage | Title prefix | Title suffix | Label | Work and exit proof |
+The title markers in the table are legacy references for reading existing PRs, not for writing titles. Use the operational format above for all new or updated titles.
+
+| Stage | Legacy title prefix | Legacy title suffix | Label | Work and exit proof |
 |---|---|---|---|---|
 | 0 Specification | `[sp]` | `[specification]` | stage:0-spec | Draft opened; outside the compact route, seven elements, stories and mock/exemption complete in the required artifact. The compact route records its outcome, acceptance, checks and limits in the PR body. |
 | 1 Coding | `[cd]` | `[coding]` | stage:1-coding | Scoped implementation and applicable causal RED/GREEN, focused checks and correctness review complete. |
