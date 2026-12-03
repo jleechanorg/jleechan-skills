@@ -918,9 +918,14 @@ def render(metrics):
     rows = []
     for pr in metrics.get("open_attention") or []:
         repo = pr["repo"]
+        stage = pr.get("earliest_unmet")
+        if not stage:
+            marker = _TITLE_STATUS.match(pr["title"])
+            if marker and marker.group(1).strip().lower() == "fa":
+                stage = "Stage 5 (title only)"
         rows.append([_cell(repo), "[#%s](%s)" % (pr["number"], pr["url"]), _cell(pr["title"]),
                      _cell(pr["owner"]), format_duration(pr.get("age_sec")),
-                     _cell(pr.get("earliest_unmet") or "UNKNOWN"), _cell(pr.get("status") or "UNKNOWN"),
+                     _cell(stage or "UNKNOWN"), _cell(pr.get("status") or "UNKNOWN"),
                      _INCOMPLETE if repo in bad else "OK"])
     if rows:
         out += _table(["Repository", "PR", "Title", "Owner", "Age", "Earliest unmet stage", "Status",

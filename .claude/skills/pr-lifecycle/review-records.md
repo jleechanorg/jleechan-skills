@@ -94,7 +94,7 @@ actual job/result handle, callback or scheduled check, responsible result
 owner, and due time when applicable. At the due time, inspect the handle once;
 if it failed or its wake was missed, update the record and recover without a
 polling or sleep loop. The retry limit and uncertain-mutation rules in the
-[PR workflow manager](../pr-workflow-manager/SKILL.md#endpoint-lanes-and-waiting)
+[PR workflow manager](../pr-workflow-manager/SKILL.md#terminal-goal-and-entry-contract)
 remain in force.
 
 **Blocking dependency PR ownership:** When progress depends on a blocking dependency PR, the executing agent/driver must retain ownership of the blocking dependency through its required endpoint or verify an accepted handoff to a confirmed executing owner. Merely delivering a handoff message or task note does not relieve ownership or unblock the parent; delivery alone is not enough, and the parent blocker remains preserved until the dependency reaches its verified endpoint or active handoff acceptance is proven.
