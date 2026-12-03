@@ -10,3 +10,5 @@ canonical package root, resolve `../../../.claude/skills/browser-control/SKILL.m
 instead. Use the path appropriate to the inspected package location.
 
 Keep browser automation headless by default. Use cookie transfer only with explicit authorization for the requested authenticated content. For deterministic app testing, CI, isolated profiles, traces, video or multi-browser coverage, follow ../playwright-ui-testing/SKILL.md.
+
+For authenticated web portals when `aside-mcp` (`browser_profiles` -> `repl`) or `aside` CLI is available, follow [aside-browser-default](../aside-browser-default/SKILL.md) in background mode instead of stopping on a Chrome-only `browser` subagent (`Could not find DevToolsActivePort`). If a portal lands on a login screen with a pre-filled email/account (for example Apple ID / App Store Connect), click `Continue` and submit Aside's autofilled `Sign In` once before declaring login or 2FA blocked; stop only if an empty password prompt, Passkey, or 2FA challenge actually appears after submitting.
