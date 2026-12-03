@@ -237,8 +237,9 @@ class PeerOnlySendTargetTest(unittest.TestCase):
         self.assertIn("not the configured peer", mjs_res.stderr)
 
     def test_contact_handle_restating_the_peer_is_accepted(self) -> None:
-        result = _bridge("whoami", "--contact-handle", _PEER, INSTINCT_IMSG_CONTACT=_PEER)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        if _IS_MACOS:
+            result = _bridge("whoami", "--contact-handle", _PEER, INSTINCT_IMSG_CONTACT=_PEER)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
         mjs_res = _mjs("whoami", "--contact-handle", _PEER, INSTINCT_IMSG_CONTACT=_PEER)
         self.assertEqual(mjs_res.returncode, 0, mjs_res.stderr)
@@ -292,9 +293,10 @@ class ConfigJsonSupportTest(unittest.TestCase):
                     self.assertEqual(payload["contact"], _PEER)
                     self.assertEqual(payload["contact_source"], "config")
 
-                    bridge_res = _bridge("whoami", INSTINCT_CONFIG_FILE=str(cfg), **extra)
-                    self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
-                    self.assertIn(f"contact={_PEER}", bridge_res.stdout)
+                    if _IS_MACOS:
+                        bridge_res = _bridge("whoami", INSTINCT_CONFIG_FILE=str(cfg), **extra)
+                        self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
+                        self.assertIn(f"contact={_PEER}", bridge_res.stdout)
 
     def test_env_takes_precedence_over_config_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -303,15 +305,18 @@ class ConfigJsonSupportTest(unittest.TestCase):
             mjs_res = _mjs(
                 "whoami", INSTINCT_IMSG_CONTACT=_OTHER, INSTINCT_CONFIG_FILE=str(cfg)
             )
-            bridge_res = _bridge(
-                "whoami", INSTINCT_IMSG_CONTACT=_OTHER, INSTINCT_CONFIG_FILE=str(cfg)
+            bridge_res = (
+                _bridge("whoami", INSTINCT_IMSG_CONTACT=_OTHER, INSTINCT_CONFIG_FILE=str(cfg))
+                if _IS_MACOS
+                else None
             )
         self.assertEqual(mjs_res.returncode, 0, mjs_res.stderr)
         payload = json.loads(mjs_res.stdout)
         self.assertEqual(payload["contact"], _OTHER)
         self.assertEqual(payload["contact_source"], "env")
-        self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
-        self.assertIn(f"contact={_OTHER}", bridge_res.stdout)
+        if bridge_res is not None:
+            self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
+            self.assertIn(f"contact={_OTHER}", bridge_res.stdout)
 
     def test_env_succeeds_even_if_config_json_is_malformed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -320,13 +325,16 @@ class ConfigJsonSupportTest(unittest.TestCase):
             mjs_res = _mjs(
                 "whoami", INSTINCT_IMSG_CONTACT=_PEER, INSTINCT_CONFIG_FILE=str(cfg)
             )
-            bridge_res = _bridge(
-                "whoami", INSTINCT_IMSG_CONTACT=_PEER, INSTINCT_CONFIG_FILE=str(cfg)
+            bridge_res = (
+                _bridge("whoami", INSTINCT_IMSG_CONTACT=_PEER, INSTINCT_CONFIG_FILE=str(cfg))
+                if _IS_MACOS
+                else None
             )
         self.assertEqual(mjs_res.returncode, 0, mjs_res.stderr)
         self.assertEqual(json.loads(mjs_res.stdout)["contact"], _PEER)
-        self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
-        self.assertIn(f"contact={_PEER}", bridge_res.stdout)
+        if bridge_res is not None:
+            self.assertEqual(bridge_res.returncode, 0, bridge_res.stderr)
+            self.assertIn(f"contact={_PEER}", bridge_res.stdout)
 
     def test_fail_closed_when_config_empty_or_malformed(self) -> None:
         cases = [
