@@ -113,4 +113,6 @@ Inspect enrollment, hold, current candidate, owner, and last verified result
 
 Acceptance examples: a due, idle owner receives one wake; a busy or unverifiable owner gets none; an uncertain delivery is reconciled without a duplicate; a verified resume trigger can unblock a held step only after the hold is lifted; a Stage 5 marker with a failed or unverified required check does not end monitoring; and a head change neither inherits READY nor overrides a cancellation or expiry.
 
+Example diagnostic after a confirmed wake: **Owner:** verified branch driver (role only); **Delivery:** received; **Last verified work:** unknown; **Next check:** look for an execution receipt tied to this head. If CI is green but no owner execution is observed, show the CI result separately. Neither the receipt time nor the CI time becomes the owner's last execution time.
+
 [The jleechan-skills PR Workflow Manager](../../.claude/skills/pr-workflow-manager/SKILL.md) is one implementation. Its stages, review routes, and host tooling are optional for teams implementing this spec.
