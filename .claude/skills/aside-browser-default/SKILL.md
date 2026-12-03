@@ -68,7 +68,7 @@ Aside is a Y Combinator–backed AI-native Chromium browser launched June 2026. 
 2. **Inspect only tabs relevant to the task.** Do not read, print, or interact with unrelated personal tabs. If the CLI/MCP transport itself fails, use isolated headless Chromium.
 3. **For complex multi-step work** (scraping, public-data lookups, forms), prefer `aside "..."` NL agent with `--effort ultrabrowse`.
 4. **For deterministic scripted work** (screenshot a URL, click a button, fill a form), prefer `aside repl "..."` with the Playwright-shaped API (`openTab`, `snapshot`, `listBrowserTabs`).
-5. **For agent-runtime MCP tool exposure** (Claude Code/Codex/Antigravity tool calls), use `mcp__aside-mcp__*` (`browser_profiles` -> `repl`) if the runtime exposes it; otherwise drop to `aside repl` from a terminal tool call. In Antigravity (`agy`), if `/browser` invokes a Chrome-only `browser` subagent that fails with `Could not find DevToolsActivePort`, drive `aside-mcp` directly instead of treating Chrome DevTools as a hard blocker.
+5. **For agent-runtime MCP tool exposure**, use `mcp__aside-mcp__*` (`browser_profiles` -> `repl`) if the runtime exposes it; otherwise drop to `aside repl` from a terminal tool call. If `/browser` invokes a Chrome-only `browser` subagent that fails with `Could not find DevToolsActivePort`, drive `aside-mcp` directly instead of treating Chrome DevTools as a hard blocker.
 6. **Otherwise use** `mcp__playwright-mcp` (headless Chromium) in an isolated context.
 
 ### Authentication and API boundary
