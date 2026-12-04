@@ -6,6 +6,44 @@ when-to-use: Before /er, /green, gate fixes, or AO worker dispatch on a PR that 
 
 # /es — Evidence Standards (user scope)
 
+## Choose proof by claim
+
+Derive claims from the complete diff, including platform-specific paths and
+visible copy. For a fix, show the symptom on BEFORE and the corrected outcome
+on AFTER with equivalent input and starting state. For a feature, BEFORE shows
+the previous experience or absence. Bind each artifact to the revision actually
+run, or served for UI; an AFTER pre-click state is not a BEFORE implementation.
+Apply existing [lifecycle exceptions](../pr-lifecycle/exceptions.md#proportional-exceptions-and-fast-paths).
+
+| Claim | Minimum proof |
+|---|---|
+| Static UI, including copy | Matched captioned screenshots or readable settled frames from continuous captioned video, on each affected platform and at required viewports. |
+| UI interaction, loading, motion, timing or streaming | Matched continuous captioned captures of the real app, from before the action through the settled result on each revision. |
+| Non-UI, self-contained deterministic logic | Focused baseline/candidate tests and affected regressions; no browser, server or provider call for a claim that crosses none of those boundaries. |
+| Non-UI service, auth, persistence or integration | Exercise the real entry point and the dependencies needed for the claim; keep raw request/response and separate readback of claimed durable effects. No UI media unless there is also a UI claim. |
+| Live provider or deployed behavior | Exercise the actual provider or the actual serving revision/configuration, respectively. An emulator or replay does not prove that boundary. |
+
+### Strict UI evidence: real app, no fabricated states
+
+Run the real app on the affected platform. For backend-driven states, render
+responses from running backend code on a local server or deployed preview.
+For offline native UI, capture the actual app build and, if claiming a save,
+verify it by loading it back from the real on-device store. Fixture injection,
+stubbed app endpoints or fabricated DOM do not prove UI integration. Seeded
+test data is fine; disclose any emulator, replay or substitute and limit the
+claim to the boundaries exercised. See [Backend comparison by claim](#backend-comparison-by-claim)
+for controlled data and external responses. Do not retest unrelated boundaries.
+
+### UI changes require a genuine implementation BEFORE/AFTER comparison
+
+If no applicable baseline is safe to capture (or, for a non-fix claim, recover),
+record `BEFORE: WITHHELD — <reason>` and withhold the comparison claim. This
+waives no separate bug reproduction, applicable backend, review or publication requirement.
+
+After each evidence pass, state what it proves and what remains untested in
+both the bundle and the user update. An observed acceptance violation is a
+FAIL, not an untested limitation ([/er check 9](../evidence-review/SKILL.md#9-observed-acceptance-violations)).
+
 ## Claim-proportionate evidence and publication
 
 For proportional evidence classes, follow [pr-lifecycle](../pr-lifecycle/exceptions.md#proportional-exceptions-and-fast-paths). For PR-description publication, follow its [stage-exit receipt contract](../pr-lifecycle/six-stage.md#evidence-attached-to-every-stage-exit). This skill owns evidence content and integrity, not a second lifecycle policy.
@@ -41,14 +79,6 @@ Compact proof still retains the entire claim-scoped raw evidence set, along
 with primary artifacts, source provenance and hashes; mark irrelevant
 server/PID/provider fields N/A with reasons instead of inventing runtime
 metadata. Source hashes alone do not prove execution.
-
-## Summary
-
-Evidence must **prove what you claim**. The strongest evidence is a raw request/response capture from the real production code path; a unit test in isolation proves only its bounded deterministic claim, not a live boundary. Match proof to the claim, label every claim with its evidence layer, and never substitute a green test suite for proof of integration correctness. This file is the policy; the companion files (see § Cross-references) cover structure and recording.
-
-- **Diff-Derived Claim Coverage (Including Platform-Divergent Paths):** Evidence must cover every user-visible behavior the diff adds or changes, not only the PR's stated claims; build the claim list from the diff itself (see `evidence-coverage`). For visible copy, show the label or its absence in the matching rendered state on each revision. Source quotes alone apply only to verified non-rendered changes with no runtime impact. Code that runs on only one platform (`Platform.OS` branches, `*.web.*`/`*.native.*` files, `window`/`document`/`history` listeners, native-only modules) must be listed path by path, with its user-visible behavior proved on the platform where it executes.
-
-**After any evidence-gathering pass, you MUST reconfirm** what the evidence proves and what it does NOT prove, in your response to the user as well as in the bundle's "What This Evidence Does NOT Prove" section. That section lists untested scope only: observed behavior that the user's acceptance or the UI's own disclosure forbids is a FAIL, never a limit or follow-up (`evidence-review` check 9).
 
 ## Continuous video only — slideshows are forbidden
 
@@ -120,20 +150,6 @@ sanitized evidence; never expose credentials or sensitive payloads.
   [end2end-testing](../end2end-testing/SKILL.md#qualify-the-incidents-behavior-boundary).
   Do not claim live provider behavior, auth, persistence or timing for an external
   boundary replaced by replay.
-
-### Strict UI Evidence Invariant: Mocks Forbidden — Real Server UI Required
-
-Synthetic mock JSON, DOM fixture injection, or calling frontend rendering functions with hand-crafted JSON in the browser console is **strictly forbidden for UI evidence**. Only UI driven by a **real running server** (local development server or live deployed preview) rendering real backend responses is valid Layer 2 UI evidence. Unit and mocked-fixture captures are supporting evidence only and do NOT prove UI integration correctness.
-
-### UI changes require a genuine implementation BEFORE/AFTER comparison
-
-Compare the rendered **pre-change implementation (BEFORE)** and **candidate implementation (AFTER)** for every user-visible change. Apply the [lifecycle proof rules](../pr-lifecycle/exceptions.md#proportional-exceptions-and-fast-paths): matched captioned screenshots or readable settled frames in captioned video for static claims; continuous captioned video for sequence claims. Keep required desktop/mobile coverage.
-
-- Use comparable route, scenario, account/role, starting data/state, viewport and theme on both revisions; disclose unavoidable differences. For a new feature, BEFORE shows its actual prior absence or previous experience.
-- Bind each capture to the actual served app/build SHA and capture-driver revision (plus any dirty diff/hash), exact launch/capture commands, original UTC capture time, environment, and raw artifact paths/hashes. A checkout SHA alone does not establish which code the browser received.
-- A candidate-only journey's pre-click and post-click states are **not** a pre-change baseline. Never fabricate BEFORE with DOM edits, fixtures, relabelled AFTER media or an unverified PR-body claim.
-- Preserve original raw media, timestamps and provenance. Map captioned, trimmed or redacted derivatives to their raw source hashes and transformation commands; never overwrite or retimestamp originals. Open both images, or play both videos and extract relevant frames, to verify the claimed difference.
-- Reuse verified captures only after the delta-and-claim applicability check (§ Evidence Staleness Tolerance); do not rerun them merely because HEAD moved. If no applicable baseline can safely be captured (or, for a non-fix claim, recovered), record `BEFORE: WITHHELD — <reason>` and withhold the comparison claim. Never reproduce unsafe behavior just to obtain media. This waives no separate bug-reproduction, real-server, review or publication requirement.
 
 ## Evidence Envelope Declaration (breadth claims: "all / per / each / every / across N")
 
@@ -278,22 +294,15 @@ and [pr-lifecycle](../pr-lifecycle/SKILL.md) are the maintained sources.
 
 ## UI/media proof
 
-For UI claims, use a real running server rendering real backend responses and
-follow [ui-video-evidence](../ui-video-evidence/SKILL.md) plus the lifecycle's
-visual gate. Mocks, DOM injection and hand-crafted browser data can support unit
-claims but never prove UI integration. Unless an explicit lifecycle exception
-applies, capture comparable BEFORE/AFTER implementations; use desktop 1440×900
-and mobile 375×812 coverage where applicable. Interaction, navigation, streaming,
-animation, transition, loading and timing claims require captioned video; a simple static visual may
-use matched captioned screenshots with the reason recorded.
-
-Bind each capture to the served app/build SHA, capture-driver revision, dirty
-diff/hash, exact commands, original UTC time, environment and raw artifact
-paths/hashes. Preserve raw media and map every derivative to its source hash and
-transformation command. A candidate pre/post journey is not a pre-change
-baseline; if no applicable baseline can safely be captured (or, for a non-fix
-claim, recovered), record
-`BEFORE: WITHHELD — <reason>` and withhold the comparison claim.
+Follow [the claim-to-proof table](#choose-proof-by-claim), [ui-video-evidence](../ui-video-evidence/SKILL.md)
+and the lifecycle visual gate. Use comparable route, role, data, state, theme
+and viewport; disclose differences. Cover desktop 1440×900 and mobile 375×812
+where applicable. Bind each capture to the served SHA, capture-driver revision,
+dirty diff/hash, exact commands, original UTC time, environment and raw
+paths/hashes. Map captions, trims and redactions to their raw source hashes and
+transformation commands. Keep originals unchanged. Open both images or play
+both videos and inspect the relevant frames. Reuse prior proof only after
+[delta and claim review](#evidence-staleness-tolerance--the-delta-and-the-claim-decide-not-the-path).
 
 Published screenshots must render inline (not text-only links); use width `450`
 for desktop and `360` for mobile comparison tables (`800` for a side-by-side
