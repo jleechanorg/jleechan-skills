@@ -45,6 +45,11 @@ reconstructed from current backend source.
    provider-configuration patch and preserve a canonical diff plus its hash.
 5. Verify that the captured request actually loaded every prompt file or
    instruction proposed for change. Source-code presence is not runtime proof.
+   When the prompt already asks for a missing field, check whether the exact
+   path is writable in the schema sent to that provider. Compare another
+   affected provider's captured contract when its behavior differs. Follow the
+   active repository's model-contract skill, linked from its instructions or
+   skill catalog, for project-specific field and persistence rules.
 
 If no qualifying raw row exists, report `NOT-YET-CAPTURED`. A
 backend-generated reconstruction is an explicitly labeled fallback for an
