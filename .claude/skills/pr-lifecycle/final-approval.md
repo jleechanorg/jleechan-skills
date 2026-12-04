@@ -13,12 +13,20 @@ seat are genuinely unavailable. Use [advice](../advice/SKILL.md) for eligibility
 not count the driver, a repeated instance of an already-counted seat, a
 partial or stale vote, or a review that reached a blocking finding. Findings remain review evidence, even when the vote does not count.
 
+Apply [advice's reconciliation](../advice/reconciliation.md#5-reconcile-and-report)
+before fallback: a competent blocking objection remains `NOT APPROVED` and
+must be fixed first, whether or not that review counts as a vote. P1/P2
+dispositions follow that reconciliation and do not block by themselves.
+
 Before substitution, record every applicable external lane in the existing
 ledger, with original attempt/probe time, scope, outcome and share-safe receipt,
 or a specific, substantiated reason why it could not be attempted. State
 quota/reset, transport failure, authorization boundary or deadline separately.
 A viable unattempted or still-running seat is not blocked. A known reset
-within the applicable allowed wait is not exhaustion. Lack of approvals,
+within an allowed wait is not exhaustion. A reset counts as within an allowed
+wait only when the selected reviewer policy already allows that named seat's
+wait and its deadline remains open; this section starts and extends no wait.
+Lack of approvals,
 budget or alternate seats cannot waive a quorum or stricter gate. Fix competent
 blocking findings; do not relabel a negative verdict as unavailable. Publish
 the complete share-safe attempt record both in the PR and to the user before
@@ -75,12 +83,28 @@ repositories; otherwise use the applicable generic phase. During
 final closeout the linked record and generated status satisfy the general
 stage and ledger synchronization requirements for these live fields. Do not
 rewrite the covered checkpoint to show a transition. Any change to covered
-prose, ledger or evidence requires fresh applicable final review. Any PR-body update to publish or withdraw readiness or its receipt
-must use a conditional edit, true block-level update, or verified exclusive
-write ownership until readback; an unguarded whole-body replacement is not
-safe even with post-write verification. If none is available, preserve the
-receipt in the linked task history and keep the gate open. Publish the
-unchanged attributed receipt with generated status WITHHELD. Check the
+prose, ledger or evidence requires fresh applicable final review. Any PR-body
+update to publish or withdraw readiness or its receipt must use one of two
+paths: an atomic conditional edit, or a block-level update under verified
+exclusive ownership across the fresh authoritative read, write and readback.
+An unguarded whole-body replacement is not safe even with post-write
+verification. For the atomic path, the predicate must bind the
+expected receipt SHA256 and reviewer/invocation attribution as the attempt
+identity, expected generated status, and applicable frozen claim-body digest
+and current PR head/base and body revision. The initial publication may expect
+both stamp and status to be absent on its first stamp; compare existing values
+explicitly on later writes. Absence is not a wildcard for a later write. A
+transition to `FINAL_READY` expects the same attempt's receipt and its current
+`WITHHELD` status. A readiness withdrawal expects that same attempt's receipt
+and its current `FINAL_READY` status. Marker boundaries and status text alone
+do not identify the attempt. If neither guard is available, preserve the
+receipt in the linked task history, leave public readiness unverified, and do
+not overwrite public state. Publish the unchanged attributed receipt with
+generated status `WITHHELD` only through one of these guarded write paths. For example, if
+attempt A reads its own `FINAL_READY`, then attempt B publishes a newer
+receipt and `FINAL_READY`, A's withdrawal predicate for A's receipt and
+revision fails, so A makes no edit and must read back B's current state.
+Check the
 authoritative tuple before writing FINAL_READY: exact
 receipt and reviewer attribution, head/base, effective diff, spec and rendered
 PR claims, governing requirements, eligible votes/findings, evidence, live
