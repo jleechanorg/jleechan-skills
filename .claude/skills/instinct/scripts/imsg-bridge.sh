@@ -4,13 +4,12 @@
 # Verbs: probe | read | send | whoami
 # Exit codes match instinct.mjs so callers keep one contract:
 #   0 ok, 2 bad usage, 3 missing dependency, 4 not signed in / unreadable DB,
-#   5 contact not found, 6 delivery NOT confirmed.
+#   5 contact not found, 6 delivery NOT confirmed, 8 recipient refused,
+#   9 possibly sent but unverified.
 #
-# WHY THIS EXISTS: WhatsApp Web needs a linked device, a browser profile lock, a
-# desktop UA (WhatsApp serves an "update Chrome" wall to a headless UA) and a
-# hydration-aware probe. iMessage needs none of that: Messages.app and imagent are
-# already running and signed in as the user, a send does not steal focus, and it
-# works from a scheduler or over SSH.
+# WHY THIS EXISTS: iMessage uses Messages.app and imagent, which are already
+# running and signed in as the user; a send does not steal focus, and it works
+# from a scheduler or over SSH.
 #
 # WHAT IT DOES NOT DO: it never claims delivery it did not observe. `send` writes
 # the row, then reads the message store back and compares the stored text to
@@ -33,6 +32,45 @@ set -uo pipefail
 # variable, and every guard compared the recipient against itself. A send reaches
 # exactly one configured peer; to message anyone else you change the peer.
 PEER_HANDLE="${INSTINCT_IMSG_CONTACT:-}"
+if [ -z "${PEER_HANDLE//[[:space:]]/}" ]; then
+  PEER_HANDLE=""
+fi
+CONFIG_FILE="${INSTINCT_CONFIG_FILE:-$HOME/.config/instinct/config.json}"
+case "$CONFIG_FILE" in
+  "~/"*) CONFIG_FILE="$HOME/${CONFIG_FILE#\~/}" ;;
+esac
+read_config_contact() {
+  local cfg="$1"
+  [ -f "$cfg" ] || return 0
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$cfg" <<'PY' && return 0
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+    val = data.get("imsg_contact") if isinstance(data, dict) else None
+    if isinstance(val, str) and val.strip():
+        sys.stdout.write(val.strip())
+except Exception as exc:
+    sys.stderr.write(f"imsg-bridge: warning: failed to read {sys.argv[1]}: {exc}\n")
+PY
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e '
+const fs = require("node:fs");
+try {
+  const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const v = data && typeof data === "object" ? data.imsg_contact : null;
+  if (typeof v === "string" && v.trim()) process.stdout.write(v.trim());
+} catch (e) {
+  process.stderr.write(`imsg-bridge: warning: failed to read ${process.argv[1]}: ${e.message}\n`);
+}
+' "$cfg"
+  fi
+}
+if [ -z "$PEER_HANDLE" ]; then
+  PEER_HANDLE="$(read_config_contact "$CONFIG_FILE")"
+fi
 CONTACT_HANDLE="$PEER_HANDLE"
 DB="${IMSG_CHAT_DB:-$HOME/Library/Messages/chat.db}"
 
@@ -183,7 +221,7 @@ valid_handle() {
 }
 
 require_contact() {
-  [ -n "$CONTACT_HANDLE" ] || die "no contact configured; export INSTINCT_IMSG_CONTACT (E.164 phone or Apple ID email), or pass --contact-handle" 5
+  [ -n "$CONTACT_HANDLE" ] || die "no contact configured; export INSTINCT_IMSG_CONTACT (E.164 phone or Apple ID email), or set imsg_contact in ~/.config/instinct/config.json" 5
   valid_handle "$CONTACT_HANDLE" || die "contact handle '$CONTACT_HANDLE' is not a valid phone number or Apple ID email" 5
 }
 
@@ -447,7 +485,7 @@ case "$VERB" in
   read)   do_read ;;
   probe)  do_probe ;;
   whoami)
-    printf 'transport=imessage contact=%s db=%s\n' "${CONTACT_HANDLE:-<unset: export IMSG_CONTACT_HANDLE>}" "$DB"
+    printf 'transport=imessage contact=%s db=%s\n' "${CONTACT_HANDLE:-<unset: set INSTINCT_IMSG_CONTACT or ~/.config/instinct/config.json>}" "$DB"
     ;;
   *) die "unknown verb '$VERB'; use probe | read | send | whoami" 2 ;;
 esac
