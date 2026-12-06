@@ -94,8 +94,21 @@ Build one explicit ownership table before spawning any remote session. Every in-
 
 ## Phase 4 — `/nextsteps` publication and offline verdict
 
-1. Run `/nextsteps` (default lean mode: independent nextsteps `.md` doc with TOC + bead via `br` + learnings + daily activity) and publish directly to `$ROADMAP_DIR`'s `origin/main` when configured.
-2. Close the turn with:
+1. Run `/nextsteps` (default lean mode: independent nextsteps `.md` doc with TOC + bead via `br` + learnings + daily activity) and publish a **self-contained roadmap doc categorized by `cmux` workspace and surface** (`$ROADMAP_DIR/nextsteps-cmux-transfer-<YYYY-MM-DD>.md`, or appended dated section) directly to `$ROADMAP_DIR`'s `origin/main` when configured:
+   - **Mandatory per-workspace / per-surface structure**: include one `## <workspace name>` section per in-scope workspace (in sidebar index order), with a `### <surface title> (<cli>)` subsection per surface containing:
+     - `worktree` / `cwd`, `repo`, `branch`, and exact `HEAD` SHA
+     - PR URL + stage + CI status
+     - Remote mirror session + attach command (`ssh -t <host> "tmux attach -t <session>"`)
+     - Cloud peer owner (`/dot` account or `/instinct`)
+     - Exact next action to Stage 5
+     - Explicit human-only gates
+   - Keep every subsection completely self-contained so a cold reader or restored `agyc` pane never needs chat scrollback.
+2. **Reconnect / Return-from-Offline Sync** (when returning online or recovering exited local panes):
+   - Re-enumerate fresh `cmux` refs first (`cmux-cli-restore` Trap 12; never reuse pre-offline workspace or surface refs).
+   - Restore exited `agy` panes with `agyc`, leaving active panes untouched.
+   - Coordinate with `/instinct` and all configured `/dot` accounts to capture what they drove offline.
+   - Steer each restored pane to sync with its remote `/lm` (`linux-mirror`) worker and the workspace/surface roadmap doc without creating duplicate writers.
+3. Close the turn with:
    - Explicit **`SAFE TO GO OFFLINE: YES | NO`** verdict (naming any host-bound local lanes that pause on sleep and any unconfirmed mirror).
    - Complete **Mac ↔ Linux ↔ Cloud ownership map** with zero duplicate writers, attach commands (`ssh -t <host> "tmux attach -t <session>"`), and **verbatim 2–3 sentence receipts** per lane.
    - Complete **Pushed / salvaged artifacts** list (PR URLs, remote branches, exact SHAs).
