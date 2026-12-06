@@ -89,7 +89,7 @@ Build one explicit ownership table before spawning any remote session. Every in-
 
 1. For **every** remote lane (both newly launched and already-running coordinated mirrors), read back independently:
    - The coder's **2–3 sentence receipt verbatim**, labeled with host, CLI/model, tmux session, dispatch marker, and observation time.
-   - Independent proof of its **first task-specific action** (live `first-action` artifact, `gh`/`git`/`curl`/`bq`/test output in the lane's pane or transcript, and live `dead=0` process state).
+   - Independent proof of its **first task-specific action** (live `first-action` artifact, `gh`, `git`, `curl`, `bq`, or test output in the lane's pane or transcript, and live `dead=0` process state).
 2. Flag any lane that failed to sign in (e.g., OAuth prompt), exited (`dead=1`), hit quota, or produced no first action as `UNCONFIRMED` or `BLOCKED` — never fold it into a blanket "all started" claim.
 
 ## Phase 4 — `/nextsteps` publication and offline verdict
