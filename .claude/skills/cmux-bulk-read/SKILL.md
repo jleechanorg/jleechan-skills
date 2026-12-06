@@ -130,10 +130,9 @@ Every child brief must carry, verbatim, the following contract (children do not 
 5. **Finding labels** — `WORKING`, `IDLE_NEEDS_STEER`, `IDLE_COMPLETE`, `PARKED_OPERATOR`, `DIALOG_BLOCKED`,
    `MALFORMED_TOOL_CALL`, `QUOTA_BLOCKED`, `STOOD_DOWN_DUPLICATE`, `WEDGED_PROCESS`, `SHELL`. `WORKING` may carry
    the `review-churn` qualifier; there is no separate label for it.
-6. **What to extract** — open PR numbers + titles, branch, worktree/cwd from the footer, repo, the assigned task,
-   whether it duplicates another surface's PR/branch, and the last substantive activity with recency evidence.
+6. **What to extract** — ALL original user goals from the full scrollback (not just the latest turn), open/draft sibling PR numbers + titles, branch, worktree/cwd from the footer + `git status --porcelain` + unpushed commit count, repo, whether any previously cited upstream blocker has since merged/cleared, whether the lane paused on an unnecessary permission stop, whether it duplicates another surface's PR/branch, and the last substantive activity with recency evidence.
 7. **Output shape** — one block per surface: workspace › surface title (CLI), file + lines_read/total, two-sample
-   plus gate checks, class, PR/branch/worktree, ≤3 verbatim evidence quotes with line numbers, off-track yes/no with
+   plus gate checks, **Original-Goal Ledger** (each original goal -> `WIP` / `MET` / `UNFINISHED_LLM` / `BLOCKED_HUMAN`), class, PR/branch/worktree, ≤3 verbatim evidence quotes with line numbers, off-track yes/no with
    one-sentence reason, `Resolvable by:` (see § Resolvability triage below), and `Proposed steer:` (exact command, or
    `none`). End with `SHARD_OFF_TRACK_COUNT=<n>` / `SHARD_WORKING_COUNT=<n>`.
 
@@ -172,6 +171,31 @@ Binding rules:
 
 A report that labels work `HUMAN` without naming one of the five human classes and quoting the source is
 non-compliant and must be re-derived before it is published.
+
+## Original-Goal Completion & Cleared-Blocker Gate (before `IDLE_COMPLETE` or `PARKED_OPERATOR`)
+
+Never classify an idle surface as `IDLE_COMPLETE` or `PARKED_OPERATOR` from its tail or latest PR alone.
+Before assigning either label, verify all four checks live against the full buffer, worktree, and GitHub
+(incident `jleechan-9p5e`, 2026-12-05 — four surfaces sat idle while the coordinator trusted prior-tick
+`"parked"` labels):
+
+1. **All original user goals in full scrollback:** Walk back to the earliest user goals/directives in the
+   buffer and map every one to `WIP`, `MET`, `UNFINISHED_LLM`, or `BLOCKED_HUMAN`. Finishing or closing one
+   PR does not complete a surface that still owns another original goal.
+2. **Sibling open/draft PRs & dirty worktrees:** Check `gh pr list` for sibling open/draft PRs in the same
+   branch/feature family AND run `git -C <worktree> status --porcelain` plus `git -C <worktree> rev-list --count HEAD --not --remotes`.
+   Uncommitted edits, unpushed commits, or an untouched open/draft sibling PR ⇒ `IDLE_NEEDS_STEER`.
+3. **Cleared upstream blockers:** Re-verify every external/upstream blocker cited in the lane's last turn
+   live (`gh pr view` for prerequisite PRs, shared budget holders, or preview/CI failures). If a prerequisite
+   PR merged or a cap cleared while the lane was idle ⇒ `IDLE_NEEDS_STEER` (resume unblocked work).
+4. **Unnecessary permission stops:** If a lane stopped to ask confirmation for routine reversible workflow
+   steps already inside authorized scope (e.g., `"confirm whether you want Draft PR #N driven through /prw"`,
+   running nonprod tests, fixing CI/lint, opening a draft PR) ⇒ `IDLE_NEEDS_STEER`.
+
+Only when all four checks are clean and the sole remaining stop belongs to one of the five closed `HUMAN`
+classes (`merge approval`, `spend`, `credential`, `destructive`, `genuine product/scope choice`) may a
+surface be labelled `PARKED_OPERATOR` — and its card MUST state **why an LLM cannot clear it** and the
+**smallest human decision** required.
 
 ## The three idle-gate checks (identical screens only)
 
