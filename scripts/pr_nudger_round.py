@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -37,6 +38,21 @@ from render_pr_owner_nudger import DEFAULT_NAME, lane_targets  # noqa: E402
 
 HOME = Path.home()
 CONFIG = HOME / ".config/pr-owner-nudger/config.json"
+LAUNCHD_PLIST = HOME / "Library/LaunchAgents/org.prw.pr-owner-nudger.plist"
+
+
+def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
+    """The config the installed launchd scheduler reads, else the shared default.
+
+    Enrolling into a different file than the scheduler's leaves the PR unnudged.
+    """
+    try:
+        with open(plist, "rb") as handle:
+            args = plistlib.load(handle).get("ProgramArguments", [])
+        return Path(args[args.index("--config") + 1])
+    except (OSError, ValueError, IndexError, plistlib.InvalidFileException):
+        return fallback
+
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
 POLICY = Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "AGENTS.md"
 AGY_POLICY = HOME / ".gemini/GEMINI.md"
@@ -472,7 +488,8 @@ def prune(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--config", type=Path, default=None,
+                        help="defaults to the config the installed launchd scheduler reads")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("enroll", "retire", "retry-now"):
         cmd = sub.add_parser(name)
@@ -507,6 +524,8 @@ def main(argv=None):
     prune_cmd.add_argument("--prune-closed-after-hours", type=float,
                            help="hours after close/merge before pruning (default: config or 0)")
     args = parser.parse_args(argv)
+    if args.config is None:
+        args.config = default_config()
     if args.command == "retry-now":
         try:
             lane_targets(args.name)

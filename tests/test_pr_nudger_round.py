@@ -14,6 +14,19 @@ import pr_nudger_round as round_cli  # noqa: E402
 import pr_owner_nudger as nudger  # noqa: E402
 
 
+class DefaultConfigTest(unittest.TestCase):
+    def test_follows_installed_launchd_config_else_fallback(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as tmp:
+            plist = Path(tmp) / "unit.plist"
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": ["/bin/bash", "run.sh", "--config", "/x/live.json", "--apply"]}))
+            fallback = Path(tmp) / "config.json"
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/live.json"))
+            self.assertEqual(round_cli.default_config(Path(tmp) / "missing.plist", fallback), fallback)
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": ["/bin/bash", "run.sh"]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+
 class RoundTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
