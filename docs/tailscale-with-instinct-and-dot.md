@@ -1,117 +1,105 @@
-# Using Tailscale with Instinct and the Dot
+# Giving AI agents access to your machines with Tailscale
 
-How Jeffrey's agents reach his machines over the tailnet, what each agent can do
-through it, and how to onboard another cloud agent (Grokbot). Written 2026-12-06
-from the working setup; refresh the status table when something changes.
+How to let different kinds of AI agents work on your own computers over a
+private network, what each can do, and how to add another agent. Refresh the
+status table whenever the setup changes.
 
-Tailnet: `tail5eb762.ts.net`. Peers: `jeff-ubuntu` (Linux GPU box, 32 cores /
-RTX 4090), `jeffreys-macbook-pro` (Mac), and Instinct's worker node.
+The examples use a small tailnet with three kinds of peer: a Linux GPU box, a
+laptop, and an agent's worker node. Substitute your own names.
 
-Operational details for the tailnet itself (health checks, onboarding a peer,
-recovery ladder) live in the [/tailscale skill](../.claude/skills/tailscale/SKILL.md)
-and the transport ladder in
-[cross-machine-ssh-tier](../.claude/skills/cross-machine-ssh-tier/SKILL.md). This
-doc is the agent-level view: who uses which pattern and what they can do.
+For tailnet operations (health checks, adding a peer, recovery steps), keep a
+separate runbook next to this doc. This page is the agent-level view: which
+pattern each agent uses and what it can do.
 
 ## The two access patterns
 
 - **Pattern A: join the tailnet.** An agent that controls its own Linux box
-  installs Tailscale on it and SSHes from there. Used by Instinct.
-- **Pattern B: Funnel door.** A hosted cloud agent (ChatGPT, xAI) cannot install
-  Tailscale or join the tailnet. It reaches the machines through **dot-door**: a
-  Tailscale Funnel on each host that serves a token-protected HTTPS endpoint.
-  Used by the Dot, TestDot, and (below) Grokbot.
+  installs Tailscale there and connects over SSH from that node.
+- **Pattern B: Funnel door.** A hosted cloud agent (a chat assistant or a
+  vendor-hosted bot) cannot install Tailscale or join your tailnet. It reaches
+  your machines through a small service on each host: a Tailscale Funnel that
+  serves a token-protected HTTPS endpoint (called a "door" here).
 
-## Instinct (Pattern A: tailnet peer)
+Pick A when the agent runs on a machine you can enroll. Pick B when the agent
+lives in someone else's cloud.
 
-Setup, proven 2026-12-05/06:
+## Pattern A: agent as a tailnet peer
 
-- Instinct's worker node joined the tailnet with Jeffrey's Google login; key
-  expiry is disabled on the node.
-- A dedicated SSH keypair (`instinct-worker-1-1`) is authorized on both hosts.
-  The key's seed is in Jeffrey's vault; a rebuild is just the Google login
-  again. Tailscale SSH is off on purpose (it would ask for browser approval
-  each time); plain SSH with the dedicated key is used instead.
-- RustDesk (Google SSO sign-in) stays as a GUI fallback for the Mac.
+Setup:
 
-What Instinct can do through it:
+1. Install Tailscale on the agent's worker node and sign in to your tailnet.
+   Disable key expiry on that node so it does not drop off.
+2. Create a dedicated SSH keypair for the agent and add the public key to
+   `authorized_keys` on each host it should reach. Store the private key in a
+   password manager or vault, not in a repo.
+3. Prefer plain SSH with the dedicated key over Tailscale SSH if Tailscale SSH
+   would prompt for browser approval on every connection.
+4. Keep a GUI fallback (a remote desktop tool) for hosts where you sometimes
+   need to see the screen.
 
-- Run shell commands on both machines: tmux workers, CI/log pulls, file moves,
-  service restarts, driving the Ubuntu GPU box for build/video work.
-- Headless Mac access (cmux surfaces work; no GUI input needed).
-- Known wrinkle: the direct worker-to-jeff-ubuntu mesh path flaps; when it
-  does, Instinct hops through the Mac. Check `tailscale status` before
-  declaring a route dead.
+What the agent can do: run shell commands on the hosts, manage tmux sessions,
+pull CI logs, move files, restart services, and drive GPU work.
 
-## The Dot (Pattern B: Funnel door)
+Known wrinkle: the direct path between two peers can flap. Check
+`tailscale status` before declaring a route dead, and hop through another peer
+if needed.
 
-The Dot is a ChatGPT cloud agent with its own cloud computer, driven through
-the `/dot` skill. It cannot join the tailnet, so it uses **dot-door**:
+## Pattern B: Funnel door for hosted agents
 
-- Each host runs a Tailscale Funnel exposing a token-protected HTTPS endpoint:
-  - `https://jeff-ubuntu.tail5eb762.ts.net/exec`
-  - `https://jeffreys-macbook-pro.tail5eb762.ts.net/exec`
-- No token returns 401. A valid bearer token runs the command and returns the
-  result (200). Proven from the public internet on both hosts 2026-12-06, and
-  the Dot proved both doors from its own host the same day.
-- The door runs as a service and survives reboot. It has two modes:
+Each host runs a service that exposes `https://<host>.<tailnet>.ts.net/exec`
+through Tailscale Funnel.
+
+- A request with no token or a wrong token is rejected (404 or 401; choose one and
+  keep it consistent). A valid bearer token runs the command and
+  returns its exit code, stdout and stderr.
+- Request shape: JSON body with the command and an optional timeout, plus an
+  `Authorization: Bearer <token>` header.
+- The service runs under the host's service manager so it survives reboot.
+- It has two modes:
   - **Allowlist**: read-only commands (hostname, uptime, df, tmux ls).
-  - **Full shell**: any command as the host user. On since 2026-12-06 1:38 PM;
-    turn it off by deleting `~/.config/dot-door/full-shell` on that host.
+  - **Full shell**: any command as the host user. Enable it by creating a flag
+    file in the door's config directory, and disable it by deleting that file.
 - Every call is logged on the host.
-- Tokens are per agent and per machine (the Dot and TestDot have separate
-  tokens), so access is revocable per agent without disturbing the others.
-- Tokens are handed over through the owner-only Drive file "Dot door access
-  (owner-only).txt" or pasted by Jeffrey directly. Never in chat, never in
-  committed files. Vault copies are named `dot-door token (<agent>, <host>
-  Funnel)`.
+- Tokens are per agent and per machine, so you can revoke one agent without
+  affecting the others. To revoke, delete that agent's token file on the host.
 
-What the Dot can do through it: run shell commands on both machines from its
-own cloud computer - the same class of work as Instinct's SSH route (coding
-lanes, PR driving, checks), without any tailnet membership.
+What a hosted agent can do: run shell commands from its own cloud computer,
+the same class of work as Pattern A (coding, pull requests, checks), without
+joining the tailnet.
 
-## Grokbot (onboard via Pattern B)
+## Onboarding a new hosted agent
 
-Grokbot is an xAI Grok Bot (grok.com/product/bot): a hosted agent with its own
-cloud computer that works in Slack/Teams and signs in with Jeffrey's Google
-SSO. Like the Dot, it cannot join the tailnet, so it gets its own Funnel-door
-tokens. Steps:
-
-1. Mint a dedicated dot-door token for Grokbot on each host (same procedure
-   used for TestDot's tokens) and store them in the vault as
-   `dot-door token (Grokbot, jeff-ubuntu Funnel)` and
-   `dot-door token (Grokbot, Mac Funnel)`.
-2. Hand the keys over on an owner-only channel: share the "Dot door access
-   (owner-only).txt" Drive file to the Google account Grokbot's sign-in uses,
-   or paste the keys into Grokbot directly. Do not send tokens over Slack or
-   chat.
-3. Have Grokbot prove both doors from its side: no token returns 401; with its
-   token, a harmless command (hostname) returns 200 and the right hostname on
-   each door.
-4. Record the door URLs, token custody, and the rules in Grokbot's own
-   instructions: doors are for tasked work, every call is audit-logged, and a
-   leaked token means revoke-and-remint on that host only.
-5. To revoke: remove Grokbot's token from the door config on the host. Other
-   agents' tokens keep working.
+1. Mint a dedicated token for the agent on each host and store each one in your
+   vault under a clear name, such as `door token (<agent>, <host>)`.
+2. Hand the tokens over on an owner-only channel: paste them into the agent
+   yourself, or share a restricted file with the account the agent signs in
+   with. Never send tokens over chat or Slack.
+3. Have the agent prove both doors from its side: no token is rejected, and
+   with its token a harmless command (`hostname`) returns success and the
+   correct hostname on each door.
+4. Put the door URLs, token custody and rules in the agent's own instructions:
+   doors are for assigned work, every call is audit-logged, and a leaked token
+   means revoke and re-mint on that host only.
+5. To remove access later, delete the agent's token on each host.
 
 ## Security rules (all agents)
 
-- Tokens and keys are secrets: vault or the owner-only Drive file only. Never
-  in chat, Slack, committed files, or docs.
-- Tailscale hostnames and 100.x IPs are inventory, not secrets, but keep them
-  out of committed files (see [portability-env-vars](portability-env-vars.md)); resolve peers
-  live with `tailscale status` instead of hardcoding.
-- One token per agent per machine; revoke per agent, not globally.
-- Full-shell mode is the deliberate current posture behind the token + audit
-  log. If that ever feels too loose, fall back to allowlist mode per host.
-- A Funnel URL is public internet surface: the bearer token is the whole
-  boundary, so treat it accordingly.
+- Tokens and keys are secrets. Keep them in a vault or an owner-only file, never
+  in chat, Slack, committed files or docs.
+- Hostnames and tailnet IPs are inventory, not secrets, but keep them out of
+  committed files and resolve peers live with `tailscale status`.
+- One token per agent per machine. Revoke per agent, not globally.
+- Full-shell mode sits behind the token and the audit log. If that feels too
+  loose, fall back to allowlist mode on that host.
+- A Funnel URL is public internet surface. The bearer token is the whole
+  boundary, so treat it that way. Use long random tokens, review the audit log,
+  and rotate on any doubt.
 
-## Status (verified)
+## Status table template
+
+Keep one row per agent and record when you last verified it.
 
 | Agent | Route | State | Last verified |
 |---|---|---|---|
-| Instinct | Tailnet peer + SSH key to both hosts | Working; direct Ubuntu path flaps, hops via Mac | 2026-12-06 5:53 PM |
-| The Dot | Funnel doors, both hosts | Working (ran commands on both from its own host) | 2026-12-06 6:00 PM |
-| TestDot | Funnel doors, own per-machine tokens | Token handoff in progress | 2026-12-06 6:42 PM |
-| Grokbot | Funnel doors, own per-machine tokens | Working (token verified on both doors; key handoff to Grokbot pending) | 2026-12-06 8:27 PM |
+| Agent 1 | Tailnet peer + SSH key | Working / flapping / down | date |
+| Agent 2 | Funnel door, each host | Working / pending | date |
