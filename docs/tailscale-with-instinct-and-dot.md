@@ -114,4 +114,4 @@ tokens. Steps:
 | Instinct | Tailnet peer + SSH key to both hosts | Working; direct Ubuntu path flaps, hops via Mac | 2026-12-06 5:53 PM |
 | The Dot | Funnel doors, both hosts | Working (ran commands on both from its own host) | 2026-12-06 6:00 PM |
 | TestDot | Funnel doors, own per-machine tokens | Token handoff in progress | 2026-12-06 6:42 PM |
-| Grokbot | Funnel doors (planned) | Not yet onboarded | - |
+| Grokbot | Funnel doors, own per-machine tokens | Working (token verified on both doors; key handoff to Grokbot pending) | 2026-12-06 8:27 PM |
