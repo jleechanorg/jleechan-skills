@@ -1,0 +1,51 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  100000000000000000000001 = {isa = PBXProject; buildConfigurationList = 10000000000000000000000C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 100000000000000000000002; packageReferences = (10000000000000000000000A); productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004); };
+  100000000000000000000002 = {isa = PBXGroup; children = (100000000000000000000005, 100000000000000000000003); sourceTree = "<group>"; };
+  100000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000006); name = Products; sourceTree = "<group>"; };
+  100000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 10000000000000000000000D; buildPhases = (100000000000000000000007, 100000000000000000000008, 100000000000000000000009); buildRules = (); dependencies = (); name = Mairon; packageProductDependencies = (10000000000000000000000B); productName = Mairon; productReference = 100000000000000000000006; productType = "com.apple.product-type.application"; };
+  100000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Mairon/MaironApp.swift; sourceTree = "<group>"; };
+  100000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Mairon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  100000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000010); runOnlyForDeploymentPostprocessing = 0; };
+  100000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000011); runOnlyForDeploymentPostprocessing = 0; };
+  100000000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  10000000000000000000000A = {isa = XCLocalSwiftPackageReference; relativePath = "."; };
+  10000000000000000000000B = {isa = XCSwiftPackageProductDependency; package = 10000000000000000000000A; productName = MaironCore; };
+  10000000000000000000000C = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000012, 100000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  10000000000000000000000D = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000014, 100000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  100000000000000000000010 = {isa = PBXBuildFile; fileRef = 100000000000000000000005; };
+  100000000000000000000011 = {isa = PBXBuildFile; productRef = 10000000000000000000000B; };
+  100000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = auto; SWIFT_VERSION = 5.0; }; name = Debug; };
+  100000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = auto; SWIFT_VERSION = 5.0; }; name = Release; };
+  100000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {
+   CODE_SIGN_STYLE = Automatic;
+   CURRENT_PROJECT_VERSION = 1;
+   GENERATE_INFOPLIST_FILE = YES;
+   IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+   MACOSX_DEPLOYMENT_TARGET = 14.0;
+   MARKETING_VERSION = 0.1.0;
+   PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype;
+   PRODUCT_NAME = "$(TARGET_NAME)";
+   SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+   SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+   TARGETED_DEVICE_FAMILY = "1,2";
+  }; name = Debug; };
+  100000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {
+   CODE_SIGN_STYLE = Automatic;
+   CURRENT_PROJECT_VERSION = 1;
+   GENERATE_INFOPLIST_FILE = YES;
+   IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+   MACOSX_DEPLOYMENT_TARGET = 14.0;
+   MARKETING_VERSION = 0.1.0;
+   PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype;
+   PRODUCT_NAME = "$(TARGET_NAME)";
+   SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+   TARGETED_DEVICE_FAMILY = "1,2";
+  }; name = Release; };
+ };
+ rootObject = 100000000000000000000001;
+}
