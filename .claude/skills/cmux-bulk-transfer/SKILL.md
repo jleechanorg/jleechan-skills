@@ -44,11 +44,11 @@ Run both sides in parallel before mutating any git repo, tmux session, or peer c
 2. **Linux side (`$LINUX_REMOTE_HOST` read-only shard, in parallel with Mac shards)**:
    - Measure fresh resources: `top -bn2 -d1 | grep "%Cpu" | tail -1`, `free -h`, `df -h "$(diskm scratch-dir)" "$HOME"`.
    - Take a two-sample `tmux` audit (20s apart) across all live sessions/panes (`tmux list-panes -a`), inspect CLI quota state (Codex vs `agy` vs Claude), and inspect git dirty/unpushed status across recent checkouts under `$(diskm scratch-dir)` and `$HOME/.worktrees/`.
-   - For **Linux → Mac (`--to mac`)**: this Linux inventory IS the source scope — enumerate every running or stalled Linux tmux session, its checkout path, branch, HEAD SHA, dirty files, unpushed commits, and active subagent/swarm worktrees before standing anything down.
+   - For **Linux → Mac (`--to mac`)**, use the full inventory to detect conflicts. Only the selected sessions and their task worktrees enter phase 1. Record each checkout path, branch, HEAD SHA, dirty files, unpushed commits and active child workers.
 
 ## Phase 1 — Preserve the selected work
 
-Never transfer a lane or declare "safe to go offline" while local commits or uncommitted edits exist only on one machine.
+Preserve all required task inputs and edits before transferring ownership or declaring the source safe to disconnect.
 
 Match each task to its actual checkout using the repository, PR, branch and head SHA. A terminal can be open in a different checkout. Ask the active owner to checkpoint and stop writing before taking the final snapshot. Recheck branch, SHA, status and remote immediately before launch. If anything moved, reconcile with that owner first.
 
@@ -72,13 +72,13 @@ Build one row per source surface. Record the task, current writer, destination, 
 2. **Target host admission and CLI selection**:
    - Measure CPU idle, available RAM, free disk and I/O on both hosts. Below 10% idle, start no new work on that host. From 10% to below 25% idle limit concurrency and use only authorized overflow.
    - Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. Run a minimal non-sensitive prompt per distinct configuration before fan-out. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. Never copy credentials or switch the machine's default account.
-   - **Linux `agy` GNOME Keyring auth rule (mandatory)**: When launching `agy` over SSH into Linux `tmux`, always strip SSH environment variables before `agy` (resolving `agy` via `command -v agy`):
+   - **Linux `agy` GNOME Keyring auth rule (mandatory)**: Set the shell variable `target_model` to the verified model. When launching `agy` over SSH into Linux `tmux`, strip SSH environment variables before `agy`:
      ```bash
      AGY_BIN=$(command -v agy) || { echo "ERROR: agy not found on PATH" >&2; exit 127; }
      env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY \
        DISKM_SCRATCH="$SCRATCH_ROOT" \
        "$AGY_BIN" --dangerously-skip-permissions \
-       --model gemini-4-hydrogen-high --log-file "$OUT_DIR/agy-cli.log" \
+       --model "${target_model:?verified model required}" --log-file "$OUT_DIR/agy-cli.log" \
        --prompt-interactive="$CONTEXT"
      ```
      Without `-u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY`, Linux `agy` ignores GNOME Keyring and stalls on an interactive OAuth login prompt.
