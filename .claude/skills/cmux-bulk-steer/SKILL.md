@@ -126,6 +126,34 @@ A recurring failure pattern: a Claude Code or Codex surface has **finished its t
 
 **Never auto-answer a genuine human decision** — destructive/irreversible actions, production `MERGE APPROVED`, scope/product choices, credential changes, or spend authorizations. Those are `PARKED_OPERATOR`: report them, don't guess.
 
+**But first prove it is genuinely human — resolve, don't escalate.** Before reporting any blocker as
+`PARKED_OPERATOR`, run the § Resolvability triage in `cmux-bulk-read` and label it `LLM`, `HUMAN` or `NOBODY`.
+The five human classes are closed: **merge approval, spend, credential, destructive, and a genuine
+product/scope choice.** Anything else an agent can do is `LLM` and must not be handed to the operator.
+
+Three concrete failure modes, all observed in one fleet report:
+
+1. **A failing check misread as "needs a human review."** A visual-findings gate failure was
+   `reviewed head SHA '1bde8f54' does not match PR head '151298fd'` — nine bookkeeping rows. The underlying diff
+   was **+3/−1** (one `keyboardAvoiding` JSX prop plus its assertion). An agent re-points the table and the gate
+   passes. Read the job log before classifying: `gh api repos/<o>/<r>/actions/jobs/<id>/logs`.
+2. **Size mistaken for authority.** A `+10/−1` one-file PR is not a merge decision; it is work. Check
+   `gh pr view <N> --json additions,deletions,changedFiles` first.
+3. **A lane's operator decision laundering its agent-doable remainder.** "Needs MERGE APPROVED" is HUMAN; the
+   same PR still needing a second reviewer seat, a rebase, or a re-pin is `LLM`. Report both halves separately.
+
+When a lane is parked, the default steer is not silence — it is *"do the agent-doable part and name only the
+unmet human decision."*
+
+**Original-Goal Completion & Cleared-Blocker Gate (mandatory before `IDLE_COMPLETE` or `PARKED_OPERATOR`).**
+Apply the canonical 4-check gate in `~/.claude/skills/cmux-bulk-read/SKILL.md` § "Original-Goal Completion &
+Cleared-Blocker Gate" (all original user goals in scrollback, sibling open/draft PRs + `git status --porcelain`
+dirty worktrees, live re-check of previously cited upstream blockers, and unnecessary `/prw`/reversible-step
+permission stops). Never trust a prior-tick `"parked"` label: if any check fails, classify the surface
+`IDLE_NEEDS_STEER` and steer it in Phase 3 to drive every unfinished non-gated original goal to completion;
+escalate to the operator (and `/instinct` when configured) only truly `HUMAN`-blocked items with exact **why**
+and the smallest human decision.
+
 This augments the `DIALOG_BLOCKED` semantic category below (a stopped coding-agent question is the same failure class).
 
 ### Codex `/goal` stall — resume, don't reclassify
@@ -308,9 +336,9 @@ The same line means different things per CLI, so each subagent names the surface
 
 ### Semantic Categories (Model-Decided, Never Regex-Guessed)
 - `WORKING`: Actively executing a turn, tool call, test run, or subagent wait with live progress.
-- `IDLE_NEEDS_STEER`: Agent finished a turn or stopped mid-workflow while ungated next steps remain on its assigned PR/task.
-- `IDLE_COMPLETE`: Agent's assigned PR is merged or its task is genuinely 100% complete.
-- `PARKED_OPERATOR`: Agent is waiting on a genuine human product/scope/merge decision (not a routine reversible check).
+- `IDLE_NEEDS_STEER`: Agent finished a turn or stopped mid-workflow while ungated next steps remain on any original user goal, sibling open/draft PR, dirty worktree, cleared upstream blocker, or unnecessary permission stop (see `cmux-bulk-read` § "Original-Goal Completion & Cleared-Blocker Gate").
+- `IDLE_COMPLETE`: Every original user goal in the surface's scrollback is verified `MET` (merged/delivered), its worktree is clean, and no sibling open PRs remain.
+- `PARKED_OPERATOR`: All four checks of `cmux-bulk-read` § "Original-Goal Completion & Cleared-Blocker Gate" passed and the sole remaining stop is a genuine `HUMAN` decision (merge approval, spend, credential, destructive, or genuine product/scope choice) with explicit why + smallest human action.
 - `DIALOG_BLOCKED`: Interactive TUI confirmation/selection menu is blocking the composer (`Enter to select · Esc to cancel`).
 - `MALFORMED_TOOL_CALL`: Agent emitted raw tool-call XML/JSON (e.g. `<parameter name="bash">`) as plain text and stalled at the prompt.
 - `QUOTA_BLOCKED`: Current turn is genuinely blocked by an active, unexpired quota/rate-limit wall at the bottom of the buffer. The wall must be the *current* state — a `Goal hit usage limits (/goal resume)` footer left in scrollback after a reset is stale; apply the Stale footer rule before using this category.

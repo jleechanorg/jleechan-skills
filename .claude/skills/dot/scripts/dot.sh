@@ -7,10 +7,14 @@ set -euo pipefail
 export PATH="$PATH${HOMEBREW_PREFIX:+:$HOMEBREW_PREFIX/bin}:/usr/local/bin:$HOME/.local/bin"
 
 NEW_ARGS=()
+# CLI_SECONDARY is an internal flag, deliberately NOT in the public DOT_* env
+# namespace: an ambient DOT_SECONDARY would otherwise hijack every default call.
+CLI_ACCOUNT=""; CLI_SECONDARY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --account|-a) DOT_ACCOUNT="$2"; shift 2 ;;
-    --account=*) DOT_ACCOUNT="${1#*=}"; shift 1 ;;
+    --account|-a) DOT_ACCOUNT="$2"; CLI_ACCOUNT="$2"; shift 2 ;;
+    --account=*) DOT_ACCOUNT="${1#*=}"; CLI_ACCOUNT="${1#*=}"; shift 1 ;;
+    --secondary) CLI_SECONDARY=1; shift 1 ;;
     --url|-u) DOT_URL="$2"; shift 2 ;;
     --url=*) DOT_URL="${1#*=}"; shift 1 ;;
     *) NEW_ARGS+=("$1"); shift 1 ;;
@@ -32,11 +36,25 @@ fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 CONFIG_FILE="${DOT_CONFIG_FILE:-$HOME/.config/dot/config.json}"
-ACCOUNT="${DOT_ACCOUNT:-}"
-if [[ -z "$ACCOUNT" && -f "$CONFIG_FILE" ]]; then
-  ACCOUNT=$("$NODE" -e 'try { process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).default_account || ""); } catch {}' "$CONFIG_FILE" 2>/dev/null || true)
+# cfg <key>: a string value from the dot config; empty when absent or unreadable.
+cfg() {
+  [[ -f "$CONFIG_FILE" ]] || return 0
+  "$NODE" -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof c[process.argv[2]]==="string"?c[process.argv[2]]:"")}catch{}' "$CONFIG_FILE" "$1" 2>/dev/null || true
+}
+# --secondary selects the configured secondary account. An explicit --account wins.
+# Ambient DOT_ACCOUNT is NOT consulted here: it is a default-call setting, and
+# letting it win would silently route a secondary request to the primary (the
+# caller cannot detect that swap from the transport output).
+if [[ "${CLI_SECONDARY:-0}" == 1 && -z "$CLI_ACCOUNT" ]]; then
+  ACCOUNT="${DOT_SECONDARY_ACCOUNT:-$(cfg secondary_account)}"
+  if [[ -z "$ACCOUNT" ]]; then
+    echo "dot.sh: --secondary needs DOT_SECONDARY_ACCOUNT or config secondary_account in $CONFIG_FILE" >&2
+    exit 2
+  fi
+else
+  ACCOUNT="${DOT_ACCOUNT:-$(cfg default_account)}"
+  ACCOUNT="${ACCOUNT:-default}"
 fi
-ACCOUNT="${ACCOUNT:-default}"
 
 PROFILE_DIR=""
 PROFILE_DIRECTORY=""
@@ -84,6 +102,17 @@ check_foreign_binary() {
   return 0
 }
 
+# Set the platform keyring environment without buffering the prepared handshake.
+configure_chrome_runner() {
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+    if command -v xvfb-run >/dev/null 2>&1; then
+      runner=(xvfb-run -a)
+    fi
+  fi
+}
+
 run_chrome() {
   CHROME_OUT=""
   if [[ ! -x "$NODE" || ! -f "$HERE/dot_chrome.mjs" ]]; then CHROME_OUT="DOT_CHROME_UNAVAILABLE: node or dot_chrome.mjs missing"; return 10; fi
@@ -95,15 +124,11 @@ run_chrome() {
     CHROME_OUT="DOT_CHROME_UNAVAILABLE: low disk"; return 10
   fi
   local rc=0 runner=()
-  if [[ "$(uname -s)" == "Linux" ]]; then
-    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    command -v xvfb-run >/dev/null 2>&1 && runner=(xvfb-run -a)
-  fi
-  local budget="${DOT_CHROME_TIMEOUT_SECS:-130}" grace="${DOT_CHROME_KILL_GRACE_SECS:-10}"
-  local out_file timed_out_file
-  out_file="$(mktemp "${TMPDIR:-/tmp}/dot-chrome-out.XXXXXX")"
-  timed_out_file="$(mktemp "${TMPDIR:-/tmp}/dot-chrome-timedout.XXXXXX")"
+  configure_chrome_runner
+  local budget="${DOT_CHROME_TIMEOUT_SECS:-130}" grace="${DOT_CHROME_KILL_GRACE_SECS:-10}" out_file timed_out_file scratch_tmp
+  scratch_tmp="$("${CLAUDE_HOME:-$HOME/.claude}/skills/scratch-space/scripts/scratch-dir.sh" tmp 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")"
+  out_file="$(mktemp "${scratch_tmp}/dot-chrome-out.XXXXXX")"
+  timed_out_file="$(mktemp "${scratch_tmp}/dot-chrome-timedout.XXXXXX")"
   rm -f "$timed_out_file"
   set -m
   DOT_ACCOUNT="$ACCOUNT" DOT_URL="$DOT_URL" DOT_CHROME_USER_DATA="${DOT_CHROME_USER_DATA:-}" \
@@ -254,8 +279,14 @@ cmd_send_once() {
       exit 10
     fi
     profile_disk_ok "${DOT_CHROME_USER_DATA:-}" || exit 2
+    local runner=()
+    configure_chrome_runner
+    if [[ -n "${runner[0]:-}" ]]; then
+      # Reopen the caller's stderr after Xvfb merges its child's streams.
+      runner+=(/bin/sh -c 'stderr=$1; shift; exec "$@" 2>>"$stderr"' dot-prepared "/proc/$$/fd/2")
+    fi
     DOT_ACCOUNT="$ACCOUNT" DOT_URL="$DOT_URL" DOT_CHROME_USER_DATA="${DOT_CHROME_USER_DATA:-}" DOT_CLEAR_DRAFT="${DOT_CLEAR_DRAFT:-}" DOT_PREPARED="1" DOT_NO_REMOTE="1" NODE_PATH="$EXTRA_NODE_PATH" \
-      "$NODE" "$HERE/dot_chrome.mjs" send-prepared "$file"
+      ${runner[@]+"${runner[@]}"} "$NODE" "$HERE/dot_chrome.mjs" send-prepared "$@"
     exit $?
   fi
   run_chrome send "$file" || rc=$?
@@ -324,7 +355,7 @@ cmd_login() {
   fi
   local profile_args=() store_args=("--password-store=gnome-libsecret") chrome_rc=0
   [[ -n "$PROFILE_DIRECTORY" ]] && profile_args+=("--profile-directory=$PROFILE_DIRECTORY")
-  [[ "$(uname -s)" == "Darwin" ]] && store_args=("--password-store=keychain")
+  [[ "$(uname -s)" == "Darwin" ]] && store_args=("--password-store=keychain" "--disable-features=MacAppCodeSignClone")
   "$chrome_bin" --user-data-dir="$dir" --no-first-run "${profile_args[@]}" "${store_args[@]}" --no-default-browser-check "$target_url" || chrome_rc=$?
   exit "$chrome_rc"
 }
@@ -405,6 +436,6 @@ if [[ "${DOT_SKIP_DISPATCH:-0}" != "1" ]]; then
     existing-profile-only) shift; cmd_existing_profile_only "$@" ;;
     restore-session) shift; cmd_restore_session "$@" ;;
     login|auth) shift; cmd_login "$@" ;;
-    *) echo "usage: dot.sh [--account <name>] [--url <url>] read [chars] | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
+    *) echo "usage: dot.sh [--account <name>] [--secondary] [--url <url>] read [chars] | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
   esac
 fi

@@ -34,7 +34,7 @@ Read [selection/admission](reviewer-selection.md#capability-profile-and-tier-sel
 ### Candidate checks, fan-out and fallback
 
 Before dispatch, enumerate every configured account and host, including extras and outside routes. Carry roster, authorization sources, existing attempts and remaining dispatch budget into orchestration briefs, never cold reviewer prompts.
-Read [candidate checks](reviewer-selection.md#candidate-checks-fan-out-and-fallback). Check existing configuration, verified bindings and quota receipts; use supported non-message probes when needed, never chat pings to all candidates.
+Read [candidate checks](reviewer-selection.md#candidate-checks-fan-out-and-fallback) for candidate selection, the up-front access smoke test and its health record.
 Launch missing eligible independent reviews concurrently within runtime/resource limits. Keep valid votes and in-flight deadlines, avoid duplicate requests, replace unavailable/failed/timed-out seats, and advance tiers when needed. Each replacement consumes an assignment; stop new dispatch at quorum unless another authorized obligation requires it.
 Account for **every candidate in the receipt and user-facing report**: disclosure-safe candidate/host alias, health evidence/time, review attempted yes/no, outcome or evidenced skip reason, receipt/next action. Distinguish probes from launches; unknown stays UNKNOWN, missing attempt receipts mean UNVERIFIED.
 Record AVAILABLE, UNAVAILABLE with reason, BUSY with handle, QUOTA with printed reset, or DUPLICATE for an already-requested seat/scope. Busy/quota/duplicate seats reserve no votes. Do not claim exhaustion while an eligible unattempted candidate can fill the gap within authority/budget.
@@ -55,7 +55,7 @@ Dot uses interactive transport, caller-selected account and `DOT_ROTATE_ON_LIMIT
 
 ### Native static fallback
 
-For native seats, read [static fallback](reviewer-selection.md#native-static-fallback) and static-review; packet-only context, never parent-history forks. Each counted seat covers the whole scope; preserve explicit outside-review obligations.
+For native seats, read [static fallback](reviewer-selection.md#native-static-fallback) and static-review; packet-only context, never parent-history forks. Each counted seat covers the whole scope; preserve explicit outside-review obligations. The [order of attempts](reviewer-selection.md#order-of-attempts-for-a-missing-vote) owns the audited PR-only exception to tier ordering.
 
 ## 3. Enforce the attempt deadline
 

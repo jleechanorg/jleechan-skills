@@ -46,7 +46,7 @@ metadata. Source hashes alone do not prove execution.
 
 Evidence must **prove what you claim**. The strongest evidence is a raw request/response capture from the real production code path; a unit test in isolation proves only its bounded deterministic claim, not a live boundary. Match proof to the claim, label every claim with its evidence layer, and never substitute a green test suite for proof of integration correctness. This file is the policy; the companion files (see § Cross-references) cover structure and recording.
 
-- **Diff-Derived Claim Coverage (Including Platform-Divergent Paths):** Evidence must cover every user-visible behavior the diff adds or changes, not only the PR's stated claims; build the claim list from the diff itself (see `evidence-coverage`). On the pr-lifecycle one-liner fast path (literal-text-only change), that behavior is the literal text, and the PR-body before/after quote (plus its pinning assertion where a test already covers the text) is the evidence. Code that runs on only one platform (`Platform.OS` branches, `*.web.*`/`*.native.*` files, `window`/`document`/`history` listeners, native-only modules) must be listed path by path, with its user-visible behavior proved on the platform where it executes.
+- **Diff-Derived Claim Coverage (Including Platform-Divergent Paths):** Evidence must cover every user-visible behavior the diff adds or changes, not only the PR's stated claims; build the claim list from the diff itself (see `evidence-coverage`). For visible copy, show the label or its absence in the matching rendered state on each revision. Source quotes alone apply only to verified non-rendered changes with no runtime impact. Code that runs on only one platform (`Platform.OS` branches, `*.web.*`/`*.native.*` files, `window`/`document`/`history` listeners, native-only modules) must be listed path by path, with its user-visible behavior proved on the platform where it executes.
 
 **After any evidence-gathering pass, you MUST reconfirm** what the evidence proves and what it does NOT prove, in your response to the user as well as in the bundle's "What This Evidence Does NOT Prove" section. That section lists untested scope only: observed behavior that the user's acceptance or the UI's own disclosure forbids is a FAIL, never a limit or follow-up (`evidence-review` check 9).
 
@@ -97,19 +97,43 @@ For claims about integrated or live production behavior:
 
 Real beats fast: a 30-second test against the real local server beats a 200-test mock suite for proving "the server behaves like X."
 
+### Backend comparison by claim
+
+For a changed backend boundary, exercise the real entry point, middleware,
+handler and every dependency needed by the claim on both revisions. Use the same
+request and equivalent starting state. Retain the raw method/path, relevant
+headers and request body, response status and body, and separate readback of any
+claimed write, event or other effect. Keep originals in authorized storage. Share only authorized, traceable
+sanitized evidence; never expose credentials or sensitive payloads.
+
+- **Deployed behavior:** observe the relevant revision, route and configuration
+  in the claimed environment. Do not mutate real user data for proof.
+- **Existing-record compatibility:** use an authorized observation or an approved
+  faithful copy in isolation. Verify the record's origin and preserve the structure
+  that triggers the case. Copy-based proof does not establish deployed behavior.
+- **Service behavior with controlled data:** an isolated running stack and a real
+  store with seeded test records can prove that boundary without touching
+  production data. State the actual target and dependencies; an emulator proves
+  the emulator path, not the hosted service.
+- **Handling a captured response:** when the external system is not under test,
+  replay the same real fixture across both application revisions using
+  [end2end-testing](../end2end-testing/SKILL.md#qualify-the-incidents-behavior-boundary).
+  Do not claim live provider behavior, auth, persistence or timing for an external
+  boundary replaced by replay.
+
 ### Strict UI Evidence Invariant: Mocks Forbidden — Real Server UI Required
 
 Synthetic mock JSON, DOM fixture injection, or calling frontend rendering functions with hand-crafted JSON in the browser console is **strictly forbidden for UI evidence**. Only UI driven by a **real running server** (local development server or live deployed preview) rendering real backend responses is valid Layer 2 UI evidence. Unit and mocked-fixture captures are supporting evidence only and do NOT prove UI integration correctness.
 
 ### UI changes require a genuine implementation BEFORE/AFTER comparison
 
-Every UI change, except a diff on the pr-lifecycle one-liner fast path (literal-text-only), requires paired screenshots or video of the **pre-change implementation (BEFORE)** and **candidate implementation (AFTER)**. Prefer captioned video; video is required for interaction, navigation, streaming, animation, timing or multi-step claims. Paired screenshots suffice only for a simple static visual change whose claim does not depend on motion or sequence; state why that exception fits. Keep required desktop/mobile coverage.
+Compare the rendered **pre-change implementation (BEFORE)** and **candidate implementation (AFTER)** for every user-visible change. Apply the [lifecycle proof rules](../pr-lifecycle/exceptions.md#proportional-exceptions-and-fast-paths): matched captioned screenshots or readable settled frames in captioned video for static claims; continuous captioned video for sequence claims. Keep required desktop/mobile coverage.
 
 - Use comparable route, scenario, account/role, starting data/state, viewport and theme on both revisions; disclose unavoidable differences. For a new feature, BEFORE shows its actual prior absence or previous experience.
 - Bind each capture to the actual served app/build SHA and capture-driver revision (plus any dirty diff/hash), exact launch/capture commands, original UTC capture time, environment, and raw artifact paths/hashes. A checkout SHA alone does not establish which code the browser received.
 - A candidate-only journey's pre-click and post-click states are **not** a pre-change baseline. Never fabricate BEFORE with DOM edits, fixtures, relabelled AFTER media or an unverified PR-body claim.
 - Preserve original raw media, timestamps and provenance. Map captioned, trimmed or redacted derivatives to their raw source hashes and transformation commands; never overwrite or retimestamp originals. Open both images, or play both videos and extract relevant frames, to verify the claimed difference.
-- Reuse verified captures only after the delta-and-claim applicability check (§ Evidence Staleness Tolerance); do not rerun them merely because HEAD moved. If no applicable baseline can safely be captured or recovered, record `BEFORE: WITHHELD — <reason>` and withhold the comparison claim. Never reproduce unsafe behavior just to obtain media. This waives no separate bug-reproduction, real-server, review or publication requirement.
+- Reuse verified captures only after the delta-and-claim applicability check (§ Evidence Staleness Tolerance); do not rerun them merely because HEAD moved. If no applicable baseline can safely be captured (or, for a non-fix claim, recovered), record `BEFORE: WITHHELD — <reason>` and withhold the comparison claim. Never reproduce unsafe behavior just to obtain media. This waives no separate bug-reproduction, real-server, review or publication requirement.
 
 ## Evidence Envelope Declaration (breadth claims: "all / per / each / every / across N")
 
@@ -139,7 +163,7 @@ Reachability is **computed, never a hardcoded list** (a frozen "X is unreachable
 
 **Fresh evidence IS required when the delta changes production behavior or anything a claim depends on:** a test assertion, evidence driver/capture or executable instruction backing the claim; production code (the repo's source tree excluding its test dirs, **including prompt/template surfaces**; the repo-level /es file names the exact paths); API/endpoints/game logic/agent routing; runtime config (env vars, feature flags); DB schema/migrations; or a deploy/preview workflow. For a mixed diff, rerun only the proof its behavior or claim-dependent changes affect.
 
-**Rationale:** rerunning real-server + real-LLM evidence for a docs typo or test rename burns hours for zero added confidence. If the behavior's code is byte-identical at HEAD and no assertion or driver backing it changed, the proof is valid at HEAD. Repo-level files may add project-specific context (e.g. the worldarchitect.ai overlay: `evidence-standards.md` under `<repo>/.claude/skills/` § "Claim-scoped evidence revalidation"). Shared [pr-lifecycle precedence](../pr-lifecycle/SKILL.md#precedence-and-scope) governs conflicting lifecycle copies; domain-specific proof and separate safety/merge restrictions remain. Repo overlays cannot waive the delta-and-claim test above.
+**Rationale:** rerunning real-server + real-LLM evidence for a docs typo or test rename burns hours for zero added confidence. If the behavior's code is byte-identical at HEAD and no assertion or driver backing it changed, the proof is valid at HEAD. Repo-level files may add project-specific context; discover the applicable evidence companion in the active repository’s policy or skill catalog. Shared [pr-lifecycle precedence](../pr-lifecycle/SKILL.md#precedence-and-scope) governs conflicting lifecycle copies; domain-specific proof and separate safety/merge restrictions remain. Repo overlays cannot waive the delta-and-claim test above.
 
 ## Evidence Sequencing — expensive evidence runs LAST, once
 
@@ -192,9 +216,44 @@ A claim mixing Layer 2 (real BQ) with Layer 1 (synthetic LLM) is **not** Layer 2
 
 ## Evidence access and publication
 
+For deployed browser claims, before publishing a preview or readiness statement,
+assemble its receipt from the active deployment output: deployment timestamp,
+exact outward URL, served frontend/build revision, backend revision and actual
+datastore target (mark absent components N/A with a reason). Use that
+same URL for the browser run and delivery text. An alias serving identical bytes
+does not inherit origin-dependent auth or return-route proof. Deployment history,
+artifact checksums and health responses do not establish the active user flow.
+A diagnostic preview may be shared with its observed limits stated.
+
+For each in-scope authentication claim, distinguish provider handoff, authenticated
+return, email submission, actual inbox receipt, redemption and settled outcome.
+Picker opening or send acceptance alone cannot pass a completion claim. For saved
+state, correlate the run with independent datastore readback and reload; name the
+actual project/database and whether it is hosted or emulated. Emulator or fixture
+proof cannot qualify a hosted-service claim.
+
+Derive each scenario verdict from its authoritative acceptance criteria, including
+the first settled destination and required record identities/content. A wrong
+landing is FAIL even when records transfer successfully; later navigation does
+not repair that run. Preserve original verdicts when correcting a runner and
+rerun affected cases. Report qualifying passes, failures and open cases separately
+from footage inventory. Bind qualifying media to its scenario, original URL,
+build pair, datastore, observed result and applicable revision; distinguish
+continuous playback from sampled-frame inspection. Before reuse, verify the
+capture's claim-relevant bindings against the active outward URL, served
+frontend and backend revisions, and datastore target. Apply the staleness rule
+across revision changes only when the claimed behavior and its evidence
+dependencies are verified unchanged. File count and historical passes alone
+establish no current applicability. A changed claim-relevant origin or datastore,
+or an applicable binding you cannot verify, requires fresh proof on the active
+deployment or a withheld claim. For deployed copy
+claims, verify the rendered text; for spacing claims, measure the affected gaps
+and preserve touch targets. Use applicable mobile and desktop widths and
+comparable before/after evidence. A local source edit earns no deployed proof.
+
 Keep the original evidence and its provenance intact. Give the intended reviewer accessible reproduction directions and artifact links in the PR, a checked-in document, an access-controlled receipt/store, or an authorized gist, including the reviewed/tested SHA, dependencies, exact commands and expected results the evidence class requires. Underlying artifacts may stay in authorized private hosting. The separate sanitized review receipt follows `pr-lifecycle` § Review records in the PR description, including its gist URL (or, for a one-liner fast-path `/es` record, the PR-body section), exact reviewed SHA, and `PUBLICATION BLOCKED` state when publication cannot complete. Artifact hosting is not review-record completion.
 
-Publish artifacts only to the task-authorized audience and destination. For private PR review, use an access-controlled route available to the intended reviewers. Keep the complete app viewport, including ordinary QA artwork, test labels and campaign cards. A viewer without sign-in is a public destination even when linked from a private PR. Keep original artifacts and identify any shareable derivatives. An unlisted gist is accessible to anyone with its URL and does not provide access control.
+Publish or send artifacts only to the current task's authorized audience and destination. For private PR review, use an access-controlled route available to the intended reviewers. Preserve the complete app viewport in review videos, including ordinary QA artwork, test labels and campaign cards. A viewer without sign-in is a public destination even when linked from a private PR. Sanitize any shareable copy, keep private originals, and identify the relationship between them. An unlisted gist is accessible to anyone with its URL and does not provide access control.
 
 In authorized evidence, redact authentication tokens, including bearer, access, refresh, custom and session tokens and token-bearing URL components. Account emails and IDs may stay visible; their presence alone is not a privacy defect or an extra redaction or approval gate. Ordinary game/test content likewise needs no separate privacy certification merely because it is readable.
 
@@ -225,14 +284,15 @@ visual gate. Mocks, DOM injection and hand-crafted browser data can support unit
 claims but never prove UI integration. Unless an explicit lifecycle exception
 applies, capture comparable BEFORE/AFTER implementations; use desktop 1440×900
 and mobile 375×812 coverage where applicable. Interaction, navigation, streaming,
-animation and timing claims require captioned video; a simple static visual may
-use paired screenshots with the reason recorded.
+animation, transition, loading and timing claims require captioned video; a simple static visual may
+use matched captioned screenshots with the reason recorded.
 
 Bind each capture to the served app/build SHA, capture-driver revision, dirty
 diff/hash, exact commands, original UTC time, environment and raw artifact
 paths/hashes. Preserve raw media and map every derivative to its source hash and
 transformation command. A candidate pre/post journey is not a pre-change
-baseline; if no applicable baseline can safely be captured or recovered, record
+baseline; if no applicable baseline can safely be captured (or, for a non-fix
+claim, recovered), record
 `BEFORE: WITHHELD — <reason>` and withhold the comparison claim.
 
 Published screenshots must render inline (not text-only links); use width `450`

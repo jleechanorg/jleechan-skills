@@ -53,6 +53,8 @@ Use a supported non-message health probe when it resolves an unknown needed for 
 and time. A successful probe proves only what it checked, not review capacity or a vote. Do not send chat pings
 or model prompts to every candidate as a health check, or make all probes finish before useful work starts.
 
+**Up-front access smoke test (required).** Before dispatching to a seat for the first time in a task, smoke that seat, local CLI and cloud assistant driver alike. Candidates not selected or not used need no smoke, and probes never hold up useful work or another seat's dispatch. Record each result, probe type and time in the candidate report's health column. Use the cheapest supported non-message access probe on the seat's own transport: executable presence, verified binding and quota-cache state for a local CLI; supported runtime capability or known access for a native static seat, without launching a review as a probe; the transport checks in § Cloud assistant drivers for a remote assistant. Never send chat pings or model prompts as smoke; never create an account, login, profile or configuration to make a seat reachable; never borrow another session's cookies or profile. A passed smoke proves access at its time only — not review capacity, not quota, not a vote — and reserves nothing. A conclusive access failure such as missing authorization, configuration or required session marks the seat `UNAVAILABLE` with its reason and moves to the next eligible candidate without waiting. A verified quota window, recorded profile/resource contention, missing capability or scoped authorization restriction remains an eligible skip under the existing ordered-attempt rules. The smoke result itself is health evidence, never an attempt receipt or a new skip category. An uncorroborated timeout or busy result from a liveness-only probe leaves availability `UNKNOWN` when the other access prerequisites are verified. If that seat is next eligible, its ordinary first authorized review dispatch serves as the reachability check under the existing deadline and pickup rules; do not send another probe, retry or widen the route. Record any dispatch result as an ordinary attempt and apply existing fallback rules. A passed smoke never establishes review capacity, a vote or route exhaustion.
+
 **Account for every candidate in the existing receipt and user-facing report.** Separate health checks from actual
 review launches/sends. Use disclosure-safe aliases; keep verified identities and private evidence machine-local.
 
@@ -93,12 +95,26 @@ when `ADVICE_OUTSIDE_ROUTES` lists it or the current task explicitly authorizes 
 6. **Web chats** through /web-advice, when authorized: one provider at a time, each on a signed-in profile with
    an empty composer.
 
+For a multi-seat PR source route governed by
+[the audited cold substitution](../pr-lifecycle/final-approval.md#source-votes-when-external-lanes-are-blocked),
+hold the native static seat in item 5 until all applicable external lanes,
+including web in item 6, are exhausted as that rule defines. Keep the other
+seats in their ordinary order. The held static seat is not a viable earlier
+tier for purposes of admitting web. It never authorizes disclosure: record
+an unapproved web route as unavailable with its authorization boundary, and
+do not upload the packet to exhaust it. This narrow exception does not reorder
+standalone advice, existing direct static routes, or stronger outside-only gates.
+
 Check which outside routes are authorized at the start, not after the CLI seats fail. A seat that withholds because
 it could not read a very large changed file in full has been attempted: move to the next seat. This list changes no
 counting rule. An approval counts only with full-scope `COVERAGE:` under
 [§5](reconciliation.md#5-reconcile-and-report); when its coverage statement is in doubt it does not count, and the
 next seat is tried. A reviewer's later clarification can withdraw its approval; it never creates or repairs one.
-When the list is finished and votes are still missing, `/advice` reports `WITHHELD` and a PR lifecycle continues under
+When the external list finishes and votes are still missing, first evaluate the
+[audited PR-only substitution](../pr-lifecycle/final-approval.md#source-votes-when-external-lanes-are-blocked).
+If eligible and within budget, dispatch the held native static seat and await its
+applicable verdict or deadline. Recount the existing quorum. Only if quorum
+still falls short, `/advice` reports `WITHHELD` and a PR lifecycle continues under
 [pr-lifecycle's self-review fallback](../pr-lifecycle/review-recovery.md#self-review-fallback-when-independent-votes-cannot-be-obtained).
 
 ### CLI capabilities
@@ -109,7 +125,7 @@ When the list is finished and votes are still missing, `/advice` reports `WITHHE
 | Claude | `ADVICE_CLAUDE_CMD`, else `claude -p --model opus --dangerously-skip-permissions` |
 | Claude alternate | `ADVICE_CLAUDE_ALT_CMD`, else the Claude argv with `--model <actual-model>` |
 | Cursor | `cursor agent -p --force` |
-| AGY | `agy --print="<review request>" --model gemini-3.8-flash-high --dangerously-skip-permissions --new-project` |
+| AGY | `agy --print="<review request>" --model gemini-4-hydrogen-high --dangerously-skip-permissions --new-project` |
 | Existing extra seats | `ADVICE_EXTRA_CLIS`, in configured order (unset by default); registration does not authorize a new reviewer |
 
 These are capabilities, not required installed seats or a mandatory starting pair. Resolve eligible independent
@@ -198,12 +214,20 @@ Missing transports are UNAVAILABLE with the exact blocker; never substitute a fo
 counts only with full-scope COVERAGE and the exact SHA-bound VERDICT read back at its source, not an
 acknowledgement, reaction or promise. Route availability does not override disclosure restrictions.
 
+### Cloud assistant drivers
+
+A cloud assistant reviewer seat runs on a remote assistant service reached through its owning transport, such as Dot, Instinct or Hermes. Apply smoke checks only to seats already present in the configured candidate profile and admitted by the existing tier, identity and authorization rules; this section does not add a reviewer route or vote.
+
+- **Local probes do not apply.** A missing local CLI executable, CLI account binding or SSH alias does not establish that a separate cloud seat is unavailable. Check the cloud seat's own configured transport, authorization and any profile or session required by that transport. Missing owning-transport prerequisites make that seat unavailable for this host. Do not create an account, login, profile or configuration to make it reachable. Where a route's only access is its message transport and no supported non-message liveness check exists, the smoke covers its configuration, authorization and session state, and the first dispatch then serves as the live access check under the existing dispatch-pickup verification, so the no-message-ping rule never makes a route impossible to smoke. Route names documented in this repository are not availability; an unauthorized route stays `UNAVAILABLE — disclosure not authorized` however healthy it looks.
+- **The pinned packet must be retrievable by the receiver.** The dispatch carries the complete pinned pointer in a form the receiver can actually fetch: for a revision-bound review, the repository, full 40-hex base and head revisions and the PR number; for a document-bundle review on a route whose existing scope allows it, the retrievable bundle and its hashes. A non-message smoke does not prove retrievability; confirm it at dispatch from the receiver's pickup and readback. When the receiver cannot retrieve the pinned source through an authorized route, record the seat `UNAVAILABLE` for this scope with that reason; never substitute an unpinned or partial copy.
+- **Counting follows the reviewer-class caps in § Identity.** Additional dispatches or another brand label do not add votes.
+
 ### Native static fallback
 
 Static reviewers follow [static-review](../static-review/SKILL.md) for cold input, full coverage, identity, deadlines
 and receipts. Spawn each native seat (for example Codex `spawn_agent`) with packet-only context, its preamble and
 template, never a parent-history fork such as `fork_turns: "all"`. Admit them in tier 2 with an eligible Hermes
-instance when needed; §2's aggregate caps still apply (static reviewers collectively at most one vote, Hermes
+instance when needed, except for the audited PR source substitution order above; §2's aggregate caps still apply (static reviewers collectively at most one vote, Hermes
 instances collectively at most one), and each counted verdict covers the whole scope. Eligible CLI pairs, CLI plus
 static (including a static reviewer on the host's own account), or eligible outside combinations may supply the quorum.
 There is no generic remote minimum or remote-only prohibition; preserve any separately explicit outside-review
