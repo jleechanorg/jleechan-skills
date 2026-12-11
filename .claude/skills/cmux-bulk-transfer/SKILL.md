@@ -26,7 +26,7 @@ Scope and direction defaults:
 
 - **Default direction**: **Mac → Linux** (`--to linux`). Pass `--to mac` (or `back to mac`) for **Linux → Mac**.
 - **Mac source**: default to workspaces above pinned `------ P1` (`index < P1.index` in `cmux workspace list --json`). Follow `cmux-bulk-read` Step 0. Explicit surfaces, workspaces or cutoffs take precedence. If the default divider is missing or ambiguous, resolve the scope before sending anything.
-- **Linux source**: match the requested sessions or previous handoff to live tmux panes. Inventory all panes for conflicts. Include unrelated sessions only for an explicit fleet-wide request (`--all-linux`).
+- **Linux source**: match the requested sessions or previous handoff to live tmux panes. Inventory all panes for conflicts. Include unrelated sessions only for an explicit fleet-wide request (`--all-linux`). Resolve missing or ambiguous selections before transferring work.
 - **Optional cloud overflow**: use `--with-cloud` or the operator's named peers for disjoint coding tasks. A request for independent verification gives the peer a read-only role.
 - Record the operator's deadline with date and time zone. Carry forward narrower task limits and approval boundaries. A handoff or retry never restarts the clock.
 
@@ -50,7 +50,7 @@ Run both sides in parallel before mutating any git repo, tmux session, or peer c
 
 Preserve all required task inputs and edits before transferring ownership or declaring the source safe to disconnect.
 
-Match each task to its actual checkout using the repository, PR, branch and head SHA. A terminal can be open in a different checkout. Ask the active owner to checkpoint and stop writing before taking the final snapshot. Recheck branch, SHA, status and remote immediately before launch. If anything moved, reconcile with that owner first.
+Match each task to its actual checkout using the repository, PR, branch and head SHA. A terminal can be open in a different checkout. Keep verified destination owners running. For tasks changing hands, ask the departing owner to checkpoint and stop writing before taking the final snapshot. Recheck branch, SHA, status and remote immediately before launch. If anything moved, reconcile with that owner first.
 
 1. **Check every in-scope worktree and scratch checkout on both hosts**:
    - **Verify real remote URL first**: scratch clones sometimes have `origin` pointing to a local filesystem path instead of the upstream Git host. Run `git remote get-url origin` and confirm it targets the real remote before calling work pushed.
@@ -67,7 +67,8 @@ Build one row per source surface. Record the task, current writer, destination, 
 1. **Never duplicate an existing healthy owner**:
    - Keep already-proven remote mirrors running as-is (verify their live receipt/pane first; never spawn a second mirror on the same branch/PR).
    - Keep host-bound Mac work on Mac (iOS Simulator, `xcodebuild`/TestFlight, physical device/2FA, Keychain-only flows) and note explicitly in the offline verdict that it pauses if the Mac sleeps.
-   - In either direction, verify the old writer and its write-capable children have stopped before enabling the new writer. Use the destination mirror skill for committed work. If the integration is missing, report the dependency. On uncertain delivery, locate the original marker and check the queue, transcript and live owner before retrying or returning control to the source.
+   - In either direction, verify the old writer and its write-capable children have stopped and cannot automatically resume when quota resets. Use the destination mirror skill for committed work. If the integration is missing, report the dependency.
+   - On uncertain delivery, locate the original marker and check the queue, transcript and live owner. Reuse a confirmed owner. Retry or return control to the source only after proving non-delivery or confirmed cancellation with no pending or active writer. Otherwise mark the task unconfirmed and keep checking the original dispatch.
 
 2. **Target host admission and CLI selection**:
    - Measure CPU idle, available RAM, free disk and I/O on both hosts. Below 10% idle, start no new work on that host. From 10% to below 25% idle limit concurrency and use only authorized overflow.
@@ -98,10 +99,10 @@ Build one row per source surface. Record the task, current writer, destination, 
 
 1. For **every** remote lane (both newly launched and already-running coordinated mirrors), read back independently:
    - The coder's **2–3 sentence receipt verbatim**, labeled with host, CLI/model, tmux session, dispatch marker, and observation time.
-   - Independent proof of its **first task-specific action** (live `first-action` artifact, `gh`, `git`, `curl`, `bq`, or test output in the lane's pane or transcript, and live `dead=0` process state).
+   - Independent proof of its **first task-specific action** from a fresh artifact or tool result. For a terminal, verify the foreground process and live pane (`dead=0` for tmux). For a cloud peer, match the reply to the recipient, thread and marker, then independently inspect the resulting artifact or job.
 2. Flag any lane that failed to sign in (e.g., OAuth prompt), exited (`dead=1`), hit quota, or produced no first action as `UNCONFIRMED` or `BLOCKED` — never fold it into a blanket "all started" claim.
 
-For each destination, match the marker to its live pane, foreground process, session ID and transcript. Read the actual model and reasoning effort from the turn metadata. Sample the fleet twice, 20–30 seconds apart. Record local observation times, byte change and latest assistant/tool timestamps. Inspect new events for work on the assigned task. A spinner, echoed prompt or bookkeeping write alone proves no progress.
+For each terminal, match the marker to its live pane, foreground process, session ID and transcript. Read the actual model and reasoning effort from the turn metadata. Sample the fleet twice, 20–30 seconds apart. Record local observation times, byte change and latest assistant/tool timestamps. Inspect new events for work on the assigned task. A spinner, echoed prompt or bookkeeping write alone proves no progress.
 
 Report pickup and current activity separately. Use **writing** for fresh task events, **waiting** for an observed job or monitor, **turn finished** for a completion event, **blocked** for a confirmed obstacle and **unconfirmed** when evidence is missing. A quiet interval alone cannot establish a stall. Check finished turns against the requested outcome and record outstanding work. For peers without transcript access, use the available independent task artifact and mark conversation activity unconfirmed.
 
