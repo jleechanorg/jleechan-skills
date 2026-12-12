@@ -85,4 +85,3 @@ content rather than claiming exhaustive coverage. An article-body match is a
 possible filter match unless the actual Home behavior is verified. Link to
 matching saved posts and quote only the relevant phrases. Searching is read-only:
 never delete a bookmark or change a mute as part of the check unless requested.
-
