@@ -48,6 +48,8 @@ Run both sides in parallel before mutating any git repo, tmux session, or peer c
 
 ## Phase 1 — Preserve the selected work
 
+Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. For direct access, verify each distinct configuration with a minimal non-sensitive prompt in the destination interactive profile before asking the source to stop or publishing work. If verification fails, keep the source owner in place. For gateway-only delivery, validate the selection locally first. The receiver runs the interactive check after authorized handoff and before launching workers. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. When a destination example hardcodes a different model or relies on defaults, pass the verified selection explicitly using that CLI’s supported flags. Never copy credentials or switch the machine's default account.
+
 Preserve all required task inputs and edits before transferring ownership or declaring the source safe to disconnect.
 
 Match each task to its actual checkout using the repository, PR, branch and head SHA. A terminal can be open in a different checkout. Keep verified destination owners running. For tasks changing hands, ask the departing owner to checkpoint and stop writing before taking the final snapshot. Recheck branch, SHA, status and remote immediately before launch. If anything moved, reconcile with that owner first.
@@ -77,7 +79,7 @@ For each unfinished task, carry the original outcome and an ordered list of rema
 
 2. **Target host admission and CLI selection**:
    - Measure CPU idle, available RAM, free disk and I/O on both hosts. Below 10% idle, start no new work on that host. From 10% to below 25% idle limit concurrency and use only authorized overflow.
-   - Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. Run a minimal non-sensitive prompt per distinct configuration before fan-out. For gateway-only delivery the receiver performs this check before launching workers, after the authorized handoff. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. When a destination example hardcodes a different model or relies on defaults, pass the verified selection explicitly using that CLI’s supported flags. Never copy credentials or switch the machine's default account.
+   - Use the configuration verified before preservation. Recheck effective settings on resume.
    - **Linux `agy` GNOME Keyring auth rule (mandatory)**: Use the verified `target_model` and `target_effort` shell variables. When launching `agy` over SSH into Linux `tmux`, strip SSH environment variables before `agy`:
      ```bash
      AGY_BIN=$(command -v agy) || { echo "ERROR: agy not found on PATH" >&2; exit 127; }

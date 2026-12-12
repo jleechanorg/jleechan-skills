@@ -593,7 +593,7 @@ Report the session name, target path, and commit SHA from the `READY:`/`RESUMED:
 ssh -t "${SSH_ARGS[@]}" "$SSH_TARGET" "tmux attach -t <SESSION>"
 ```
 
-For Codex, match the marker to the primary session and record its CLI version and actual `turn_context` model and effort. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
+For new and resumed Codex or AGY sessions, match the marker to the primary session and record its CLI version and effective model and effort from Codex `turn_context` or AGY session metadata. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
 
 #### Continued work
 
