@@ -126,7 +126,7 @@ mirror_readiness || {
 
 Ping, TCP reachability, and dated CPU samples do not establish readiness. Apply the task's recorded admission criterion; keep host selection and thresholds out of this portable skill.
 
-For Codex and AGY, set the internal shell variables `target_model` and `target_effort` from the operator's selection or the calling turn's effective settings. Check the actual destination launcher and version (`codex --version` for Codex). If asked for latest, compare the resolved installation to the stable release and verify again after updating. For SSH tiers 1 and 2, probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. For Tier 3, validate the requested settings locally before publication and have the gateway receiver run the same interactive probe after handoff and before execution. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Check resumed sessions separately because launch arguments only affect new processes.
+For every supported CLI, set the internal shell variables `target_model` and `target_effort` from the operator's selection or the calling turn's effective settings. For Pi use a provider-qualified model ID and its thinking level. Verify the installed launcher accepts the flags in step 4. If it cannot preserve the settings, keep the source owner before any release or publication. Check the actual destination launcher and version (`codex --version` for Codex). If asked for latest, compare the resolved installation to the stable release and verify again after updating. For SSH tiers 1 and 2, probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. For Tier 3, validate the requested settings locally before publication and have the gateway receiver run the same interactive probe after handoff and before execution. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Check resumed sessions separately because launch arguments only affect new processes.
 
 For either Claude launcher, the probe above establishes command presence only. Before step 3, inspect the selected launcher definition in the target login shell (`type claude` or `type claudewa`) to confirm its profile selection and any authentication-environment overrides. Then use the installed CLI's read-only `auth status` command in that same authentication context: for the default profile, `(unset CLAUDE_CONFIG_DIR; command claude auth status --text)`; for the `.claude-wa` profile, `CLAUDE_CONFIG_DIR="$HOME/.claude-wa" command claude auth status --text`. Run these on the target, so `$HOME` resolves there. Compare the reported signed-in account with the intended source account, and record only match/mismatch plus the profile, not credentials or full authentication output. These examples apply only if the inspected launcher has no other authentication overrides; otherwise resolve and inspect its actual context before proceeding. If the installed CLI lacks this read-only command, reports no account, or the account/context cannot be matched, stop before publication and report the blocker. Do not invoke login/logout, copy credentials, or execute a wrapper with account-switching side effects merely to inspect it. Tier 3 receivers must perform the same check before execution.
 
@@ -135,7 +135,7 @@ For either Claude launcher, the probe above establishes command presence only. B
 ```bash
 [ -n "$CONTEXT" ] || { echo "ERROR: CONTEXT is required" >&2; exit 75; }
 case "$AGENT_CLI" in
-  codex|agy)
+  pi|claude|codex|agy)
     if [ -z "${target_model:-}" ] || [ -z "${target_effort:-}" ]; then
       echo "Resolve model and reasoning effort before publication" >&2
       exit 75
@@ -358,16 +358,16 @@ CLAUDE_LOGIN=(bash -l -c
   'export DISKM_SCRATCH="$1" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
   mirror-launch "$SCRATCH_ROOT" "$OUTPUT_ROOT" "$SCOPED_BASH_ENV" "$TARGET")
 case "$AGENT_CLI" in
-  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi -- "Caller handoff context: $CONTEXT") ;;
+  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
   claude)
     case "$CLAUDE_LAUNCHER" in
-      claude) LAUNCH=("${CLAUDE_LOGIN[@]}" claude --dangerously-skip-permissions -- "$CONTEXT") ;;
+      claude) LAUNCH=("${CLAUDE_LOGIN[@]}" claude --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
       claudewa)
         if ! bash -lc 'command -v claudewa >/dev/null 2>&1'; then
           echo "FAILED:$TARGET — source selected .claude-wa, but matching target wrapper claudewa is unavailable in the login shell; refusing profile fallback" >&2
           exit 75
         fi
-        LAUNCH=("${CLAUDE_LOGIN[@]}" claudewa --dangerously-skip-permissions -- "$CONTEXT") ;;
+        LAUNCH=("${CLAUDE_LOGIN[@]}" claudewa --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
       *) echo "FAILED:$TARGET — unsupported Claude profile launcher '$CLAUDE_LAUNCHER'; refusing profile fallback" >&2; exit 75 ;;
     esac ;;
   codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
@@ -593,7 +593,7 @@ Report the session name, target path, and commit SHA from the `READY:`/`RESUMED:
 ssh -t "${SSH_ARGS[@]}" "$SSH_TARGET" "tmux attach -t <SESSION>"
 ```
 
-For new and resumed Codex or AGY sessions, match the marker to the primary session and record its CLI version and effective model and effort from Codex `turn_context` or AGY session metadata. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
+For all new and resumed sessions, match the marker to the primary session and record its CLI version and effective model and effort from Codex `turn_context` or the selected CLI’s session metadata. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
 
 #### Continued work
 

@@ -126,6 +126,8 @@ For each terminal, match the marker to its live pane, foreground process, sessio
 
 Report the Mac and Linux sides separately for each pair. Include the last task action and time on each host, the next owner and any blocker. Distinguish pickup from current activity. Use **writing** for fresh task events, **waiting** for an observed job or monitor, **turn finished** for a completion event, **blocked** for a confirmed obstacle and **unconfirmed** when evidence is missing. A quiet interval alone cannot establish a stall. Check finished turns against the requested outcome and record outstanding work. For peers without transcript access, use the available independent task artifact and mark conversation activity unconfirmed.
 
+For Linux Codex sessions, run `python3 scripts/linux_worker_status.py SESSION [SESSION ...]` from the skills checkout on Linux or stream the script over SSH to `python3 -` with the selected session names. Compare two JSONL samples. The script matches the open CLI transcript by checkout and reports the last assistant sentence and tool time separately. Inspect the full message when punctuation or Markdown splits a sentence. Resolve missing or ambiguous matches from the live pane. Keep the output private.
+
 For independent confirmation, use a separate read-only agent or an authorized verifier other than Instinct. Give the verifier the session map and request a separate timed check. Compare the reply with the destination evidence and report discrepancies. Keep the peer read-only unless explicitly assigned work.
 
 ### Unattended follow-through
