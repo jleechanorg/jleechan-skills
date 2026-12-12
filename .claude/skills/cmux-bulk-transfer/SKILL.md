@@ -13,6 +13,12 @@ Name the source, destination and work to move. Audit both machines, preserve the
 
 Composes [cmux-bulk-read](../cmux-bulk-read/SKILL.md), [linux-mirror](../linux-mirror/SKILL.md), [mac-mirror](../mac-mirror/SKILL.md), [conversation-history-sparse](../conversation-history-sparse/SKILL.md), [nextsteps](../nextsteps/SKILL.md), [dot](../dot/SKILL.md), and [instinct](../instinct/SKILL.md). Never duplicate their mechanics here — point to the canonical skill and own fleet orchestration, deduplication, salvage, and proof gates.
 
+## The invoking agent drives the transfer
+
+You own the transfer from inventory through recovery and proof. Use `/linux` (`linux-remote`) directly for Linux access and `/lm` (`linux-mirror`) for each Linux mirror. Resolve aliases to their canonical skills when needed. Use `/mac-remote` and `/mac-mirror` for the reverse direction. Parallelize independent surfaces within host capacity and retain control of dispatch, retries and verification. Destination workers own their assigned work.
+
+**Instinct is CC only.** When authorized, send a concise FYI with the ownership map, progress and blockers. Never ask Instinct to launch, steer, verify, monitor or recover workers. A CC needs no reply and proves only notification. This rule overrides messaging-gateway fallbacks in the composed skills. If direct access fails, try the other configured direct routes, preserve existing owners and queued work, report the exact access blocker and continue independent work. On reconnect, reconcile dispatch markers before retrying.
+
 ## Configuration and defaults
 
 Resolve peer hosts and paths from `docs/portability-env-vars.md` (never hardcode personal hosts, accounts, or home directories):
@@ -27,7 +33,7 @@ Scope and direction defaults:
 - **Default direction**: **Mac → Linux** (`--to linux`). Pass `--to mac` (or `back to mac`) for **Linux → Mac**.
 - **Mac source**: default to workspaces above pinned `------ P1` (`index < P1.index` in `cmux workspace list --json`). Follow `cmux-bulk-read` Step 0. Explicit surfaces, workspaces or cutoffs take precedence. If the default divider is missing or ambiguous, resolve the scope before sending anything.
 - **Linux source**: match the requested sessions or previous handoff to live tmux panes. Inventory all panes for conflicts. Include unrelated sessions only for an explicit fleet-wide request (`--all-linux`). Resolve missing or ambiguous selections before transferring work.
-- **Optional cloud overflow**: use `--with-cloud` or the operator's named peers for disjoint coding tasks. A request for independent verification gives the peer a read-only role.
+- **Optional cloud overflow**: use `--with-cloud` or the operator's named coding peers other than Instinct for disjoint coding tasks. A request for independent verification gives the peer a read-only role.
 - Record the operator's deadline with date and time zone. Carry forward narrower task limits and approval boundaries. A handoff or retry never restarts the clock.
 
 ## Phase 0 — Dual-host read-only audit (parallel shards)
@@ -48,7 +54,7 @@ Run both sides in parallel before mutating any git repo, tmux session, or peer c
 
 ## Phase 1 — Preserve the selected work
 
-Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. For direct access, verify each distinct configuration with a minimal non-sensitive prompt in the destination interactive profile before asking the source to stop or publishing work. If verification fails, keep the source owner in place. For gateway-only delivery, validate the selection locally first. The receiver runs the interactive check after authorized handoff and before launching workers. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. When a destination example hardcodes a different model or relies on defaults, pass the verified selection explicitly using that CLI’s supported flags. Never copy credentials or switch the machine's default account.
+Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. Verify each distinct configuration with a minimal non-sensitive prompt in the destination interactive profile before asking the source to stop or publishing work. If verification fails, keep the source owner in place. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. When a destination example hardcodes a different model or relies on defaults, pass the verified selection explicitly using that CLI’s supported flags. Never copy credentials or switch the machine's default account.
 
 Preserve all required task inputs and edits before transferring ownership or declaring the source safe to disconnect.
 
@@ -94,12 +100,14 @@ For each unfinished task, carry the original outcome and an ordered list of rema
    - **Per-lane isolated receipt path**: Host startup files (`~/.bashrc`) can reset `CLAUDE_CODE_TMPDIR` to a shared scratch tmp directory. Pass an explicit, unique absolute path inside each lane's `diskm scratch-dir <purpose>/<lane>` directory for both `first-action` and `receipt.txt` (do not rely on `$CLAUDE_CODE_TMPDIR/receipt.txt`) so concurrent lanes cannot overwrite each other's receipts.
    - Preserve `remain-on-exit on` on every created tmux session and pass the prompt via base64-encoded argv (never raw `send-keys` into a booting shell).
 
-3. **Optional cloud overflow (`/dot` + `/instinct`)**:
-   - When spreading pure-coding tracks across configured `/dot` accounts (`~/.config/dot/config.json`) and `/instinct`:
+3. **Optional cloud overflow (`/dot`) and status CC**:
+   - When spreading pure-coding tracks across configured `/dot` accounts (`~/.config/dot/config.json`):
      - Inspect all configured Dot accounts first (`read` / health check). Serialize calls per profile; distinct profiles may run in parallel with `DOT_ROTATE_ON_LIMIT=0`.
      - Follow `dot/transport.md` for peer drafts and delivery recovery. Resolve uncertain delivery before assigning another writer.
-     - Use plain paragraphs (no line-leading `-` / `*` / `1)` markers) with sender identity prefix for Dot, and `--dry-run` before `send` for Instinct.
-     - Include an explicit **exclusion list** in every Dot and Instinct brief naming all PRs/branches owned by Linux, Mac, and sibling cloud peers so zero duplicate writers exist.
+     - Use plain paragraphs (no line-leading `-` / `*` / `1)` markers) with sender identity prefix for Dot.
+     - Include an explicit **exclusion list** in every Dot brief naming all PRs/branches owned by Linux, Mac, and sibling cloud peers so zero duplicate writers exist.
+
+Send an authorized Instinct CC separately using `--dry-run` before `send`. Record the delivery receipt separately from worker pickup.
 
 ## Phase 3 — Verify pickup and current activity
 
@@ -114,13 +122,13 @@ For each terminal, match the marker to its live pane, foreground process, sessio
 
 Report pickup and current activity separately. Use **writing** for fresh task events, **waiting** for an observed job or monitor, **turn finished** for a completion event, **blocked** for a confirmed obstacle and **unconfirmed** when evidence is missing. A quiet interval alone cannot establish a stall. Check finished turns against the requested outcome and record outstanding work. For peers without transcript access, use the available independent task artifact and mark conversation activity unconfirmed.
 
-When asked for independent confirmation, give the named peer the session map and request a separate timed check. Compare the reply with the destination evidence and report discrepancies. Keep the peer read-only unless explicitly assigned work.
+For independent confirmation, use a separate read-only agent or an authorized verifier other than Instinct. Give the verifier the session map and request a separate timed check. Compare the reply with the destination evidence and report discrepancies. Keep the peer read-only unless explicitly assigned work.
 
 ### Unattended follow-through
 
 For an authorized unattended run, assign one surviving monitor per task or a shared fleet monitor. Verify it can inspect the destination and deliver a scoped follow-up. Record its last observed check, next wake, deadline and delivery route alongside the owner. Check actual pickup after a nudge. A monitor on a sleeping source cannot cover the fleet.
 
-At each check compare deliverables with the previous snapshot. Distinguish completed assignments from unfinished parent goals. Route the next concrete action to the sole owner. If progress still fails after a targeted follow-up, diagnose delivery, access, scope or ownership and coordinate recovery with the designated peer when authorized. Confirm release before reassignment. On return, report what changed during the interval, remaining gates and any unexplained gaps. Attribute parent turns, background jobs and peer work separately.
+At each check compare deliverables with the previous snapshot. Distinguish completed assignments from unfinished parent goals. Route the next concrete action to the sole owner. If progress still fails after a targeted follow-up, diagnose delivery, access, scope or ownership and recover directly through the destination skill. Confirm release before reassignment. On return, report what changed during the interval, remaining gates and any unexplained gaps. Attribute parent turns, background jobs and peer work separately.
 
 ## Phase 4 — `/nextsteps` publication and offline verdict
 
@@ -141,5 +149,5 @@ At each check compare deliverables with the previous snapshot. Distinguish compl
    - Report **`SAFE TO GO OFFLINE: YES`** only when required work is preserved and each unfinished task has one verified owner able to continue without the departing host. For supervised unattended work, verify monitor coverage too. Otherwise report **`SAFE TO GO OFFLINE: NO`** and name the affected tasks and recovery steps.
    - Complete **Mac ↔ Linux ↔ Cloud ownership map** with zero duplicate writers, attach commands (`ssh -t <host> "tmux attach -t <session>"`), and **verbatim 2–3 sentence receipts** per lane.
    - Complete **Pushed / salvaged artifacts** list (PR URLs, remote branches, exact SHAs).
-   - Full **Dot account report** (every configured account's status, attempt, outcome, receipt) + **Instinct delivery receipt** (`rowid`, `is_delivered=1`) + **Turn Receipt** when cloud handoffs ran.
+   - Full **Dot account report** (every configured account's status, attempt, outcome, receipt) + **Instinct CC receipt if sent** (`rowid`, `is_delivered=1`) + **Turn Receipt** when cloud handoffs ran.
    - **`## What Was Done`** and **`## What to Review as a Human`** (human-only approvals/decisions only).
