@@ -17,7 +17,7 @@ If this host is blocked (disk full, CPU/memory admission gate, missing tool,
 unavailable simulator, host-local auth), use this skill to move the work to
 Linux and keep working there; do not stop or wait.
 
-Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the caller drives transport and verifies receipts; the target agent owns execution.
+Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the calling session supervises its Linux worker through the [original outcome](#continued-work). Linux executes the assigned work. Before the source disconnects during unattended work, hand supervision to a verified monitor that stays online.
 
 ## Setup (once, per pair of machines)
 
@@ -599,7 +599,7 @@ For new and resumed Codex or AGY sessions, match the marker to the primary sessi
 
 Drive the original outcome until complete, genuinely blocked or out of authorized time. Compare each checkpoint with the last verified result (commit, patch, test, review, experiment or CI job). A finished turn, a repeated check of the same head or an enabled timer alone cannot establish completion. Check long jobs at their source before intervening.
 
-When a turn ends short of the goal, inspect the remaining gate. Give the existing owner the specific next action and expected evidence instead of a bare “continue”. For example, reproduce a failing shard on the pinned commit and return the failing test and fix. For an unapplied patch, verify the branch writer received it and check the resulting diff or disposition. While blocked, advance independent authorized work. Report the precise dependency when none remains.
+When a Linux turn ends, the source supervisor (the Mac for Mac-to-Linux work) or its designated monitor checks the remaining gate. If work remains, send the same worker the next concrete action and expected evidence. Verify a fresh tool result or changed artifact for that assignment, then repeat until the original outcome is met, blocked or out of time. For example, reproduce a failing shard on the pinned commit and return the failing test and fix. For an unapplied patch, verify the branch writer received it and check the resulting diff or disposition. While blocked, advance independent authorized work. Report the precise dependency when none remains.
 
 For unattended work, name a monitor that survives the source disconnect and verify its first check and next wake. Use the existing task cadence or the next job event. Check again after each wake and investigate missed delivery or unchanged results before repeating a steer. At expiry, checkpoint outstanding work and stop. A retry never extends authority.
 

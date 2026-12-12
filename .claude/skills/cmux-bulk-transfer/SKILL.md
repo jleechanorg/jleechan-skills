@@ -15,7 +15,9 @@ Composes [cmux-bulk-read](../cmux-bulk-read/SKILL.md), [linux-mirror](../linux-m
 
 ## The invoking agent drives the transfer
 
-You own the transfer from inventory through recovery and proof. Use `/linux` (`linux-remote`) directly for Linux access and `/lm` (`linux-mirror`) for each Linux mirror. Resolve aliases to their canonical skills when needed. Use `/mac-remote` and `/mac-mirror` for the reverse direction. Parallelize independent surfaces within host capacity and retain control of dispatch, retries and verification. Destination workers own their assigned work.
+You own the transfer from inventory through recovery and proof. Use `/linux` (`linux-remote`) directly for Linux access and `/lm` (`linux-mirror`) for each Linux mirror. Resolve aliases to their canonical skills when needed. Use `/mac-remote` and `/mac-mirror` for the reverse direction. Parallelize independent surfaces within host capacity and retain control of dispatch, retries and verification.
+
+For Mac-to-Linux transfers, each Mac surface supervises its paired Linux worker while connected. The Linux worker executes the task. The invoking agent checks that each pair follows the [continued-work loop](../linux-mirror/SKILL.md#continued-work) and arranges [monitor coverage](#unattended-follow-through) before disconnect.
 
 **Instinct is CC only.** When authorized, send a concise FYI with the ownership map, progress and blockers. Never ask Instinct to launch, steer, verify, monitor or recover workers. A CC needs no reply and proves only notification. This rule overrides messaging-gateway fallbacks in the composed skills. If direct access fails, try the other configured direct routes, preserve existing owners and queued work, report the exact access blocker and continue independent work. On reconnect, reconcile dispatch markers before retrying.
 
@@ -70,9 +72,11 @@ Match each task to its actual checkout using the repository, PR, branch and head
 
 ## Phase 2 — Transfer ownership
 
-Build one row per source surface. Record the task, current writer, destination, dispatch marker, original source-relative checkout path (`REL_PATH`), target checkout and output directory. Map duplicate surfaces to the same owner. Mark shells, browsers and completed tasks without pending work as skipped. Transfer independent tasks in parallel within host capacity.
+Build one row per source surface. Record the task, supervisor, sole writer, destination host and user, tmux session and pane (when used), dispatch marker, original source-relative checkout path (`REL_PATH`), target checkout and output directory.
 
-For each unfinished task, carry the original outcome and an ordered list of remaining authorized actions into the receiving brief. Name the evidence that closes the current step, who accepts its output and what the worker can advance independently. Apply [continued work](../linux-mirror/SKILL.md#continued-work) in either direction. Keep review-only assignments separate from the implementing owner.
+To find a worker again, run `tmux list-panes -a -F '#{session_name} #{pane_id} #{pane_pid} #{pane_current_path}'` as the destination user on the recorded host. Match session, checkout and assignment across all sessions, including reused mirrors with different names. Map duplicate surfaces to the same owner. Mark shells, browsers and completed tasks without pending work as skipped. Transfer independent tasks in parallel within host capacity.
+
+For each unfinished task, carry the original outcome and an ordered list of remaining authorized actions into the receiving brief. Name the evidence that closes the current step, who accepts its output and what the worker can advance independently. Follow the same supervision steps in reverse for Linux-to-Mac transfers. Keep review-only assignments separate from the implementing owner.
 
 1. **Never duplicate an existing healthy owner**:
    - Keep already-proven remote mirrors running as-is (verify their live receipt/pane first; never spawn a second mirror on the same branch/PR).
@@ -120,7 +124,7 @@ Send an authorized Instinct CC separately using `--dry-run` before `send`. Recor
 
 For each terminal, match the marker to its live pane, foreground process, session ID and transcript. Read the actual model and reasoning effort from the turn metadata. Sample the fleet twice, 20–30 seconds apart. Record local observation times, byte change and latest assistant/tool timestamps. Inspect new events for work on the assigned task. A spinner, echoed prompt or bookkeeping write alone proves no progress.
 
-Report pickup and current activity separately. Use **writing** for fresh task events, **waiting** for an observed job or monitor, **turn finished** for a completion event, **blocked** for a confirmed obstacle and **unconfirmed** when evidence is missing. A quiet interval alone cannot establish a stall. Check finished turns against the requested outcome and record outstanding work. For peers without transcript access, use the available independent task artifact and mark conversation activity unconfirmed.
+Report the Mac and Linux sides separately for each pair. Include the last task action and time on each host, the next owner and any blocker. Distinguish pickup from current activity. Use **writing** for fresh task events, **waiting** for an observed job or monitor, **turn finished** for a completion event, **blocked** for a confirmed obstacle and **unconfirmed** when evidence is missing. A quiet interval alone cannot establish a stall. Check finished turns against the requested outcome and record outstanding work. For peers without transcript access, use the available independent task artifact and mark conversation activity unconfirmed.
 
 For independent confirmation, use a separate read-only agent or an authorized verifier other than Instinct. Give the verifier the session map and request a separate timed check. Compare the reply with the destination evidence and report discrepancies. Keep the peer read-only unless explicitly assigned work.
 
