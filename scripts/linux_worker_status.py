@@ -2,9 +2,10 @@
 
 import argparse
 import json
-from pathlib import Path
+import os
 import re
 import subprocess
+from pathlib import Path
 
 
 def last_sentence(text):
@@ -18,9 +19,14 @@ def last_sentence(text):
 
 
 def summarize(path):
-    result = dict(
-        sentence="", timestamp=None, last_tool=None, event=None, model=None, effort=None
-    )
+    result = {
+        "sentence": "",
+        "timestamp": None,
+        "last_tool": None,
+        "event": None,
+        "model": None,
+        "effort": None,
+    }
     with path.open("rb") as stream:
         for line in stream:
             try:
@@ -64,6 +70,10 @@ def transcript(pid, cwd):
                 )
                 if (proc / "comm").read_text().strip() != "codex":
                     continue
+                # A background CLI can share both the tty and the checkout.
+                stat = (proc / "stat").read_text().rsplit(") ", 1)[1].split()
+                if os.getpgid(int(current)) != int(stat[5]):
+                    continue
                 for fd in (proc / "fd").iterdir():
                     path = fd.resolve()
                     if not path.match("rollout-*.jsonl") or not path.is_file():
@@ -72,7 +82,7 @@ def transcript(pid, cwd):
                         meta = json.loads(stream.readline())["payload"]
                     if meta.get("source") == "cli" and meta.get("cwd") == cwd:
                         matches.add(path)
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
         if len(matches) == 1:
             return matches.pop()
@@ -95,7 +105,7 @@ def main():
         if session not in args.sessions:
             continue
         missing.discard(session)
-        row = dict(session=session, pane=pane, cwd=cwd, pid=pid)
+        row = {"session": session, "pane": pane, "cwd": cwd, "pid": pid}
         try:
             if dead != "0":
                 raise ValueError("dead pane")
@@ -108,7 +118,7 @@ def main():
             failed = True
         print(json.dumps(row, ensure_ascii=False))
     for name in sorted(missing):
-        print(json.dumps(dict(session=name, error="missing session")))
+        print(json.dumps({"session": name, "error": "missing session"}))
     return int(failed or bool(missing))
 
 
