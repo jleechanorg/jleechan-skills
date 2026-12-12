@@ -34,10 +34,5 @@ here are 10 prompts
 save this for later
 ```
 
-## Bookmark conflicts observed
-
-- `i'm begging you`: https://x.com/AIGuide_/status/2116904343794237643
-- `stop scrolling`: https://x.com/tuanle/status/2127094045239566601 (in the article body; its effect on Home timeline filtering was not verified)
-
 Use with the X engagement-bait filter skill. The file is a record, not an automatic sync: confirm the current X settings before restoring or changing them.
 
