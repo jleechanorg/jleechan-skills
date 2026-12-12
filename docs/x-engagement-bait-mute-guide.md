@@ -56,10 +56,12 @@ When asked to set up the starter list, treat it as the proposed blocklist,
 excluding any phrases the user explicitly rejected. Before changing settings,
 collect available bookmarks and check the proposed phrases as described below.
 Group confirmed matches by phrase and show the user links and short excerpts.
-Ask which matching phrases to mute anyway, keep unmuted, or revise; offer the
-other phrases as the default. Apply non-conflicting phrases while awaiting the
-answer if the runtime permits it. If bookmarks are inaccessible or incomplete,
-report that limitation and do not imply there are no conflicts.
+Ask which matching phrases to mute anyway, keep unmuted, or revise. Keep
+confirmed matching phrases unmuted until the user decides. If bookmark coverage
+is incomplete, report the limitation: unchecked content is not evidence of no
+conflicts. Ask before applying phrases whose conflict status is uncertain.
+Apply phrases with no detected conflicts while awaiting a decision only within
+the user’s authorized scope and if partial application is authorized.
 
 ## Apply and verify
 
