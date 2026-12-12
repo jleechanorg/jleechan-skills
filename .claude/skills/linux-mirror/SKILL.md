@@ -17,7 +17,7 @@ If this host is blocked (disk full, CPU/memory admission gate, missing tool,
 unavailable simulator, host-local auth), use this skill to move the work to
 Linux and keep working there; do not stop or wait.
 
-Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the caller drives transport and verifies receipts; the target agent owns execution.
+Follow the [lightweight caller contract](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner): the calling session supervises its Linux worker through the [original outcome](#continued-work). Linux executes the assigned work. Before the source disconnects during unattended work, hand supervision to a verified monitor that stays online.
 
 ## Setup (once, per pair of machines)
 
@@ -58,6 +58,8 @@ esac
 ```
 
 Also prepare `$CONTEXT`: a short, self-contained summary (1-3 sentences) of what should actually continue on the Linux machine — the real next action, not just "resume work." This isn't optional bookkeeping: step 4 types it as the first message to a freshly-launched coding agent on the target machine, which has no access to this conversation. Write it as if briefing a colleague who just walked in cold.
+
+For continued work, include the original outcome, current evidence, next executable action and what to do when it finishes. Name the writer, any reviewer or dependency, the authorized fallback work and the absolute deadline with time zone. Preserve the actual limits. A request for a quick receipt should not turn an implementation assignment into a status check. A status-only request stays read-only.
 
 If `$CONTEXT` is empty, stop here before pushing or opening SSH. The remote launcher checks it again before validating the CLI.
 
@@ -124,12 +126,21 @@ mirror_readiness || {
 
 Ping, TCP reachability, and dated CPU samples do not establish readiness. Apply the task's recorded admission criterion; keep host selection and thresholds out of this portable skill.
 
+For every supported CLI, set the internal shell variables `target_model` and `target_effort` from the operator's selection or the calling turn's effective settings. For Pi use a provider-qualified model ID and its thinking level. Verify the installed launcher accepts the flags in step 4. If it cannot preserve the settings, keep the source owner before any release or publication. Check the actual destination launcher and version (`codex --version` for Codex). If asked for latest, compare the resolved installation to the stable release and verify again after updating. For SSH tiers 1 and 2, probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. For Tier 3, validate the requested settings locally before publication and have the gateway receiver run the same interactive probe after handoff and before execution. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Check resumed sessions separately because launch arguments only affect new processes.
+
 For either Claude launcher, the probe above establishes command presence only. Before step 3, inspect the selected launcher definition in the target login shell (`type claude` or `type claudewa`) to confirm its profile selection and any authentication-environment overrides. Then use the installed CLI's read-only `auth status` command in that same authentication context: for the default profile, `(unset CLAUDE_CONFIG_DIR; command claude auth status --text)`; for the `.claude-wa` profile, `CLAUDE_CONFIG_DIR="$HOME/.claude-wa" command claude auth status --text`. Run these on the target, so `$HOME` resolves there. Compare the reported signed-in account with the intended source account, and record only match/mismatch plus the profile, not credentials or full authentication output. These examples apply only if the inspected launcher has no other authentication overrides; otherwise resolve and inspect its actual context before proceeding. If the installed CLI lacks this read-only command, reports no account, or the account/context cannot be matched, stop before publication and report the blocker. Do not invoke login/logout, copy credentials, or execute a wrapper with account-switching side effects merely to inspect it. Tier 3 receivers must perform the same check before execution.
 
 ### 3. Push the branch (make it visible to the Linux machine)
 
 ```bash
 [ -n "$CONTEXT" ] || { echo "ERROR: CONTEXT is required" >&2; exit 75; }
+case "$AGENT_CLI" in
+  pi|claude|codex|agy)
+    if [ -z "${target_model:-}" ] || [ -z "${target_effort:-}" ]; then
+      echo "Resolve model and reasoning effort before publication" >&2
+      exit 75
+    fi ;;
+esac
 CURRENT_SHA=$(git -C "$REPO_ROOT" rev-parse HEAD) || exit 75
 [ "$CURRENT_SHA" = "$INTENDED_SHA" ] || {
   echo "ERROR: source changed since preflight; resolve the new candidate first" >&2
@@ -144,7 +155,7 @@ PUBLISHED_REF=$(git -C "$REPO_ROOT" ls-remote --exit-code origin "refs/heads/$BR
 git -C "$REPO_ROOT" branch --set-upstream-to="origin/$BRANCH" "$BRANCH" || exit 75
 ```
 
-Follow existing push authority and branch ownership; a successful push alone is not the readback above. If the target is empty (Tier 3), only now send the authorized gateway handoff with the verified remote URL, branch, exact published SHA, caller/profile, context and step 4's remote payload. Require the receiver to verify its own readiness/profile and exact fetched SHA before starting work; report unavailable checks rather than implying SSH readiness. A failed push or mismatched ref stops both transports. Do not run the SSH block below for Tier 3.
+Follow existing push authority and branch ownership; a successful push alone is not the readback above. If the target is empty (Tier 3), only now send the authorized gateway handoff with the verified remote URL, branch, exact published SHA, caller/profile, selected model and effort where applicable, context and step 4's remote payload. Require the receiver to verify its own readiness/profile and exact fetched SHA before starting work; report unavailable checks rather than implying SSH readiness. A failed push or mismatched ref stops both transports. Do not run the SSH block below for Tier 3.
 
 ### 4. Remote checkout + tmux (Tier 1/2 only — skip if `$SSH_TARGET` is empty, that means Tier 3 applies instead)
 
@@ -159,9 +170,11 @@ AGENT_CLI_B64=$(printf '%s' "$AGENT_CLI" | base64 | tr -d '\n')
 # Keep the launcher argv nonempty; SSH reconstructs its remote command as shell text.
 CLAUDE_LAUNCHER_ARG=${CLAUDE_LAUNCHER:-not-applicable}
 CLAUDE_LAUNCHER_B64=$(printf '%s' "$CLAUDE_LAUNCHER_ARG" | base64 | tr -d '\n')
+MODEL_B64=$(printf 'x%s' "${target_model:-}" | base64 | tr -d '\n')
+EFFORT_B64=$(printf 'x%s' "${target_effort:-}" | base64 | tr -d '\n')
 INTENDED_SHA_B64=$(printf '%s' "$INTENDED_SHA" | base64 | tr -d '\n')
 
-ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" << 'EOF'
+ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" << 'EOF'
 set -e
 REL_PATH=$(printf '%s' "$1" | base64 -d)
 BRANCH=$(printf '%s' "$2" | base64 -d)
@@ -175,6 +188,8 @@ esac
 AGENT_CLI=$(printf '%s' "$5" | base64 -d)
 CLAUDE_LAUNCHER=$(printf '%s' "$6" | base64 -d)
 INTENDED_SHA=$(printf '%s' "$7" | base64 -d)
+MODEL_ARG=$(printf '%s' "$8" | base64 -d)
+EFFORT_ARG=$(printf '%s' "$9" | base64 -d)
 case "$AGENT_CLI:$CLAUDE_LAUNCHER" in
   claude:claude|claude:claudewa|pi:not-applicable|codex:not-applicable|agy:not-applicable) ;;
   *) echo "FAILED:$REL_PATH — invalid CLI/profile selection; refusing mirror reuse" >&2; exit 75 ;;
@@ -343,19 +358,20 @@ CLAUDE_LOGIN=(bash -l -c
   'export DISKM_SCRATCH="$1" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
   mirror-launch "$SCRATCH_ROOT" "$OUTPUT_ROOT" "$SCOPED_BASH_ENV" "$TARGET")
 case "$AGENT_CLI" in
-  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi -- "Caller handoff context: $CONTEXT") ;;
+  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
   claude)
     case "$CLAUDE_LAUNCHER" in
-      claude) LAUNCH=("${CLAUDE_LOGIN[@]}" claude --dangerously-skip-permissions -- "$CONTEXT") ;;
+      claude) LAUNCH=("${CLAUDE_LOGIN[@]}" claude --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
       claudewa)
         if ! bash -lc 'command -v claudewa >/dev/null 2>&1'; then
           echo "FAILED:$TARGET — source selected .claude-wa, but matching target wrapper claudewa is unavailable in the login shell; refusing profile fallback" >&2
           exit 75
         fi
-        LAUNCH=("${CLAUDE_LOGIN[@]}" claudewa --dangerously-skip-permissions -- "$CONTEXT") ;;
+        LAUNCH=("${CLAUDE_LOGIN[@]}" claudewa --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
       *) echo "FAILED:$TARGET — unsupported Claude profile launcher '$CLAUDE_LAUNCHER'; refusing profile fallback" >&2; exit 75 ;;
     esac ;;
-  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex
+  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
+            -c "model_reasoning_effort=${EFFORT_ARG#x}"
             -c "shell_environment_policy.set.DISKM_SCRATCH=$SCRATCH_ROOT"
             -c "shell_environment_policy.set.CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT"
@@ -363,7 +379,9 @@ case "$AGENT_CLI" in
             --dangerously-bypass-approvals-and-sandbox -C "$TARGET" -- "$CONTEXT
 
 Mirror shell contract: set login:false on every exec_command Bash call so BASH_ENV restores CLAUDE_CODE_TMPDIR and PYTEST_DEBUG_TEMPROOT to $OUTPUT_ROOT after host startup. Keep TMPDIR unchanged.") ;;
-  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --prompt-interactive="$CONTEXT") ;;
+  agy)    LAUNCH=(env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY "${LAUNCH_ENV[@]}"
+            agy --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}"
+            --prompt-interactive="$CONTEXT") ;;
   *) echo "FAILED:$TARGET - unsupported AGENT_CLI '$AGENT_CLI' (pi|claude|codex|agy)" >&2; exit 1 ;;
 
 esac
@@ -575,7 +593,15 @@ Report the session name, target path, and commit SHA from the `READY:`/`RESUMED:
 ssh -t "${SSH_ARGS[@]}" "$SSH_TARGET" "tmux attach -t <SESSION>"
 ```
 
-Continue driving the Linux session until the requested outcome or a verified blocker. Execution-start proof covers the first action. Verify completion separately at its source.
+For all new and resumed sessions, match the marker to the primary session and record its CLI version and effective model and effort from Codex `turn_context` or the selected CLI’s session metadata. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
+
+#### Continued work
+
+Drive the original outcome until complete, genuinely blocked or out of authorized time. Compare each checkpoint with the last verified result (commit, patch, test, review, experiment or CI job). A finished turn, a repeated check of the same head or an enabled timer alone cannot establish completion. Check long jobs at their source before intervening.
+
+When a Linux turn ends, the source supervisor (the Mac for Mac-to-Linux work) or its designated monitor checks the remaining gate. If work remains, send the same worker the next concrete action and expected evidence. Verify a fresh tool result or changed artifact for that assignment, then repeat until the original outcome is met, blocked or out of time. For example, reproduce a failing shard on the pinned commit and return the failing test and fix. For an unapplied patch, verify the branch writer received it and check the resulting diff or disposition. While blocked, advance independent authorized work. Report the precise dependency when none remains.
+
+For unattended work, name a monitor that survives the source disconnect and verify its first check and next wake. Use the existing task cadence or the next job event. Check again after each wake and investigate missed delivery or unchanged results before repeating a steer. At expiry, checkpoint outstanding work and stop. A retry never extends authority.
 
 ### 6. Push discipline while mirrored
 
