@@ -17,6 +17,13 @@ command does not need another agent when the caller can finish it directly.
   boundaries. Prefer a short brief and retrievable artifact references; do not
   copy the conversation, local model context, full source trees, or logs. Include
   essential constraints explicitly when the target cannot access their source.
+- At handoff, resume and status, reconcile the parent task with its latest
+  published evidence when available. Check the published revision if local
+  records may lag. Carry the original target, units, denominator, quality
+  criteria, best comparable result and next unmet criterion with the source
+  pointer. Report a child milestone separately. If evidence is missing or
+  measured on another basis, mark the parent result unverified; do not
+  substitute the child metric or expand the assignment.
 - After acknowledgment, keep one execution owner. The caller must not repeat
   repository exploration, implementation, or test/review runs already owned by
   the target. Send changes in requirements as concise deltas to that same session;
