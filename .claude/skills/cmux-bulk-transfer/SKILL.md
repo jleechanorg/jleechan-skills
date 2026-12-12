@@ -74,14 +74,15 @@ For each unfinished task, carry the original outcome and an ordered list of rema
 
 2. **Target host admission and CLI selection**:
    - Measure CPU idle, available RAM, free disk and I/O on both hosts. Below 10% idle, start no new work on that host. From 10% to below 25% idle limit concurrency and use only authorized overflow.
-   - Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. Run a minimal non-sensitive prompt per distinct configuration before fan-out. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. Never copy credentials or switch the machine's default account.
-   - **Linux `agy` GNOME Keyring auth rule (mandatory)**: Set the shell variable `target_model` to the verified model. When launching `agy` over SSH into Linux `tmux`, strip SSH environment variables before `agy`:
+   - Preserve the source CLI, model and effort unless the operator specifies others. Check the destination launcher, version and existing profile. Run a minimal non-sensitive prompt per distinct configuration before fan-out. Confirm the response and effective settings in the target session. If quota or login blocks a required setting, report it. Where substitution is authorized, verify and name the alternative. When a destination example hardcodes a different model or relies on defaults, pass the verified selection explicitly using that CLI’s supported flags. Never copy credentials or switch the machine's default account.
+   - **Linux `agy` GNOME Keyring auth rule (mandatory)**: Use the verified `target_model` and `target_effort` shell variables. When launching `agy` over SSH into Linux `tmux`, strip SSH environment variables before `agy`:
      ```bash
      AGY_BIN=$(command -v agy) || { echo "ERROR: agy not found on PATH" >&2; exit 127; }
      env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY \
        DISKM_SCRATCH="$SCRATCH_ROOT" \
        "$AGY_BIN" --dangerously-skip-permissions \
-       --model "${target_model:?verified model required}" --log-file "$OUT_DIR/agy-cli.log" \
+       --model "${target_model:?verified model required}" --effort "${target_effort:?verified effort required}" \
+       --log-file "$OUT_DIR/agy-cli.log" \
        --prompt-interactive="$CONTEXT"
      ```
      Without `-u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY`, Linux `agy` ignores GNOME Keyring and stalls on an interactive OAuth login prompt.

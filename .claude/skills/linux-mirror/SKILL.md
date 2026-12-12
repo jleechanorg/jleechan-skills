@@ -126,7 +126,7 @@ mirror_readiness || {
 
 Ping, TCP reachability, and dated CPU samples do not establish readiness. Apply the task's recorded admission criterion; keep host selection and thresholds out of this portable skill.
 
-For Codex, set `MIRROR_MODEL` and `MIRROR_EFFORT` from the operator's selection or the calling turn's effective settings. Check the actual target launcher and `codex --version`. If asked for latest, compare the resolved installation to the stable release and verify again after updating. Probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Use the same settings for the Tier 3 receiver. Check resumed sessions separately because launch arguments only affect new processes.
+For Codex and AGY, set the internal shell variables `target_model` and `target_effort` from the operator's selection or the calling turn's effective settings. Check the actual destination launcher and version (`codex --version` for Codex). If asked for latest, compare the resolved installation to the stable release and verify again after updating. Probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Use the same settings for the Tier 3 receiver. Check resumed sessions separately because launch arguments only affect new processes.
 
 For either Claude launcher, the probe above establishes command presence only. Before step 3, inspect the selected launcher definition in the target login shell (`type claude` or `type claudewa`) to confirm its profile selection and any authentication-environment overrides. Then use the installed CLI's read-only `auth status` command in that same authentication context: for the default profile, `(unset CLAUDE_CONFIG_DIR; command claude auth status --text)`; for the `.claude-wa` profile, `CLAUDE_CONFIG_DIR="$HOME/.claude-wa" command claude auth status --text`. Run these on the target, so `$HOME` resolves there. Compare the reported signed-in account with the intended source account, and record only match/mismatch plus the profile, not credentials or full authentication output. These examples apply only if the inspected launcher has no other authentication overrides; otherwise resolve and inspect its actual context before proceeding. If the installed CLI lacks this read-only command, reports no account, or the account/context cannot be matched, stop before publication and report the blocker. Do not invoke login/logout, copy credentials, or execute a wrapper with account-switching side effects merely to inspect it. Tier 3 receivers must perform the same check before execution.
 
@@ -134,6 +134,13 @@ For either Claude launcher, the probe above establishes command presence only. B
 
 ```bash
 [ -n "$CONTEXT" ] || { echo "ERROR: CONTEXT is required" >&2; exit 75; }
+case "$AGENT_CLI" in
+  codex|agy)
+    if [ -z "${target_model:-}" ] || [ -z "${target_effort:-}" ]; then
+      echo "Resolve model and reasoning effort before publication" >&2
+      exit 75
+    fi ;;
+esac
 CURRENT_SHA=$(git -C "$REPO_ROOT" rev-parse HEAD) || exit 75
 [ "$CURRENT_SHA" = "$INTENDED_SHA" ] || {
   echo "ERROR: source changed since preflight; resolve the new candidate first" >&2
@@ -148,7 +155,7 @@ PUBLISHED_REF=$(git -C "$REPO_ROOT" ls-remote --exit-code origin "refs/heads/$BR
 git -C "$REPO_ROOT" branch --set-upstream-to="origin/$BRANCH" "$BRANCH" || exit 75
 ```
 
-Follow existing push authority and branch ownership; a successful push alone is not the readback above. If the target is empty (Tier 3), only now send the authorized gateway handoff with the verified remote URL, branch, exact published SHA, caller/profile, context and step 4's remote payload. Require the receiver to verify its own readiness/profile and exact fetched SHA before starting work; report unavailable checks rather than implying SSH readiness. A failed push or mismatched ref stops both transports. Do not run the SSH block below for Tier 3.
+Follow existing push authority and branch ownership; a successful push alone is not the readback above. If the target is empty (Tier 3), only now send the authorized gateway handoff with the verified remote URL, branch, exact published SHA, caller/profile, selected model and effort where applicable, context and step 4's remote payload. Require the receiver to verify its own readiness/profile and exact fetched SHA before starting work; report unavailable checks rather than implying SSH readiness. A failed push or mismatched ref stops both transports. Do not run the SSH block below for Tier 3.
 
 ### 4. Remote checkout + tmux (Tier 1/2 only — skip if `$SSH_TARGET` is empty, that means Tier 3 applies instead)
 
@@ -163,11 +170,8 @@ AGENT_CLI_B64=$(printf '%s' "$AGENT_CLI" | base64 | tr -d '\n')
 # Keep the launcher argv nonempty; SSH reconstructs its remote command as shell text.
 CLAUDE_LAUNCHER_ARG=${CLAUDE_LAUNCHER:-not-applicable}
 CLAUDE_LAUNCHER_B64=$(printf '%s' "$CLAUDE_LAUNCHER_ARG" | base64 | tr -d '\n')
-if [ "$AGENT_CLI" = codex ]; then
-  : "${MIRROR_MODEL:?resolve the selected Codex model}" "${MIRROR_EFFORT:?resolve the selected reasoning effort}"
-fi
-MODEL_B64=$(printf 'x%s' "${MIRROR_MODEL:-}" | base64 | tr -d '\n')
-EFFORT_B64=$(printf 'x%s' "${MIRROR_EFFORT:-}" | base64 | tr -d '\n')
+MODEL_B64=$(printf 'x%s' "${target_model:-}" | base64 | tr -d '\n')
+EFFORT_B64=$(printf 'x%s' "${target_effort:-}" | base64 | tr -d '\n')
 INTENDED_SHA_B64=$(printf '%s' "$INTENDED_SHA" | base64 | tr -d '\n')
 
 ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" << 'EOF'
@@ -375,7 +379,9 @@ case "$AGENT_CLI" in
             --dangerously-bypass-approvals-and-sandbox -C "$TARGET" -- "$CONTEXT
 
 Mirror shell contract: set login:false on every exec_command Bash call so BASH_ENV restores CLAUDE_CODE_TMPDIR and PYTEST_DEBUG_TEMPROOT to $OUTPUT_ROOT after host startup. Keep TMPDIR unchanged.") ;;
-  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --prompt-interactive="$CONTEXT") ;;
+  agy)    LAUNCH=(env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY "${LAUNCH_ENV[@]}"
+            agy --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}"
+            --prompt-interactive="$CONTEXT") ;;
   *) echo "FAILED:$TARGET - unsupported AGENT_CLI '$AGENT_CLI' (pi|claude|codex|agy)" >&2; exit 1 ;;
 
 esac
