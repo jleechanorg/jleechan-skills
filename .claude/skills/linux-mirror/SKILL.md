@@ -59,6 +59,8 @@ esac
 
 Also prepare `$CONTEXT`: a short, self-contained summary (1-3 sentences) of what should actually continue on the Linux machine — the real next action, not just "resume work." This isn't optional bookkeeping: step 4 types it as the first message to a freshly-launched coding agent on the target machine, which has no access to this conversation. Write it as if briefing a colleague who just walked in cold.
 
+For continued work, include the original outcome, current evidence, next executable action and what to do when it finishes. Name the writer, any reviewer or dependency, the authorized fallback work and the absolute deadline with time zone. Preserve the actual limits. A request for a quick receipt should not turn an implementation assignment into a status check. A status-only request stays read-only.
+
 If `$CONTEXT` is empty, stop here before pushing or opening SSH. The remote launcher checks it again before validating the CLI.
 
 Include a fresh dispatch marker in the handoff. Ask the Linux coder to perform the first task-specific action, then reply in **2–3 sentences** with the marker, the action it ran, the observed result or inspectable handle, and its next action or exact blocker. Use the same request for a resumed session or messaging-gateway handoff.
@@ -124,6 +126,8 @@ mirror_readiness || {
 
 Ping, TCP reachability, and dated CPU samples do not establish readiness. Apply the task's recorded admission criterion; keep host selection and thresholds out of this portable skill.
 
+For Codex, set `MIRROR_MODEL` and `MIRROR_EFFORT` from the operator's selection or the calling turn's effective settings. Check the actual target launcher and `codex --version`. If asked for latest, compare the resolved installation to the stable release and verify again after updating. Probe the selected pair with a harmless prompt in the same interactive launcher and profile before publication. If a shared server is used, compare its running version with the CLI. An isolated exec success cannot establish interactive support. Use the same settings for the Tier 3 receiver. Check resumed sessions separately because launch arguments only affect new processes.
+
 For either Claude launcher, the probe above establishes command presence only. Before step 3, inspect the selected launcher definition in the target login shell (`type claude` or `type claudewa`) to confirm its profile selection and any authentication-environment overrides. Then use the installed CLI's read-only `auth status` command in that same authentication context: for the default profile, `(unset CLAUDE_CONFIG_DIR; command claude auth status --text)`; for the `.claude-wa` profile, `CLAUDE_CONFIG_DIR="$HOME/.claude-wa" command claude auth status --text`. Run these on the target, so `$HOME` resolves there. Compare the reported signed-in account with the intended source account, and record only match/mismatch plus the profile, not credentials or full authentication output. These examples apply only if the inspected launcher has no other authentication overrides; otherwise resolve and inspect its actual context before proceeding. If the installed CLI lacks this read-only command, reports no account, or the account/context cannot be matched, stop before publication and report the blocker. Do not invoke login/logout, copy credentials, or execute a wrapper with account-switching side effects merely to inspect it. Tier 3 receivers must perform the same check before execution.
 
 ### 3. Push the branch (make it visible to the Linux machine)
@@ -159,9 +163,14 @@ AGENT_CLI_B64=$(printf '%s' "$AGENT_CLI" | base64 | tr -d '\n')
 # Keep the launcher argv nonempty; SSH reconstructs its remote command as shell text.
 CLAUDE_LAUNCHER_ARG=${CLAUDE_LAUNCHER:-not-applicable}
 CLAUDE_LAUNCHER_B64=$(printf '%s' "$CLAUDE_LAUNCHER_ARG" | base64 | tr -d '\n')
+if [ "$AGENT_CLI" = codex ]; then
+  : "${MIRROR_MODEL:?resolve the selected Codex model}" "${MIRROR_EFFORT:?resolve the selected reasoning effort}"
+fi
+MODEL_B64=$(printf 'x%s' "${MIRROR_MODEL:-}" | base64 | tr -d '\n')
+EFFORT_B64=$(printf 'x%s' "${MIRROR_EFFORT:-}" | base64 | tr -d '\n')
 INTENDED_SHA_B64=$(printf '%s' "$INTENDED_SHA" | base64 | tr -d '\n')
 
-ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" << 'EOF'
+ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" << 'EOF'
 set -e
 REL_PATH=$(printf '%s' "$1" | base64 -d)
 BRANCH=$(printf '%s' "$2" | base64 -d)
@@ -175,6 +184,8 @@ esac
 AGENT_CLI=$(printf '%s' "$5" | base64 -d)
 CLAUDE_LAUNCHER=$(printf '%s' "$6" | base64 -d)
 INTENDED_SHA=$(printf '%s' "$7" | base64 -d)
+MODEL_ARG=$(printf '%s' "$8" | base64 -d)
+EFFORT_ARG=$(printf '%s' "$9" | base64 -d)
 case "$AGENT_CLI:$CLAUDE_LAUNCHER" in
   claude:claude|claude:claudewa|pi:not-applicable|codex:not-applicable|agy:not-applicable) ;;
   *) echo "FAILED:$REL_PATH — invalid CLI/profile selection; refusing mirror reuse" >&2; exit 75 ;;
@@ -355,7 +366,8 @@ case "$AGENT_CLI" in
         LAUNCH=("${CLAUDE_LOGIN[@]}" claudewa --dangerously-skip-permissions -- "$CONTEXT") ;;
       *) echo "FAILED:$TARGET — unsupported Claude profile launcher '$CLAUDE_LAUNCHER'; refusing profile fallback" >&2; exit 75 ;;
     esac ;;
-  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex
+  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
+            -c "model_reasoning_effort=${EFFORT_ARG#x}"
             -c "shell_environment_policy.set.DISKM_SCRATCH=$SCRATCH_ROOT"
             -c "shell_environment_policy.set.CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT"
@@ -575,7 +587,15 @@ Report the session name, target path, and commit SHA from the `READY:`/`RESUMED:
 ssh -t "${SSH_ARGS[@]}" "$SSH_TARGET" "tmux attach -t <SESSION>"
 ```
 
-Continue driving the Linux session until the requested outcome or a verified blocker. Execution-start proof covers the first action. Verify completion separately at its source.
+For Codex, match the marker to the primary session and record its CLI version and actual `turn_context` model and effort. Report missing metadata as unverified. Resolve a mismatch with the current owner before claiming pickup under the requested settings. Preserve work and avoid a second writer.
+
+#### Continued work
+
+Drive the original outcome until complete, genuinely blocked or out of authorized time. Compare each checkpoint with the last verified result (commit, patch, test, review, experiment or CI job). A finished turn, a repeated check of the same head or an enabled timer alone cannot establish completion. Check long jobs at their source before intervening.
+
+When a turn ends short of the goal, inspect the remaining gate. Give the existing owner the specific next action and expected evidence instead of a bare “continue”. For example, reproduce a failing shard on the pinned commit and return the failing test and fix. For an unapplied patch, verify the branch writer received it and check the resulting diff or disposition. While blocked, advance independent authorized work. Report the precise dependency when none remains.
+
+For unattended work, name a monitor that survives the source disconnect and verify its first check and next wake. Use the existing task cadence or the next job event. Check again after each wake and investigate missed delivery or unchanged results before repeating a steer. At expiry, checkpoint outstanding work and stop. A retry never extends authority.
 
 ### 6. Push discipline while mirrored
 

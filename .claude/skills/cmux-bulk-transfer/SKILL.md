@@ -64,6 +64,8 @@ Match each task to its actual checkout using the repository, PR, branch and head
 
 Build one row per source surface. Record the task, current writer, destination, dispatch marker, target checkout and output directory. Map duplicate surfaces to the same owner. Mark shells, browsers and completed tasks without pending work as skipped. Transfer independent tasks in parallel within host capacity.
 
+For each unfinished task, carry the original outcome and an ordered list of remaining authorized actions into the receiving brief. Name the evidence that closes the current step, who accepts its output and what the worker can advance independently. Apply [continued work](../linux-mirror/SKILL.md#continued-work) in either direction. Keep review-only assignments separate from the implementing owner.
+
 1. **Never duplicate an existing healthy owner**:
    - Keep already-proven remote mirrors running as-is (verify their live receipt/pane first; never spawn a second mirror on the same branch/PR).
    - Keep host-bound Mac work on Mac (iOS Simulator, `xcodebuild`/TestFlight, physical device/2FA, Keychain-only flows) and note explicitly in the offline verdict that it pauses if the Mac sleeps.
@@ -108,6 +110,12 @@ Report pickup and current activity separately. Use **writing** for fresh task ev
 
 When asked for independent confirmation, give the named peer the session map and request a separate timed check. Compare the reply with the destination evidence and report discrepancies. Keep the peer read-only unless explicitly assigned work.
 
+### Unattended follow-through
+
+For an authorized unattended run, assign one surviving monitor per task or a shared fleet monitor. Verify it can inspect the destination and deliver a scoped follow-up. Record its last observed check, next wake, deadline and delivery route alongside the owner. Check actual pickup after a nudge. A monitor on a sleeping source cannot cover the fleet.
+
+At each check compare deliverables with the previous snapshot. Distinguish completed assignments from unfinished parent goals. Route the next concrete action to the sole owner. If progress still fails after a targeted follow-up, diagnose delivery, access, scope or ownership and coordinate recovery with the designated peer when authorized. Confirm release before reassignment. On return, report what changed during the interval, remaining gates and any unexplained gaps. Attribute parent turns, background jobs and peer work separately.
+
 ## Phase 4 — `/nextsteps` publication and offline verdict
 
 1. Run `/nextsteps`. When configured, publish `$ROADMAP_DIR/nextsteps-cmux-transfer-<YYYY-MM-DD>.md` under the roadmap repo's publication rules. Otherwise return the same record in chat. Include each ownership row, pickup receipt, activity sample, deadline and outstanding dependency. Order Linux sources by session and pane when no sidebar mapping exists.
@@ -124,7 +132,7 @@ When asked for independent confirmation, give the named peer the session map and
    - Check participating peers for work completed offline. Reconcile the destination's latest published SHA and outstanding edits. Keep the current writer until a return transfer is requested.
    - For a return transfer, repeat phases 0–3 with hosts reversed. Reuse the original CLI and verified session identity where available. Leave active panes untouched and update the ownership record after pickup.
 3. Close the turn with:
-   - Report **`SAFE TO GO OFFLINE: YES`** only when required work is preserved and each unfinished task has one verified owner able to continue without the departing host. Otherwise report **`SAFE TO GO OFFLINE: NO`** and name the affected tasks and recovery steps.
+   - Report **`SAFE TO GO OFFLINE: YES`** only when required work is preserved and each unfinished task has one verified owner able to continue without the departing host. For supervised unattended work, verify monitor coverage too. Otherwise report **`SAFE TO GO OFFLINE: NO`** and name the affected tasks and recovery steps.
    - Complete **Mac ↔ Linux ↔ Cloud ownership map** with zero duplicate writers, attach commands (`ssh -t <host> "tmux attach -t <session>"`), and **verbatim 2–3 sentence receipts** per lane.
    - Complete **Pushed / salvaged artifacts** list (PR URLs, remote branches, exact SHAs).
    - Full **Dot account report** (every configured account's status, attempt, outcome, receipt) + **Instinct delivery receipt** (`rowid`, `is_delivered=1`) + **Turn Receipt** when cloud handoffs ran.
