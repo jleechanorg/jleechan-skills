@@ -52,6 +52,25 @@ final class ConversationTests: XCTestCase {
         XCTAssertFalse(client.submit(id: "c1", text: "test", connected: true))
         XCTAssertEqual(client.submissionCount, 1)
     }
+
+    func testLiveRequestsUseTheSupervisorContractAndIdempotentCommandIDs() throws {
+        let id = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+        let encoder = JSONEncoder()
+        let submit = try JSONSerialization.jsonObject(with: encoder.encode(
+            WorkRequest.submit(id: id, kind: "recovery", host: "linux", payload: "Run recovery tests")
+        )) as! [String: String]
+        XCTAssertEqual(submit["op"], "submit")
+        XCTAssertEqual(submit["id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        XCTAssertEqual(submit["kind"], "recovery")
+        XCTAssertEqual(submit["host"], "linux")
+        XCTAssertEqual(submit["payload"], "Run recovery tests")
+
+        let list = try JSONSerialization.jsonObject(with: encoder.encode(WorkRequest.list())) as! [String: Any]
+        XCTAssertEqual(list["op"] as? String, "list")
+        XCTAssertEqual(list.count, 1)
+        let stop = try JSONSerialization.jsonObject(with: encoder.encode(WorkRequest.stop(id: "w-17"))) as! [String: String]
+        XCTAssertEqual(stop, ["op": "stop", "id": "w-17"])
+    }
     func testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

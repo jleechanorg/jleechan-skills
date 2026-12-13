@@ -1,11 +1,154 @@
-/// Local fixture transport. It never contacts Instinct or stores credentials.
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+#if canImport(Security)
+import Security
+#endif
+
+public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let host: String
+    public let payload: String
+    public let status: String
+    public let evidence: [WorkEvidence]?
+    public let updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, host, payload, status, evidence
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct WorkRequest: Codable, Equatable, Sendable {
+    public let op: String
+    public let id: String?
+    public let kind: String?
+    public let host: String?
+    public let payload: String?
+
+    public static func submit(id: UUID, kind: String, host: String, payload: String) -> Self {
+        .init(op: "submit", id: id.uuidString.lowercased(), kind: kind, host: host, payload: payload)
+    }
+
+    public static func list() -> Self { .init(op: "list", id: nil, kind: nil, host: nil, payload: nil) }
+    public static func stop(id: String) -> Self { .init(op: "stop", id: id, kind: nil, host: nil, payload: nil) }
+}
+
+public struct WorkResponse: Decodable, Sendable {
+    public let jobs: [WorkItem]?
+    public let job: WorkItem?
+}
+
+public struct WorkEvidence: Codable, Equatable, Sendable {
+    public let sha256: String
+    public let at: Int64
+    public let value: EvidenceValue
+}
+
+public enum EvidenceValue: Codable, Equatable, Sendable {
+    case object([String: EvidenceValue])
+    case array([EvidenceValue])
+    case string(String)
+    case integer(Int64)
+    case number(Double)
+    case bool(Bool)
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null }
+        else if let value = try? container.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? container.decode(Int64.self) { self = .integer(value) }
+        else if let value = try? container.decode(Double.self) { self = .number(value) }
+        else if let value = try? container.decode(String.self) { self = .string(value) }
+        else if let value = try? container.decode([EvidenceValue].self) { self = .array(value) }
+        else { self = .object(try container.decode([String: EvidenceValue].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .object(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .integer(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    public var displayText: String {
+        switch self {
+        case .object(let value): return value.keys.sorted().compactMap { key in
+            value[key].map { "\(key): \($0.displayText)" }
+        }.joined(separator: ", ")
+        case .array(let value): return value.map(\.displayText).joined(separator: ", ")
+        case .string(let value): return value
+        case .integer(let value): return String(value)
+        case .number(let value): return String(value)
+        case .bool(let value): return String(value)
+        case .null: return "null"
+        }
+    }
+}
+
+public enum InstinctClientError: Error, Equatable {
+    case invalidEndpoint, missingCredential, unauthorized, server(Int), invalidResponse
+}
+
+/// Authenticated supervisor API. Instinct conversation remains a separate Messages handoff.
 public struct InstinctClient: Sendable {
+    private let endpoint: URL?
+    private let tokenStore: any CredentialStore
+    private let session: URLSession
     private var submitted: [String: String] = [:]
     public var submissionCount: Int { submitted.count }
 
-    public init() {}
+    /// Offline fixture used by previews and the existing conversation tests.
+    public init() {
+        endpoint = nil
+        tokenStore = KeychainCredentialStore()
+        session = .shared
+    }
 
-    /// Returns true only for a newly accepted local submission.
+    public init(endpoint: URL, tokenStore: any CredentialStore, session: URLSession = .shared) {
+        self.endpoint = endpoint
+        self.tokenStore = tokenStore
+        self.session = session
+    }
+
+    public init(endpoint: URL) {
+        self.endpoint = endpoint
+        tokenStore = KeychainCredentialStore(endpoint: endpoint)
+        session = URLSession(configuration: .ephemeral, delegate: RedirectBlocker(), delegateQueue: nil)
+    }
+
+    public func send(_ request: WorkRequest) async throws -> WorkResponse {
+        guard let endpoint else { throw InstinctClientError.invalidEndpoint }
+        guard endpoint.scheme?.lowercased() == "https", endpoint.host != nil,
+              endpoint.user == nil, endpoint.password == nil,
+              endpoint.query == nil, endpoint.fragment == nil else {
+            throw InstinctClientError.invalidEndpoint
+        }
+        guard let token = try tokenStore.read(), !token.isEmpty else {
+            throw InstinctClientError.missingCredential
+        }
+        var urlRequest = URLRequest(url: endpoint.appending(path: "/v1/work"))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        urlRequest.httpBody = try JSONEncoder().encode(request)
+        let (data, response) = try await session.data(for: urlRequest)
+        guard let http = response as? HTTPURLResponse else { throw InstinctClientError.invalidResponse }
+        guard http.url == endpoint.appending(path: "/v1/work") else { throw InstinctClientError.invalidResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw InstinctClientError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else { throw InstinctClientError.server(http.statusCode) }
+        return try JSONDecoder().decode(WorkResponse.self, from: data)
+    }
+
     @discardableResult
     public mutating func submit(id: String, text: String, connected: Bool) -> Bool {
         guard connected, !id.isEmpty, !text.isEmpty, submitted[id] == nil else { return false }
@@ -14,4 +157,93 @@ public struct InstinctClient: Sendable {
     }
 
     public func accepted(id: String, text: String) -> Bool { submitted[id] == text }
+}
+
+public protocol CredentialStore: Sendable {
+    func read() throws -> String?
+    func save(_ value: String) throws
+}
+
+private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+public struct KeychainCredentialStore: CredentialStore {
+    private let service: String
+    private let account: String
+
+    public init(service: String = "org.mairon.supervisor", account: String = "api-bearer") {
+        self.service = service
+        self.account = account
+    }
+
+    public init(endpoint: URL, service: String = "org.mairon.supervisor") {
+        self.service = service
+        let origin = Self.origin(endpoint)
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: Data(origin.utf8)).map { String(format: "%02x", $0) }.joined()
+        self.account = "api-bearer-\(digest)"
+        #else
+        self.account = "api-bearer-\(origin)"
+        #endif
+    }
+
+    private static func origin(_ url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    public func read() throws -> String? {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return value
+        #else
+        return nil
+        #endif
+    }
+
+    public func save(_ value: String) throws {
+        #if canImport(Security)
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            let addStatus = SecItemAdd(item as CFDictionary, nil)
+            guard addStatus == errSecSuccess else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(addStatus))
+            }
+        } else if status != errSecSuccess {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        #else
+        throw InstinctClientError.missingCredential
+        #endif
+    }
 }

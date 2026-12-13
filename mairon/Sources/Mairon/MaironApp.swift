@@ -130,6 +130,16 @@ private struct ConversationWorkspace: View {
     @State private var client = InstinctClient()
     @State private var draft = ""
     @State private var connected: Bool
+    @AppStorage("supervisorEndpoint") private var supervisorEndpoint = ""
+    @AppStorage("instinctMessagesContact") private var instinctContact = ""
+    @State private var bearerDraft = ""
+    @State private var supervisorJobs: [WorkItem] = []
+    @State private var liveStatus = "Supervisor is not configured. Fixture mode is available."
+    @State private var livePayload = ""
+    @State private var liveHost = "linux"
+    @State private var liveKind = "check"
+    @State private var pendingLiveCommandID: UUID?
+    @State private var liveSubmitting = false
 
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
@@ -144,6 +154,54 @@ private struct ConversationWorkspace: View {
     var body: some View {
         NavigationStack {
             List {
+                if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil {
+                    Section("Connection") {
+                        TextField("HTTPS supervisor base URL", text: $supervisorEndpoint)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("supervisor-endpoint")
+                        SecureField("Bearer credential", text: $bearerDraft)
+                            .accessibilityIdentifier("supervisor-token")
+                        Button("Save credential in Keychain", action: saveCredential)
+                            .disabled(bearerDraft.isEmpty)
+                        TextField("Instinct phone number or address", text: $instinctContact)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("instinct-contact")
+                        if let messageURL = messagesURL {
+                            Link("Continue conversation with Instinct in Messages", destination: messageURL)
+                        }
+                        Text(liveStatus).font(.caption).accessibilityIdentifier("live-status")
+                    }
+                    Section("Supervisor work") {
+                        TextField("Goal for the supervisor", text: $livePayload)
+                        Picker("Host", selection: $liveHost) {
+                            Text("Linux").tag("linux")
+                            Text("Mac").tag("mac")
+                        }
+                        Picker("Work type", selection: $liveKind) {
+                            Text("Check").tag("check")
+                            Text("Recovery").tag("recovery")
+                            Text("Agent analysis").tag("agent")
+                        }
+                        Button("Submit to supervisor", action: submitLiveWork)
+                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Refresh work", action: refreshLiveWork)
+                        ForEach(supervisorJobs) { job in
+                            VStack(alignment: .leading) {
+                                Text("\(job.kind) · \(job.host) · \(job.status)")
+                                Text(job.payload).font(.caption)
+                                if let evidence = job.evidence {
+                                    ForEach(Array(evidence.enumerated()), id: \.offset) { _, item in
+                                        Text("\(item.sha256) · \(item.value.displayText)")
+                                            .font(.caption2).textSelection(.enabled)
+                                    }
+                                }
+                                if ["queued", "claimed", "running"].contains(job.status) {
+                                    Button("Request stop") { stopLiveWork(job.id) }
+                                }
+                            }
+                        }
+                    }
+                }
                 Section("Local fixtures · No remote actions") {
                     switch conversation.status {
                     case .denied:
@@ -214,6 +272,89 @@ private struct ConversationWorkspace: View {
         draft = ""
         if client.submit(id: id, text: value, connected: connected) {
             conversation.acknowledge(id: id)
+        }
+    }
+
+    private var messagesURL: URL? {
+        let contact = instinctContact.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !contact.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = "sms"
+        components.path = contact
+        components.queryItems = [URLQueryItem(name: "body", value: livePayload)]
+        return components.url
+    }
+
+    private func saveCredential() {
+        do {
+            guard let endpoint = URL(string: supervisorEndpoint) else {
+                liveStatus = "Enter the supervisor URL before saving its credential."
+                return
+            }
+            try KeychainCredentialStore(endpoint: endpoint).save(bearerDraft)
+            bearerDraft = ""
+            liveStatus = "Credential saved on this device."
+        } catch {
+            bearerDraft = ""
+            liveStatus = "Could not save the credential. Check device Keychain access."
+        }
+    }
+
+    private func configuredClient() -> InstinctClient? {
+        guard let url = URL(string: supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            liveStatus = "Enter the HTTPS supervisor address provided by your administrator."
+            return nil
+        }
+        return InstinctClient(endpoint: url)
+    }
+
+    private func submitLiveWork() {
+        guard !liveSubmitting, let client = configuredClient() else { return }
+        let commandID = pendingLiveCommandID ?? UUID()
+        pendingLiveCommandID = commandID
+        let request = WorkRequest.submit(id: commandID, kind: liveKind, host: liveHost, payload: livePayload)
+        liveSubmitting = true
+        Task {
+            do {
+                let response = try await client.send(request)
+                if let job = response.job { supervisorJobs.removeAll { $0.id == job.id }; supervisorJobs.insert(job, at: 0) }
+                pendingLiveCommandID = nil
+                livePayload = ""
+                liveStatus = "Supervisor accepted the request."
+            } catch {
+                liveStatus = errorMessage(error)
+            }
+            liveSubmitting = false
+        }
+    }
+
+    private func refreshLiveWork() {
+        guard let client = configuredClient() else { return }
+        Task {
+            do {
+                supervisorJobs = try await client.send(.list()).jobs ?? []
+                liveStatus = "Work list refreshed."
+            } catch { liveStatus = errorMessage(error) }
+        }
+    }
+
+    private func stopLiveWork(_ id: String) {
+        guard let client = configuredClient() else { return }
+        Task {
+            do {
+                _ = try await client.send(.stop(id: id))
+                liveStatus = "Stop requested. Refresh to check its status."
+            } catch { liveStatus = errorMessage(error) }
+        }
+    }
+
+    private func errorMessage(_ error: Error) -> String {
+        switch error {
+        case InstinctClientError.invalidEndpoint: return "Enter a valid HTTPS supervisor address."
+        case InstinctClientError.missingCredential: return "Save the supervisor credential in Keychain first."
+        case InstinctClientError.unauthorized: return "Supervisor access was denied. Check the credential."
+        case InstinctClientError.server(let status): return "Supervisor returned HTTP \(status)."
+        default: return "Could not reach the supervisor. Pending work was not confirmed."
         }
     }
 
