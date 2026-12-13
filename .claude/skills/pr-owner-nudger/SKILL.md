@@ -38,7 +38,7 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
 2. **Write per-PR scope:** capture the PR's `/ironclad` exit criteria and proof expectations in a temporary scope file.
 3. **Enroll only if no matching enrollment exists.** Enrollment immediately authorizes launch. For new or replacement enrollments, first select a fresh dedicated lane with no loaded unit or in-flight tick. Hold exclusive control of its config and membership from setup through first dispatch. Verify `"enabled": false` in that lane before enrollment and keep it disabled until step 4. Never enroll into an active lane or disable a shared scheduler. Stage all selected targets for this lane before activation.
 
-   Run `scripts/pr_nudger_round.py` with the remaining authorized hours to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper and managed enrollment:
+   The enrollment CLI defaults to eight hours when `--hours` is omitted. For an existing run or a shorter authorization, pass only the remaining hours. Run `scripts/pr_nudger_round.py` to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper and managed enrollment:
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" enroll \
      --repo <owner/repo> --pr <N> --cwd <checkout> \

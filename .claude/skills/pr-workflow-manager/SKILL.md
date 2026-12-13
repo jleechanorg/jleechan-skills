@@ -108,6 +108,8 @@ Drive the PR through the [pr-lifecycle completion loop](../pr-lifecycle/SKILL.md
 
 Drive `/pr` and `/pr --nudge` through verified Stage 5 `FINAL_READY` unless the user specifies a narrower goal. Preserve draft holds, deadlines, reviewer limits and spending constraints. Report the earliest unmet gate. Neither command grants merge or deployment permission.
 
+Allow up to **8 hours of execution** by default for a new `/pr` or `/pr --nudge` run, including its aliases. Record the start and deadline in the execution record. Stop sooner at the requested endpoint, a user stop or a shorter applicable deadline. Honor explicit time limits and the governing autonomy policy for renewals. Pass the remaining window to delegates. A new review round, restart or handoff does not restart the clock. Individual reviewer attempts keep their own deadlines.
+
 ## Headless PR owner (`--nudge`)
 
 Plain `/pr` leaves headless scheduling unchanged. An explicit `/pr --nudge` authorizes enrollment, dispatch enablement and the first kick for the selected PRs without another confirmation. Accept `/pr nudge`, `/pr —nudge` and clear typos such as `/pr nidge` when intent is clear. Use an unambiguous active scope or clarify the target before changing anything.
