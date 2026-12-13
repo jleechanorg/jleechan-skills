@@ -104,9 +104,15 @@ Apply these compact defaults where explicit repository instructions are silent; 
 
 Drive the PR through the [pr-lifecycle completion loop](../pr-lifecycle/SKILL.md#the-autonomous-completion-loop), which owns route selection, gate order, obligation records, asynchronous work, evidence applicability and final claim-to-proof checks. Load [six-stage.md](../pr-lifecycle/six-stage.md) stage rules only when the target repository opts into that workflow; its [evidence publication section](../pr-lifecycle/six-stage.md#evidence-attached-to-every-stage-exit) applies to every PR under the selected route. Load the relevant [on-demand routing/recovery references](../pr-lifecycle/SKILL.md#review-obligations-by-changed-claim-and-risk) when their decisions are needed. Open new PRs as drafts; undraft only after its applicable draft gates pass, except an early undraft under the [preview-deploy exception](../pr-lifecycle/SKILL.md#draft-phase-final-acceptance-gates-in-order) when a repository's preview workflow (e.g. a GCP preview gated on non-draft PRs) must run to produce evidence. The [self-review fallback](../pr-lifecycle/review-recovery.md#self-review-fallback-when-independent-votes-cannot-be-obtained) is the other case: once every seat in the order of attempts has a receipt or an evidenced skip reason and the source votes are still short, undraft after every other draft gate passes.
 
+## Default destination
+
+Drive `/pr` and `/pr --nudge` through verified Stage 5 `FINAL_READY` unless the user specifies a narrower goal. Preserve draft holds, deadlines, reviewer limits and spending constraints. Report the earliest unmet gate. Neither command grants merge or deployment permission.
+
 ## Headless PR owner (`--nudge`)
 
-`/pr --nudge <PR>` hands execution to a headless PR owner under [pr-owner-nudger](../pr-owner-nudger/SKILL.md): resolve the `jleechan-skills` source checkout holding `scripts/pr_nudger_round.py`, verify or create a dedicated checkout on the PR head branch, write the per-PR scope from the PR's `/ironclad` contract, run `scripts/pr_nudger_round.py enroll` with the chosen `--cli` (`codex` or `agy`) and `--model`, start the first tick with `scripts/pr_nudger_round.py retry-now --kick`, and turn the current session into the independent Stage 5 verifier rather than writing on the branch. `/pr --nudge --stop <PR>` retires the target via `scripts/pr_nudger_round.py retire`. Enabling dispatch (`enabled: true`) and merging stay with the operator.
+Plain `/pr` leaves headless scheduling unchanged. An explicit `/pr --nudge` authorizes enrollment, dispatch enablement and the first kick for the selected PRs without another confirmation. Accept `/pr nudge`, `/pr —nudge` and clear typos such as `/pr nidge` when intent is clear. Use an unambiguous active scope or clarify the target before changing anything.
+
+Follow [pr-owner-nudger](../pr-owner-nudger/SKILL.md) for lane discovery and isolation. With `--stop`, retire only the selected targets and return. If the owner is working, preserve its checkout and verify progress without dispatch. For new enrollment or dispatch, verify the clean PR branch at the live head SHA and use the PR's `/ironclad` scope and resolved config and lane. The owner writes the branch. The initiating session independently verifies Stage 5.
 
 ## Boundaries
 
