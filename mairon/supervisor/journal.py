@@ -22,6 +22,7 @@ class Journal:
         CREATE TABLE IF NOT EXISTS attempts (
             work TEXT NOT NULL, generation INTEGER NOT NULL, step TEXT NOT NULL,
             argv TEXT NOT NULL, checkout TEXT NOT NULL, draft TEXT NOT NULL, receipt TEXT,
+            limit_cost INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(work,generation,step),
             FOREIGN KEY(work,generation) REFERENCES accepted(work,generation)
         );
@@ -30,6 +31,11 @@ class Journal:
             kind TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(work,generation,seq)
         );
         """)
+        with self.db:
+            self.db.execute("UPDATE accepted SET payload=payload WHERE 0")
+            columns = self.db.execute("PRAGMA table_info(attempts)").fetchall()
+            if not any(col["name"] == "limit_cost" for col in columns):
+                self.db.execute("ALTER TABLE attempts ADD COLUMN limit_cost INTEGER NOT NULL DEFAULT 0")
 
     def close(self):
         self.db.close()
@@ -53,22 +59,33 @@ class Journal:
                 raise Conflict("assignment changed within a generation")
         return bool(inserted)
 
-    def prepare(self, work, generation, step, command, checkout, draft):
+    def prepare(self, work, generation, step, command, checkout, draft, *, cost=0,
+                limit=0, basis=None):
         key = (work, generation, step)
-        contents = (_json(command), checkout, draft)
+        contents = (_json(command), checkout, draft, cost)
+        if type(cost) is not int or type(limit) is not int or not 0 <= cost <= limit <= 2**53:
+            return None
         with self.db:
-            inserted = self.db.execute(
-                "INSERT OR IGNORE INTO attempts VALUES (?,?,?,?,?,?,NULL)",
-                (*key, *contents)).rowcount
-            if inserted:
-                self._emit(work, generation, "prepared", {"step": step})
-            else:
-                row = self.db.execute(
-                    "SELECT argv, checkout, draft FROM attempts WHERE work=? AND generation=? AND step=?",
-                    key).fetchone()
+            # Begin with a write to acquire the SQLite writer lock before reading the budget.
+            self.db.execute("UPDATE accepted SET payload=payload WHERE work=? AND generation=?",
+                            (work, generation))
+            row = self.db.execute(
+                "SELECT argv, checkout, draft, limit_cost FROM attempts "
+                "WHERE work=? AND generation=? AND step=?", key).fetchone()
+            if row is not None:
                 if tuple(row) != contents:
                     raise Conflict("attempt identity or unsent draft changed")
-        return bool(inserted)
+                return False
+            spent = self.db.execute(
+                "SELECT COALESCE(SUM(limit_cost),0) FROM attempts WHERE work=? AND generation=?",
+                (work, generation)).fetchone()[0]
+            if cost > limit - spent:
+                return None
+            self.db.execute(
+                """INSERT INTO attempts(work,generation,step,argv,checkout,draft,limit_cost)
+                VALUES (?,?,?,?,?,?,?)""", (*key, *contents))
+            self._emit(work, generation, "prepared", {"step": step, "basis": basis, "cost": cost})
+        return True
 
     def attempt(self, work, generation, step):
         row = self.db.execute("SELECT * FROM attempts WHERE work=? AND generation=? AND step=?",
