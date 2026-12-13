@@ -1,6 +1,25 @@
 import XCTest
 
 final class ConversationUITests: XCTestCase {
+    func testDefaultLaunchOffersSupervisorSetupWithoutDisplayingCredential() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(app.navigationBars["Mairon chat"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["supervisor-endpoint"].exists)
+        XCTAssertTrue(app.secureTextFields["supervisor-token"].exists)
+        XCTAssertTrue(app.textFields["instinct-contact"].exists)
+        XCTAssertTrue(app.buttons["Save credential in Keychain"].exists)
+        XCTAssertTrue(app.staticTexts["live-status"].exists)
+        if !app.textFields["supervisor-goal"].exists { app.swipeUp() }
+        XCTAssertTrue(app.textFields["supervisor-goal"].exists)
+        XCTAssertTrue(app.buttons["Submit to supervisor"].exists)
+
+        let visibleLabels = app.descendants(matching: .any).allElementsBoundByIndex.compactMap(\.label)
+        XCTAssertFalse(visibleLabels.contains { $0.localizedCaseInsensitiveContains("authorization: bearer ") })
+    }
+
     private func launch(_ scenario: String) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

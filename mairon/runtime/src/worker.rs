@@ -9,6 +9,62 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+fn spawn_job(command: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+
+    // Give every job its own process group so cancellation also reaches
+    // Codex, Cargo, and any subprocesses they start.
+    command.process_group(0).spawn()
+}
+
+#[cfg(unix)]
+fn terminate_job(child: &mut std::process::Child) -> std::io::Result<()> {
+    use std::{io, thread, time::Instant};
+
+    use libc::kill;
+    use libc::{SIGKILL, SIGTERM};
+
+    let group = i32::try_from(child.id())
+        .map_err(|_| io::Error::other("job process id exceeds signal range"))?;
+    let signal_group = |signal| {
+        // The child is started as a new process-group leader. A negative pid
+        // targets only that job's group, never the supervisor's own group.
+        let result = unsafe { kill(-group, signal) };
+        if result == 0 {
+            Ok(())
+        } else {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    };
+
+    signal_group(SIGTERM)?;
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        // The group can outlive its leader. Keep checking the group instead
+        // of treating an exited direct child as proof that every descendant
+        // has stopped.
+        let result = unsafe { kill(-group, 0) };
+        if result != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            child.wait()?;
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Send KILL even if the direct child exited after TERM. Descendants may
+    // ignore TERM and remain in the process group.
+    signal_group(SIGKILL)?;
+    if child.try_wait()?.is_none() {
+        child.wait()?;
+    }
+    Ok(())
+}
+
 struct Link<'a> {
     state: &'a Path,
     ssh: Option<&'a str>,
@@ -94,7 +150,7 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
         let file = fs::File::create(&log).map_err(|e| e.to_string())?;
         cmd.stdout(file.try_clone().map_err(|e| e.to_string())?)
             .stderr(file);
-        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let mut child = spawn_job(&mut cmd).map_err(|e| e.to_string())?;
         loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 return Ok((status, fs::read_to_string(&log).unwrap_or_default()));
@@ -105,8 +161,7 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
                     jobs.iter()
                         .any(|j| j["id"] == job["id"] && j["status"] == "stop_requested")
                 }) {
-                    child.kill().map_err(|e| e.to_string())?;
-                    child.wait().map_err(|e| e.to_string())?;
+                    terminate_job(&mut child).map_err(|e| e.to_string())?;
                     return Err("cancelled".into());
                 }
             }
@@ -213,4 +268,64 @@ fn successful_process_can_still_be_blocked() {
         answer(r#"{"outcome":"verified","answer":"observed"}"#).unwrap(),
         "observed"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn cancellation_stops_the_entire_job_process_group() {
+    use std::{
+        fs,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use libc::kill;
+
+    let directory = std::env::temp_dir().join(format!(
+        "mairon-worker-cancel-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    let pid_path = directory.join("descendant.pid");
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("sh -c 'trap \"\" TERM; while :; do sleep 1; done' & echo $! > \"$1\"; wait")
+        .arg("mairon-test")
+        .arg(&pid_path);
+    let mut child = spawn_job(&mut command).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let descendant = loop {
+        if let Ok(pid) = fs::read_to_string(&pid_path) {
+            if let Ok(pid) = pid.trim().parse::<i32>() {
+                break pid;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "job did not start its descendant"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    terminate_job(&mut child).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let alive = unsafe { kill(descendant, 0) } == 0;
+        if !alive {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "job descendant survived cancellation"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::remove_dir_all(directory).unwrap();
 }

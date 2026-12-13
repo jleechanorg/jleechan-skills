@@ -173,6 +173,8 @@ private struct ConversationWorkspace: View {
                     }
                     Section("Supervisor work") {
                         TextField("Goal for the supervisor", text: $livePayload)
+                            .accessibilityIdentifier("supervisor-goal")
+                            .disabled(liveSubmitting)
                         Picker("Host", selection: $liveHost) {
                             Text("Linux").tag("linux")
                             Text("Mac").tag("mac")
