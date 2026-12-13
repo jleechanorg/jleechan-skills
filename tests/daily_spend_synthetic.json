@@ -1,0 +1,16 @@
+{
+  "over": {
+    "today": "2030-01-10",
+    "daily_spend": {"2030-01-08": 190, "2030-01-09": 250},
+    "fixed_remaining": [{"name": "Synthetic fixed bill", "amount": 5800}],
+    "big_items": [{"name": "Synthetic expense", "amount": 250}],
+    "income": 4000
+  },
+  "on-track": {
+    "today": "2030-01-10",
+    "daily_spend": {"2030-01-08": 12, "2030-01-09": 20},
+    "fixed_remaining": [{"name": "Synthetic fixed bill", "amount": 100}],
+    "big_items": [{"name": "Synthetic expense", "amount": 20}],
+    "income": 4000
+  }
+}
