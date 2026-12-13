@@ -185,9 +185,9 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             let id = input["id"].as_str().ok_or_else(|| err("id required"))?;
             let j = record(&mut db, id)?;
             match j["status"].as_str() {
-                Some("queued" | "reconcile") => j["status"] = "stopped".into(),
+                Some("queued") => j["status"] = "stopped".into(),
                 Some("claimed" | "running") => j["status"] = "stop_requested".into(),
-                Some("complete" | "failed" | "stopped" | "stop_requested") => {}
+                Some("complete" | "failed" | "stopped" | "stop_requested" | "reconcile") => {}
                 _ => return Err(err("invalid status")),
             }
             j["updated_at"] = json!(now());
@@ -337,6 +337,10 @@ mod tests {
         assert_eq!(
             request(&d, json!({"op":"reconcile","host":"linux"})).unwrap()["reconciled"][0],
             "a"
+        );
+        assert_eq!(
+            request(&d, json!({"op":"stop","id":"a"})).unwrap()["job"]["status"],
+            "reconcile"
         );
         assert_eq!(
             request(&d, json!({"op":"claim","host":"linux","worker":"ubuntu"})).unwrap()["job"],

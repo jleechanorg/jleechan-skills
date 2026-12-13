@@ -86,7 +86,7 @@ impl Link<'_> {
                 "ServerAliveCountMax=2",
                 "--",
                 remote,
-                ".local/share/mairon/bin/mairon queue .local/state/mairon",
+                r#""$HOME/.local/share/mairon/bin/mairon" queue "$HOME/.local/state/mairon""#,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
