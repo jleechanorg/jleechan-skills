@@ -14,6 +14,19 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+fn submitted_host(job: &Value) -> Option<&str> {
+    if let Some(original) = job["submitted_host"].as_str() {
+        return Some(original);
+    }
+    // Legacy handoffs always switched between the two hosts once per generation.
+    let current = job["host"].as_str()?;
+    match (current, job["generation"].as_u64().unwrap_or(0) % 2) {
+        ("mac", 1) => Some("linux"),
+        ("linux", 1) => Some("mac"),
+        _ => Some(current),
+    }
+}
+
 fn authorized(job: &Value) -> bool {
     job["grant"]["remaining"] == 1
         && job["grant"]["expires"]
@@ -45,6 +58,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(lock_path)
         .map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
@@ -80,7 +94,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 .ok_or_else(|| err("invalid queue"))?;
             if let Some(existing) = jobs.iter().find(|j| j["id"] == id) {
                 if existing["kind"] != kind
-                    || existing["host"] != h
+                    || submitted_host(existing) != Some(h)
                     || existing["payload"] != payload
                 {
                     return Err(err("job id already used with different request"));
@@ -112,6 +126,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 if target == j["host"] {
                     return Err(err("already assigned"));
                 }
+                j["submitted_host"] = json!(submitted_host(j));
                 j["host"] = json!(target);
                 j["generation"] = json!(generation.checked_add(1).ok_or("generation overflow")?);
                 j["grant"] = Value::Null;
@@ -364,6 +379,25 @@ mod tests {
         let claim = json!({"op":"claim","host":"linux","worker":"linux"});
         assert_eq!(request(&d, claim.clone()).unwrap()["job"]["id"], "claimed");
         assert_eq!(request(&d, claim).unwrap()["job"], Value::Null);
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn retry_after_handoff_returns_current_job_without_changing_owner() {
+        let d = dir();
+        let job = submit("retry");
+        request(&d, job.clone()).unwrap();
+        let moved = request(
+            &d,
+            json!({"op":"handoff","id":"retry","generation":0,"host":"linux","target":"mac"}),
+        )
+        .unwrap();
+        assert_eq!(request(&d, job.clone()).unwrap(), moved);
+        let mut conflict = job.clone();
+        conflict["host"] = json!("mac");
+        assert!(request(&d, conflict).is_err());
+        let jobs = request(&d, json!({"op":"list"})).unwrap();
+        assert_eq!(jobs["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(jobs["jobs"][0]["host"], "mac");
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
