@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Scenario {
+pub(crate) struct Scenario {
     now: u64,
     resource: String,
     required_operations: Vec<String>,
@@ -107,7 +107,7 @@ struct Candidate {
 }
 
 fn valid_sha(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -135,17 +135,16 @@ fn machine_rank(class: &str) -> u8 {
 /// only: `dispatch` is always false and no machine or assistant is contacted.
 pub(crate) fn preview(
     catalog: &Catalog,
-    scenario: &Value,
+    input: Scenario,
     catalog_sha: &str,
 ) -> Result<Value, String> {
     if catalog.version != 1 {
         return Err("placement requires catalog version 1".into());
     }
     if !valid_sha(catalog_sha) {
-        return Err("catalog SHA must be a full 40-character Git commit".into());
+        return Err("catalog SHA must be a full Git commit".into());
     }
-    let input: Scenario = serde_json::from_value(scenario.clone())
-        .map_err(|e| format!("invalid placement scenario: {e}"))?;
+
     if input.resource.trim().is_empty() {
         return Err("resource must be non-empty".into());
     }
@@ -172,6 +171,7 @@ pub(crate) fn preview(
     let mut invalid = Vec::new();
     for mut receipt in input.capability_receipts {
         receipt.catalog_sha.make_ascii_lowercase();
+        receipt.evidence_sha256.make_ascii_lowercase();
         let key = receipt.key();
         let mut reasons = Vec::new();
         if receipt.catalog_sha != catalog_sha {
@@ -371,6 +371,14 @@ mod tests {
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
+    fn preview(catalog: &Catalog, scenario: &Value, sha: &str) -> Result<Value, String> {
+        super::preview(
+            catalog,
+            serde_json::from_value(scenario.clone()).map_err(|e| e.to_string())?,
+            sha,
+        )
+    }
+
     fn catalog() -> Catalog {
         Catalog {
             version: 1,
@@ -459,20 +467,20 @@ mod tests {
 
     #[test]
     fn zero_cost_route_beats_preferred_paid_assistant() {
-        let result = preview(
-            &catalog(),
-            &scenario(vec![
-                receipt("assistant.dot", "dot-account", "machine.dot-cloud", 8),
-                receipt(
-                    "assistant.instinct",
-                    "instinct-account",
-                    "machine.instinct-cloud",
-                    0,
-                ),
-            ]),
-            SHA,
-        )
-        .unwrap();
+        let mut options = catalog();
+        options.assistants[1].preferred = false;
+        let mut input = scenario(vec![
+            receipt("assistant.dot", "dot-account", "machine.dot-cloud", 8),
+            receipt(
+                "assistant.instinct",
+                "instinct-account",
+                "machine.instinct-cloud",
+                0,
+            ),
+        ]);
+        input["budget_micros"] = json!(10);
+        let result = preview(&options, &input, SHA).unwrap();
+        assert_eq!(result["considered_candidates"], 2);
         assert_eq!(selected(&result)["assistant"], "assistant.instinct");
         assert_eq!(selected(&result)["cost_micros"], 0);
         assert_eq!(result["dispatch"], false);

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     collections::HashSet,
     fs,
@@ -191,6 +191,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<Output, String> {
         .args(args)
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
@@ -211,10 +212,14 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
-    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("catalog revision must be a full 40-character commit SHA".into());
+    if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("catalog revision must be a full commit SHA".into());
     }
 
+    let resolved = git_stdout(repo, &["rev-parse", "--verify", sha])?;
+    if resolved.strip_suffix(b"\n") != Some(sha.as_bytes()) {
+        return Err("abbreviated or ambiguous catalog revision".into());
+    }
     let object = git_stdout(repo, &["cat-file", "-t", sha])?;
     if object != b"commit\n" {
         return Err("catalog revision must identify a commit".into());
@@ -264,9 +269,9 @@ pub(crate) fn run(repo: &Path, sha: &str, scenario_path: Option<&Path>) -> Resul
     let catalog = pinned_catalog(repo, &sha)?;
     let placement = if let Some(path) = scenario_path {
         let bytes = fs::read(path).map_err(|error| format!("could not read scenario: {error}"))?;
-        let scenario: Value = serde_json::from_slice(&bytes)
+        let scenario = serde_json::from_slice(&bytes)
             .map_err(|error| format!("invalid scenario JSON: {error}"))?;
-        Some(crate::placement::preview(&catalog, &scenario, &sha)?)
+        Some(crate::placement::preview(&catalog, scenario, &sha)?)
     } else {
         None
     };

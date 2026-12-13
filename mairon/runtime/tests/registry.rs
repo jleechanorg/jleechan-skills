@@ -43,9 +43,7 @@ impl Repo {
         run_git(&self.0, &["add", "mairon/catalog.json"]);
         run_git(&self.0, &["commit", "--quiet", "-m", "catalog"]);
         String::from_utf8(
-            Command::new("git")
-                .arg("-C")
-                .arg(&self.0)
+            fixture_git(&self.0)
                 .args(["rev-parse", "HEAD"])
                 .output()
                 .unwrap()
@@ -63,13 +61,25 @@ impl Drop for Repo {
     }
 }
 
-fn run_git(path: &Path, args: &[&str]) {
-    let status = Command::new("git")
+fn fixture_git(path: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .arg("-C")
-        .arg(path)
-        .args(args)
-        .status()
-        .unwrap();
+        .arg(path);
+    cmd
+}
+
+fn run_git(path: &Path, args: &[&str]) {
+    let status = fixture_git(path).args(args).status().unwrap();
     assert!(status.success(), "git {args:?} failed");
 }
 
@@ -174,6 +184,13 @@ fn optional_local_scenario_produces_read_only_placement_preview() {
     );
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["placement"]["dispatch"], false);
+    let original = fs::read_to_string(&scenario_path).unwrap();
+    let conflicting = original.replace(r#""host_micros":0"#, r#""host_micros":5,"host_micros":0"#);
+    assert_ne!(original, conflicting);
+    fs::write(&scenario_path, conflicting).unwrap();
+    assert!(!invoke(&repo.0, &pinned, Some(&scenario_path))
+        .status
+        .success());
     assert_eq!(
         result["placement"]["selected"]["assistant"],
         "example.agent"
