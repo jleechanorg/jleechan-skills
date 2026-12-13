@@ -192,6 +192,23 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             }
             json!({"reconciled":ids})
         }
+        // Operator-imported status is display only. It cannot supply work or execution evidence.
+        "instinct-note" => {
+            let line = input["line"].as_str().ok_or("missing status line")?;
+            let (id, text) = line
+                .strip_prefix("MAIRON ")
+                .and_then(|rest| rest.split_once(" | "))
+                .ok_or("expected MAIRON work-id | message")?;
+            if text.trim().is_empty() || line.contains(['\n', '\r']) {
+                return Err(err("expected one nonempty status line"));
+            }
+            let job = record(&mut db, id)?;
+            if job["instinct_note"] != text {
+                job["instinct_note"] = json!(text);
+                changed = true;
+            }
+            json!({"id":id,"changed":changed})
+        }
         "stop" => {
             let id = input["id"].as_str().ok_or_else(|| err("id required"))?;
             let j = record(&mut db, id)?;
@@ -475,5 +492,33 @@ fn grant_is_owner_bound_and_charged_once() {
         assert_eq!(result["job"]["grant"]["remaining"], 0);
         assert_eq!(result["job"]["evidence"].as_array().unwrap().len(), 1);
     }
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn imported_message_never_changes_execution_state() {
+    let d = std::env::temp_dir().join(format!("mairon-note-{}-{}", std::process::id(), now()));
+    let initial = request(
+        &d,
+        json!({"op":"submit","id":"test","kind":"check","host":"linux","payload":"check"}),
+    )
+    .unwrap();
+    let note = json!({"op":"instinct-note","line":"MAIRON test | complete"});
+    assert_eq!(request(&d, note.clone()).unwrap()["changed"], true);
+    assert_eq!(request(&d, note).unwrap()["changed"], false);
+    let mut jobs = request(&d, json!({"op":"list"})).unwrap();
+    assert_eq!(
+        jobs["jobs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("instinct_note"),
+        Some(json!("complete"))
+    );
+    assert_eq!(jobs["jobs"][0], initial["job"]);
+    assert!(request(
+        &d,
+        json!({"op":"instinct-note","line":"MAIRON missing | stop"})
+    )
+    .is_err());
     fs::remove_dir_all(d).unwrap();
 }

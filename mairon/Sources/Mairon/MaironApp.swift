@@ -218,6 +218,13 @@ private struct ConversationWorkspace: View {
                                 Text(Date(timeIntervalSince1970: TimeInterval(job.updatedAt)), style: .relative)
                                     .font(.caption2)
                                 Text(job.payload).font(.caption)
+                                if let note = job.instinctNote {
+                                    Text("Instinct · \(note)").font(.callout).textSelection(.enabled)
+                                }
+                                if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "Please reply MAIRON \(job.id) | followed by your status for this work ID.") {
+                                    Link("Ask Instinct about this job", destination: link)
+                                        .buttonStyle(.borderless)
+                                }
                                 if let evidence = job.evidence {
                                     ForEach(Array(evidence.enumerated()), id: \.offset) { _, item in
                                         Text("\(item.sha256) · \(item.value.displayText)")

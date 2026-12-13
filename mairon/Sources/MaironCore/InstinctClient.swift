@@ -11,6 +11,7 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
     public let kind: String
     public let host: String
     public let submittedHost: String?
+    public let instinctNote: String?
     public let payload: String
     public let status: String
     public let evidence: [WorkEvidence]?
@@ -20,6 +21,7 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
         case id, kind, host, payload, status, evidence
         case updatedAt = "updated_at"
         case submittedHost = "submitted_host"
+        case instinctNote = "instinct_note"
     }
 }
 

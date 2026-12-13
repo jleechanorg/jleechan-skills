@@ -77,3 +77,16 @@ to loopback, and saves the proposed replacement in the job directory.
 Completion means the proposal is available for review. Inspect the edit,
 apply it in an isolated checkout, and run the same failing test before
 accepting a fix. The worker never executes generated code.
+
+## Instinct status receipts
+
+On a job card, choose Ask Instinct about this job and review the composed
+message in Messages. A reply begins with `MAIRON work-id | status text`.
+The coordinator can import a verified reply from the configured peer by
+sending one JSON request to the local queue CLI on the queue host, with
+op `instinct-note` and line set to that first line. Check the sender and
+work ID before importing. Refresh the app to see the latest note.
+
+This is a coordinator-assisted handoff. The public API cannot write notes.
+The note preserves the worker status, timestamp and evidence, and replaying
+the same line has no effect. It carries no authority to dispatch work.
