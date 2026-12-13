@@ -170,7 +170,8 @@ pub(crate) fn preview(
     let mut latest: BTreeMap<ReceiptKey, Receipt> = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
     let mut invalid = Vec::new();
-    for receipt in input.capability_receipts {
+    for mut receipt in input.capability_receipts {
+        receipt.catalog_sha.make_ascii_lowercase();
         let key = receipt.key();
         let mut reasons = Vec::new();
         if receipt.catalog_sha != catalog_sha {

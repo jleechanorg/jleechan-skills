@@ -180,6 +180,12 @@ impl Catalog {
 fn git(repo: &Path, args: &[&str]) -> Result<Output, String> {
     Command::new("git")
         .arg("--no-replace-objects")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_NAMESPACE")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -254,16 +260,17 @@ fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
 }
 
 pub(crate) fn run(repo: &Path, sha: &str, scenario_path: Option<&Path>) -> Result<(), String> {
-    let catalog = pinned_catalog(repo, sha)?;
+    let sha = sha.to_ascii_lowercase();
+    let catalog = pinned_catalog(repo, &sha)?;
     let placement = if let Some(path) = scenario_path {
         let bytes = fs::read(path).map_err(|error| format!("could not read scenario: {error}"))?;
         let scenario: Value = serde_json::from_slice(&bytes)
             .map_err(|error| format!("invalid scenario JSON: {error}"))?;
-        Some(crate::placement::preview(&catalog, &scenario, sha)?)
+        Some(crate::placement::preview(&catalog, &scenario, &sha)?)
     } else {
         None
     };
-    let mut result = json!({"catalog_sha": sha.to_ascii_lowercase(), "catalog": catalog});
+    let mut result = json!({"catalog_sha": sha, "catalog": catalog});
     if let Some(placement) = placement {
         result["placement"] = placement;
     }

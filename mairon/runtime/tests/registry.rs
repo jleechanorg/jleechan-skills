@@ -18,7 +18,14 @@ impl Repo {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(path.join("mairon")).unwrap();
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
+        }
+        directory.create(&path).unwrap();
+        fs::create_dir(path.join("mairon")).unwrap();
         run_git(&path, &["init", "--quiet"]);
         run_git(
             &path,
@@ -159,7 +166,7 @@ fn optional_local_scenario_produces_read_only_placement_preview() {
     )
     .unwrap();
 
-    let output = invoke(&repo.0, &pinned, Some(&scenario_path));
+    let output = invoke(&repo.0, &pinned.to_ascii_uppercase(), Some(&scenario_path));
     assert!(
         output.status.success(),
         "{}",
@@ -229,4 +236,20 @@ fn ignores_replacement_refs_and_rejects_dangling_references() {
         result["catalog"]["assistants"][0]["tools"][0],
         "example.reader"
     );
+}
+
+#[test]
+fn explicit_repository_wins_over_callers_git_directory() {
+    let repo = Repo::new();
+    repo.catalog(&catalog());
+    let sha = repo.commit();
+    let other = Repo::new();
+    let output = Command::new(BIN)
+        .env("GIT_DIR", other.0.join(".git"))
+        .arg("registry")
+        .arg(&repo.0)
+        .arg(&sha)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
 }
