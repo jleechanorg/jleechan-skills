@@ -106,19 +106,21 @@ file. Give each assistant account its own ID and list its eligible machines
 and tools. A tool such as `custom.story` can expose independent operations
 such as `inspect` and `verify`. An adapter ID is a label in this preview.
 
-From the project root with Git, Cargo and jq installed, set CATALOG_REPO to
-the path of the catalog checkout. To reproduce the example, commit the example
+From the project root with Git, Cargo and jq installed, enter
+the path of the catalog checkout when prompted. To reproduce the example, commit the example
 catalog unchanged in that checkout first.
 
 ```sh
 cargo build --locked --manifest-path mairon/runtime/Cargo.toml
 bin=mairon/runtime/target/debug/mairon
-pin=$(git -C "$CATALOG_REPO" rev-parse HEAD)
-"$bin" registry "$CATALOG_REPO" "$pin"
+printf "Catalog checkout path? "
+IFS= read -r catalog
+pin=$(git -C "$catalog" rev-parse HEAD)
+"$bin" registry "$catalog" "$pin"
 scenario=$(mktemp)
 jq --arg pin "$pin" '.capability_receipts[].catalog_sha=$pin' \
   mairon/registry/preview.example.json > "$scenario"
-"$bin" registry "$CATALOG_REPO" "$pin" "$scenario" | jq .placement
+"$bin" registry "$catalog" "$pin" "$scenario" | jq .placement
 ```
 
 The [scenario](registry/preview.example.json) uses integers for timestamps
