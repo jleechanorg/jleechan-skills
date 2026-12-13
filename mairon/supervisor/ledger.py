@@ -137,7 +137,7 @@ class Ledger:
             raise ValueError("positive sequence, event ID and evidence reference required")
         with self._transaction():
             state = self._work(work)
-            if generation != state["generation"]:
+            if type(generation) is not int or not 1 <= generation <= state["generation"]:
                 raise Conflict("event generation does not match current owner")
             old = self.db.execute("SELECT * FROM evidence WHERE event_id=?", (event_id,)).fetchone()
             event = (event_id, work, generation, seq, evidence)
@@ -149,6 +149,8 @@ class Ledger:
                 self.db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", event)
             except sqlite3.IntegrityError as exc:
                 raise Conflict("sequence already assigned") from exc
+            if generation < state["generation"]:
+                return state["acked_seq"]  # Retain late evidence for audit, not projection.
             acked = state["acked_seq"]
             for row in self.db.execute(
                 """SELECT * FROM evidence WHERE work_id=? AND generation=? AND seq>?
@@ -167,7 +169,7 @@ class Ledger:
         with self._transaction():
             changed = self.db.execute(
                 """UPDATE work SET desired='stop_requested', revision=revision+1
-                   WHERE id=? AND revision=? AND desired='running'""",
+                   WHERE id=? AND revision=? AND desired IN ('running', 'awaiting_grant')""",
                 (work, expected_revision)).rowcount
             if changed != 1:
                 raise Conflict("work revision or desired state changed")
