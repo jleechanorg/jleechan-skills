@@ -1,5 +1,27 @@
 # Offline assistant placement
 
+## Interactive registration
+
+**Outcome.** Save the operator's choice of assistants and tools from a
+trusted local Git catalog for repeatable placement previews.
+
+**Story.** I can name what I want up front, discover additional options,
+then keep, revise or expand my choices before I save them.
+
+**Acceptance.** Ask for both lists before discovery. Show all current IDs,
+bindings and operations, then show the effective selection. Save only on an
+explicit yes. Cancellation or interrupted input preserves the old file.
+Reopen the same commit and project only the chosen assistants, tools and
+referenced machines, even when the checkout advances.
+
+**Non-goals and risk.** Account access, tool execution and service enrollment
+remain outside setup. Local registration can outlive the checkout. If the
+commit disappears, restore the checkout or run setup again.
+
+**Proof and mock scope.** Exercise the real CLI with piped answers, a Git
+fixture and isolated settings. Check both the saved file and a subsequent
+preview. This terminal flow has no graphical interface to mock.
+
 ## Outcome
 
 An operator can register assistants and tools in a Git repository they control

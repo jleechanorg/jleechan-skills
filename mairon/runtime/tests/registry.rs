@@ -1,8 +1,9 @@
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -114,6 +115,196 @@ fn invoke(repo: &Path, sha: &str, scenario: Option<&Path>) -> std::process::Outp
         command.arg(scenario);
     }
     command.output().unwrap()
+}
+
+fn registered_config(repo: &Path, sha: &str, assistants: &[&str], tools: &[&str]) -> Value {
+    json!({
+        "version": 1,
+        "repository": repo,
+        "catalog_sha": sha,
+        "assistants": assistants,
+        "tools": tools
+    })
+}
+
+fn invoke_registered(repo: &Path, config: &Value, scenario: Option<&Path>) -> std::process::Output {
+    let config_path = repo.join("registered-config.json");
+    fs::write(&config_path, config.to_string()).unwrap();
+    let mut command = Command::new(BIN);
+    command.arg("registered").arg(&config_path);
+    if let Some(scenario) = scenario {
+        command.arg(scenario);
+    }
+    command.output().unwrap()
+}
+
+fn invoke_setup(repo: &Path, config: &Path, answers: &str) -> std::process::Output {
+    let mut child = Command::new(BIN)
+        .arg("setup")
+        .arg(repo)
+        .arg(config)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(answers.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn multi_catalog() -> Value {
+    let mut catalog = catalog();
+    catalog["tools"].as_array_mut().unwrap().push(json!({
+        "id": "example.writer", "version": "v1", "operations": ["write"]
+    }));
+    catalog["assistants"][0]["tools"] = json!(["example.reader", "example.writer"]);
+    catalog["assistants"].as_array_mut().unwrap().push(json!({
+        "id": "example.other-agent", "account": "account-2", "adapter": "local-cli-v1",
+        "preferred": false, "machines": ["example.other-machine"], "tools": ["example.writer"]
+    }));
+    catalog["machines"].as_array_mut().unwrap().push(json!({
+        "id": "example.other-machine", "class": "personal", "route": "local"
+    }));
+    catalog
+}
+
+#[test]
+fn registered_projects_selected_ids_and_referenced_machines_from_pinned_catalog() {
+    let repo = Repo::new();
+    repo.catalog(&multi_catalog());
+    let pinned = repo.commit();
+    let config = registered_config(&repo.0, &pinned, &["example.agent"], &["example.reader"]);
+
+    let output = invoke_registered(&repo.0, &config, None);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["catalog_sha"], pinned);
+    assert_eq!(result["catalog"]["assistants"].as_array().unwrap().len(), 1);
+    assert_eq!(result["catalog"]["assistants"][0]["id"], "example.agent");
+    assert_eq!(
+        result["catalog"]["assistants"][0]["tools"],
+        json!(["example.reader"])
+    );
+    assert_eq!(
+        result["catalog"]["tools"],
+        json!([multi_catalog()["tools"][0].clone()])
+    );
+    assert_eq!(result["catalog"]["machines"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn registered_optional_scenario_cannot_use_unselected_operation() {
+    let repo = Repo::new();
+    repo.catalog(&multi_catalog());
+    let pinned = repo.commit();
+    let config = registered_config(&repo.0, &pinned, &["example.agent"], &["example.reader"]);
+    let scenario_path = repo.0.join("scenario.json");
+    fs::write(
+        &scenario_path,
+        json!({
+            "now": 100,
+            "resource": "repo:example/project",
+            "required_operations": ["example.writer.write"],
+            "capability_receipts": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let output = invoke_registered(&repo.0, &config, Some(&scenario_path));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not registered"));
+}
+
+#[test]
+fn registered_rejects_unknown_assistant_or_tool_ids() {
+    let repo = Repo::new();
+    repo.catalog(&multi_catalog());
+    let pinned = repo.commit();
+
+    for (assistants, tools) in [
+        (&["example.missing-agent"][..], &["example.reader"][..]),
+        (&["example.agent"][..], &["example.missing-tool"][..]),
+    ] {
+        let output = invoke_registered(
+            &repo.0,
+            &registered_config(&repo.0, &pinned, assistants, tools),
+            None,
+        );
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unknown"));
+    }
+}
+
+#[test]
+fn registered_selection_is_stable_when_head_advances() {
+    let repo = Repo::new();
+    repo.catalog(&multi_catalog());
+    let pinned = repo.commit();
+    let config = registered_config(&repo.0, &pinned, &["example.agent"], &["example.reader"]);
+    let mut changed = multi_catalog();
+    changed["tools"][0]["version"] = json!("v2");
+    repo.catalog(&changed);
+    let current = repo.commit();
+    assert_ne!(pinned, current);
+
+    let output = invoke_registered(&repo.0, &config, None);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["catalog_sha"], pinned);
+    assert_eq!(result["catalog"]["tools"][0]["version"], "v1");
+}
+
+#[test]
+fn setup_keeps_revises_or_expands_picks_only_on_confirmation() {
+    let repo = Repo::new();
+    repo.catalog(&multi_catalog());
+    let pin = repo.commit();
+    let path = repo.0.join("settings/registration.json");
+    let subset = registered_config(
+        &repo.0.canonicalize().unwrap(),
+        &pin,
+        &["example.agent"],
+        &["example.reader"],
+    );
+    let all = registered_config(
+        &repo.0.canonicalize().unwrap(),
+        &pin,
+        &["example.agent", "example.other-agent"],
+        &["example.reader", "example.writer"],
+    );
+    for (answers, expected) in [
+        ("example.agent\nexample.reader\n\n\ny\n", &subset),
+        ("\n\n*\n*\nn\n", &subset),
+        ("\n\n*\n*\ny\n", &all),
+        ("*\n*\nexample.agent\nexample.reader\ny\n", &subset),
+        ("example.agent\nexample.reader\nexample.agent, example.other-agent\nexample.reader example.writer\ny\n", &all),
+    ] {
+        let output = invoke_setup(&repo.0, &path, answers);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(&saved, expected);
+    }
+    let original = fs::read(&path).unwrap();
+    assert!(
+        !invoke_setup(&repo.0, &path, "example.agent\nexample.reader\n\n\n")
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
 }
 
 #[test]
