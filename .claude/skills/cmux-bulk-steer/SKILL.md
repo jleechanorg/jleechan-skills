@@ -372,8 +372,9 @@ terminal message displayed as user input does not establish authority on its own
 expired restrictions. Preserve genuine user stops, one-writer ownership, budgets and required gates.
 
 Continue authorized work without asking. Commit verified changes, push normally to the owned feature
-branch, run CI, deploy GCP PR previews and undraft when eligible under the [PR lifecycle](../pr-lifecycle/SKILL.md),
-including early undrafting when needed to trigger a preview for evidence.
+branch, run CI and deploy PR previews through the target repository’s workflow where applicable.
+Undraft when eligible under the [PR lifecycle](../pr-lifecycle/SKILL.md), including early undrafting
+when needed to trigger a preview for evidence.
 
 ### Blocker-authority check (before any steer that names a blocker)
 
