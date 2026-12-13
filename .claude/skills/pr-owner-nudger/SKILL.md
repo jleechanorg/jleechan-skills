@@ -25,8 +25,8 @@ Set `CONFIG` to the lane's absolute config path and `LANE` to the name in `org.p
 
 From the `jleechan-skills` source root (or seat archive), set `OUTPUT` to a dedicated directory and render each new 10-minute scheduler with `--config "$CONFIG" --name "$LANE" --output "$OUTPUT"`. Keep setup observe-only until step 4:
 
-- **macOS (`launchd`):** render `launchd/org.prw.pr-owner-nudger.plist.template` with `scripts/render_pr_owner_nudger.py launchd`, lint with `plutil -lint`, and bootstrap into `~/Library/LaunchAgents/`. The template sets `ProcessType` to `Interactive` so `launchd` does not throttle `cmux` inventory calls into timeouts.
-- **Linux (`systemd` user timer):** render `systemd/pr-owner-nudger.service.template` and `systemd/pr-owner-nudger.timer.template` with `scripts/render_pr_owner_nudger.py systemd`, verify with `systemd-analyze --user verify`, install into `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`, and enable and start the timer with `systemctl --user enable --now "$LANE.timer"`. Requires lingering for logged-out ticks.
+- **macOS (`launchd`):** render `launchd/org.prw.pr-owner-nudger.plist.template` with `scripts/render_pr_owner_nudger.py launchd`, lint with `plutil -lint`, and stage the plist in `~/Library/LaunchAgents/` for bootstrap in step 4. The template sets `ProcessType` to `Interactive` so `launchd` does not throttle `cmux` inventory calls into timeouts.
+- **Linux (`systemd` user timer):** render `systemd/pr-owner-nudger.service.template` and `systemd/pr-owner-nudger.timer.template` with `scripts/render_pr_owner_nudger.py systemd`, verify with `systemd-analyze --user verify`, install into `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`, and leave the new timer inactive until step 4. Requires lingering for logged-out ticks.
 
 Full copy-paste install, check, release-link, and reconciliation commands live in `docs/pr-owner-nudger.md`.
 
@@ -36,7 +36,9 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
 
 1. **Dedicated checkout:** verify each dedicated checkout is clean, on the PR head branch and at its current GitHub head SHA before enrollment.
 2. **Write per-PR scope:** capture the PR's `/ironclad` exit criteria and proof expectations in a temporary scope file.
-3. **Enroll only if no matching enrollment exists:** run `scripts/pr_nudger_round.py` with the remaining authorized hours to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper and managed enrollment:
+3. **Enroll only if no matching enrollment exists.** Enrollment immediately authorizes launch. For new or replacement enrollments, first select a fresh dedicated lane with no loaded unit or in-flight tick. Hold exclusive control of its config and membership from setup through first dispatch. Verify `"enabled": false` in that lane before enrollment and keep it disabled until step 4. Never enroll into an active lane or disable a shared scheduler. Stage all selected targets for this lane before activation.
+
+   Run `scripts/pr_nudger_round.py` with the remaining authorized hours to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper and managed enrollment:
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" enroll \
      --repo <owner/repo> --pr <N> --cwd <checkout> \
@@ -52,11 +54,13 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
    falls back to `gemini-4-hydrogen-high` and `codex` refuses. Both flags given are used as-is.
 
    Pass `--headless-only` when enrolling on a headless host without `cmux` (such as Linux). For `agy`, bootstrap runs in print mode (`-p ... --output-format stream-json --model <model> --dangerously-skip-permissions`) and binds `conversation_id` from the final `{"event":"result"}` line; later wakes resume with `--conversation <id> -p` with `--add-dir <profile>` and the per-PR scope included in the wake prompt.
-4. **First tick:** for an explicit nudge, verify scope, deadline, enrollment and clean live head before dispatch. Maintain exclusive control of lane membership through activation and kick. If other writers can change membership during this window, use a dedicated lane as above.
+4. **First tick:** for an explicit nudge, maintain exclusive control of membership through activation and kick. For reuse, if exclusivity or isolation is unavailable, follow the superseded-enrollment procedure and stage a dedicated lane instead. Treat enabling, loading and kicking as possible dispatch points.
 
-   Under `pr_owner_nudger.config_lock`, reload the selected config with `pr_nudger_round.load`. Recheck all targets and owners against the requested scope on that fresh read. If membership drifted or an unrelated owner could wake, leave the config untouched, release the lock and repeat lane selection. Otherwise set `"enabled": true`, clear `observe_only` only for explicitly renewed matching targets, and persist with `pr_owner_nudger.save_config`. Release the lock before starting the scheduler.
+   While a new lane is disabled, render with the same flags plus `--apply` and install the selected unit. Bootstrap the selected launchd plist, or run `systemctl --user daemon-reload` and `systemctl --user enable --now "$LANE.timer"` for Linux. Verify the loaded config path, name, apply flag and active schedule. For reuse, verify the same settings. If an existing unit needs replacement, first ensure its lane is dedicated, disabled and idle.
 
-   If needed, render with the same flags plus `--apply` and install the selected unit. Reload changed units with launchd bootout/bootstrap or systemd daemon-reload. For an inactive Linux timer, run `systemctl --user enable --now "$LANE.timer"` and verify it is active. Verify the loaded unit, current membership and head before kicking. On drift, repeat selection without kicking.
+   Under `pr_owner_nudger.config_lock`, reload with `pr_nudger_round.load`. Recheck all targets and owners against the requested scope, enrollment, deadline and clean current GitHub head for each PR. If membership changed, any check failed or an unrelated owner could wake, leave the config untouched, release the lock and repeat lane selection. Otherwise set `"enabled": true`, clear `observe_only` only for explicitly renewed matching targets, and persist with `pr_owner_nudger.save_config`. Release the lock before kicking.
+
+   Recheck membership, deadline, head and pickup before each kick. A tick covers the lane. Skip owners already working. On drift or failed activation, retire the affected selected targets in the original config using step 6, verify that no writer is in flight and repeat selection without kicking the abandoned lane.
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" retry-now --name "$LANE" --repo <owner/repo> --pr <N> --kick
    ```
