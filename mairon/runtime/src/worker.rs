@@ -106,10 +106,23 @@ impl Link<'_> {
     }
 }
 
+fn job_dir(state: &Path, job: &Value) -> std::path::PathBuf {
+    state.join(format!(
+        "{:x}",
+        Sha256::digest(job["id"].to_string().as_bytes())
+    ))
+}
+
 fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value, String> {
-    let id = format!("{:x}", Sha256::digest(job["id"].to_string().as_bytes()));
-    let dir = state.join(id);
-    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let dir = job_dir(state, job);
+    if job["kind"] == "recovery" && dir.exists() {
+        if !crate::engine::resumable(&dir) {
+            return Err("uncertain recovery checkpoint".into());
+        }
+    } else {
+        fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    }
+
     let mut cmd = match job["kind"].as_str() {
         Some("recovery") => {
             let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
@@ -194,7 +207,22 @@ pub fn serve(state: &Path, host: &str, root: &Path, ssh: Option<&str>) -> Result
         link.call(pending)?;
         fs::remove_file(&receipt).map_err(|e| e.to_string())?;
     }
-    link.call(json!({"op":"reconcile","host":host}))?;
+    let inventory = link.call(json!({"op":"list"}))?;
+    let resume: Vec<_> = inventory["jobs"]
+        .as_array()
+        .ok_or("invalid queue")?
+        .iter()
+        .filter(|job| {
+            job["host"] == host
+                && job["worker"] == host
+                && job["status"] == "running"
+                && job["kind"] == "recovery"
+                && crate::engine::resumable(&job_dir(state, job))
+        })
+        .map(|job| &job["id"])
+        .collect();
+    link.call(json!({"op":"reconcile","host":host,"worker":host,"resume":resume}))?;
+
     loop {
         let response = link.call(json!({"op":"claim","host":host,"worker":host}))?;
         let job = &response["job"];
@@ -295,7 +323,7 @@ fn cancellation_stops_the_entire_job_process_group() {
     let mut command = Command::new("sh");
     command
         .arg("-c")
-        .arg("sh -c 'trap \"\" TERM; while :; do sleep 1; done' & echo $! > \"$1\"; wait")
+        .arg(r#"sh -c 'trap "" TERM; echo $$ > "$1"; while :; do sleep 1; done' mairon-child "$1" & wait"#)
         .arg("mairon-test")
         .arg(&pid_path);
     let mut child = spawn_job(&mut command).unwrap();

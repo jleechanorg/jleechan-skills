@@ -116,9 +116,23 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                             Some("claimed" | "running" | "stop_requested")
                         )
                     {
-                        j["status"] = json!("reconcile");
+                        // A claim precedes dispatch. A running exercise additionally
+                        // needs the owning worker's verified checkpoint (F2147).
+                        let owner = input["worker"] == h && j["worker"] == h;
+                        let resume = j["status"] == "running"
+                            && j["kind"] == "recovery"
+                            && input["resume"]
+                                .as_array()
+                                .is_some_and(|ids| ids.contains(&j["id"]));
+                        if owner && (j["status"] == "claimed" || resume) {
+                            j["status"] = json!("queued");
+                            j["worker"] = Value::Null;
+                        } else {
+                            j["status"] = json!("reconcile");
+                            ids.push(j["id"].clone());
+                        }
+
                         j["updated_at"] = json!(now());
-                        ids.push(j["id"].clone());
                         changed = true;
                     }
                 }
@@ -131,7 +145,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             match j["status"].as_str() {
                 Some("queued" | "reconcile") => j["status"] = "stopped".into(),
                 Some("claimed" | "running") => j["status"] = "stop_requested".into(),
-                Some("complete" | "failed" | "stopped") => {}
+                Some("complete" | "failed" | "stopped" | "stop_requested") => {}
                 _ => return Err(err("invalid status")),
             }
             j["updated_at"] = json!(now());
@@ -271,6 +285,41 @@ mod tests {
             request(&d, json!({"op":"claim","host":"linux","worker":"ubuntu"})).unwrap()["job"],
             Value::Null
         );
+    }
+    #[test]
+    fn restart_only_resumes_unstarted_claims_or_verified_exercises() {
+        let d = dir();
+        for id in ["agent", "damaged", "stopping", "claimed"] {
+            let mut job = submit(id);
+            if id == "agent" {
+                job["kind"] = json!("agent");
+            }
+            request(&d, job).unwrap();
+            request(&d, json!({"op":"claim","host":"linux","worker":"linux"})).unwrap();
+            if id != "claimed" {
+                request(
+                    &d,
+                    json!({"op":"report","id":id,"worker":"linux","status":"running"}),
+                )
+                .unwrap();
+            }
+        }
+        for _ in 0..2 {
+            request(&d, json!({"op":"stop","id":"stopping"})).unwrap();
+        }
+        let result = request(
+            &d,
+            json!({"op":"reconcile","host":"linux","worker":"linux","resume":["agent","stopping"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            result["reconciled"],
+            json!(["agent", "damaged", "stopping"])
+        );
+        let claim = json!({"op":"claim","host":"linux","worker":"linux"});
+        assert_eq!(request(&d, claim.clone()).unwrap()["job"]["id"], "claimed");
+        assert_eq!(request(&d, claim).unwrap()["job"], Value::Null);
+        fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn rejects_unsupported_host_and_kind() {
