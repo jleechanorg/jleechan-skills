@@ -1,7 +1,9 @@
 mod gateway;
+mod placement;
 mod proposal;
 mod queue;
 mod recovery;
+mod registry;
 mod storage;
 mod worker;
 
@@ -15,6 +17,13 @@ fn cli() -> Result<i32, String> {
     };
     let state = Path::new(arg(1)?);
     match arg(0)? {
+        "registry" => {
+            if args.len() < 3 || args.len() > 4 {
+                return Err("expected registry REPOSITORY FULL_COMMIT_SHA [SCENARIO_JSON]".into());
+            }
+            registry::run(Path::new(arg(1)?), arg(2)?, args.get(3).map(Path::new))?;
+            Ok(0)
+        }
         "acceptance" => recovery::run(state),
         "exercise" => recovery::exercise::run(state, arg(2)?),
         "queue" => {
@@ -29,7 +38,7 @@ fn cli() -> Result<i32, String> {
             Path::new(arg(3)?),
             args.get(4).map(String::as_str),
         ),
-        _ => Err("expected acceptance, exercise, queue, worker or serve".into()),
+        _ => Err("expected acceptance, exercise, queue, registry, worker or serve".into()),
     }
 }
 fn main() {
