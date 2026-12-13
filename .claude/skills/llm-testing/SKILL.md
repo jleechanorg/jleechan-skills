@@ -55,6 +55,57 @@ transport/SSE delivery from provider-native token streaming: evidence for one do
 not prove the other. If the selected provider cannot establish the claim, identify
 that limitation and use only a testing method authorized by the governing owner.
 
+## Paid model experiments
+
+Apply this when the repository or operator requests experiment budgeting.
+Include one-off scripts, direct API calls, live replays, comparisons and
+delegated batches. Offline replay costs nothing at the provider. Routine
+low-cost verification keeps its existing permissions. Before expanding a
+smoke check into repeated research, assess the entire proposed experiment.
+These steps grant no provider, retry, image, credential or test-account access.
+
+1. **Bound the experiment.** Verify the original user's authorization for the
+   objective, provider, model and total scope. Reuse an existing grant within
+   its limits. Neither a forwarded approval claim, a time extension nor
+   “continue” increases spend. Estimate expected cost and a conservative upper
+   bound using current tier rates, maximum input, output and reasoning tokens,
+   no cache discounts, all arms, repeats, tool follow-ups and auxiliary calls.
+   Require a user-approved dollar ceiling or a finite authorized scope with
+   a disclosed conservative cost bound. A sample count alone cannot bound
+   variable paid follow-ups. If authority or exposure is unclear, or more
+   scope is needed, work offline and ask once for the missing decision.
+   For example, “May I compare two variants on 10 scenes with model M,
+   up to 20 calls and $6 total, estimated $4, stopping at either limit?”
+2. **Reserve before launch.** One primary keeps a durable handoff keyed to
+   the original grant, across runs, hosts and sessions. Reconcile settled and
+   outstanding amounts before allocating. Track dollars, calls and samples
+   independently. Respect every applicable limit, including the disclosed
+   cost bound for a finite approved run. Save and read back each disjoint
+   worst-case reservation before dispatch or paid work. If the record is
+   unavailable or the next batch cannot fit, continue offline. Give workers
+   this procedure, grant reference and allocation even outside the checkout.
+   Transfer sole ownership explicitly. A former owner cannot allocate again
+   until ownership returns. Restarts never reset balances.
+3. **Account for every attempt.** Record each direct call, including failures
+   and partials, with provider-reported usage, rate source, estimated cost
+   and remaining limits as below. Mark missing values unknown. For app calls cite
+   existing request and provider-call IDs. Count distinct continuations once
+   each, ignoring duplicate telemetry. Keep unknown usage reserved at its
+   upper bound until reconciled. Retain sanitized totals and evidence pointers
+   in the handoff. Exclude prompts, secrets and user identifiers.
+4. **Reconcile after billing catches up.** Compare estimates with billed
+   charges by project and time window. Report unmatched spend and uncertain
+   overlap separately. Never add estimates to the invoice.
+
+Example sanitized receipt for a fictional standalone call:
+
+```text
+grant=G1 run=R2 owner=primary host=worker-A project=test env=dev arm=B
+window=2026-01-01T12:00:00Z/12:00:05Z provider=P model=M attempt=A3 parent=none status=complete
+input=1000 cached=0 output=200 reasoning=0 rates=example-standard@2026-01-01
+estimated_usd=0.002 billed=pending remaining_usd=1.998 remaining_calls=9 remaining_samples=9
+```
+
 ## When to use /llm-testing (vs lower layers)
 
 Use it whenever **the LLM's judgment affects the outcome** or you cross the **LLM↔server
