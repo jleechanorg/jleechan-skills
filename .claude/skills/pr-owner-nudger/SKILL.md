@@ -52,7 +52,11 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
    falls back to `gemini-4-hydrogen-high` and `codex` refuses. Both flags given are used as-is.
 
    Pass `--headless-only` when enrolling on a headless host without `cmux` (such as Linux). For `agy`, bootstrap runs in print mode (`-p ... --output-format stream-json --model <model> --dangerously-skip-permissions`) and binds `conversation_id` from the final `{"event":"result"}` line; later wakes resume with `--conversation <id> -p` with `--add-dir <profile>` and the per-PR scope included in the wake prompt.
-4. **First tick:** for an explicit nudge, verify scope, deadline, enrollment and clean live head again before dispatch. Under `pr_owner_nudger.config_lock`, reload the selected config with `pr_nudger_round.load`, set `"enabled": true` and save with `pr_owner_nudger.save_config`. For a renewed explicit nudge of a retired matching enrollment, clear only that repo and PR’s `observe_only` flag in the same update. A kick alone leaves it retired. If needed, render with the same flags plus `--apply` and install the selected unit. Reload changed units using launchd bootout/bootstrap or systemd daemon-reload as applicable. Verify the loaded unit and recheck the head before kicking:
+4. **First tick:** for an explicit nudge, verify scope, deadline, enrollment and clean live head before dispatch. Maintain exclusive control of lane membership through activation and kick. If other writers can change membership during this window, use a dedicated lane as above.
+
+   Under `pr_owner_nudger.config_lock`, reload the selected config with `pr_nudger_round.load`. Recheck all targets and owners against the requested scope on that fresh read. If membership drifted or an unrelated owner could wake, leave the config untouched, release the lock and repeat lane selection. Otherwise set `"enabled": true`, clear `observe_only` only for explicitly renewed matching targets, and persist with `pr_owner_nudger.save_config`. Release the lock before starting the scheduler.
+
+   If needed, render with the same flags plus `--apply` and install the selected unit. Reload changed units with launchd bootout/bootstrap or systemd daemon-reload. For an inactive Linux timer, run `systemctl --user enable --now "$LANE.timer"` and verify it is active. Verify the loaded unit, current membership and head before kicking. On drift, repeat selection without kicking.
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" retry-now --name "$LANE" --repo <owner/repo> --pr <N> --kick
    ```
@@ -60,7 +64,7 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
    Verify the dispatch receipt and actual owner tool activity. For failed pickup, check the existing owner and deadline before recovery within scope. A scheduled tick or bootstrap acknowledgment alone does not prove work or readiness.
 5. **Independent Stage 5 verification:** keep this session read-only on the PR branch as the independent verifier. Before counting Stage 5 `FINAL_READY`, verify directly against GitHub and the artifacts:
    - head SHA matches the verified commit;
-   - `stage:5-final-approval` label and `## PR Stage` / `## Execution Record` agree;
+   - where the repository opts into visible stages, the `stage:5-final-approval` label and `## PR Stage` / `## Execution Record` agree;
    - required checks pass on the current head;
    - no unreviewed code changes landed since the tested commit;
    - base-vs-head proof is read directly from its published artifact.
