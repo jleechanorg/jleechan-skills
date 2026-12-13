@@ -296,7 +296,7 @@ The pair template's `FALLBACK` line ([`references/specialist-commands.md`](refer
    subagent using `gpt-6-luna`. If Luna is unavailable or concretely fails, or
    the task requires more capability, retry it with a Codex subagent using
    `gpt-6.1-terra`. Only if Terra is unavailable, concretely fails, or lacks
-   required capability, use a Codex subagent with `gpt-6.1-sol` as the final
+   required capability, use a Codex subagent with `gpt-6.3-astra` as the final
    fallback. Advance only after a concrete failure, unavailability, or
    demonstrated capability gap at the preceding tier; preserve the same
    bounded scope and verification requirements. Never use 5.6 models.
@@ -336,10 +336,10 @@ state and verify against `Revision`.
 For Codex parallel lanes, use this default progression unless the caller
 explicitly requests a different model:
 
-`gpt-6-luna` → `gpt-6.1-terra` → `gpt-6.1-sol`
+`gpt-6-luna` → `gpt-6.1-terra` → `gpt-6.3-astra`
 
 Start with Luna for bounded work. Escalate to Terra when Luna is unavailable,
-concretely fails, or the task requires more intelligence or capability. Use Sol
+concretely fails, or the task requires more intelligence or capability. Use Astra
 only as the final fallback after Terra is unavailable, concretely fails, or
 lacks required capability. Record the specific reason for each escalation and
 retry the same bounded lane with the next explicit model. Explicit model

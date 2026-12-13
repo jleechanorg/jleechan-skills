@@ -63,6 +63,7 @@ CALLER_MODEL_ENV = (
 # Used only when the caller advertises neither a CLI nor a model. agy is the documented
 # default, and the fallback names an agy-served model.
 AGY_FALLBACK_MODEL = "gemini-4-hydrogen-high"
+DEFAULT_ENROLL_HOURS = 8.0
 
 SCOPE = """
 
@@ -488,7 +489,8 @@ def main(argv=None):
             cmd.add_argument("--model",
                              help="model for the enrolled CLI; defaults to the calling agent's "
                                   f"model from {'/'.join(CALLER_MODEL_ENV)}")
-            cmd.add_argument("--hours", type=float, default=2.0)
+            cmd.add_argument("--hours", type=float, default=DEFAULT_ENROLL_HOURS,
+                             help="owner execution window in hours (default: %(default)g)")
             cmd.add_argument("--scope-file", help="per-PR scope and proof lines appended to the profile")
             cmd.add_argument("--policy", type=Path)
             cmd.add_argument("--profiles-dir", type=Path, default=PROFILES)

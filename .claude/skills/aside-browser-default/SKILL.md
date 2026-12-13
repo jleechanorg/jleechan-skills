@@ -68,7 +68,7 @@ Aside is a Y Combinator–backed AI-native Chromium browser launched June 2026. 
 2. **Inspect only tabs relevant to the task.** Do not read, print, or interact with unrelated personal tabs. If the CLI/MCP transport itself fails, use isolated headless Chromium.
 3. **For complex multi-step work** (scraping, public-data lookups, forms), prefer `aside "..."` NL agent with `--effort ultrabrowse`.
 4. **For deterministic scripted work** (screenshot a URL, click a button, fill a form), prefer `aside repl "..."` with the Playwright-shaped API (`openTab`, `snapshot`, `listBrowserTabs`).
-5. **For agent-runtime MCP tool exposure** (Claude Code/Codex tool calls), use `mcp__aside-mcp__*` if the runtime exposes it; otherwise drop to `aside repl` from a terminal tool call.
+5. **For agent-runtime MCP tool exposure**, use `mcp__aside-mcp__*` (`browser_profiles` -> `repl`) if the runtime exposes it; otherwise drop to `aside repl` from a terminal tool call. If `/browser` invokes a Chrome-only `browser` subagent that fails with `Could not find DevToolsActivePort`, drive `aside-mcp` directly instead of treating Chrome DevTools as a hard blocker.
 6. **Otherwise use** `mcp__playwright-mcp` (headless Chromium) in an isolated context.
 
 ### Authentication and API boundary
@@ -88,7 +88,7 @@ Before saying "Aside is broken", classify which layer is actually failing:
    - a specific `openTab()` or profile bridge may fail
 3. **Transport healthy, auth/UI blocking**
    - page loads, but the site is at login, consent, or chooser state
-   - try one-click continuations before declaring a hard blocker
+   - try one-click continuations, and on pre-filled email screens (e.g., Apple ID / App Store Connect in Aside) click `Continue` and submit Aside's autofilled `Sign In` once before declaring a hard blocker; stop if `Continue` reveals an empty password field, Passkey, or CAPTCHA, or if submitting `Sign In` produces rejected credentials, CAPTCHA, Passkey, or a 2FA challenge
 4. **Transport unhealthy**
    - CLI/MCP init itself fails
 5. **Runtime split-brain**
