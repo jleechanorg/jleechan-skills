@@ -4,9 +4,9 @@
  classes = {};
  objectVersion = 56;
  objects = {
-  100000000000000000000001 = {isa = PBXProject; buildConfigurationList = 10000000000000000000000C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 100000000000000000000002; packageReferences = (10000000000000000000000A); productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004); };
-  100000000000000000000002 = {isa = PBXGroup; children = (100000000000000000000005, 100000000000000000000003); sourceTree = "<group>"; };
-  100000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000006); name = Products; sourceTree = "<group>"; };
+  100000000000000000000001 = {isa = PBXProject; attributes = {TargetAttributes = {100000000000000000000020 = {TestTargetID = 100000000000000000000004;};};}; buildConfigurationList = 10000000000000000000000C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 100000000000000000000002; packageReferences = (10000000000000000000000A); productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004, 100000000000000000000020); };
+  100000000000000000000002 = {isa = PBXGroup; children = (100000000000000000000005, 100000000000000000000021, 100000000000000000000003); sourceTree = "<group>"; };
+  100000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000006, 100000000000000000000022); name = Products; sourceTree = "<group>"; };
   100000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 10000000000000000000000D; buildPhases = (100000000000000000000007, 100000000000000000000008, 100000000000000000000009); buildRules = (); dependencies = (); name = Mairon; packageProductDependencies = (10000000000000000000000B); productName = Mairon; productReference = 100000000000000000000006; productType = "com.apple.product-type.application"; };
   100000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Mairon/MaironApp.swift; sourceTree = "<group>"; };
   100000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Mairon.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -46,6 +46,16 @@
    SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
    TARGETED_DEVICE_FAMILY = "1,2";
   }; name = Release; };
+  100000000000000000000020 = {isa = PBXNativeTarget; buildConfigurationList = 100000000000000000000029; buildPhases = (100000000000000000000024); buildRules = (); dependencies = (100000000000000000000025); name = MaironUITests; productName = MaironUITests; productReference = 100000000000000000000022; productType = "com.apple.product-type.bundle.ui-testing"; };
+  100000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/ConversationUITests.swift; sourceTree = "<group>"; };
+  100000000000000000000022 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = MaironUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  100000000000000000000023 = {isa = PBXBuildFile; fileRef = 100000000000000000000021; };
+  100000000000000000000024 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000023); runOnlyForDeploymentPostprocessing = 0; };
+  100000000000000000000025 = {isa = PBXTargetDependency; target = 100000000000000000000004; targetProxy = 100000000000000000000026; };
+  100000000000000000000026 = {isa = PBXContainerItemProxy; containerPortal = 100000000000000000000001; proxyType = 1; remoteGlobalIDString = 100000000000000000000004; remoteInfo = Mairon; };
+  100000000000000000000027 = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype.ui-tests; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphonesimulator macosx"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Mairon;}; name = Debug; };
+  100000000000000000000028 = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype.ui-tests; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphonesimulator macosx"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Mairon;}; name = Release; };
+  100000000000000000000029 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000027, 100000000000000000000028); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
  };
  rootObject = 100000000000000000000001;
 }

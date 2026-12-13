@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PullRequestID: Hashable, Sendable {
+public struct PullRequestID: Hashable, Codable, Sendable {
     public let repository: String
     public let number: Int
 
@@ -22,7 +22,7 @@ public struct ReviewCard: Identifiable, Equatable, Sendable {
     }
 }
 
-public enum DecisionAction: String, CaseIterable, Sendable {
+public enum DecisionAction: String, CaseIterable, Codable, Sendable {
     case approve
     case requestChanges = "request changes"
 }
@@ -48,7 +48,7 @@ public enum DecisionError: Error, Equatable, Sendable {
 }
 
 /// A local review record, not merge authority or a remote action receipt.
-public struct ReviewDecision: Identifiable, Equatable, Sendable {
+public struct ReviewDecision: Identifiable, Equatable, Codable, Sendable {
     public let id: UUID
     public let pullRequest: PullRequestID
     public let head: String
@@ -58,10 +58,11 @@ public struct ReviewDecision: Identifiable, Equatable, Sendable {
 /// An in-memory fixture adapter. It has no credentials, network or merge executor.
 public struct ReviewQueue: Sendable {
     public private(set) var cards: [ReviewCard]
-    public private(set) var decisions: [ReviewDecision] = []
+    public private(set) var decisions: [ReviewDecision]
 
-    public init(cards: [ReviewCard]) {
+    public init(cards: [ReviewCard], decisions: [ReviewDecision] = []) {
         self.cards = cards
+        self.decisions = decisions
     }
 
     public mutating func replaceCards(_ cards: [ReviewCard]) {
@@ -80,5 +81,26 @@ public struct ReviewQueue: Sendable {
         )
         decisions.append(decision)
         return decision
+    }
+}
+
+/// Device-local fixture storage, separate from any authenticated work ledger.
+public struct ReviewHistoryFile: Sendable {
+    private let url: URL
+
+    public init(url: URL) { self.url = url }
+
+    public func load() throws -> [ReviewDecision] {
+        do {
+            return try JSONDecoder().decode([ReviewDecision].self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    public func save(_ decisions: [ReviewDecision]) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try JSONEncoder().encode(decisions).write(to: url, options: .atomic)
     }
 }
