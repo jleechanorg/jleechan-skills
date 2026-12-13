@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from supervisor.bridge import Bridge
 from supervisor.dispatch import Dispatcher
+from supervisor.sync import HostSync
 from supervisor.ledger import Ledger
 
 
@@ -31,9 +33,13 @@ class OfflineFixtureTest(unittest.TestCase):
                    "limit": 2, "deadline": 60, "policy": "fixture"}
         proposal = {"resources": [self.resource], "operations": ["test"], "host": "linux",
                     "limit": 2, "deadline": 55, "policy": "fixture"}
-        self.assignment = gateway.issue(request, proposal)
-        self.assertEqual(self.assignment, gateway.issue(
-            request | {"channel": "direct", "message_id": "message-2"}, proposal))
+        identities = {"app": ("fixture-user", "app"), "direct": ("fixture-user", "direct")}
+        bridge = Bridge(self.ledger, gateway, identities.get)
+        accepted = bridge.submit("app", request, proposal)
+        self.assertEqual(accepted, bridge.submit("direct", request | {"message_id": "message-2"}, proposal))
+        self.hosts = HostSync(self.ledger, {"fixture-host": "linux"}.get)
+        self.assignment = self.hosts.poll("fixture-host")["deliveries"][0]["data"]
+        self.assertEqual(self.assignment["id"], accepted["work_id"])
         self.assertEqual(1, len(self.ledger.snapshot()["work"]))
         (self.host / "assignment.json").write_text(json.dumps(self.assignment))
         self.content = secrets.token_hex(16)
@@ -59,8 +65,8 @@ class OfflineFixtureTest(unittest.TestCase):
         self.assertNotEqual(first, second)
         records = self.run_host("outbox")["verified"]
         identifier = self.assignment["id"]
-        self.assertEqual(0, self.ledger.record(identifier, 1, 2, "receipt-2", records[1]))
-        self.assertEqual(2, self.ledger.record(identifier, 1, 1, "receipt-1", records[0]))
+        self.assertEqual(0, self.hosts.record("fixture-host", identifier, 1, 2, "receipt-2", records[1]))
+        self.assertEqual(2, self.hosts.record("fixture-host", identifier, 1, 1, "receipt-1", records[0]))
         self.assertEqual([first, second], [
             e["data"]["evidence"] for e in self.ledger.updates(1)
         ])

@@ -133,37 +133,41 @@ class Ledger:
         return [dict(row) | {"data": json.loads(row["data"])} for row in rows]
 
     def record(self, work, generation, seq, event_id, evidence):
+        with self._transaction():
+            return self._record(work, generation, seq, event_id, evidence)
+
+    def _record(self, work, generation, seq, event_id, evidence):
         if type(seq) is not int or seq < 1 or not event_id or not evidence:
             raise ValueError("positive sequence, event ID and evidence reference required")
-        with self._transaction():
-            state = self._work(work)
-            if type(generation) is not int or not 1 <= generation <= state["generation"]:
-                raise Conflict("event generation does not match current owner")
-            old = self.db.execute("SELECT * FROM evidence WHERE event_id=?", (event_id,)).fetchone()
-            event = (event_id, work, generation, seq, evidence)
-            if old is not None:
-                if tuple(old) != event:
-                    raise Conflict("event ID reused with different content")
-                return state["acked_seq"]
-            try:
-                self.db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", event)
-            except sqlite3.IntegrityError as exc:
-                raise Conflict("sequence already assigned") from exc
-            if generation < state["generation"]:
-                return state["acked_seq"]  # Retain late evidence for audit, not projection.
-            acked = state["acked_seq"]
-            for row in self.db.execute(
-                """SELECT * FROM evidence WHERE work_id=? AND generation=? AND seq>?
-                   ORDER BY seq""", (work, generation, acked)
-            ):
-                if row["seq"] != acked + 1:
-                    break
-                acked += 1
-                self._emit("evidence", work, {"generation": generation, "seq": acked,
-                                              "event_id": row["event_id"],
-                                              "evidence": row["reference"]})
-            self.db.execute("UPDATE work SET acked_seq=? WHERE id=?", (acked, work))
-            return acked
+        state = self._work(work)
+        if type(generation) is not int or not 1 <= generation <= state["generation"]:
+            raise Conflict("event generation does not match current owner")
+        old = self.db.execute("SELECT * FROM evidence WHERE event_id=?", (event_id,)).fetchone()
+        event = (event_id, work, generation, seq, evidence)
+        if old is not None:
+            if tuple(old) != event:
+                raise Conflict("event ID reused with different content")
+            return state["acked_seq"]
+        try:
+            self.db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", event)
+        except sqlite3.IntegrityError as exc:
+            raise Conflict("sequence already assigned") from exc
+        if generation < state["generation"]:
+            return state["acked_seq"]  # Retain late evidence for audit, not projection.
+        acked = state["acked_seq"]
+        for row in self.db.execute(
+            """SELECT * FROM evidence WHERE work_id=? AND generation=? AND seq>?
+               ORDER BY seq""", (work, generation, acked)
+        ):
+            if row["seq"] != acked + 1:
+                break
+            acked += 1
+            self._emit("evidence", work, {"generation": generation, "seq": acked,
+                                          "event_id": row["event_id"],
+                                          "evidence": row["reference"]})
+        self.db.execute("UPDATE work SET acked_seq=? WHERE id=?", (acked, work))
+        return acked
+
 
     def stop(self, work, expected_revision):
         with self._transaction():
