@@ -614,6 +614,7 @@ mod tests {
 
         let mut catalog = catalog();
         catalog.assistants[1].account = "dot-account".into();
+        input["capability_receipts"][1]["account"] = json!("dot-account");
         input["requester"] = json!({"distinct_from":"assistant.dot"});
         input["capability_receipts"][1]["independent"] = json!(true);
         assert!(selected(&preview(&catalog, &input, SHA).unwrap()).is_null());

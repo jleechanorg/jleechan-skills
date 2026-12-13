@@ -38,7 +38,7 @@ fn cli() -> Result<i32, String> {
             Path::new(arg(3)?),
             args.get(4).map(String::as_str),
         ),
-        _ => Err("expected acceptance, exercise, queue, worker or serve".into()),
+        _ => Err("expected acceptance, exercise, queue, registry, worker or serve".into()),
     }
 }
 fn main() {

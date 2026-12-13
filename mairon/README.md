@@ -115,6 +115,7 @@ cargo build --locked --manifest-path mairon/runtime/Cargo.toml
 bin=mairon/runtime/target/debug/mairon
 printf "Catalog checkout path? "
 IFS= read -r catalog
+test -n "$catalog" || exit 1
 pin=$(git -C "$catalog" rev-parse HEAD)
 "$bin" registry "$catalog" "$pin"
 scenario=$(mktemp)
