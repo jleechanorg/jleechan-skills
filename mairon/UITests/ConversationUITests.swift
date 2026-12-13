@@ -10,6 +10,7 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.textFields["supervisor-endpoint"].exists)
         XCTAssertTrue(app.secureTextFields["supervisor-token"].exists)
         XCTAssertTrue(app.textFields["instinct-contact"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["instinct-message"].exists)
         XCTAssertTrue(app.buttons["Save credential in Keychain"].exists)
         XCTAssertTrue(app.staticTexts["live-status"].exists)
         if !app.textFields["supervisor-goal"].exists { app.swipeUp() }
@@ -32,6 +33,7 @@ final class ConversationUITests: XCTestCase {
         let app = launch("empty")
         XCTAssertTrue(app.staticTexts["chat-empty"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["chat-goal"].exists)
+        XCTAssertEqual(app.textFields["chat-goal"].placeholderValue, "Fixture goal · local only")
         XCTAssertFalse(app.staticTexts["chat-denied"].exists)
     }
 

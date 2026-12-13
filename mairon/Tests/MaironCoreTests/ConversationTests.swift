@@ -71,6 +71,48 @@ final class ConversationTests: XCTestCase {
         let stop = try JSONSerialization.jsonObject(with: encoder.encode(WorkRequest.stop(id: "w-17"))) as! [String: String]
         XCTAssertEqual(stop, ["op": "stop", "id": "w-17"])
     }
+
+    func testPendingLiveSubmissionRoundTripsImmutableRetryIdentityAndBody() throws {
+        let id = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+        let pending = PendingWorkSubmission(
+            id: id,
+            endpoint: "https://example.invalid:8443",
+            host: "mac",
+            kind: "recovery",
+            payload: "Run the queued recovery test"
+        )
+
+        let restored = try PendingWorkSubmission.decode(pending.encoded())
+        XCTAssertEqual(restored, pending)
+        XCTAssertEqual(restored.request.id, id.uuidString.lowercased())
+        XCTAssertEqual(restored.request.host, "mac")
+        XCTAssertEqual(restored.request.kind, "recovery")
+        XCTAssertEqual(restored.request.payload, "Run the queued recovery test")
+        XCTAssertEqual(
+            PendingWorkSubmission.validatedEndpoint(" https://example.invalid:8443 "),
+            "https://example.invalid:8443"
+        )
+        XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://user:pass@example.invalid"))
+        XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://example.invalid?token=secret"))
+
+        let transferred = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"linux","submitted_host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
+        XCTAssertTrue(restored.matches(transferred))
+        let original = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
+        XCTAssertTrue(restored.matches(original))
+    }
+
+    func testInstinctMessagesHandoffUsesItsOwnDraft() throws {
+        let url = try XCTUnwrap(InstinctMessageHandoff.url(
+            contact: " +15551234567 ",
+            message: " Check the Ubuntu gateway and reply here. "
+        ))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.scheme, "sms")
+        XCTAssertEqual(components.path, "+15551234567")
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "body" })?.value,
+                       "Check the Ubuntu gateway and reply here.")
+        XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "  "))
+    }
     func testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

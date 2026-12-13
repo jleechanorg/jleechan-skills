@@ -7,7 +7,7 @@ var targets: [Target] = [
     .testTarget(name: "MaironCoreTests", dependencies: ["MaironCore"])
 ]
 #if os(macOS)
-products.append(.executable(name: "Mairon", targets: ["MaironDesktop"]))
+products.append(.executable(name: "MaironDesktop", targets: ["MaironDesktop"]))
 targets.append(.executableTarget(name: "MaironDesktop", dependencies: ["MaironCore"], path: "Sources/Mairon"))
 #endif
 

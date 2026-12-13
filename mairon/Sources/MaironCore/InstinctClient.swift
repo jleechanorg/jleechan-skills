@@ -10,6 +10,7 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let kind: String
     public let host: String
+    public let submittedHost: String?
     public let payload: String
     public let status: String
     public let evidence: [WorkEvidence]?
@@ -18,6 +19,7 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, kind, host, payload, status, evidence
         case updatedAt = "updated_at"
+        case submittedHost = "submitted_host"
     }
 }
 
@@ -39,6 +41,61 @@ public struct WorkRequest: Codable, Equatable, Sendable {
 public struct WorkResponse: Decodable, Sendable {
     public let jobs: [WorkItem]?
     public let job: WorkItem?
+}
+
+/// The immutable idempotency key and request body kept until the server confirms acceptance.
+public struct PendingWorkSubmission: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let endpoint: String
+    public let host: String
+    public let kind: String
+    public let payload: String
+
+    public init(id: UUID = UUID(), endpoint: String, host: String, kind: String, payload: String) {
+        self.id = id
+        self.endpoint = endpoint
+        self.host = host
+        self.kind = kind
+        self.payload = payload
+    }
+
+    public var request: WorkRequest {
+        .submit(id: id, kind: kind, host: host, payload: payload)
+    }
+
+    public func matches(_ job: WorkItem) -> Bool {
+        job.id.lowercased() == id.uuidString.lowercased() &&
+        (job.submittedHost ?? job.host) == host && job.kind == kind && job.payload == payload
+    }
+
+    public static func validatedEndpoint(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), url.scheme?.lowercased() == "https",
+              url.host != nil, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else { return nil }
+        return url.absoluteString
+    }
+
+    public func encoded() throws -> String {
+        String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
+    }
+
+    public static func decode(_ value: String) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: Data(value.utf8))
+    }
+}
+
+public enum InstinctMessageHandoff {
+    public static func url(contact: String, message: String) -> URL? {
+        let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !recipient.isEmpty, !text.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = "sms"
+        components.path = recipient
+        components.queryItems = [URLQueryItem(name: "body", value: text)]
+        return components.url
+    }
 }
 
 public struct WorkEvidence: Codable, Equatable, Sendable {

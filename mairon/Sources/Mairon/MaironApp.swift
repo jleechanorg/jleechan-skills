@@ -128,17 +128,20 @@ private struct ReviewWorkspace: View {
 private struct ConversationWorkspace: View {
     @State private var conversation: Conversation
     @State private var client = InstinctClient()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @State private var connected: Bool
     @AppStorage("supervisorEndpoint") private var supervisorEndpoint = ""
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
+    @AppStorage("mairon.instinctMessageDraft") private var instinctMessageDraft = ""
+    @AppStorage("mairon.pendingWorkSubmission") private var pendingSubmissionData = ""
     @State private var bearerDraft = ""
     @State private var supervisorJobs: [WorkItem] = []
     @State private var liveStatus = "Supervisor is not configured. Fixture mode is available."
     @State private var livePayload = ""
     @State private var liveHost = "linux"
     @State private var liveKind = "check"
-    @State private var pendingLiveCommandID: UUID?
+    @State private var pendingLiveSubmission: PendingWorkSubmission?
     @State private var liveSubmitting = false
 
     init() {
@@ -149,6 +152,16 @@ private struct ConversationWorkspace: View {
         if scenario == "offline" { fixture.setOffline(true) }
         _conversation = State(initialValue: fixture)
         _connected = State(initialValue: scenario != "offline")
+        _pendingLiveSubmission = State(initialValue: try? PendingWorkSubmission.decode(
+            UserDefaults.standard.string(forKey: "mairon.pendingWorkSubmission") ?? ""
+        ))
+        if let pending = try? PendingWorkSubmission.decode(
+            UserDefaults.standard.string(forKey: "mairon.pendingWorkSubmission") ?? ""
+        ) {
+            _livePayload = State(initialValue: pending.payload)
+            _liveHost = State(initialValue: pending.host)
+            _liveKind = State(initialValue: pending.kind)
+        }
     }
 
     var body: some View {
@@ -159,6 +172,13 @@ private struct ConversationWorkspace: View {
                         TextField("HTTPS supervisor base URL", text: $supervisorEndpoint)
                             .autocorrectionDisabled()
                             .accessibilityIdentifier("supervisor-endpoint")
+                        if let pending = pendingLiveSubmission,
+                           supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) != pending.endpoint {
+                            Button("Use saved request endpoint") {
+                                supervisorEndpoint = pending.endpoint
+                            }
+                            .accessibilityIdentifier("restore-pending-endpoint")
+                        }
                         SecureField("Bearer credential", text: $bearerDraft)
                             .accessibilityIdentifier("supervisor-token")
                         Button("Save credential in Keychain", action: saveCredential)
@@ -166,6 +186,8 @@ private struct ConversationWorkspace: View {
                         TextField("Instinct phone number or address", text: $instinctContact)
                             .autocorrectionDisabled()
                             .accessibilityIdentifier("instinct-contact")
+                        TextField("Message to Instinct", text: $instinctMessageDraft, axis: .vertical)
+                            .accessibilityIdentifier("instinct-message")
                         if let messageURL = messagesURL {
                             Link("Continue conversation with Instinct in Messages", destination: messageURL)
                         }
@@ -174,22 +196,27 @@ private struct ConversationWorkspace: View {
                     Section("Supervisor work") {
                         TextField("Goal for the supervisor", text: $livePayload)
                             .accessibilityIdentifier("supervisor-goal")
-                            .disabled(liveSubmitting)
+                            .disabled(liveSubmitting || pendingLiveSubmission != nil)
                         Picker("Host", selection: $liveHost) {
                             Text("Linux").tag("linux")
                             Text("Mac").tag("mac")
-                        }
+                        }.disabled(liveSubmitting || pendingLiveSubmission != nil)
                         Picker("Work type", selection: $liveKind) {
                             Text("Check").tag("check")
                             Text("Recovery").tag("recovery")
                             Text("Agent analysis").tag("agent")
-                        }
-                        Button("Submit to supervisor", action: submitLiveWork)
-                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.disabled(liveSubmitting || pendingLiveSubmission != nil)
+                        Button(pendingLiveSubmission == nil ? "Submit to supervisor" : "Retry saved request", action: submitLiveWork)
+                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                      (pendingLiveSubmission.map { $0.endpoint != supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) } ?? false))
+                            .accessibilityIdentifier("supervisor-submit")
                         Button("Refresh work", action: refreshLiveWork)
                         ForEach(supervisorJobs) { job in
                             VStack(alignment: .leading) {
                                 Text("\(job.kind) · \(job.host) · \(job.status)")
+                                Text(job.id).font(.caption2).textSelection(.enabled)
+                                Text(Date(timeIntervalSince1970: TimeInterval(job.updatedAt)), style: .relative)
+                                    .font(.caption2)
                                 Text(job.payload).font(.caption)
                                 if let evidence = job.evidence {
                                     ForEach(Array(evidence.enumerated()), id: \.offset) { _, item in
@@ -204,7 +231,7 @@ private struct ConversationWorkspace: View {
                         }
                     }
                 }
-                Section("Local fixtures · No remote actions") {
+                Section("Chat fixture · Local only, no remote actions") {
                     switch conversation.status {
                     case .denied:
                         Text("Access denied").accessibilityIdentifier("chat-denied")
@@ -256,12 +283,16 @@ private struct ConversationWorkspace: View {
                 }
             }
             .navigationTitle("Mairon chat")
+            .task { resumeLiveWork() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { resumeLiveWork() }
+            }
         }
     }
 
     private var goalInput: some View {
         VStack {
-            TextField("Ask Instinct", text: $draft).accessibilityIdentifier("chat-goal")
+            TextField("Fixture goal · local only", text: $draft).accessibilityIdentifier("chat-goal")
             Button("Send fixture goal", action: send).accessibilityIdentifier("chat-send")
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -278,13 +309,7 @@ private struct ConversationWorkspace: View {
     }
 
     private var messagesURL: URL? {
-        let contact = instinctContact.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !contact.isEmpty else { return nil }
-        var components = URLComponents()
-        components.scheme = "sms"
-        components.path = contact
-        components.queryItems = [URLQueryItem(name: "body", value: livePayload)]
-        return components.url
+        InstinctMessageHandoff.url(contact: instinctContact, message: instinctMessageDraft)
     }
 
     private func saveCredential() {
@@ -311,22 +336,63 @@ private struct ConversationWorkspace: View {
     }
 
     private func submitLiveWork() {
-        guard !liveSubmitting, let client = configuredClient() else { return }
-        let commandID = pendingLiveCommandID ?? UUID()
-        pendingLiveCommandID = commandID
-        let request = WorkRequest.submit(id: commandID, kind: liveKind, host: liveHost, payload: livePayload)
+        if let pending = pendingLiveSubmission {
+            sendLiveWork(pending)
+            return
+        }
+        guard let endpoint = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint) else {
+            liveStatus = "Enter a valid HTTPS supervisor address without embedded credentials or URL parameters."
+            return
+        }
+        guard !liveSubmitting, !livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              configuredClient() != nil else { return }
+        let submission = PendingWorkSubmission(endpoint: endpoint, host: liveHost, kind: liveKind, payload: livePayload)
+        guard let encoded = try? submission.encoded() else {
+            liveStatus = "Could not save the request for a safe retry."
+            return
+        }
+        pendingSubmissionData = encoded
+        pendingLiveSubmission = submission
+        liveStatus = "Request saved. Waiting for supervisor acceptance."
+        sendLiveWork(submission)
+    }
+
+    private func resumeLiveWork() {
+        guard ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil else { return }
+        if let pending = pendingLiveSubmission {
+            sendLiveWork(pending)
+        } else {
+            refreshLiveWork()
+        }
+    }
+
+    private func sendLiveWork(_ submission: PendingWorkSubmission) {
+        guard !liveSubmitting else { return }
+        guard PendingWorkSubmission.validatedEndpoint(supervisorEndpoint) == submission.endpoint else {
+            liveStatus = "A request is saved for a different endpoint. Restore its endpoint to retry."
+            return
+        }
+        guard let client = configuredClient() else { return }
         liveSubmitting = true
         Task {
+            defer { liveSubmitting = false }
             do {
-                let response = try await client.send(request)
-                if let job = response.job { supervisorJobs.removeAll { $0.id == job.id }; supervisorJobs.insert(job, at: 0) }
-                pendingLiveCommandID = nil
-                livePayload = ""
+                let response = try await client.send(submission.request)
+                guard let job = response.job, submission.matches(job) else {
+                    throw InstinctClientError.invalidResponse
+                }
+                guard pendingLiveSubmission?.id == submission.id else { return }
+                supervisorJobs.removeAll { $0.id == job.id }
+                supervisorJobs.insert(job, at: 0)
+                pendingLiveSubmission = nil
+                pendingSubmissionData = ""
+                if livePayload == submission.payload { livePayload = "" }
                 liveStatus = "Supervisor accepted the request."
             } catch {
-                liveStatus = errorMessage(error)
+                if pendingLiveSubmission?.id == submission.id {
+                    liveStatus = "Request remains saved for retry. \(errorMessage(error))"
+                }
             }
-            liveSubmitting = false
         }
     }
 
@@ -335,6 +401,14 @@ private struct ConversationWorkspace: View {
         Task {
             do {
                 supervisorJobs = try await client.send(.list()).jobs ?? []
+                if let pending = pendingLiveSubmission,
+                   let job = supervisorJobs.first(where: pending.matches) {
+                    pendingLiveSubmission = nil
+                    pendingSubmissionData = ""
+                    if livePayload == pending.payload { livePayload = "" }
+                    liveStatus = "Supervisor acceptance confirmed for \(job.id)."
+                    return
+                }
                 liveStatus = "Work list refreshed."
             } catch { liveStatus = errorMessage(error) }
         }
