@@ -15,9 +15,9 @@ When running from another repository after installing skills alone, resolve the 
 
 ## Resolve and verify the live scheduler
 
-Follow the [manager’s explicit nudge policy](../pr-workflow-manager/SKILL.md). Inspect installed launchd or systemd units for their actual `--config`, `--apply` and lane names. A disabled default config says nothing about other lanes. Check all active lanes for the selected PRs before making changes. For `--stop`, go directly to step 6 for each matching target and return, even if none matched. Never enable or kick on stop.
+Follow the [manager’s explicit nudge policy](../pr-workflow-manager/SKILL.md). Inspect installed launchd or systemd units for their actual `--config`, `--apply` and lane names. A disabled default config says nothing about other lanes. Check all configured lanes, including inactive ones, for the selected PRs before making changes. For `--stop`, set `CONFIG` to each matching unit’s absolute config path and run only step 6 for its selected targets. Return even if none matched. Never enable or kick on stop.
 
-Reuse a matching enrollment, state and profile. If the owner is already working, go straight to independent verification. Never start a second writer. If enabling or kicking would wake unrelated targets, use a dedicated lane with its own config, state and profiles for the selected PRs only. Retire a superseded enrollment and verify its writer has stopped before moving it. Leave unrelated targets and schedules intact.
+Reuse an enrollment only when its scope, checkout, profile and deadline still match. Preserve its state and profile. If the owner is already working, go straight to independent verification. Never start a second writer. If enabling or kicking would wake unrelated targets, use a dedicated lane with its own config, state and profiles for the selected PRs only. Retire a superseded enrollment and verify its writer has stopped before moving it. Leave unrelated targets and schedules intact.
 
 Set `CONFIG` to the lane's absolute config path and `LANE` to the name in `org.prw.<name>` (launchd) or `<name>.service` (systemd). For a new lane, start disabled with a fresh absolute `state_dir` in `$CONFIG` and set `PROFILES` to a dedicated absolute profiles directory. For an existing lane preserve its state and set `PROFILES` to its profiles directory.
 
@@ -36,7 +36,7 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
 
 1. **Dedicated checkout:** verify each dedicated checkout is clean, on the PR head branch and at its current GitHub head SHA before enrollment.
 2. **Write per-PR scope:** capture the PR's `/ironclad` exit criteria and proof expectations in a temporary scope file.
-3. **Enroll new targets only:** run `scripts/pr_nudger_round.py` to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper, and managed enrollment:
+3. **Enroll only if no matching enrollment exists:** run `scripts/pr_nudger_round.py` with the remaining authorized hours to write the profile (`AGENTS.md` and `scope.md`), deadline wrapper and managed enrollment:
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" enroll \
      --repo <owner/repo> --pr <N> --cwd <checkout> \
@@ -52,12 +52,12 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
    falls back to `gemini-4-hydrogen-high` and `codex` refuses. Both flags given are used as-is.
 
    Pass `--headless-only` when enrolling on a headless host without `cmux` (such as Linux). For `agy`, bootstrap runs in print mode (`-p ... --output-format stream-json --model <model> --dangerously-skip-permissions`) and binds `conversation_id` from the final `{"event":"result"}` line; later wakes resume with `--conversation <id> -p` with `--add-dir <profile>` and the per-PR scope included in the wake prompt.
-4. **First tick:** for an explicit nudge, verify scope, deadline, enrollment and clean live head again before dispatch. Set `"enabled": true` in the selected config. If needed, render with the same flags plus `--apply` and load the unit. Verify the loaded unit and recheck the head before kicking:
+4. **First tick:** for an explicit nudge, verify scope, deadline, enrollment and clean live head again before dispatch. Under `pr_owner_nudger.config_lock`, reload the selected config, set `"enabled": true` and save with `save_config`. For a renewed explicit nudge of a retired matching enrollment, clear only that repo and PR’s `observe_only` flag in the same update. A kick alone leaves it retired. If needed, render with the same flags plus `--apply` and install the selected unit. Reload changed units using launchd bootout/bootstrap or systemd daemon-reload as applicable. Verify the loaded unit and recheck the head before kicking:
    ```bash
    python3 scripts/pr_nudger_round.py --config "$CONFIG" retry-now --name "$LANE" --repo <owner/repo> --pr <N> --kick
    ```
 
-   Verify the dispatch receipt and actual owner tool activity. Recover failed pickup within scope. A scheduled tick or bootstrap acknowledgment alone does not prove work or readiness.
+   Verify the dispatch receipt and actual owner tool activity. For failed pickup, check the existing owner and deadline before recovery within scope. A scheduled tick or bootstrap acknowledgment alone does not prove work or readiness.
 5. **Independent Stage 5 verification:** keep this session read-only on the PR branch as the independent verifier. Before counting Stage 5 `FINAL_READY`, verify directly against GitHub and the artifacts:
    - head SHA matches the verified commit;
    - `stage:5-final-approval` label and `## PR Stage` / `## Execution Record` agree;
