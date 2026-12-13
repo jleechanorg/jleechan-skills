@@ -21,11 +21,7 @@ fn cli() -> Result<i32, String> {
             if args.len() < 3 || args.len() > 4 {
                 return Err("expected registry REPOSITORY FULL_COMMIT_SHA [SCENARIO_JSON]".into());
             }
-            registry::run(
-                Path::new(arg(1)?),
-                arg(2)?,
-                args.get(3).map(|path| Path::new(path)),
-            )?;
+            registry::run(Path::new(arg(1)?), arg(2)?, args.get(3).map(Path::new))?;
             Ok(0)
         }
         "acceptance" => recovery::run(state),
