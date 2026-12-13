@@ -90,3 +90,47 @@ work ID before importing. Refresh the app to see the latest note.
 This is a coordinator-assisted handoff. The public API cannot write notes.
 The note preserves the worker status, timestamp and evidence, and replaying
 the same line has no effect. It carries no authority to dispatch work.
+
+## Preview assistant placement
+
+The offline registry answers which assistant and machine would qualify for a
+step under a simulated set of conditions. It never contacts an assistant,
+runs a plugin, installs software or grants permission. The supplied receipts,
+costs, clock and verification flags are test inputs. Do not trust this output
+as proof of identity or as authorization for live work.
+
+Use a local checkout of your own trusted Git repository. Commit a regular file
+at `mairon/catalog.json` following [the example](registry/catalog.example.json).
+Use opaque references for accounts and routes. Never put credentials in this
+file. Give each assistant account its own ID and list its eligible machines
+and tools. A tool such as `custom.story` can expose independent operations
+such as `inspect` and `verify`. An adapter ID is a label in this preview.
+
+From the project root with Git, Cargo and jq installed, set CATALOG_REPO to
+the path of the catalog checkout. To reproduce the example, commit the example
+catalog unchanged in that checkout first.
+
+```sh
+cargo build --locked --manifest-path mairon/runtime/Cargo.toml
+bin=mairon/runtime/target/debug/mairon
+pin=$(git -C "$CATALOG_REPO" rev-parse HEAD)
+"$bin" registry "$CATALOG_REPO" "$pin"
+scenario=$(mktemp)
+jq --arg pin "$pin" '.capability_receipts[].catalog_sha=$pin' \
+  mairon/registry/preview.example.json > "$scenario"
+"$bin" registry "$CATALOG_REPO" "$pin" "$scenario" | jq .placement
+```
+
+The [scenario](registry/preview.example.json) uses integers for timestamps
+in seconds and costs in millionths of one shared currency. Include setup and
+downstream costs in the estimates. A missing price cannot qualify a route as
+free. No budget permits only zero-cost choices. Each distinct operation must
+have current proof on the same assistant, account, machine, route, tool
+version, resource and catalog pin. A newer verified denial supersedes a pass.
+For review requests, set `requester.distinct_from` to the writer's assistant
+ID to exclude that account and require an independent receipt.
+
+Inspect `selected`, `excluded` and `dispatch`. With the example data, Muse on
+cmux wins because the preferred assistant has a hosting charge. Change that
+charge to zero and Instinct wins. Advance the scenario clock to 121 and
+neither receipt qualifies. The example makes no claims about real accounts.

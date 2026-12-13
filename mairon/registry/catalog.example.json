@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "tools": [
+    {"id":"repo.git","version":"1","operations":["read","push"]},
+    {"id":"repo.github","version":"1","operations":["read","comment","review"]},
+    {"id":"custom.story","version":"2","operations":["inspect","verify"]},
+    {"id":"host.tailscale","version":"1","operations":["status","resolve","reconnect"]},
+    {"id":"cloud.workspace","version":"1","operations":["inventory","prepare","refresh"]},
+    {"id":"evidence.media","version":"1","operations":["record","review"]}
+  ],
+  "machines": [
+    {"id":"instinct-cloud","class":"assistant_cloud","route":"managed"},
+    {"id":"dot-cloud","class":"assistant_cloud","route":"managed"},
+    {"id":"personal-linux","class":"personal","route":"private-https"},
+    {"id":"personal-mac","class":"personal","route":"private-https"},
+    {"id":"cmux","class":"cmux_cloud","route":"cmux"}
+  ],
+  "assistants": [
+    {"id":"instinct","account":"instinct-a","adapter":"message","preferred":true,"machines":["instinct-cloud","personal-linux"],"tools":["repo.git","repo.github","host.tailscale","cloud.workspace"]},
+    {"id":"dot","account":"dot-a","adapter":"browser","preferred":true,"machines":["dot-cloud","personal-mac","cmux"],"tools":["repo.git","repo.github","custom.story","evidence.media"]},
+    {"id":"muse","account":"muse-a","adapter":"review","preferred":false,"machines":["cmux"],"tools":["repo.git","custom.story"]},
+    {"id":"grokbot","account":"grokbot-a","adapter":"chat","preferred":false,"machines":["personal-linux"],"tools":["repo.github"]},
+    {"id":"duet","account":"duet-a","adapter":"cli","preferred":false,"machines":["personal-mac"],"tools":["evidence.media"]}
+  ]
+}
