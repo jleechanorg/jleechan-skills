@@ -112,7 +112,7 @@ Drive `/pr` and `/pr --nudge` through verified Stage 5 `FINAL_READY` unless the 
 
 Plain `/pr` leaves headless scheduling unchanged. An explicit `/pr --nudge` authorizes enrollment, dispatch enablement and the first kick for the selected PRs without another confirmation. Accept `/pr nudge`, `/pr —nudge` and clear typos such as `/pr nidge` when intent is clear. Use an unambiguous active scope or clarify the target before changing anything.
 
-Follow [pr-owner-nudger](../pr-owner-nudger/SKILL.md) for lane discovery and isolation. With `--stop`, retire only the selected targets and return. Otherwise verify the clean PR branch at the live head SHA, reuse its owner or enroll with the PR's `/ironclad` scope, and use the resolved config and lane for dispatch. The owner writes the branch. The initiating session independently verifies Stage 5.
+Follow [pr-owner-nudger](../pr-owner-nudger/SKILL.md) for lane discovery and isolation. With `--stop`, retire only the selected targets and return. If the owner is working, preserve its checkout and verify progress without dispatch. For new enrollment or dispatch, verify the clean PR branch at the live head SHA and use the PR's `/ironclad` scope and resolved config and lane. The owner writes the branch. The initiating session independently verifies Stage 5.
 
 ## Boundaries
 
