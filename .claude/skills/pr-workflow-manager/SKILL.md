@@ -110,7 +110,9 @@ Drive `/pr` and `/pr --nudge` through verified Stage 5 `FINAL_READY` unless the 
 
 ## Headless PR owner (`--nudge`)
 
-`/pr --nudge <PR>` hands execution to a headless PR owner under [pr-owner-nudger](../pr-owner-nudger/SKILL.md): resolve the `jleechan-skills` source checkout holding `scripts/pr_nudger_round.py`, verify or create a dedicated checkout on the PR head branch, write the per-PR scope from the PR's `/ironclad` contract, run `scripts/pr_nudger_round.py enroll` with the chosen `--cli` (`codex` or `agy`) and `--model`, start the first tick with `scripts/pr_nudger_round.py retry-now --kick`, and turn the current session into the independent Stage 5 verifier rather than writing on the branch. `/pr --nudge --stop <PR>` retires the target via `scripts/pr_nudger_round.py retire`. An explicit nudge authorizes scoped enrollment, dispatch enablement and the first kick without another confirmation. Treat `/pr nudge`, `/pr —nudge` and clear typos such as `/pr nidge` as `/pr --nudge`. Use the active PR scope when unambiguous. Plain `/pr` leaves headless scheduling unchanged. Honor `--stop` before any enrollment or kick.
+Plain `/pr` leaves headless scheduling unchanged. An explicit `/pr --nudge` authorizes enrollment, dispatch enablement and the first kick for the selected PRs without another confirmation. Accept `/pr nudge`, `/pr —nudge` and clear typos such as `/pr nidge` when intent is clear. Use an unambiguous active scope or clarify the target before changing anything.
+
+Follow [pr-owner-nudger](../pr-owner-nudger/SKILL.md) for lane discovery and isolation. With `--stop`, retire only the selected targets and return. Otherwise verify the clean PR branch at the live head SHA, reuse its owner or enroll with the PR's `/ironclad` scope, and use the resolved config and lane for dispatch. The owner writes the branch. The initiating session independently verifies Stage 5.
 
 ## Boundaries
 
