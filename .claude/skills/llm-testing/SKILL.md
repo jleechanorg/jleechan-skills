@@ -86,8 +86,9 @@ These steps grant no provider, retry, image, credential or test-account access.
    this procedure, grant reference and allocation even outside the checkout.
    Transfer sole ownership explicitly. A former owner cannot allocate again
    until ownership returns. Restarts never reset balances.
-3. **Account for every attempt.** Record each direct provider call in run
-   evidence, including partial and failed calls. For app traffic reference
+3. **Account for every attempt.** Record each direct call, including failures
+   and partials, with provider-reported usage, rate source, estimated cost
+   and remaining limits as below. Mark missing values unknown. For app calls cite
    existing request and provider-call IDs. Count distinct continuations once
    each, ignoring duplicate telemetry. Keep unknown usage reserved at its
    upper bound until reconciled. Retain sanitized totals and evidence pointers
