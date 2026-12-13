@@ -16,7 +16,7 @@ class GrantTest(unittest.TestCase):
         self.budget = Budget(ledger, "w1", 10)
         self.claims = {"principal": "owner", "host": "linux", "work": "w1",
                        "generation": 1, "goal_revision": 1, "policy": "fixture-v1",
-                       "resource": "checkout:fixture", "operations": ["test"],
+                       "resources": ["checkout:fixture"], "operations": ["test"],
                        "limit": 7, "expires": 100}
         self.authority = dict(self.claims)
 

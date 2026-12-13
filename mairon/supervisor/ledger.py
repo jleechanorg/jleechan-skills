@@ -83,35 +83,43 @@ class Ledger:
             raise ValueError("nonempty identifiers, goal, and canonical resources required")
         payload = json.dumps([goal, host, resources])
         with self._transaction():
-            existing = self.db.execute(
-                "SELECT command_id FROM inbox WHERE principal=? AND channel=? AND message_id=?",
-                (principal, channel, message_id)).fetchone()
-            if existing and existing["command_id"] != command_id:
-                raise Conflict("message ID reused for a different command")
-            command = self.db.execute(
-                "SELECT payload, assignment FROM commands WHERE principal=? AND id=?",
-                (principal, command_id)).fetchone()
-            if command:
-                if command["payload"] != payload:
-                    raise Conflict("command ID reused with different intent")
-                assignment = json.loads(command["assignment"])
-            else:
-                work_id = uuid.uuid4().hex
-                self.db.execute("INSERT INTO work(id, principal, host, goal) VALUES (?, ?, ?, ?)",
-                                (work_id, principal, host, goal))
-                try:
-                    self.db.executemany("INSERT INTO claims VALUES (?, ?)",
-                                        ((key, work_id) for key in resources))
-                except sqlite3.IntegrityError as exc:
-                    raise Conflict("resource already claimed") from exc
-                assignment = self._work(work_id) | {"resources": resources}
-                self.db.execute("INSERT INTO commands VALUES (?, ?, ?, ?)",
-                                (principal, command_id, payload, json.dumps(assignment)))
-                self._emit("assigned", work_id, assignment)
-            if not existing:
-                self.db.execute("INSERT INTO inbox VALUES (?, ?, ?, ?)",
-                                (principal, channel, message_id, command_id))
-            return assignment
+            return self._submit(principal, channel, message_id, command_id, goal,
+                                host, resources, payload)
+
+    def _submit(self, principal, channel, message_id, command_id, goal,
+                host, resources, payload, attach=None):
+        existing = self.db.execute(
+            "SELECT command_id FROM inbox WHERE principal=? AND channel=? AND message_id=?",
+            (principal, channel, message_id)).fetchone()
+        if existing and existing["command_id"] != command_id:
+            raise Conflict("message ID reused for a different command")
+        command = self.db.execute(
+            "SELECT payload, assignment FROM commands WHERE principal=? AND id=?",
+            (principal, command_id)).fetchone()
+        if command:
+            if command["payload"] != payload:
+                raise Conflict("command ID reused with different intent")
+            assignment = json.loads(command["assignment"])
+        else:
+            work_id = uuid.uuid4().hex
+            self.db.execute("INSERT INTO work(id, principal, host, goal) VALUES (?, ?, ?, ?)",
+                            (work_id, principal, host, goal))
+            try:
+                self.db.executemany("INSERT INTO claims VALUES (?, ?)",
+                                    ((key, work_id) for key in resources))
+            except sqlite3.IntegrityError as exc:
+                raise Conflict("resource already claimed") from exc
+            assignment = self._work(work_id) | {"resources": resources}
+            if attach is not None:
+                assignment = attach(assignment)
+            self.db.execute("INSERT INTO commands VALUES (?, ?, ?, ?)",
+                            (principal, command_id, payload, json.dumps(assignment)))
+            self._emit("assigned", work_id, assignment)
+        if not existing:
+            self.db.execute("INSERT INTO inbox VALUES (?, ?, ?, ?)",
+                            (principal, channel, message_id, command_id))
+        return assignment
+
 
     def snapshot(self):
         with self._transaction(write=False):

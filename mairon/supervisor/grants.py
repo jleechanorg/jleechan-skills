@@ -18,7 +18,7 @@ def verify_grant(grant, *, verifier, authority, now, continuous):
     if not isinstance(claims, dict):
         raise Denied("signature verification failed")
     fields = ("principal", "host", "work", "generation", "goal_revision",
-              "policy", "resource", "operations", "limit", "expires")
+              "policy", "resources", "operations", "limit", "expires")
     if any(k not in authority or claims.get(k) != authority[k] for k in fields):
         raise Denied("grant does not match current authority")
     expiry = claims["expires"]
@@ -52,14 +52,17 @@ def _units(value):
 
 class Budget:
     def __init__(self, ledger, work, limit):
-        self.ledger, self.db, self.work = ledger, ledger.db, work
-        self.db.executescript(_SCHEMA)
+        ledger.db.executescript(_SCHEMA)
         with ledger._transaction():
-            self.db.execute("INSERT INTO budgets VALUES (?, ?) ON CONFLICT DO NOTHING",
-                            (work, _units(limit)))
-            row = self.db.execute("SELECT total FROM budgets WHERE work=?", (work,)).fetchone()
-            if row[0] != limit:
-                raise Denied("budget limit changed")
+            self._initialize(ledger, work, limit)
+
+    def _initialize(self, ledger, work, limit):
+        self.ledger, self.db, self.work = ledger, ledger.db, work
+        self.db.execute("INSERT INTO budgets VALUES (?, ?) ON CONFLICT DO NOTHING",
+                        (work, _units(limit)))
+        row = self.db.execute("SELECT total FROM budgets WHERE work=?", (work,)).fetchone()
+        if row[0] != limit:
+            raise Denied("budget limit changed")
 
     def allocate(self, host, units):
         with self.ledger._transaction():
