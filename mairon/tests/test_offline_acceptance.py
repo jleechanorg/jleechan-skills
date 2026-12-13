@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -47,6 +48,7 @@ class OfflineFixtureTest(unittest.TestCase):
     def run_host(self, operation, *args):
         harness = Path(__file__).with_name("host_harness.py")
         result = subprocess.run([sys.executable, str(harness), str(self.host), operation, *args],
+                                env={**os.environ, "PYTHONPATH": str(harness.parent.parent)},
                                 capture_output=True, text=True, timeout=5, check=True)
         return json.loads(result.stdout)
 
