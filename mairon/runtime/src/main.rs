@@ -1,4 +1,5 @@
 mod gateway;
+mod proposal;
 mod queue;
 mod recovery;
 mod storage;

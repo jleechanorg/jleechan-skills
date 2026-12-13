@@ -142,6 +142,17 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                     return Err(err("grant requires exact agent goal and one invocation"));
                 }
                 j["grant"] = json!({"expires":expires,"remaining":1});
+                if let Some(spec) = input.get("local_patch") {
+                    if !spec["port"]
+                        .as_u64()
+                        .is_some_and(|p| (1..=65535).contains(&p))
+                        || !spec["model"].is_string()
+                        || !spec["source"].is_string()
+                    {
+                        return Err(err("invalid local patch scope"));
+                    }
+                    j["grant"]["local_patch"] = spec.clone();
+                }
             }
             changed = true;
             j["updated_at"] = json!(now());

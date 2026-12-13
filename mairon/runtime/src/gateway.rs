@@ -12,6 +12,17 @@ fn authorized(input: &str, token: &str) -> bool {
         .fold(0u8, |diff, (a, b)| diff | (a ^ b))
         == 0
 }
+fn redact_grants(response: &mut Value) {
+    if let Some(job) = response.get_mut("job").and_then(Value::as_object_mut) {
+        job.remove("grant");
+    }
+    if let Some(jobs) = response.get_mut("jobs").and_then(Value::as_array_mut) {
+        for job in jobs.iter_mut().filter_map(Value::as_object_mut) {
+            job.remove("grant");
+        }
+    }
+}
+
 fn handle(req: &mut tiny_http::Request, state: &Path, token: &str) -> (u16, Value) {
     if req.method() != &Method::Post || req.url() != "/v1/work" {
         return (404, json!({}));
@@ -34,7 +45,10 @@ fn handle(req: &mut tiny_http::Request, state: &Path, token: &str) -> (u16, Valu
         return (403, json!({}));
     }
     match crate::queue::request(state, input) {
-        Ok(v) => (200, v),
+        Ok(mut v) => {
+            redact_grants(&mut v);
+            (200, v)
+        }
         Err(e) => (409, json!({"error":e})),
     }
 }
@@ -84,4 +98,14 @@ fn loopback_auth_and_permissions() {
         assert_eq!(status, expected);
     }
     std::fs::remove_dir_all(state).unwrap();
+}
+
+#[test]
+fn private_grant_source_stays_off_the_client() {
+    let mut body = json!({"jobs":[{"id":"a","grant":{"local_patch":{"source":"private"}}}]});
+    redact_grants(&mut body);
+    assert_eq!(body, json!({"jobs":[{"id":"a"}]}));
+    let mut single = json!({"job":{"id":"a","grant":{"remaining":1}}});
+    redact_grants(&mut single);
+    assert_eq!(single, json!({"job":{"id":"a"}}));
 }

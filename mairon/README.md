@@ -68,3 +68,12 @@ manager to inspect the existing owner before restarting.
 Run the local regression suite from runtime with
 `cargo test --locked --offline`. The worker_loss test starts isolated workers
 and exercises two restarts, malformed checkpoints and pending report delivery.
+
+For a zero-provider-spend proposal, a trusted local grant can include
+`local_patch` with the exact `source` excerpt, numeric loopback `port` and
+an installed local Ollama `model`. Use a cloud-disabled local server. The
+worker checks local model metadata, sends the authorized excerpt and goal
+to loopback, and saves the proposed replacement in the job directory.
+Completion means the proposal is available for review. Inspect the edit,
+apply it in an isolated checkout, and run the same failing test before
+accepting a fix. The worker never executes generated code.

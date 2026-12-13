@@ -172,6 +172,9 @@ fn execute(
             cmd.args(["test", "--locked", "--offline", "--quiet"]);
             cmd
         }
+        Some("agent") if job["grant"]["local_patch"].is_object() => {
+            crate::proposal::request(&dir, job)?
+        }
         Some("agent") => {
             let schema = dir.join("schema.json");
             crate::storage::write(&schema, json!({"type":"object","properties":{"outcome":{"type":"string","enum":["verified","blocked"]},"answer":{"type":"string"}},"required":["outcome","answer"],"additionalProperties":false}).to_string().as_bytes())?;
@@ -229,7 +232,9 @@ fn execute(
     if result.2 {
         return Ok(ExecutionOutcome::Cancelled);
     }
-    let output = if job["kind"] == "agent" {
+    let output = if let Some(source) = job["grant"]["local_patch"]["source"].as_str() {
+        crate::proposal::save(&dir, source, &result.1)?
+    } else if job["kind"] == "agent" {
         match answer(&fs::read_to_string(dir.join("answer")).map_err(|_| "Missing agent answer")?)?
         {
             ExecutionOutcome::Complete { output, .. } => output,
