@@ -41,3 +41,30 @@ JSON submit, list or stop and Authorization Bearer. Enter the HTTPS origin
 and credential in the app. Keychain entries are scoped to that origin.
 The bearer authorizes the whole single-user queue. No merge or deployment
 operation is exposed.
+
+## Local authority and recovery
+
+Only the trusted queue CLI can grant agent work or transfer it. An agent job
+waits until the queue owner sends an operation with op grant, the submitted
+id, host, generation (initially zero), exact payload, calls set to 1, and
+expires set to the last permissible dispatch boundary in Unix seconds.
+The queue consumes one invocation when it records the transition to running.
+This counts CLI launches. Provider cost and token usage need independent
+metering. A new grant cannot replace a consumed grant.
+
+For a queued job with no prior evidence, send op handoff with id, host,
+generation and target. Transfer increments generation and clears the old
+grant. Claimed or started work cannot be transferred. Stop requests take
+precedence over startup recovery.
+
+At startup the owning worker publishes any saved terminal report first.
+An interrupted recovery exercise can resume at a verified stage boundary.
+The worker waits up to two seconds for the previous checkpoint lock. A
+missing proof, unresolved intent or still-busy runner leaves the job in
+reconciliation. Inspect the job directory and queue evidence before issuing
+any replacement. Locks release on process exit. Use the installed worker
+manager to inspect the existing owner before restarting.
+
+Run the local regression suite from runtime with
+`cargo test --locked --offline`. The worker_loss test starts isolated workers
+and exercises two restarts, malformed checkpoints and pending report delivery.

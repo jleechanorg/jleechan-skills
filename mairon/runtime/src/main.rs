@@ -1,7 +1,7 @@
-mod engine;
-mod exercise;
 mod gateway;
 mod queue;
+mod recovery;
+mod storage;
 mod worker;
 
 use std::{io, path::Path};
@@ -14,8 +14,8 @@ fn cli() -> Result<i32, String> {
     };
     let state = Path::new(arg(1)?);
     match arg(0)? {
-        "acceptance" => engine::run(state),
-        "exercise" => exercise::run(state, arg(2)?),
+        "acceptance" => recovery::run(state),
+        "exercise" => recovery::exercise::run(state, arg(2)?),
         "queue" => {
             let body = serde_json::from_reader(io::stdin()).map_err(|e| e.to_string())?;
             println!("{}", queue::request(state, body)?);

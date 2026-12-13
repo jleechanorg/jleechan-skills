@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub mod exercise;
 
 const STAGES: [&str; 3] = ["baseline", "diagnose", "recover"];
 
@@ -49,20 +50,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 fn persist(path: &Path, state: &State) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(&bytes)
-        .and_then(|_| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())?;
-    std::fs::File::open(path.parent().ok_or("state path has no parent")?)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| e.to_string())
+    crate::storage::write(path, &bytes)
 }
 
 fn lock_file(path: &Path) -> Result<File, String> {

@@ -113,10 +113,48 @@ fn job_dir(state: &Path, job: &Value) -> std::path::PathBuf {
     ))
 }
 
-fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value, String> {
+#[derive(Debug, PartialEq)]
+enum ExecutionOutcome {
+    Complete { exit: i32, output: String },
+    Failed { exit: Option<i32>, output: String },
+    Blocked { output: String },
+    Cancelled,
+}
+
+impl ExecutionOutcome {
+    fn evidence(&self) -> Value {
+        match self {
+            Self::Complete { exit, output } => {
+                json!({"outcome":"complete","exit":exit,"output":output})
+            }
+            Self::Failed { exit, output } => {
+                json!({"outcome":"failed","exit":exit,"output":output})
+            }
+            Self::Blocked { output } => json!({"outcome":"blocked","exit":null,"output":output}),
+            Self::Cancelled => {
+                json!({"outcome":"cancelled","exit":null,"output":"Job process group terminated after stop request"})
+            }
+        }
+    }
+}
+
+fn report_status(outcome: &ExecutionOutcome) -> &'static str {
+    match outcome {
+        ExecutionOutcome::Cancelled => "stopped",
+        ExecutionOutcome::Complete { .. } => "complete",
+        ExecutionOutcome::Failed { .. } | ExecutionOutcome::Blocked { .. } => "failed",
+    }
+}
+
+fn execute(
+    link: &Link,
+    root: &Path,
+    state: &Path,
+    job: &Value,
+) -> Result<ExecutionOutcome, String> {
     let dir = job_dir(state, job);
     if job["kind"] == "recovery" && dir.exists() {
-        if !crate::engine::resumable(&dir) {
+        if !crate::recovery::resumable(&dir) {
             return Err("uncertain recovery checkpoint".into());
         }
     } else {
@@ -136,7 +174,7 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
         }
         Some("agent") => {
             let schema = dir.join("schema.json");
-            fs::write(&schema, json!({"type":"object","properties":{"outcome":{"type":"string","enum":["verified","blocked"]},"answer":{"type":"string"}},"required":["outcome","answer"],"additionalProperties":false}).to_string()).map_err(|e|e.to_string())?;
+            crate::storage::write(&schema, json!({"type":"object","properties":{"outcome":{"type":"string","enum":["verified","blocked"]},"answer":{"type":"string"}},"required":["outcome","answer"],"additionalProperties":false}).to_string().as_bytes())?;
             let mut cmd = Command::new("codex");
             cmd.args([
                 "exec",
@@ -152,13 +190,13 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
             ])
             .arg(dir.join("answer"))
             .arg("--output-schema").arg(schema).arg("--")
-            .arg(format!("Read-only analysis of Mairon. No external actions. Mark outcome verified only when the requested answer is supported by evidence, otherwise blocked. Goal: {}\nHere is the installed src/engine.rs for offline inspection:\n{}",job["payload"].as_str().ok_or("missing goal")?,include_str!("engine.rs")));
+            .arg(format!("Read-only analysis of Mairon. No external actions. Mark outcome verified only when the requested answer is supported by evidence, otherwise blocked. Goal: {}\nHere is the installed src/recovery/mod.rs for offline inspection:\n{}",job["payload"].as_str().ok_or("missing goal")?,include_str!("recovery/mod.rs")));
             cmd
         }
         _ => return Err("unknown job".into()),
     };
     cmd.current_dir(root).stdin(Stdio::null());
-    let mut run = || -> Result<_, String> {
+    let mut run = || -> Result<(Option<std::process::ExitStatus>, String, bool), String> {
         let log = dir.join("log");
         let file = fs::File::create(&log).map_err(|e| e.to_string())?;
         cmd.stdout(file.try_clone().map_err(|e| e.to_string())?)
@@ -166,7 +204,11 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
         let mut child = spawn_job(&mut cmd).map_err(|e| e.to_string())?;
         loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                return Ok((status, fs::read_to_string(&log).unwrap_or_default()));
+                return Ok((
+                    Some(status),
+                    fs::read_to_string(&log).unwrap_or_default(),
+                    false,
+                ));
             }
             sleep(Duration::from_secs(1));
             if let Ok(response) = link.call(json!({"op":"list"})) {
@@ -175,23 +217,39 @@ fn execute(link: &Link, root: &Path, state: &Path, job: &Value) -> Result<Value,
                         .any(|j| j["id"] == job["id"] && j["status"] == "stop_requested")
                 }) {
                     terminate_job(&mut child).map_err(|e| e.to_string())?;
-                    return Err("cancelled".into());
+                    return Ok((None, String::new(), true));
                 }
             }
         }
     };
     let mut result = run()?;
-    if job["kind"] == "recovery" && result.0.code() == Some(75) {
+    if job["kind"] == "recovery" && result.0.as_ref().and_then(|status| status.code()) == Some(75) {
         result = run()?;
     }
+    if result.2 {
+        return Ok(ExecutionOutcome::Cancelled);
+    }
     let output = if job["kind"] == "agent" {
-        answer(&fs::read_to_string(dir.join("answer")).map_err(|_| "Missing agent answer")?)?
+        match answer(&fs::read_to_string(dir.join("answer")).map_err(|_| "Missing agent answer")?)?
+        {
+            ExecutionOutcome::Complete { output, .. } => output,
+            ExecutionOutcome::Blocked { output } => {
+                return Ok(ExecutionOutcome::Blocked { output })
+            }
+            other => return Ok(other),
+        }
     } else {
         result.1
     };
-    Ok(
-        json!({"exit":result.0.code().unwrap_or(-1),"output":output.chars().take(8192).collect::<String>()}),
-    )
+    let output: String = output.chars().take(8192).collect();
+    match result.0.and_then(|status| status.code()) {
+        Some(0) => Ok(ExecutionOutcome::Complete { exit: 0, output }),
+        Some(exit) => Ok(ExecutionOutcome::Failed {
+            exit: Some(exit),
+            output,
+        }),
+        None => Ok(ExecutionOutcome::Failed { exit: None, output }),
+    }
 }
 
 pub fn serve(state: &Path, host: &str, root: &Path, ssh: Option<&str>) -> Result<i32, String> {
@@ -217,7 +275,7 @@ pub fn serve(state: &Path, host: &str, root: &Path, ssh: Option<&str>) -> Result
                 && job["worker"] == host
                 && job["status"] == "running"
                 && job["kind"] == "recovery"
-                && crate::engine::resumable(&job_dir(state, job))
+                && crate::recovery::resumable(&job_dir(state, job))
         })
         .map(|job| &job["id"])
         .collect();
@@ -231,36 +289,34 @@ pub fn serve(state: &Path, host: &str, root: &Path, ssh: Option<&str>) -> Result
             continue;
         }
         let report = |status: &str, evidence: Value| {
-            link.call(json!({"op":"report","worker":host,"id":job["id"],"status":status,"evidence":evidence}))
+            link.call(json!({"op":"report","worker":host,"id":job["id"],"generation":job["generation"].as_u64().unwrap_or(0),"status":status,"evidence":evidence}))
         };
         let running = report(
             "running",
             json!({"exit":0,"output":"Accepted by supervisor"}),
         )?;
-        if running["job"]["status"] != "running" {
+        if running["job"]["status"] == "queued" {
+            continue;
+        }
+        if running["job"]["status"] == "stop_requested" {
             report(
                 "stopped",
-                json!({"exit":0,"output":"Cancelled before dispatch"}),
+                json!({"outcome":"cancelled","exit":null,"output":"Stop arrived before process dispatch"}),
             )?;
             continue;
         }
-        let proof =
-            execute(&link, root, state, job).unwrap_or_else(|e| json!({"exit":-1,"output":e}));
-        let status = if proof["output"] == "cancelled" && proof["exit"] == -1 {
-            "stopped"
-        } else if proof["exit"] == 0 {
-            "complete"
-        } else {
-            "failed"
-        };
-        let tmp = state.join("pending.tmp");
-        fs::write(
-            &tmp,
-            json!({"op":"report","worker":host,"id":job["id"],"status":status,"evidence":proof})
-                .to_string(),
-        )
-        .map_err(|e| e.to_string())?;
-        fs::rename(tmp, &receipt).map_err(|e| e.to_string())?;
+        if running["job"]["status"] != "running" {
+            continue;
+        }
+        let outcome =
+            execute(&link, root, state, job).unwrap_or_else(|e| ExecutionOutcome::Failed {
+                exit: None,
+                output: e,
+            });
+        let status = report_status(&outcome);
+        let proof = outcome.evidence();
+        let report_bytes = json!({"op":"report","worker":host,"id":job["id"],"generation":job["generation"].as_u64().unwrap_or(0),"status":status,"evidence":proof}).to_string();
+        crate::storage::write(&receipt, report_bytes.as_bytes())?;
         loop {
             match report(status, proof.clone()) {
                 Ok(_) => break,
@@ -274,7 +330,7 @@ pub fn serve(state: &Path, host: &str, root: &Path, ssh: Option<&str>) -> Result
     }
 }
 
-fn answer(data: &str) -> Result<String, String> {
+fn answer(data: &str) -> Result<ExecutionOutcome, String> {
     let response: Value = serde_json::from_str(data).map_err(|_| "Invalid agent response")?;
     let text = response["answer"]
         .as_str()
@@ -282,19 +338,35 @@ fn answer(data: &str) -> Result<String, String> {
         .ok_or("Empty agent response")?
         .to_owned();
     if response["outcome"] == "verified" {
-        Ok(text)
+        Ok(ExecutionOutcome::Complete {
+            exit: 0,
+            output: text,
+        })
     } else {
-        Err(text)
+        Ok(ExecutionOutcome::Blocked { output: text })
     }
 }
 
 #[test]
 fn successful_process_can_still_be_blocked() {
-    assert!(answer(r#"{"outcome":"blocked","answer":"cannot inspect"}"#).is_err());
-    assert!(answer("{}").is_err());
     assert_eq!(
-        answer(r#"{"outcome":"verified","answer":"observed"}"#).unwrap(),
-        "observed"
+        answer(r#"{"outcome":"blocked","answer":"cancelled by policy"}"#).unwrap(),
+        ExecutionOutcome::Blocked {
+            output: "cancelled by policy".into()
+        }
+    );
+    let blocked = answer(r#"{"outcome":"blocked","answer":"cancelled by policy"}"#).unwrap();
+    assert_eq!(report_status(&blocked), "failed");
+    assert!(answer("{}").is_err());
+    let complete = answer(r#"{"outcome":"verified","answer":"observed"}"#).unwrap();
+    assert_eq!(report_status(&complete), "complete");
+    assert_eq!(report_status(&ExecutionOutcome::Cancelled), "stopped");
+    assert_eq!(
+        report_status(&ExecutionOutcome::Failed {
+            exit: Some(1),
+            output: "cancelled".into()
+        }),
+        "failed"
     );
 }
 

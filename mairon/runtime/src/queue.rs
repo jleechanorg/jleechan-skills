@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -13,6 +13,12 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+fn authorized(job: &Value) -> bool {
+    job["grant"]["remaining"] == 1
+        && job["grant"]["expires"]
+            .as_u64()
+            .is_some_and(|expiry| expiry > now())
 }
 fn err(s: impl Into<String>) -> String {
     s.into()
@@ -29,23 +35,6 @@ fn record<'a>(db: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
         .as_array_mut()
         .and_then(|jobs| jobs.iter_mut().find(|j| j["id"] == id))
         .ok_or_else(|| err("unknown job id"))
-}
-fn persist(dir: &Path, db: &Value) -> Result<(), String> {
-    let tmp = dir.join(format!("queue.{}.tmp", std::process::id()));
-    let bytes = serde_json::to_vec(db).map_err(|e| e.to_string())?;
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(&bytes)
-        .and_then(|_| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dir.join("queue.json")).map_err(|e| e.to_string())?;
-    File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// Request one atomic queue operation. Supported operations are submit, list, stop, claim and report.
@@ -98,13 +87,51 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 }
                 json!({"job":existing})
             } else {
-                let job = json!({"id":id,"kind":kind,"host":h,"payload":payload,"status":"queued","worker":null,"evidence":[],"updated_at":now()});
+                let job = json!({"id":id,"kind":kind,"host":h,"generation":0,"payload":payload,"status":"queued","worker":null,"evidence":[],"updated_at":now()});
                 jobs.push(job.clone());
                 changed = true;
                 json!({"job":job})
             }
         }
         "list" => json!({"jobs":db["jobs"].as_array().ok_or_else(||err("invalid queue"))?}),
+        // F2147 cleanup: local queue owner alone grants agent calls and transfers
+        // unstarted work. Neither operation is exposed by the bearer gateway.
+        "grant" | "handoff" => {
+            let id = input["id"].as_str().ok_or("id required")?;
+            let j = record(&mut db, id)?;
+            let generation = j["generation"].as_u64().unwrap_or(0);
+            if input["generation"].as_u64() != Some(generation)
+                || input["host"] != j["host"]
+                || j["status"] != "queued"
+                || j["evidence"].as_array().is_none_or(|a| !a.is_empty())
+            {
+                return Err(err("expected current owner and unstarted job"));
+            }
+            if op == "handoff" {
+                let target = host(&input["target"])?;
+                if target == j["host"] {
+                    return Err(err("already assigned"));
+                }
+                j["host"] = json!(target);
+                j["generation"] = json!(generation.checked_add(1).ok_or("generation overflow")?);
+                j["grant"] = Value::Null;
+            } else {
+                let expires = input["expires"]
+                    .as_u64()
+                    .filter(|t| *t > now())
+                    .ok_or("future expiry required")?;
+                if j["kind"] != "agent"
+                    || input["payload"] != j["payload"]
+                    || input["calls"].as_u64() != Some(1)
+                {
+                    return Err(err("grant requires exact agent goal and one invocation"));
+                }
+                j["grant"] = json!({"expires":expires,"remaining":1});
+            }
+            changed = true;
+            j["updated_at"] = json!(now());
+            json!({"job":j})
+        }
         "reconcile" => {
             let h = host(&input["host"])?;
             let mut ids = Vec::new();
@@ -161,10 +188,9 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             let jobs = db["jobs"]
                 .as_array_mut()
                 .ok_or_else(|| err("invalid queue"))?;
-            if let Some(j) = jobs
-                .iter_mut()
-                .find(|j| j["host"] == h && j["status"] == "queued")
-            {
+            if let Some(j) = jobs.iter_mut().find(|j| {
+                j["host"] == h && j["status"] == "queued" && (j["kind"] != "agent" || authorized(j))
+            }) {
                 j["status"] = json!("claimed");
                 j["worker"] = json!(worker);
                 j["updated_at"] = json!(now());
@@ -189,6 +215,9 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 Sha256::digest(serde_json::to_vec(&evidence).map_err(|e| e.to_string())?)
             );
             let j = record(&mut db, id)?;
+            if j["generation"].as_u64().unwrap_or(0) != input["generation"].as_u64().unwrap_or(0) {
+                return Err(err("stale worker generation"));
+            }
             if j["worker"] != worker {
                 return Err(err("worker does not own job"));
             }
@@ -199,6 +228,19 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                     .is_some_and(|last| last["sha256"] == digest)
             {
                 return Ok(json!({"job":j}));
+            }
+            if j["kind"] == "agent" && j["status"] == "claimed" && status == "running" {
+                if !authorized(j) {
+                    j["status"] = json!("queued");
+                    j["worker"] = Value::Null;
+                    let result = json!({"job":j});
+                    crate::storage::write(
+                        &path,
+                        &serde_json::to_vec(&db).map_err(|e| e.to_string())?,
+                    )?;
+                    return Ok(result);
+                }
+                j["grant"]["remaining"] = json!(0);
             }
             if j["status"] == "stop_requested" {
                 if status == "stopped" {
@@ -224,7 +266,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
         _ => return Err(err("unsupported operation")),
     };
     if changed {
-        persist(dir, &db)?;
+        crate::storage::write(&path, &serde_json::to_vec(&db).map_err(|e| e.to_string())?)?;
     }
     Ok(result)
 }
@@ -295,6 +337,9 @@ mod tests {
                 job["kind"] = json!("agent");
             }
             request(&d, job).unwrap();
+            if id == "agent" {
+                request(&d,json!({"op":"grant","id":id,"host":"linux","payload":"repair test","generation":0,"calls":1,"expires":now()+60})).unwrap();
+            }
             request(&d, json!({"op":"claim","host":"linux","worker":"linux"})).unwrap();
             if id != "claimed" {
                 request(
@@ -331,4 +376,37 @@ mod tests {
         x["kind"] = json!("merge");
         assert!(request(&d, x).is_err());
     }
+}
+
+#[test]
+fn grant_is_owner_bound_and_charged_once() {
+    let d = std::env::temp_dir().join(format!("mairon-grant-{}-{}", std::process::id(), now()));
+    request(
+        &d,
+        json!({"op":"submit","kind":"agent","payload":"review","host":"linux","id":"a"}),
+    )
+    .unwrap();
+    let mut grant = json!({"op":"grant","id":"a","host":"linux","generation":0,"calls":1,"expires":now()+60,"payload":"review"});
+    let claim = json!({"op":"claim","host":"mac","worker":"mac"});
+    request(&d, grant.clone()).unwrap();
+    let transfer = json!({"op":"handoff","id":"a","host":"linux","generation":0,"target":"mac"});
+    request(&d, transfer.clone()).unwrap();
+    assert!(request(&d, transfer).is_err());
+    assert!(request(&d, grant.clone()).is_err());
+    assert!(request(&d, claim.clone()).unwrap()["job"].is_null());
+    grant["generation"] = json!(1);
+    grant["host"] = json!("mac");
+    request(&d, grant.clone()).unwrap();
+    request(&d, claim).unwrap();
+    assert!(request(&d, grant).is_err());
+    let mut report =
+        json!({"op":"report","id":"a","worker":"mac","status":"running","generation":0});
+    assert!(request(&d, report.clone()).is_err());
+    report["generation"] = json!(1);
+    for _ in 0..2 {
+        let result = request(&d, report.clone()).unwrap();
+        assert_eq!(result["job"]["grant"]["remaining"], 0);
+        assert_eq!(result["job"]["evidence"].as_array().unwrap().len(), 1);
+    }
+    fs::remove_dir_all(d).unwrap();
 }

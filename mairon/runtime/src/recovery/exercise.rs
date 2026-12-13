@@ -24,17 +24,6 @@ fn read_receipts(path: &Path) -> Result<Vec<Receipt>, String> {
     }
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("state path has no parent")?;
-    let name = path
-        .file_name()
-        .ok_or("state path has no filename")?
-        .to_string_lossy();
-    let temp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
-    fs::write(&temp, bytes).map_err(|e| format!("write temporary state: {e}"))?;
-    fs::rename(&temp, path).map_err(|e| format!("publish state: {e}"))
-}
-
 fn emit(
     path: &Path,
     receipts: &mut Vec<Receipt>,
@@ -52,7 +41,7 @@ fn emit(
     let output = serde_json::to_string(&receipt).map_err(|e| e.to_string())?;
     receipts.push(receipt);
     let bytes = serde_json::to_vec_pretty(receipts).map_err(|e| e.to_string())?;
-    atomic_write(path, &bytes)?;
+    crate::storage::write(path, &bytes)?;
     println!("{output}");
     Ok(())
 }

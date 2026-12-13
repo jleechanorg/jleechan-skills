@@ -92,7 +92,7 @@ fn queued_worker_loss_preserves_baseline_and_drains_next_job() {
         before["receipts"][0]["output_sha256"]
     );
     let second = Worker::start(&dir);
-    wait(|| jobs()[1]["status"] == "complete");
+    wait(|| jobs()[1]["status"] == "complete" && !dir.join("pending-report.json").exists());
     let after = jobs();
     drop(second);
     println!(
@@ -105,14 +105,112 @@ fn queued_worker_loss_preserves_baseline_and_drains_next_job() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|r| r["value"]["output"].as_str().unwrap().contains("recover"))
+            .filter(|r| r["value"]["outcome"] == "complete" && r["value"]["exit"] == 0)
             .count(),
         1
     );
     let final_state = read();
     assert_eq!(final_state["receipts"][0], before["receipts"][0]);
     assert_eq!(final_state["receipts"].as_array().unwrap().len(), 3);
+    let stages: Vec<_> = final_state["receipts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|receipt| {
+            let output: Value = serde_json::from_str(receipt["stdout"].as_str().unwrap()).unwrap();
+            output["stage"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(stages, ["baseline", "diagnose", "recover"]);
     assert_eq!(final_state["status"], "complete");
-    println!("original baseline unchanged, three stage receipts, one terminal report");
+    queue(
+        &dir,
+        json!({"op":"submit","id":"sentinel","kind":"recovery","host":"linux","payload":"restart witness"}),
+    );
+    let third = Worker::start(&dir);
+    wait(|| jobs()[2]["status"] == "complete");
+    drop(third);
+    assert_eq!(
+        &jobs().as_array().unwrap()[..2],
+        after.as_array().unwrap().as_slice()
+    );
+    assert_eq!(read(), final_state);
+    println!(
+        "original baseline unchanged, three structured receipts, no replay after a second restart"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn interrupted_report_is_replayed_before_startup_reconciliation() {
+    let dir = std::env::temp_dir().join(format!(
+        "mairon-report-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    queue(
+        &dir,
+        json!({"op":"submit","host":"linux","kind":"check","payload":"offline check","id":"report"}),
+    );
+    queue(&dir, json!({"op":"claim","host":"linux","worker":"linux"}));
+    queue(
+        &dir,
+        json!({"op":"report","id":"report","worker":"linux","status":"running","evidence":{"accepted":true}}),
+    );
+    fs::write(
+        dir.join("pending-report.json"),
+        json!({"op":"report","id":"report","worker":"linux","status":"complete","evidence":{"exit":0,"output":"offline suite passed"}}).to_string(),
+    )
+    .unwrap();
+
+    let worker = Worker::start(&dir);
+    let jobs = || queue(&dir, json!({"op":"list"}))["jobs"].clone();
+    wait(|| jobs()[0]["status"] == "complete" && !dir.join("pending-report.json").exists());
+    let evidence = jobs()[0]["evidence"].as_array().unwrap().clone();
+    drop(worker);
+    assert_eq!(evidence.len(), 2);
+    assert_eq!(evidence[1]["value"]["output"], "offline suite passed");
+    assert!(!dir.join("pending-report.json").exists());
+    println!("durable completion report replayed once before reconciliation");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn malformed_checkpoint_is_reconciled_without_replaying_work() {
+    let dir = std::env::temp_dir().join(format!(
+        "mairon-malformed-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    queue(
+        &dir,
+        json!({"op":"submit","host":"linux","kind":"recovery","payload":"offline restart","id":"malformed"}),
+    );
+    queue(&dir, json!({"op":"claim","host":"linux","worker":"linux"}));
+    queue(
+        &dir,
+        json!({"op":"report","id":"malformed","worker":"linux","status":"running","evidence":{"accepted":true}}),
+    );
+    let checkpoint = dir
+        .join(format!("{:x}", Sha256::digest(b"\"malformed\"")))
+        .join("supervisor-state.json");
+    fs::create_dir_all(checkpoint.parent().unwrap()).unwrap();
+    fs::write(&checkpoint, b"not-json").unwrap();
+
+    let worker = Worker::start(&dir);
+    let jobs = || queue(&dir, json!({"op":"list"}))["jobs"].clone();
+    wait(|| jobs()[0]["status"] == "reconcile");
+    drop(worker);
+    assert_eq!(jobs()[0]["status"], "reconcile");
+    assert_eq!(jobs()[0]["evidence"].as_array().unwrap().len(), 1);
+    println!("malformed checkpoint stayed in reconciliation; no work was replayed");
     fs::remove_dir_all(dir).unwrap();
 }

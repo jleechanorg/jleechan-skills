@@ -72,6 +72,8 @@ fn loopback_auth_and_permissions() {
     for (auth, op, expected) in [
         ("wrong", "list", 401),
         ("fixture", "claim", 403),
+        ("fixture", "grant", 403),
+        ("fixture", "handoff", 403),
         ("fixture", "list", 200),
     ] {
         let mut socket = TcpStream::connect(addr).unwrap();
