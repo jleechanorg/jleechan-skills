@@ -180,11 +180,13 @@ pub(crate) fn preview(
         if !receipt.receipt_verified {
             reasons.push("receipt authenticity unverified");
         }
-        if !valid_digest(&receipt.evidence_sha256) {
-            reasons.push("evidence digest invalid");
-        }
-        if receipt.expires_at <= receipt.observed_at {
-            reasons.push("receipt interval invalid");
+        // A malformed scenario cannot establish that a paid alternative is necessary.
+        if !valid_sha(&receipt.catalog_sha)
+            || !valid_digest(&receipt.evidence_sha256)
+            || receipt.expires_at <= receipt.observed_at
+            || !matches!(receipt.outcome.as_str(), "pass" | "fail")
+        {
+            return Err("malformed capability receipt".into());
         }
         if receipt.observed_at > input.now {
             reasons.push("future observation");
@@ -229,6 +231,9 @@ pub(crate) fn preview(
         }) {
             excluded.push(json!({"assistant":assistant.id,"reason":"reviewer must use a distinct assistant account"}));
             continue;
+        }
+        if assistant.machines.is_empty() {
+            excluded.push(json!({"assistant":assistant.id,"reason":"no registered machine"}));
         }
         for machine_id in &assistant.machines {
             let Some(machine) = catalog.machines.iter().find(|m| &m.id == machine_id) else {
@@ -526,8 +531,34 @@ mod tests {
         let mut proof = receipt("assistant.dot", "dot-account", "machine.dot-cloud", 0);
         proof["resource"] = json!("repo:other");
         let mut input = scenario(vec![proof]);
+        assert!(selected(&preview(&catalog(), &input, SHA).unwrap()).is_null());
+        input["capability_receipts"][0]["resource"] = json!("repo:demo");
         input["required_operations"] = json!(["repo.reader.read", "repo.reader.write"]);
         assert!(selected(&preview(&catalog(), &input, SHA).unwrap()).is_null());
+    }
+
+    #[test]
+    fn malformed_free_receipt_cannot_promote_a_paid_alternative() {
+        let mut input = scenario(vec![
+            receipt("assistant.dot", "dot-account", "machine.dot-cloud", 5),
+            receipt(
+                "assistant.instinct",
+                "instinct-account",
+                "machine.instinct-cloud",
+                0,
+            ),
+        ]);
+        input["budget_micros"] = json!(5);
+        for (field, value) in [
+            ("evidence_sha256", json!("invalid")),
+            ("expires_at", json!(89)),
+            ("outcome", json!("typo")),
+            ("catalog_sha", json!("partial")),
+        ] {
+            let mut malformed = input.clone();
+            malformed["capability_receipts"][1][field] = value;
+            assert!(preview(&catalog(), &malformed, SHA).is_err(), "{field}");
+        }
     }
 
     #[test]
