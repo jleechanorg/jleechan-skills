@@ -91,6 +91,24 @@ This is a coordinator-assisted handoff. The public API cannot write notes.
 The note preserves the worker status, timestamp and evidence, and replaying
 the same line has no effect. It carries no authority to dispatch work.
 
+## Set up your assistant and tool selection
+
+Run `./mairon/install.sh` from the project root with Bash, Git and Rust
+1.89+ (Cargo). Supply a local checkout of your own Git repository with a
+committed `mairon/catalog.json` following [the example](registry/catalog.example.json).
+The script builds the CLI and asks which assistants and tools you want.
+Leave either answer blank to browse first. Review the discovered IDs, keep
+your picks with Enter, replace them with a list, or type `*` for all current
+entries. Confirm the displayed selection to save or replace it.
+
+Run `./mairon/install.sh --check` to reopen the saved selection, or append
+a scenario file to preview placement. The registration lives under
+`${XDG_CONFIG_HOME:-$HOME/.config}/mairon/registration.json`. It references
+the local checkout and exact Git commit. Run setup again to adopt changes.
+Only selected assistants, their machines and the selected tools appear in
+this preview. Setup verifies catalog bindings offline. It does not install
+a service, connect accounts, verify live capabilities or authorize jobs.
+
 ## Preview assistant placement
 
 The offline registry answers which assistant and machine would qualify for a

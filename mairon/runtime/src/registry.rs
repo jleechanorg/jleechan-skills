@@ -3,7 +3,8 @@ use serde_json::json;
 use std::{
     collections::HashSet,
     fs,
-    path::Path,
+    io::{self, Write},
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -267,11 +268,172 @@ fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
 pub(crate) fn run(repo: &Path, sha: &str, scenario_path: Option<&Path>) -> Result<(), String> {
     let sha = sha.to_ascii_lowercase();
     let catalog = pinned_catalog(repo, &sha)?;
+    emit(catalog, &sha, scenario_path)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registration {
+    version: u32,
+    repository: PathBuf,
+    catalog_sha: String,
+    assistants: Vec<String>,
+    tools: Vec<String>,
+}
+
+impl Registration {
+    fn selected(&self, mut catalog: Catalog) -> Result<Catalog, String> {
+        // Operator selection applies to both the tool list and each assistant's bindings.
+        let assistants = unique_ids(
+            "assistant",
+            self.assistants.iter().map(String::as_str),
+            false,
+        )?;
+        let tools = unique_ids("tool", self.tools.iter().map(String::as_str), true)?;
+        catalog
+            .assistants
+            .retain(|a| assistants.contains(a.id.as_str()));
+        catalog.tools.retain(|t| tools.contains(t.id.as_str()));
+        if assistants.is_empty() || tools.is_empty() {
+            return Err("select at least one assistant and one tool".into());
+        }
+        if assistants.len() != catalog.assistants.len() || tools.len() != catalog.tools.len() {
+            return Err("unknown assistant or tool in selection".into());
+        }
+        let mut machines = HashSet::new();
+        for assistant in &mut catalog.assistants {
+            assistant.tools.retain(|id| tools.contains(id.as_str()));
+            machines.extend(&assistant.machines);
+        }
+        catalog.machines.retain(|m| machines.contains(&m.id));
+        Ok(catalog)
+    }
+}
+
+pub(crate) fn registered(path: &Path, scenario: Option<&Path>) -> Result<(), String> {
+    let data = fs::read(path).map_err(|e| format!("read registration: {e}"))?;
+    let config: Registration = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    if config.version != 1 || !config.repository.is_absolute() {
+        return Err("expected a version 1 registration with an absolute repository path".into());
+    }
+    let catalog = pinned_catalog(&config.repository, &config.catalog_sha)?;
+    emit(config.selected(catalog)?, &config.catalog_sha, scenario)
+}
+
+fn ask(prompt: &str) -> Result<String, String> {
+    print!("{prompt} ");
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    if io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?
+        == 0
+    {
+        return Err("setup cancelled before confirmation".into());
+    }
+    Ok(line.trim().to_owned())
+}
+
+fn choose(label: &str, wanted: &str, available: Vec<String>) -> Result<Vec<String>, String> {
+    if available.is_empty() {
+        return Err(format!("no {label} in this catalog"));
+    }
+    loop {
+        let answer = ask(&format!("{label} [{wanted}]?"))?;
+        let choice = if answer.is_empty() { wanted } else { &answer };
+        if choice == "*" {
+            return Ok(available);
+        }
+        let ids: Vec<_> = choice
+            .split([',', ' ', '\t'])
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut seen = HashSet::new();
+        if !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| available.contains(id) && seen.insert(id))
+        {
+            return Ok(ids);
+        }
+        println!("Choose each listed ID once or * for all.");
+    }
+}
+
+pub(crate) fn setup(repo: &Path, path: &Path) -> Result<(), String> {
+    println!("Enter IDs separated by commas or spaces. Leave blank to browse.");
+    let assistants = ask("Which assistants do you want?")?;
+    let tools = ask("Which tools do you want?")?;
+    let repository = repo
+        .canonicalize()
+        .map_err(|e| format!("catalog path: {e}"))?;
+    let head = git_stdout(&repository, &["rev-parse", "--verify", "HEAD"])?;
+    let catalog_sha = String::from_utf8_lossy(&head).trim().to_owned();
+    let catalog = pinned_catalog(&repository, &catalog_sha)?;
+    println!("Discovered in {} at {catalog_sha}", repository.display());
+    for a in &catalog.assistants {
+        println!("  {} -> {}", a.id, a.tools.join(", "));
+    }
+    for t in &catalog.tools {
+        println!("  {} ({})", t.id, t.operations.join(", "));
+    }
+    println!("Enter keeps your picks. Enter a revised list to change them or * for all.");
+    let config = Registration {
+        version: 1,
+        repository,
+        catalog_sha,
+        assistants: choose(
+            "Assistants",
+            &assistants,
+            catalog.assistants.iter().map(|a| a.id.clone()).collect(),
+        )?,
+        tools: choose(
+            "Tools",
+            &tools,
+            catalog.tools.iter().map(|t| t.id.clone()).collect(),
+        )?,
+    };
+    let selected = config.selected(catalog)?;
+    println!("Selected tools: {}", config.tools.join(", "));
+    for a in selected.assistants {
+        println!(
+            "  {} -> {} (live access unverified)",
+            a.id,
+            a.tools.join(", ")
+        );
+    }
+    let action = if path.exists() {
+        "Replace registration at"
+    } else {
+        "Save registration to"
+    };
+    if !matches!(
+        ask(&format!("{action} {}? [y/N]", path.display()))?
+            .to_ascii_lowercase()
+            .as_str(),
+        "y" | "yes"
+    ) {
+        println!("Cancelled. No changes saved.");
+        return Ok(());
+    }
+    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    fs::create_dir_all(path.parent().ok_or("missing config directory")?)
+        .map_err(|e| e.to_string())?;
+    crate::storage::write(
+        &path,
+        &serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?,
+    )?;
+    println!("Saved. No assistants contacted or jobs started.");
+    Ok(())
+}
+
+fn emit(catalog: Catalog, sha: &str, scenario_path: Option<&Path>) -> Result<(), String> {
     let placement = if let Some(path) = scenario_path {
         let bytes = fs::read(path).map_err(|error| format!("could not read scenario: {error}"))?;
         let scenario = serde_json::from_slice(&bytes)
             .map_err(|error| format!("invalid scenario JSON: {error}"))?;
-        Some(crate::placement::preview(&catalog, scenario, &sha)?)
+        Some(crate::placement::preview(&catalog, scenario, sha)?)
     } else {
         None
     };

@@ -17,6 +17,14 @@ fn cli() -> Result<i32, String> {
     };
     let state = Path::new(arg(1)?);
     match arg(0)? {
+        "setup" if args.len() == 3 => {
+            registry::setup(state, Path::new(arg(2)?))?;
+            Ok(0)
+        }
+        "registered" if args.len() <= 3 => {
+            registry::registered(state, args.get(2).map(Path::new))?;
+            Ok(0)
+        }
         "registry" => {
             if args.len() < 3 || args.len() > 4 {
                 return Err("expected registry REPOSITORY FULL_COMMIT_SHA [SCENARIO_JSON]".into());
@@ -38,7 +46,7 @@ fn cli() -> Result<i32, String> {
             Path::new(arg(3)?),
             args.get(4).map(String::as_str),
         ),
-        _ => Err("expected acceptance, exercise, queue, registry, worker or serve".into()),
+        _ => Err("expected acceptance, exercise, queue, registry, setup REPOSITORY CONFIG_JSON, registered CONFIG_JSON [SCENARIO_JSON], worker or serve".into()),
     }
 }
 fn main() {
