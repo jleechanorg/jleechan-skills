@@ -187,7 +187,9 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             match j["status"].as_str() {
                 Some("queued") => j["status"] = "stopped".into(),
                 Some("claimed" | "running") => j["status"] = "stop_requested".into(),
-                Some("complete" | "failed" | "stopped" | "stop_requested" | "reconcile") => {}
+                Some("complete" | "failed" | "stopped" | "stop_requested" | "reconcile") => {
+                    return Ok(json!({"job": j}));
+                }
                 _ => return Err(err("invalid status")),
             }
             j["updated_at"] = json!(now());
@@ -402,6 +404,22 @@ mod tests {
         let jobs = request(&d, json!({"op":"list"})).unwrap();
         assert_eq!(jobs["jobs"].as_array().unwrap().len(), 1);
         assert_eq!(jobs["jobs"][0]["host"], "mac");
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn repeated_stop_preserves_the_last_real_transition() {
+        let d = dir();
+        request(&d, submit("retry-stop")).unwrap();
+        let stop = json!({"op":"stop","id":"retry-stop"});
+        let first = request(&d, stop.clone()).unwrap();
+        assert_eq!(first["job"]["status"], "stopped");
+        let path = d.join("queue.json");
+        let mut db: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        db["jobs"][0]["updated_at"] = json!(1);
+        let previous = serde_json::to_vec(&db).unwrap();
+        fs::write(&path, &previous).unwrap();
+        assert_eq!(request(&d, stop).unwrap()["job"], db["jobs"][0]);
+        assert_eq!(fs::read(path).unwrap(), previous);
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
