@@ -160,7 +160,7 @@ async def main():
         assert await page.get_by_text("Running jobs could not be checked.").count() == 1
         await context.close()
 
-        # Chat stays a conversational destination. Starting a tracked task opens
+        # Chat has no task shortcut. Starting a tracked task from Queue opens
         # the existing worker/action form and accepts the same saved request ID on retry.
         context, page = await new_page(browser)
         failures = []
@@ -173,7 +173,9 @@ async def main():
         state = await install_routes(page, jobs=[], cards=[], submit=submit_once)
         await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
-        await page.get_by_role("button", name="Start tracked task").click()
+        assert await page.get_by_role("button", name="Start tracked task").count() == 0
+        await page.get_by_role("button", name="Queue", exact=True).click()
+        await page.get_by_role("button", name="New task").click()
         await page.get_by_role("heading", name="Start a tracked task").wait_for()
         await page.get_by_label("Worker").select_option("mac")
         await page.get_by_label("Action").select_option("recovery")
@@ -189,7 +191,9 @@ async def main():
         assert first["host"] == second["host"] == "mac"
         assert first["kind"] == second["kind"] == "recovery"
         assert not state["accepted_job"]["id"] == ""
-        assert await page.get_by_role("button", name="Start tracked task").count() == 1
+        await page.keyboard.press("Escape")
+        await page.get_by_role("button", name="Chat", exact=True).click()
+        assert await page.get_by_role("button", name="Start tracked task").count() == 0
         assert await page.locator("textarea.chat-composer__input").count() == 1
         await context.close()
 
