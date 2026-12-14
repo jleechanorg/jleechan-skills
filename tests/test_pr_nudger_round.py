@@ -50,6 +50,8 @@ class DefaultConfigTest(unittest.TestCase):
 
             plist.write_bytes(b"<?xml version='1.0'?><plist><dict><key>broken")
             self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(b'<plist version="1.0"><key>orphan</key></plist>')
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
 
     def test_explicit_cli_config_takes_precedence(self):
         explicit = Path("/x/operator.json")

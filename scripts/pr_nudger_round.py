@@ -67,7 +67,7 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
                 config = arg.partition("=")[2]
             index += 1
         return Path(config) if config else fallback
-    except (OSError, ValueError, TypeError, AttributeError, ExpatError,
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, ExpatError,
             plistlib.InvalidFileException):
         return fallback
 
