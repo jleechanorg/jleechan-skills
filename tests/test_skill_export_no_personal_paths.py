@@ -1,7 +1,7 @@
 """Contract test: exported skills must not carry personal absolute paths.
 
-CLAUDE.md states "Keep project-specific configuration and personal paths out of
-the export." Nothing enforced that for `.claude/skills/**`, so a live-to-repo
+AGENTS.md (the single instruction source; CLAUDE.md symlinks to it) forbids
+personal paths in the export. Nothing enforced that for `.claude/skills/**`, so a live-to-repo
 skill copy could ship a home-directory path into this public repository and
 still pass CI. `test_document_standards_contract.py` guards the same string but
 only over document-standards files, which left every skill uncovered.
