@@ -137,6 +137,25 @@ export function saveTurns(turns: Record<string, ChatTurn[]>): boolean {
   }
 }
 
+// Only an explicit negative acknowledgment, a refusal before submission, or a
+// validation rejection proves a turn was not sent; anything else is uncertain.
+export function failedDeliveryState(
+  submitted: boolean,
+  failure: { notSent?: boolean; status?: number },
+): "not_sent" | "uncertain" {
+  return !submitted || failure.notSent === true || failure.status === 422 || failure.status === 400
+    ? "not_sent"
+    : "uncertain";
+}
+
+export function withoutTurn(
+  turns: Record<string, ChatTurn[]>,
+  lane: string,
+  id: string,
+): Record<string, ChatTurn[]> {
+  return { ...turns, [lane]: (turns[lane] ?? []).filter((turn) => turn.id !== id) };
+}
+
 export function mergeTurn(
   previous: ChatTurn,
   next: Partial<ChatTurn>,

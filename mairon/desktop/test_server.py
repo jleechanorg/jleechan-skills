@@ -1,6 +1,7 @@
 import hmac
 import http.client
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -294,7 +295,23 @@ class MaironDesktopServerTests(unittest.TestCase):
             status, _, _ = self.request("POST", "/v1/chat", b'{"op":"ping"}')
         self.assertEqual(status, 200)
         self.assertEqual(len(timeouts), 1)
-        self.assertGreater(timeouts[0], 120)
+        self.assertGreater(timeouts[0], self.dot_ping_then_send_seconds())
+
+    def dot_ping_then_send_seconds(self):
+        # A Dot send runs a ping and then the send back to back inside one /v1/chat request.
+        from scripts.mairon_chat import DotLane
+
+        spent = []
+
+        def run(command, timeout=None, **kwargs):
+            spent.append(timeout)
+            return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+        lane = DotLane(Path(tempfile.gettempdir()), {"id": "dot", "account": "fixture"})
+        with patch("scripts.mairon_chat.subprocess.run", run):
+            lane.request({"op": "ping", "lane": "dot"})
+            lane.request({"op": "send", "lane": "dot", "id": "x", "text": "x"})
+        return sum(spent)
 
     def test_thread_and_guid_media_operations_are_validated_before_proxying(self):
         cursor = "v3:41:0a1b"

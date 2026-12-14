@@ -70,6 +70,10 @@ except ImportError:
 IDENTIFIER = re.compile(r"^[A-Za-z0-9._+@-]{3,254}$")
 REPLY = re.compile(r"^MAIRON\s+([0-9a-fA-F-]{36})\s*\|\s*(.*)$", re.DOTALL)
 MAX_MEDIA = 32 * 1024 * 1024
+# A Dot send pings and then sends inside one request; mairon/desktop/server.py
+# CHAT_UPSTREAM_TIMEOUT must exceed their sum.
+DOT_PING_TIMEOUT = 45
+DOT_SEND_TIMEOUT = 120
 DESTINATION_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms"}
 THREAD_POLL_SECONDS = 0.65
@@ -205,7 +209,7 @@ class DotLane:
                 input=json.dumps(body),
                 text=True,
                 capture_output=True,
-                timeout=45 if body["op"] == "ping" else 120,
+                timeout=DOT_PING_TIMEOUT if body["op"] == "ping" else DOT_SEND_TIMEOUT,
                 check=False,
             )
             data = json.loads(result.stdout)

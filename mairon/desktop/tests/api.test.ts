@@ -39,3 +39,26 @@ test("a work-API 409 keeps the review revision wording", async () => {
   const error = await failure(work({ op: "decide" }));
   assert.equal(error.message, "The revision changed. Refresh to review the latest commit.");
 });
+
+test("chat requests outwait the desktop proxy; work requests keep their short bound", async () => {
+  // server.py CHAT_UPSTREAM_TIMEOUT covers a Dot ping (45 s) then send (120 s).
+  const original = AbortSignal.timeout;
+  const seen: number[] = [];
+  AbortSignal.timeout = (ms: number) => (seen.push(ms), original.call(AbortSignal, ms));
+  try {
+    reply(200, {});
+    await chat({ op: "send", id: ID, lane: "dot", text: "hi" });
+    await work({ op: "list" });
+  } finally {
+    AbortSignal.timeout = original;
+  }
+  assert.ok(seen[0] > 175_000, `chat timeout ${seen[0]} ms`);
+  assert.equal(seen[1], 45_000);
+});
+
+test("a non-OK response whose body is JSON null still fails cleanly", async () => {
+  reply(503, null as unknown as object);
+  const error = await failure(chat({ op: "send", id: ID, lane: "dot", text: "hi" }));
+  assert.equal(error.status, 503);
+  assert.equal(error.notSent, false);
+});

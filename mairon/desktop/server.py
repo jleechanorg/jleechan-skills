@@ -31,8 +31,9 @@ MAX_MEDIA_UPLOAD = 32 * 1024 * 1024
 MAX_JSON_RESPONSE = 4 * 1024 * 1024
 MAX_MEDIA_RESPONSE = MAX_MEDIA_UPLOAD
 MAX_STATIC_ASSET = 32 * 1024 * 1024
-# The chat bridge holds a Dot send for up to 120 s; the proxy must not be the shortest link.
-CHAT_UPSTREAM_TIMEOUT = 125
+# A Dot send is a 45 s ping then a 120 s send in one bridge request
+# (scripts/mairon_chat.py DOT_*_TIMEOUT); the proxy must not be the shortest link.
+CHAT_UPSTREAM_TIMEOUT = 175
 WORK_UPSTREAM_TIMEOUT = 12
 _LANE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")

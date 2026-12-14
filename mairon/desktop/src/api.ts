@@ -1,8 +1,12 @@
 type Request = { op?: string; id?: string; lane?: string };
+// Chat outwaits the desktop proxy (server.py CHAT_UPSTREAM_TIMEOUT, 175 s).
+const CHAT_TIMEOUT_MS = 180_000;
+const WORK_TIMEOUT_MS = 45_000;
 async function post(
   path: string,
   body: object,
   signal?: AbortSignal,
+  timeoutMs = path === "/v1/chat" ? CHAT_TIMEOUT_MS : WORK_TIMEOUT_MS,
 ): Promise<Response> {
   const response = await fetch(path, {
     method: "POST",
@@ -14,11 +18,12 @@ async function post(
     cache: "no-store",
     redirect: "error",
     signal: signal
-      ? AbortSignal.any([AbortSignal.timeout(45000), signal])
-      : AbortSignal.timeout(45000),
+      ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
+      : AbortSignal.timeout(timeoutMs),
   });
   if (response.ok) return response;
-  const info = await response.json().catch(() => ({}));
+  const parsed: unknown = await response.json().catch(() => null);
+  const info = (parsed !== null && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
   const req = body as Request;
   const notSent =
     (response.status === 503 || response.status === 409) &&

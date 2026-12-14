@@ -33,6 +33,7 @@ import {
   ThreadState,
   clearThread,
   emptyThread,
+  failedDeliveryState,
   loadComposer,
   loadThread,
   loadTurns,
@@ -44,6 +45,7 @@ import {
   saveTurns,
   threadList,
   uncoveredTurns,
+  withoutTurn,
 } from "./chatState";
 import "./chat.css";
 
@@ -811,10 +813,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const cancelQueued = (turn: ChatTurn) => {
     if (dispatching.current.has(turn.id)) return;
     queuedFiles.current.delete(turn.id);
-    commitTurns((current) => ({
-      ...current,
-      [turn.lane]: current[turn.lane].filter((t) => t.id !== turn.id),
-    }));
+    commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
   const dispatch = async (turn: ChatTurn) => {
     const { id, lane: laneId, text } = turn;
@@ -900,14 +899,8 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
       applyReceipt(laneId, id, result);
     } catch (error) {
       const failure = error as DeliveryError & { status?: number };
-      const known =
-        !submitted ||
-        failure.notSent ||
-        failure.status === 422 ||
-        failure.status === 400 ||
-        (failure.status === 409 && Boolean(turn.replyTo));
       updateTurn(laneId, id, {
-        state: known ? "not_sent" : "uncertain",
+        state: failedDeliveryState(submitted, failure),
         error:
           turn.replyTo && failure.status === 422
             ? "This destination cannot send native threaded replies. The message was not sent."
