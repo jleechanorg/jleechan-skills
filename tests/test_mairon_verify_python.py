@@ -519,3 +519,4 @@ class T(unittest.TestCase):
             self.assertEqual(result["ids"], ["tests.test_subject.T.test_value:4"])
             self.assertEqual(result["failures"], [])
             self.assertEqual(result["errors"], [])
+            self.assertEqual(list(package.rglob("*.pyc")), [])
