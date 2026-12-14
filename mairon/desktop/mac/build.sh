@@ -9,9 +9,9 @@ CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
 SERVER="$DESKTOP_DIR/server.py"
 DIST="$DESKTOP_DIR/dist"
-PORTRAIT="$MAIRON_DIR/Assets.xcassets/MaironPortrait.imageset/Portrait.png"
+ICON_SOURCE="$MAIRON_DIR/Assets.xcassets/AppIcon.appiconset/Icon.png"
 
-for required in "$SERVER" "$DIST" "$PORTRAIT" "$SCRIPT_DIR/Mairon.swift"; do
+for required in "$SERVER" "$DIST" "$ICON_SOURCE" "$SCRIPT_DIR/Mairon.swift"; do
   if [[ ! -e "$required" ]]; then
     echo "Missing required desktop bundle input: $required" >&2
     exit 1
@@ -33,7 +33,7 @@ trap 'rm -rf "$ICON_WORK"' EXIT
 ICONSET="$ICON_WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 64 128 256 512 1024; do
-  sips -s format png -z "$size" "$size" "$PORTRAIT" --out "$ICON_WORK/icon-$size.png" >/dev/null
+  sips -s format png -z "$size" "$size" "$ICON_SOURCE" --out "$ICON_WORK/icon-$size.png" >/dev/null
 done
 cp "$ICON_WORK/icon-16.png" "$ICONSET/icon_16x16.png"
 cp "$ICON_WORK/icon-32.png" "$ICONSET/icon_16x16@2x.png"
@@ -47,7 +47,8 @@ cp "$ICON_WORK/icon-512.png" "$ICONSET/icon_512x512.png"
 cp "$ICON_WORK/icon-1024.png" "$ICONSET/icon_512x512@2x.png"
 iconutil -c icns "$ICONSET" -o "$RESOURCES/AppIcon.icns"
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
+BUILD_NUMBER="${MAIRON_BUILD_NUMBER:-2}"
+cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -60,7 +61,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Mairon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
