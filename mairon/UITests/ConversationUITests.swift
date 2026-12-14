@@ -113,4 +113,252 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["chat-send"].exists)
         XCTAssertFalse(app.staticTexts["chat-work-id"].exists)
     }
+
+    // MARK: Fixture-backed UI proof. Data comes from MAIRON_UI_FIXTURE_STATE and MAIRON_UI_FIXTURE_LANES; no service is contacted.
+
+    private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
+
+    private func fixtureApp(_ state: String, lanes: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
+        if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+        return app
+    }
+
+    private func snap(_ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screenshot)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        if let dir = ProcessInfo.processInfo.environment["MAIRON_SHOT_DIR"] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
+    }
+
+    private func dump(_ app: XCUIApplication, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_SHOT_DIR"] else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? app.debugDescription.write(toFile: dir + "/" + name + ".txt", atomically: true, encoding: .utf8)
+    }
+
+    private func openTab(_ app: XCUIApplication, _ title: String) {
+        let button = app.tabBars.firstMatch.buttons[title]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+    }
+
+    private func label(_ app: XCUIApplication, _ id: String) -> String {
+        let element = app.staticTexts[id]
+        XCTAssertTrue(element.waitForExistence(timeout: 5), id)
+        return element.label
+    }
+
+    func testCardsAndHistoryInAllFourStates() {
+        let cardID = "review-card-row-example/review#42@" + reviewSHA
+        let expected: [(state: String, cards: String, history: String, populated: Bool)] = [
+            ("populated", "Showing review cards from the last successful refresh.",
+             "Showing recorded review decisions from the last successful refresh.", true),
+            ("empty", "No review cards were returned by the last successful refresh.",
+             "No recorded review decisions were returned by the last successful refresh.", false),
+            ("stale", "Refresh incomplete. Showing the last complete review cards snapshot.",
+             "Refresh incomplete. Showing the last complete recorded review decisions snapshot.", true),
+            ("offline", "Current review cards are unavailable. Waiting for the paired Mac.",
+             "Current recorded review decisions are unavailable. Waiting for the paired Mac.", false)
+        ]
+        for item in expected {
+            let app = fixtureApp(item.state)
+            openTab(app, "Cards")
+            XCTAssertTrue(label(app, "cards-load-status").hasPrefix(item.cards), item.state)
+            XCTAssertEqual(app.buttons[cardID].exists || app.descendants(matching: .any)[cardID].exists, item.populated, item.state)
+            snap("cards-" + item.state)
+            openTab(app, "History")
+            XCTAssertTrue(label(app, "review-history-status").hasPrefix(item.history), item.state)
+            snap("history-" + item.state)
+            app.terminate()
+        }
+    }
+
+    func testQueueCountsOnlyExplicitHumanDecisions() {
+        let app = fixtureApp("populated")
+        let header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (1)")).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (2)")).firstMatch.exists)
+        snap("queue-populated")
+    }
+
+    func testTrackedTileOpensListInPopulatedAndEmptyStates() {
+        for state in ["populated", "empty", "offline", "stale"] {
+            let app = fixtureApp(state)
+            let tile = app.buttons["tracked-work-tile"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 5), state)
+            tile.tap()
+            XCTAssertTrue(app.navigationBars["Tracked work"].waitForExistence(timeout: 5), state)
+            let status = label(app, "tracked-work-status")
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tracked-work-row-"))
+            switch state {
+            case "populated": XCTAssertGreaterThanOrEqual(rows.count, 3)
+            case "empty": XCTAssertEqual(rows.count, 0); XCTAssertTrue(status.contains("No supervisor-tracked"), status)
+            case "stale": XCTAssertGreaterThanOrEqual(rows.count, 3)
+            default: XCTAssertEqual(rows.count, 0)
+            }
+            snap("tracked-" + state)
+            app.terminate()
+        }
+    }
+
+    func testReviewCardBindsLinkEvidenceAndDecisionToHeadSHA() {
+        let app = fixtureApp("populated")
+        openTab(app, "Cards")
+        let row = app.descendants(matching: .any)["review-card-row-example/review#42@" + reviewSHA].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertEqual(label(app, "review-card-revision"), reviewSHA)
+        XCTAssertTrue(app.links["example/review #42"].exists || app.buttons["example/review #42"].exists)
+        XCTAssertTrue(app.staticTexts["Unit tests passed at this revision"].exists)
+        XCTAssertTrue(app.buttons["Approve this revision"].exists)
+        XCTAssertTrue(app.buttons["Request changes"].exists)
+        snap("review-card-detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        let readOnly = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "review-card-row-example/review#43@")).firstMatch
+        readOnly.tap()
+        XCTAssertTrue(app.staticTexts["No decision available for this revision."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Approve this revision"].exists)
+    }
+
+    func testStartTrackedTaskWorkerSelectionAndStatus() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        app.buttons["start-tracked-task"].tap()
+        let worker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worker")).firstMatch
+        XCTAssertTrue(worker.waitForExistence(timeout: 5))
+        snap("tracked-task-form-initial")
+        worker.tap()
+        let mac = app.buttons["Mac"].firstMatch
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        mac.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Worker", "Mac")).firstMatch.waitForExistence(timeout: 5))
+        let goal = app.descendants(matching: .any)["supervisor-goal"].firstMatch
+        goal.tap()
+        goal.typeText("Synthetic tracked request")
+        let submit = app.buttons["supervisor-submit"]
+        XCTAssertTrue(submit.isEnabled)
+        snap("tracked-task-form")
+        submit.tap()
+        XCTAssertTrue(label(app, "supervisor-submit-status").contains("HTTPS origin"))
+    }
+
+    private func openPlus(_ app: XCUIApplication) {
+        let plus = app.buttons["attachment-add"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        plus.tap()
+        sleep(1)
+        dump(app, "after-plus")
+    }
+
+    private func chooseLane(_ app: XCUIApplication, _ name: String) {
+        app.buttons["lane-recipient-header"].tap()
+        let target = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        target.tap()
+    }
+
+    func testAttachmentMenuRowsAndCameraAvailability() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        openPlus(app)
+        for title in ["Camera", "Photos", "Files"] {
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5), title)
+        }
+        XCTAssertTrue(app.buttons["Photos"].isEnabled)
+        XCTAssertTrue(app.buttons["Files"].isEnabled)
+        snap("attachment-menu")
+        // Camera permission and availability handling: the row reports either a system prompt or an in-app message.
+        app.buttons["Camera"].tap()
+        // The menu closes and the app either asks for permission, shows an in-app message, or opens the capture sheet.
+        let error = app.staticTexts["attachment-import-error"]
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        _ = alert.waitForExistence(timeout: 4) || error.waitForExistence(timeout: 2)
+        XCTAssertFalse(app.buttons["Camera"].exists)
+        dump(app, "camera-outcome")
+        snap("camera-permission-handling")
+        if error.exists {
+            XCTAssertTrue(error.label == "Camera is unavailable on this device." || error.label == "Allow camera access in Settings to take a photo.", error.label)
+        }
+    }
+
+    func testPhotosMultiSelectPreviewRemoveAndSendOnce() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        openPlus(app)
+        app.buttons["Photos"].tap()
+        sleep(2)
+        dump(app, "photos-picker")
+        snap("photos-picker-open")
+        let cells = app.images.matching(identifier: "PXGGridLayout-Info")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(cells.count, 3)
+        // The first item is the video, so the selection mixes a video with two photos.
+        XCTAssertTrue(cells.element(boundBy: 0).label.hasPrefix("Video"))
+        for index in 0..<3 {
+            cells.element(boundBy: index).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        sleep(1)
+        dump(app, "photos-picker-selected")
+        snap("photos-picker-multiselect")
+        let addButton = app.buttons["Add"]
+        XCTAssertTrue(addButton.waitForExistence(timeout: 5))
+        addButton.tap()
+        let previews = app.descendants(matching: .any)["attachment-previews"].firstMatch
+        XCTAssertTrue(previews.waitForExistence(timeout: 15))
+        let removes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "attachment-remove-"))
+        XCTAssertTrue(removes.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(removes.count, 3)
+        snap("attachment-previews")
+        removes.element(boundBy: 2).tap()
+        XCTAssertEqual(removes.count, 2)
+        app.buttons["lane-send"].tap()
+        sleep(2)
+        dump(app, "after-send")
+        snap("attachment-sent-once")
+        // One send creates exactly one queued message, and the draft previews are cleared.
+        XCTAssertTrue(app.staticTexts["Queued for Instinct"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Queued for Instinct")).count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "attachment-remove-")).count, 0)
+        snap("attachment-sent-once")
+    }
+
+    func testSingleAttachmentDestinationShowsLimitMessage() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.staticTexts["One attachment per message."].waitForExistence(timeout: 5))
+        snap("attachment-limit-single")
+        chooseLane(app, "Instinct")
+        XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
+    }
+
+    func testThreadsStayIsolatedWhenSwitchingRecipients() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("alpha thread only")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts["alpha thread only"].waitForExistence(timeout: 5))
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["alpha thread only"].exists)
+        snap("thread-mac-empty")
+        chooseLane(app, "Instinct")
+        XCTAssertTrue(app.staticTexts["alpha thread only"].waitForExistence(timeout: 5))
+        snap("thread-instinct-restored")
+        chooseLane(app, "Linux orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
+    }
 }
