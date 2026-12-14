@@ -99,7 +99,8 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
         .submit(id: id, kind: kind, host: host, payload: payload)
     }
 
-    public func matches(_ job: WorkItem) -> Bool {
+    public func matches(_ job: WorkItem, at origin: String) -> Bool {
+        Self.validatedEndpoint(origin) == endpoint &&
         job.id.lowercased() == id.uuidString.lowercased() &&
         (job.submittedHost ?? job.host) == host && job.kind == kind && job.payload == payload
     }

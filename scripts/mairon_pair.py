@@ -37,10 +37,9 @@ conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=8, contex
 try:
     conn.request("POST", "/v1/work", '{"op":"list"}', {"Authorization":"Bearer " + bearer, "Content-Type":"application/json"})
     response = conn.getresponse()
-    data = response.read(65537)
-    if response.status != 200 or len(data) > 65536:
+    if response.status != 200:
         raise SystemExit(3)
-    jobs = json.loads(data)["jobs"]
+    jobs = json.load(response)["jobs"]
     if not isinstance(jobs, list):
         raise SystemExit(4)
     print(json.dumps({"bearer":bearer, "jobs":len(jobs)}))

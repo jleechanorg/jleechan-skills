@@ -42,7 +42,7 @@ result = unittest.TextTestRunner(resultclass=TestRun).run(suite)
 Path(output).write_text(json.dumps({
     "ids": result.identities,
     "failures": [test.id() for test, _ in result.failures],
-    "errors": [test.id() for test, _ in result.errors],
+    "errors": [test.id() for test, _ in result.errors] + [test.id() for test in result.unexpectedSuccesses],
     "skipped": [test.id() for test, _ in result.skipped],
     "expected_failures": [test.id() for test, _ in result.expectedFailures],
 }))
@@ -163,11 +163,10 @@ def verify(args):
     if (
         not source
         or not candidate.strip()
-        or len(candidate) >= 8192
         or not re.fullmatch(r"[A-Za-z0-9_.]+", args.case)
         or sha(candidate) != args.approved_sha256
         or not isinstance(output, str)
-        or len(output.encode("utf-8")) >= 8192
+        or len(output) >= 8192
         or output.encode("utf-8") != OUTPUT_PREFIX.encode("utf-8") + candidate
     ):
         raise ValueError(

@@ -102,9 +102,10 @@ final class ConversationTests: XCTestCase {
                        "https://example.invalid:8443/")
 
         let transferred = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"linux","submitted_host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
-        XCTAssertTrue(restored.matches(transferred))
+        XCTAssertTrue(restored.matches(transferred, at: pending.endpoint))
         let original = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
-        XCTAssertTrue(restored.matches(original))
+        XCTAssertTrue(restored.matches(original, at: pending.endpoint))
+        XCTAssertFalse(restored.matches(original, at: "https://another.invalid"))
     }
 
     func testInstinctHandoffsRequestLiveProofAndPreserveMessage() throws {

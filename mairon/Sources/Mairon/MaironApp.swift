@@ -556,7 +556,7 @@ private struct ConversationWorkspace: View {
             defer { liveSubmitting = false }
             do {
                 let response = try await client.send(submission.request)
-                guard let job = response.job, submission.matches(job) else {
+                guard let job = response.job, submission.matches(job, at: supervisorEndpoint) else {
                     throw InstinctClientError.invalidResponse
                 }
                 guard pendingLiveSubmission?.id == submission.id,
@@ -586,7 +586,7 @@ private struct ConversationWorkspace: View {
                 loadedOrigin = origin
                 supervisorJobs = jobs
                 if let pending = pendingLiveSubmission,
-                   let job = supervisorJobs.first(where: pending.matches) {
+                   let job = supervisorJobs.first(where: { pending.matches($0, at: origin) }) {
                     pendingLiveSubmission = nil
                     pendingSubmissionData = ""
                     if livePayload == pending.payload { livePayload = "" }
