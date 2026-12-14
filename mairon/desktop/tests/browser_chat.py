@@ -634,7 +634,10 @@ async def run_thread():
         assert len(second_order) == len(set(second_order))
         await second.close()
 
+        assert "Sent" == (await page.locator('[data-guid="g-sent-1"] .chat-state').inner_text()), "an answered turn still shows awaiting reply"
         if ARGS.screenshot:
+            await page.set_viewport_size({"width": 1280, "height": 2100})
+            await page.get_by_test_id("thread-item").first.scroll_into_view_if_needed()
             await page.screenshot(path=ARGS.screenshot)
 
         # Switching lanes aborts the poller: no further thread request starts.

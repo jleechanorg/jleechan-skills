@@ -122,6 +122,8 @@ export function ThreadMessages({
       .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
       ?.scrollIntoView({ block: "center" });
   const loaded = new Set(items.map((item) => item.guid));
+  // The relay does not re-send a turn row when its answer arrives, so the answer row settles it.
+  const answered = new Set(items.flatMap((item) => (item.turn?.answers ? [item.turn.answers] : [])));
   return (
     <>
       {items.map((item) => (
@@ -186,8 +188,8 @@ export function ThreadMessages({
               <span>{formatStamp(item.ts)}</span>
               {item.edited && !item.retracted && <span>Edited</span>}
               {item.turn && !item.turn.answers && (
-                <span className={"chat-state chat-state--" + item.turn.state}>
-                  {TURN_LABEL[item.turn.state]}
+                <span className={"chat-state chat-state--" + (answered.has(item.turn.id) ? "replied" : item.turn.state)}>
+                  {TURN_LABEL[answered.has(item.turn.id) ? "replied" : item.turn.state]}
                 </span>
               )}
             </div>
