@@ -1160,17 +1160,10 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual((result["lanes"][1]["online"], result["lanes"][1]["busy"]), (True, True))
 
-    def test_lanes_report_account_name_and_email_only_when_configured(self):
+    def test_lanes_report_account_name_and_email_only_from_destinations(self):
         state = Path(self.tmp.name)
         config = state / "dot-config.json"
-        config.write_text(
-            json.dumps(
-                {
-                    "accounts": {"acct": {"name": "Config Dot"}},
-                    "aliases": {"dot-alias": "acct", "cfg@example.invalid": "acct", "broken": ["acct"]},
-                }
-            )
-        )
+        config.write_text(json.dumps({"accounts": {"acct": {"name": "Config Dot"}}, "aliases": {"cfg@example.invalid": "acct"}}))
         (state / "destinations.json").write_text(
             json.dumps(
                 {
@@ -1181,9 +1174,14 @@ class BridgeTests(unittest.TestCase):
                         "account_name": "Example Dot",
                         "account_email": "dot@example.invalid",
                     },
-                    "fromconfig": {"name": "FromConfig", "kind": "dot", "account": "dot-alias"},
-                    "bare": {"name": "Bare", "kind": "dot", "account": "nobody"},
-                    "malformed": {"name": "Malformed", "kind": "dot", "account": "broken"},
+                    "assistant": {
+                        "name": "Assistant",
+                        "kind": "https",
+                        "endpoint": "https://assistant.example",
+                        "credential": "assistant.token",
+                        "account_name": "Example Assistant",
+                    },
+                    "unlabeled": {"name": "Unlabeled", "kind": "dot", "account": "acct"},
                     "bad": {
                         "name": "Bad",
                         "kind": "dot",
@@ -1194,6 +1192,7 @@ class BridgeTests(unittest.TestCase):
                 }
             )
         )
+        (state / "assistant.token").write_text("t")
         url = self.start_additional(lambda endpoint, token: FakeHTTPS(), peer="")
         with mock.patch.dict("os.environ", {"DOT_CONFIG_FILE": str(config)}):
             code, result = self.post_at(url, {"op": "lanes"})
@@ -1203,11 +1202,10 @@ class BridgeTests(unittest.TestCase):
             (lanes["labeled"]["account_name"], lanes["labeled"]["account_email"]),
             ("Example Dot", "dot@example.invalid"),
         )
-        self.assertEqual(
-            (lanes["fromconfig"]["account_name"], lanes["fromconfig"]["account_email"]),
-            ("Config Dot", "cfg@example.invalid"),
-        )
-        for lane_id in ("bare", "bad", "malformed", "instinct"):
+        self.assertEqual(lanes["assistant"]["account_name"], "Example Assistant")
+        self.assertNotIn("account_email", lanes["assistant"])
+        # The Dot config is never a label source, even when it names the account.
+        for lane_id in ("unlabeled", "bad", "instinct"):
             self.assertNotIn("account_name", lanes[lane_id])
             self.assertNotIn("account_email", lanes[lane_id])
 

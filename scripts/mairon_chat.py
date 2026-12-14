@@ -292,37 +292,22 @@ class Destinations:
             raise BridgeError("requested destination is not configured") from exc
 
     def account_label(self, lane):
-        """Optional display name/email from machine-local config; never invented."""
+        """Optional display name/email, read only from machine-local destinations.json."""
 
         def clean(value, limit):
             if isinstance(value, str) and 0 < len(value.strip()) <= limit:
                 return value.strip() if value.strip().isprintable() else None
 
-        def read(path):
-            try:
-                data = json.loads(Path(path).expanduser().read_text())
-            except (OSError, ValueError):
-                return {}
-            return data if isinstance(data, dict) else {}
-
-        raw = read(self.path).get(lane["id"])
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        raw = data.get(lane["id"]) if isinstance(data, dict) else None
         raw = raw if isinstance(raw, dict) else {}
-        name = clean(raw.get("account_name"), 120)
-        email = clean(raw.get("account_email"), 254)
-        if lane["kind"] == "dot" and not (name and email):
-            config = read(os.environ.get("DOT_CONFIG_FILE", "~/.config/dot/config.json"))
-            aliases = config.get("aliases")
-            accounts = config.get("accounts")
-            aliases = aliases if isinstance(aliases, dict) else {}
-            account = aliases.get(lane["account"], lane["account"])
-            account = account if isinstance(account, str) else lane["account"]
-            entry = accounts.get(account) if isinstance(accounts, dict) else None
-            emails = [
-                k for k, v in aliases.items() if v == account and isinstance(k, str) and "@" in k
-            ]
-            name = name or clean(entry.get("name") if isinstance(entry, dict) else None, 120)
-            email = email or (clean(emails[0], 254) if len(emails) == 1 else None)
-        label = {"account_name": name, "account_email": email}
+        label = {
+            "account_name": clean(raw.get("account_name"), 120),
+            "account_email": clean(raw.get("account_email"), 254),
+        }
         return {k: v for k, v in label.items() if v}
 
     def client(self, lane, factory=None):
