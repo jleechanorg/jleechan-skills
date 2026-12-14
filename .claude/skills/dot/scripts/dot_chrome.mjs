@@ -650,19 +650,12 @@ async function read(page, n) {
   console.log(bodyText.slice(-n));
 }
 
-// Typed reader: role-labelled messages bound to the caller's nonce. Timestamps
-// come only from a rendered <time datetime>; a message without one reports null.
+// Typed reader: role-labelled messages bound to the caller's nonce; timestamp only from a rendered <time datetime>, else null.
 async function readStructured(page, nonce) {
   const messages = await page.evaluate(() => Array.from(document.querySelectorAll('[data-message-author-role]')).map(el => {
     const role = el.getAttribute('data-message-author-role');
     const when = Date.parse((el.closest('article')?.querySelector('time[datetime]') || el.querySelector('time[datetime]'))?.getAttribute('datetime') || '');
-    return {
-      message_id: el.getAttribute('data-message-id') || '',
-      sender: role,
-      role,
-      timestamp: Number.isFinite(when) ? when / 1000 : null,
-      text: (el.innerText || '').trim(),
-    };
+    return { message_id: el.getAttribute('data-message-id') || '', sender: role, role, timestamp: Number.isFinite(when) ? when / 1000 : null, text: (el.innerText || '').trim() };
   }));
   console.log('DOT_READ_MESSAGES ' + nonce + ' ' + JSON.stringify({ messages }));
 }
