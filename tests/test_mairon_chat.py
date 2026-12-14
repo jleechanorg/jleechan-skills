@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -1154,6 +1155,56 @@ class BridgeTests(unittest.TestCase):
         code, result = self.post_at(url, {"op": "lanes"})
         self.assertEqual(code, 200)
         self.assertEqual((result["lanes"][1]["online"], result["lanes"][1]["busy"]), (True, True))
+
+    def test_lanes_report_account_name_and_email_only_when_configured(self):
+        state = Path(self.tmp.name)
+        config = state / "dot-config.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "accounts": {"acct": {"name": "Config Dot"}},
+                    "aliases": {"dot-alias": "acct", "cfg@example.invalid": "acct"},
+                }
+            )
+        )
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "labeled": {
+                        "name": "Labeled",
+                        "kind": "dot",
+                        "account": "other",
+                        "account_name": "Example Dot",
+                        "account_email": "dot@example.invalid",
+                    },
+                    "fromconfig": {"name": "FromConfig", "kind": "dot", "account": "dot-alias"},
+                    "bare": {"name": "Bare", "kind": "dot", "account": "nobody"},
+                    "bad": {
+                        "name": "Bad",
+                        "kind": "dot",
+                        "account": "nobody",
+                        "account_name": "Evil\x1b[31m",
+                        "account_email": "x" * 500,
+                    },
+                }
+            )
+        )
+        url = self.start_additional(lambda endpoint, token: FakeHTTPS(), peer="")
+        with mock.patch.dict("os.environ", {"DOT_CONFIG_FILE": str(config)}):
+            code, result = self.post_at(url, {"op": "lanes"})
+        self.assertEqual(code, 200)
+        lanes = {lane["id"]: lane for lane in result["lanes"]}
+        self.assertEqual(
+            (lanes["labeled"]["account_name"], lanes["labeled"]["account_email"]),
+            ("Example Dot", "dot@example.invalid"),
+        )
+        self.assertEqual(
+            (lanes["fromconfig"]["account_name"], lanes["fromconfig"]["account_email"]),
+            ("Config Dot", "cfg@example.invalid"),
+        )
+        for lane_id in ("bare", "bad", "instinct"):
+            self.assertNotIn("account_name", lanes[lane_id])
+            self.assertNotIn("account_email", lanes[lane_id])
 
     def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
         state = Path(self.tmp.name)
