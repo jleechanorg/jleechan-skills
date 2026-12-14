@@ -40,8 +40,11 @@ class TestRun(unittest.TextTestResult):
         super().__init__(*args, **kwargs)
         self.identities = []
         self.subtests = []
+        self.ambiguous = False
 
     def startTest(self, test):
+        if case and case not in test.id():
+            raise RuntimeError("test loader ignored the regression selector")
         code = getattr(test, test._testMethodName).__code__
         if Path(code.co_filename).resolve() != path.resolve():
             raise RuntimeError("test method must belong to the reviewed file")
@@ -59,13 +62,22 @@ class TestRun(unittest.TextTestResult):
             self.addError(test, err)
 
     def addSubTest(self, test, subtest, err):
-        self.subtests.append(subtest.id())
+        # Unnamed iterations cannot be matched across runs. Reject duplicate
+        # keys and also distinguish identical labels on different source lines.
+        code = getattr(test, test._testMethodName).__code__
+        line = next((n for frame, n in traceback.walk_stack(sys._getframe())
+                     if frame.f_code is code), None)
+        if not subtest.params or line is None:
+            self.ambiguous = True
+        self.subtests.append(f"{subtest.id()}:{line}")
         if err is not None and not self.in_test(test, err):
             self.addError(test, err)
         else:
             super().addSubTest(test, subtest, err)
 
 result = unittest.TextTestRunner(resultclass=TestRun).run(suite)
+if result.ambiguous or len(set(result.subtests)) != len(result.subtests):
+    raise RuntimeError("subtests need unique and stable parameters")
 Path(output).write_text(json.dumps({
     "ids": result.identities,
     "subtests": result.subtests,

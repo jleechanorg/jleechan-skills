@@ -173,8 +173,10 @@ python3 "$verifier" --mairon "$binary" --state "$queue" --id "$job" \
 Both paths identify existing files relative to the pinned repository root.
 The granted excerpt must occur exactly once. The coordinator overlays the
 reviewed test file and requires one failing test matching the case selector.
-It compiles the exact substitution, reruns that test and runs the entire
-test file. Only a clean pass earns **Verified repair**. A compilation failure
+It compiles the exact substitution, reruns that test and compares the
+test file on both revisions. Use ordinary unittest methods defined in the
+reviewed module and give each subtest unique, stable parameters. An ambiguous
+case or a different set of tests leaves the proposal unverified. Only a clean pass earns **Verified repair**. A compilation failure
 or failing test gives **Rejected proposal**. Setup errors leave the proposal
 unverified. Refresh work to see the decision and summary.
 

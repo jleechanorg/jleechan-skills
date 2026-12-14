@@ -400,3 +400,43 @@ class T(unittest.TestCase):
         ):
             verify(args)
         self.assertEqual([call["op"] for call in calls], ["list"])
+
+    def test_indistinguishable_subtests_or_bypassed_selector_leave_no_decision(self):
+        for body in (
+            """class T(unittest.TestCase):
+    def test_value(self):
+        if subject.value == 0:
+            with self.subTest():
+                self.fail("original regression")
+        else:
+            with self.subTest():
+                self.assertTrue(True)
+""",
+            """class T(unittest.TestCase):
+    def test_value(self):
+        for value in (0, 1):
+            with self.subTest(label="identical"):
+                self.assertEqual(subject.value, 1)
+""",
+            """class T(unittest.TestCase):
+    def test_unrelated(self):
+        self.assertEqual(subject.value, 1)
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite([T("test_unrelated")])
+""",
+        ):
+            temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
+            self.addCleanup(temp.cleanup)
+            tests.write_text("import unittest, subject\n" + body)
+            calls = []
+            with (
+                self.subTest(body=body),
+                contextlib.chdir(root),
+                patch(
+                    "subprocess.check_output",
+                    side_effect=self.queue_mock(args, "value = 0", "value = 1", calls),
+                ),
+            ):
+                with self.assertRaises((ValueError, RuntimeError)):
+                    verify(args)
+                self.assertEqual([call["op"] for call in calls], ["list"])
