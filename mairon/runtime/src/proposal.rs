@@ -55,6 +55,11 @@ pub fn save(dir: &Path, source: &str, data: &str) -> Result<String, String> {
     {
         return Err("no complete change proposed".into());
     }
+    // A model may echo just the faulty line instead of replacing the excerpt.
+    let edit = replacement.trim();
+    if !edit.contains('\n') && source.lines().any(|line| line.trim() == edit) {
+        return Err("proposal repeats a source line without context".into());
+    }
     storage::write(&dir.join("replacement.txt"), replacement.as_bytes())?;
     Ok(format!(
         "Proposed edit for review (local inference, no provider charge):\n{replacement}"
@@ -70,4 +75,21 @@ fn reject_incomplete_and_unchanged_edits() {
     ] {
         assert!(save(d, "source", &reply.to_string()).is_err());
     }
+}
+
+#[test]
+fn reject_single_line_echo_from_multiline_excerpt() {
+    let dir = std::env::temp_dir().join(format!("mairon-echo-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = "def config(args):\n    return Path(args[1])";
+    let reply = |text: &str| json!({"done":true,"done_reason":"stop","response":text}).to_string();
+    let echoed = save(&dir, source, &reply("return Path(args[1])\n"));
+    let changed = save(
+        &dir,
+        source,
+        &reply("def config(args): return Path(args[-1])"),
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(echoed.is_err());
+    assert!(changed.is_ok());
 }
