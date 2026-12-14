@@ -17,7 +17,7 @@ Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks you
 ```bash
 (
   [ ! -L "$HOME/.codex/codexa" ] || exit 1
-  for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
+  for item in AGENTS.md AGENTS.override.md accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
     dst="$HOME/.codex/codexa/$item"
     { [ -L "$dst" ] || [ ! -d "$dst" ]; } || exit 1
   done
@@ -122,3 +122,4 @@ To compare `codexa` against normal `codex` on real tasks, use the [`/codexa-benc
 - **Shared profile config and history:** `codexa` links your normal `~/.codex` auth, `config.toml`, and session history. Any custom `developer_instructions` or model settings in `config.toml` remain inherited unless overridden or cleared. `codexac` resumes your most recent session, which may be from a non-clean `codex` run — use fresh sessions or `codexa exec --ephemeral` when benchmarking isolation.
 - **CLI version compatibility:** Flags such as `--no-daemon`, `skip_host_skill_discovery`, `skills.config`, and `--disable` features depend on your installed `codex` CLI version. Run `codex --help` if an older CLI rejects a flag.
 - **Bypasses shell wrappers:** `command codex` calls the external `codex` executable directly rather than any custom `codex` shell function or alias.
+- **Large skill trees:** `skills.config` is passed as a single `-c` argument; very large discovered skill trees can hit OS per-argument length limits (for example Linux `MAX_ARG_STRLEN`).

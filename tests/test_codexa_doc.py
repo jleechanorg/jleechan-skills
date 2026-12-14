@@ -110,7 +110,7 @@ class CodexaDocTests(unittest.TestCase):
             self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
             codexa_home.unlink()
 
-            # 0b. Pre-existing real directory at ~/.codex/codexa/sessions must be rejected without nested link
+            # 0b. Pre-existing real directory at ~/.codex/codexa/sessions or AGENTS.override.md must be rejected before mutating files
             codexa_home.mkdir(parents=True)
             real_sessions = codexa_home / "sessions"
             real_sessions.mkdir()
@@ -123,6 +123,21 @@ class CodexaDocTests(unittest.TestCase):
             self.assertNotEqual(bad_dir_setup.returncode, 0)
             self.assertFalse((real_sessions / "sessions").is_symlink())
             real_sessions.rmdir()
+
+            sentinel_agents = codexa_home / "AGENTS.md"
+            sentinel_agents.write_text("# keep me\n", encoding="utf-8")
+            real_override_dir = codexa_home / "AGENTS.override.md"
+            real_override_dir.mkdir()
+            bad_override_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup_block],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_override_setup.returncode, 0)
+            self.assertEqual(sentinel_agents.read_text(encoding="utf-8"), "# keep me\n")
+            real_override_dir.rmdir()
+            sentinel_agents.unlink()
 
             # 0c. Intermediate ln failure inside the loop must propagate non-zero exit
             failing_ln_script = (
@@ -217,6 +232,27 @@ class CodexaDocTests(unittest.TestCase):
                     for expected_skill in expected_skills:
                         self.assertIn(expected_skill, by_path)
                         self.assertIs(by_path[expected_skill], False)
+
+            # 2b. Verify -- ends option parsing (a -C after -- is not scanned for skills)
+            after_dd_project = tmp_path / "after_dd_repo"
+            after_dd_skill = after_dd_project / ".agents" / "skills" / "ignored_after_dd"
+            after_dd_skill.mkdir(parents=True)
+            (after_dd_skill / "SKILL.md").write_text("---\nname: ignored\n---\n", encoding="utf-8")
+            dd_env = dict(env, TEST_OTHER_PROJECT=str(after_dd_project))
+            dd_run = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", 'source "$TEST_RC_FILE"\ncodexa -C "$TEST_PROJECT" -- -C "$TEST_OTHER_PROJECT"\n'],
+                cwd=str(tmp_path),
+                env=dd_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(dd_run.returncode, 7, dd_run.stderr)
+            dd_argv = json.loads(dd_run.stdout)["argv"]
+            dd_skills_cfg = next(a for a in dd_argv if a.startswith("skills.config="))
+            dd_paths = {e["path"] for e in tomllib.loads(f"items = {dd_skills_cfg.split('=', 1)[1]}\n")["items"]}
+            self.assertNotIn(str((after_dd_skill / "SKILL.md").resolve()), dd_paths)
+            for expected_skill in expected_skills:
+                self.assertIn(expected_skill, dd_paths)
 
             # 3. Verify codexr, codex_raw, and codexac aliases in bash (and zsh if available)
             for shell_cmd in shells:
