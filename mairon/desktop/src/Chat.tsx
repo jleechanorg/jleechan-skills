@@ -322,7 +322,7 @@ function formatTime(timestamp: number): string {
   }).format(timestamp);
 }
 
-export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?: () => void }) {
+export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
@@ -1010,9 +1010,6 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           </View>
         </View>
         <View className="chat-topbar__actions">
-          {onStartTask && (
-            <button className="primary" onClick={onStartTask}>Start tracked task</button>
-          )}
           <Text className="chat-secure">
             <span className="chat-secure__dot" /> Private workspace
           </Text>
@@ -1185,12 +1182,12 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                           : turn.state === "replied"
                             ? "Sent"
                             : turn.state === "pending"
-                              ? "Sent · awaiting reply"
+                              ? "Sent"
                               : turn.state === "sending"
                                 ? "Sending"
                                 : turn.state === "not_sent"
                                   ? "Not sent"
-                                  : "Checking delivery"}
+                                  : "Delivery unconfirmed"}
                       </Text>
                       {lane?.threaded_replies === true && turn.messageId && (
                         <Pressable
