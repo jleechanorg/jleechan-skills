@@ -44,51 +44,6 @@ class CodexaDocTests(unittest.TestCase):
             original_agents = fake_home / ".codex" / "AGENTS.md"
             original_agents.write_text("# user instructions\n", encoding="utf-8")
 
-            # Pre-existing symlink at ~/.codex/codexa pointing to ~/.codex must be rejected without touching ~/.codex
-            codexa_home = fake_home / ".codex" / "codexa"
-            codexa_home.symlink_to(fake_home / ".codex")
-            bad_setup = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-c", setup_block],
-                env=dict(os.environ, HOME=str(fake_home)),
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(bad_setup.returncode, 0)
-            self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
-            self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
-            codexa_home.unlink()
-
-            # Pre-existing real directory at ~/.codex/codexa/sessions must be rejected without nested link
-            codexa_home.mkdir(parents=True)
-            real_sessions = codexa_home / "sessions"
-            real_sessions.mkdir()
-            bad_dir_setup = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-c", setup_block],
-                env=dict(os.environ, HOME=str(fake_home)),
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(bad_dir_setup.returncode, 0)
-            self.assertFalse((real_sessions / "sessions").is_symlink())
-            real_sessions.rmdir()
-
-            # Intermediate ln failure inside the loop must propagate non-zero exit
-            failing_ln_script = (
-                'ln() { [ "$2" != "../auth.json" ] && command ln "$@"; }\n'
-                f"{setup_block}\n"
-            )
-            bad_ln_setup = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-c", failing_ln_script],
-                env=dict(os.environ, HOME=str(fake_home)),
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(bad_ln_setup.returncode, 0)
-
-            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
-            (codexa_home / "AGENTS.md").unlink(missing_ok=True)
-            (codexa_home / "AGENTS.md").symlink_to(original_agents)
-
             # Create skills in project (-C target), symlinked dir, and user ~/.agents/skills (incl. DEL + non-BMP UTF-8)
             project = tmp_path / "repo" / "subdir"
             proj_skill_a = tmp_path / "repo" / ".agents" / "skills" / "alpha"
@@ -119,22 +74,68 @@ class CodexaDocTests(unittest.TestCase):
             )
             stub_codex.chmod(0o755)
 
+            rc_file = tmp_path / "codexa_rc.sh"
+            rc_file.write_text(func_block + "\n", encoding="utf-8")
+
+            # Build one sanitized environment before any subprocess runs
             env = dict(
                 os.environ,
                 HOME=str(fake_home),
                 PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                TEST_PROJECT=str(project),
+                TEST_RC_FILE=str(rc_file),
             )
-            env.pop("BASH_ENV", None)
-            env.pop("CODEX_HOME", None)
-            env.pop("CODEX_SQLITE_HOME", None)
+            for key in ("BASH_ENV", "ENV", "CODEX_HOME", "CODEX_SQLITE_HOME"):
+                env.pop(key, None)
 
-            # 1. Run setup block in bash (and zsh if available)
+            codexa_home = fake_home / ".codex" / "codexa"
+
+            # 0a. Pre-existing symlink at ~/.codex/codexa pointing to ~/.codex must be rejected without touching ~/.codex
+            codexa_home.symlink_to(fake_home / ".codex")
+            bad_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup_block],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_setup.returncode, 0)
+            self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
+            self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
+            codexa_home.unlink()
+
+            # 0b. Pre-existing real directory at ~/.codex/codexa/sessions must be rejected without nested link
+            codexa_home.mkdir(parents=True)
+            real_sessions = codexa_home / "sessions"
+            real_sessions.mkdir()
+            bad_dir_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup_block],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_dir_setup.returncode, 0)
+            self.assertFalse((real_sessions / "sessions").is_symlink())
+            real_sessions.rmdir()
+
+            # 0c. Intermediate ln failure inside the loop must propagate non-zero exit
+            failing_ln_script = (
+                'ln() { [ "$2" != "../auth.json" ] && command ln "$@"; }\n'
+                f"{setup_block}\n"
+            )
+            bad_ln_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", failing_ln_script],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_ln_setup.returncode, 0)
+
+            # 1. Run setup block in bash (and zsh if available) with pre-existing AGENTS.md symlink
             shells = [["bash", "--noprofile", "--norc", "-c"]]
             if shutil.which("zsh"):
                 shells.append(["zsh", "--no-rcs", "-c"])
 
             for shell_cmd in shells:
-                # Re-seed symlink before each shell's setup run
                 agents_md = codexa_home / "AGENTS.md"
                 if agents_md.exists() or agents_md.is_symlink():
                     agents_md.unlink()
@@ -164,16 +165,16 @@ class CodexaDocTests(unittest.TestCase):
 
             # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd / --cd= variants
             for shell_cmd in shells:
-                for cd_args, override_args, expected_tail in (
-                    (f'-C "{project}"', '-m override-model "two words"', ["-C", str(project), "-m", "override-model", "two words"]),
-                    (f'"-C{project}"', '-c model=override-model "two words"', [f"-C{project}", "-c", "model=override-model", "two words"]),
-                    (f'--cd "{project}"', '-m override-model "two words"', ["--cd", str(project), "-m", "override-model", "two words"]),
-                    (f'"--cd={project}"', '-c model=override-model "two words"', [f"--cd={project}", "-c", "model=override-model", "two words"]),
+                for invoke_line, expected_tail in (
+                    ('codexa -C "$TEST_PROJECT" -m override-model "two words"', ["-C", str(project), "-m", "override-model", "two words"]),
+                    ('codexa "-C$TEST_PROJECT" -c model=override-model "two words"', [f"-C{project}", "-c", "model=override-model", "two words"]),
+                    ('codexa --cd "$TEST_PROJECT" -m override-model "two words"', ["--cd", str(project), "-m", "override-model", "two words"]),
+                    ('codexa "--cd=$TEST_PROJECT" -c model=override-model "two words"', [f"--cd={project}", "-c", "model=override-model", "two words"]),
                 ):
                     script = (
-                        f"{func_block}\n"
+                        'source "$TEST_RC_FILE"\n'
                         "codex() { return 99; }\n"
-                        f'codexa {cd_args} {override_args}\n'
+                        f"{invoke_line}\n"
                     )
                     run = subprocess.run(
                         shell_cmd + [script],
@@ -202,8 +203,6 @@ class CodexaDocTests(unittest.TestCase):
                         self.assertIs(by_path[expected_skill], False)
 
             # 3. Verify codexr, codex_raw, and codexac aliases in bash (and zsh if available)
-            rc_file = tmp_path / "codexa_rc.sh"
-            rc_file.write_text(func_block + "\n", encoding="utf-8")
             for shell_cmd in shells:
                 enable_aliases = "shopt -s expand_aliases\n" if shell_cmd[0] == "bash" else ""
                 for alias_name, expected_tail in (
@@ -213,7 +212,7 @@ class CodexaDocTests(unittest.TestCase):
                 ):
                     alias_script = (
                         f"{enable_aliases}"
-                        f'source "{rc_file}"\n'
+                        'source "$TEST_RC_FILE"\n'
                         f'eval \'{alias_name} "hello world"\'\n'
                     )
                     alias_run = subprocess.run(

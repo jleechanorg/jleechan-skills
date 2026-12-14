@@ -114,7 +114,7 @@ To compare `codexa` against normal `codex` on real tasks, use the [`/codexa-benc
 
 ## Notes and caveats
 
-- **Permission bypass:** `codexa` passes `--yolo`. Run it only within authorized workspaces and task scope.
+- **Permission and sandbox bypass:** `codexa` passes `--yolo`, which bypasses approval prompts and disables sandbox protection. Run it only within authorized workspaces and task scope.
 - **Shared profile config and history:** `codexa` links your normal `~/.codex` auth, `config.toml`, and session history. Any custom `developer_instructions` or model settings in `config.toml` remain inherited unless overridden or cleared. `codexac` resumes your most recent session, which may be from a non-clean `codex` run — use fresh sessions or `codexa exec --ephemeral` when benchmarking isolation.
 - **CLI version compatibility:** Flags such as `--no-daemon`, `skip_host_skill_discovery`, `skills.config`, and `--disable` features depend on your installed `codex` CLI version. Run `codex --help` if an older CLI rejects a flag.
 - **Bypasses shell wrappers:** `command codex` calls the external `codex` executable directly rather than any custom `codex` shell function or alias.
