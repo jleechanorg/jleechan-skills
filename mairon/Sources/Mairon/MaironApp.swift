@@ -191,7 +191,7 @@ private struct ConversationWorkspace: View {
                         LazyVStack(alignment: .leading, spacing: 18) {
                             if talkingToInstinct {
                                 introduction("Instinct", "What would you like me to work on?",
-                                             "Review and send in Messages. Replies arrive there. Mairon requests Instinct inference only.")
+                                             "Review and send in Messages. Replies arrive there.")
                                 if instinctContact.isEmpty {
                                     Button("Add Instinct contact") { settingsOpen = true }
                                         .buttonStyle(.bordered)
@@ -367,7 +367,7 @@ private struct ConversationWorkspace: View {
                         .font(.caption).textSelection(.enabled)
                 }
             }
-            if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "Please reply MAIRON \(job.id) | followed by your status for this work ID.") {
+            if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "What is the status of work \(job.id)?", id: job.id) {
                 Link("Ask Instinct about this job", destination: link)
             }
             if ["queued", "claimed", "running"].contains(job.status) {

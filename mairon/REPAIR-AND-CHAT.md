@@ -40,8 +40,8 @@ code, push notifications or PR merging. The registry remains a preview.
 ## User stories
 
 - I can draft a message, see where it goes and review it in Messages without
-  starting a supervisor job. Both free-form and work-specific drafts request
-  Instinct inference only and include the access and autonomy instructions.
+  starting a supervisor job. Both free-form and work-specific drafts identify
+  the reply, preserve explicit user instructions and name the applicable repository rules.
 - I can switch to Supervisor, pick a host and operation, and see my request,
   result, evidence and stop control. A pending request keeps its saved ID.
 - As a coordinator I can reject a bad proposal or attach a verified decision

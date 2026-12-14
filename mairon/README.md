@@ -197,15 +197,12 @@ sending one JSON request to the local queue CLI on the queue host, with
 op `instinct-note` and line set to that first line. Check the sender and
 work ID before importing. Refresh the app to see the latest note.
 
-Both free-form and job-specific Messages drafts start with the action and
-verification guidance from the skills repository. The original request follows
-on its own, with any work ID intact. Each draft includes a link to the Dot
-handbook and ask Instinct to check Tailscale from its current worker. Report
-the time, origin, peer and ping result, then the separate HTTPS result.
-A gateway success does not establish direct peer access. If the ping fails,
-follow the handbook recovery steps and retry once. Keep credentials and
-approval links out of replies. The app asks for proof and does not validate
-a peer's network status itself.
+Both draft types include the correlation ID and the user's original message.
+The header requests authenticated Tailscale HTTPS with host-specific credentials
+for host work, follows repository guidance and asks the recipient to report
+unreachable destinations without silently substituting another. A greeting
+does not request diagnostics. Explicit user requests take priority over
+the routing boilerplate.
 
 This is a coordinator-assisted handoff. The public API cannot write notes.
 The note preserves the worker status, timestamp and evidence, and replaying
