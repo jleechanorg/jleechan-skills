@@ -32,18 +32,85 @@ class LaneUnavailable(AdapterError):
     pass
 
 
+def repository_identity(repo):
+    info = repo.stat()
+    identity = {"path": str(repo), "device": info.st_dev, "inode": info.st_ino}
+    marker = repo / ".git"
+    try:
+        marker_info = marker.lstat()
+    except FileNotFoundError:
+        identity["git_marker"] = None
+    else:
+        if stat.S_ISLNK(marker_info.st_mode):
+            target_path = marker.resolve(strict=True)
+            target_info = target_path.stat()
+            marker_value = {
+                "kind": "symlink",
+                "target": str(target_path),
+                "target_device": target_info.st_dev,
+                "target_inode": target_info.st_ino,
+            }
+        elif stat.S_ISDIR(marker_info.st_mode):
+            marker_value = {"kind": "directory"}
+        elif stat.S_ISREG(marker_info.st_mode):
+            target = marker.read_text(encoding="utf-8").strip()
+            marker_value = {
+                "kind": "file",
+                "target": target,
+            }
+            if target.startswith("gitdir:"):
+                target_path = Path(target.partition(":")[2].strip())
+                if not target_path.is_absolute():
+                    target_path = repo / target_path
+                target_path = target_path.resolve(strict=True)
+                target_info = target_path.stat()
+                marker_value.update(
+                    {
+                        "target": str(target_path),
+                        "target_device": target_info.st_dev,
+                        "target_inode": target_info.st_ino,
+                    }
+                )
+        else:
+            marker_value = {"kind": "other"}
+        marker_value.update({"device": marker_info.st_dev, "inode": marker_info.st_ino})
+        identity["git_marker"] = marker_value
+    return identity
+
+
 class Ledger:
     """Owner-only turn and per-lane recent-thread storage."""
 
-    def __init__(self, state_dir: Path):
+    def __init__(self, state_dir: Path, scope):
         self.directory = state_dir
         self.path = state_dir / "turns.json"
         self.lock = threading.RLock()
+        self.scope = scope
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if state_dir.is_symlink() or state_dir.stat().st_uid != os.getuid():
             raise AdapterError("orchestrator state directory is unsafe")
         os.chmod(state_dir, 0o700)
         self.data = self._load()
+        if "scope" not in self.data:
+            if self.data["turns"] or self.data["threads"] or self.data["unavailable"]:
+                raise AdapterError(
+                    "existing orchestrator state is unbound; use a new bearer file"
+                )
+            self.data["scope"] = scope
+            self._save()
+        elif self.data["scope"] != scope:
+            raise AdapterError(
+                "orchestrator state belongs to a different lane or checkout"
+            )
+        if any(
+            not isinstance(item, dict) or item.get("lane") != scope["lane"]
+            for item in self.data["turns"].values()
+        ):
+            raise AdapterError("orchestrator state contains work for another lane")
+        if any(lane != scope["lane"] for lane in self.data["threads"]):
+            raise AdapterError("orchestrator state contains context for another lane")
+        if any(lane != scope["lane"] for lane in self.data["unavailable"]):
+            raise AdapterError("orchestrator state contains availability for another lane")
         # An interrupted request may already have reached the model. Never retry it.
         changed = False
         for item in self.data["turns"].values():
@@ -62,7 +129,7 @@ class Ledger:
                 raise AdapterError("orchestrator state must be owner-only")
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            data = {"turns": {}, "threads": {}}
+            data = {"turns": {}, "threads": {}, "unavailable": {}}
         except (OSError, json.JSONDecodeError) as exc:
             raise AdapterError("orchestrator state is unreadable") from exc
         if (
@@ -108,6 +175,8 @@ class Ledger:
 
     def create(self, identifier, lane, text):
         with self.lock:
+            if lane != self.scope["lane"]:
+                raise ValueError("turn lane does not match the configured lane")
             old = self.data["turns"].get(identifier)
             if old:
                 if old["lane"] != lane or old["text"] != text:
@@ -150,7 +219,9 @@ class Ledger:
 
 
 class Orchestrator:
-    def __init__(self, state_file, lane, repo, codex="codex", run=subprocess.run):
+    def __init__(
+        self, state_file, lane, repo, codex="codex", run=subprocess.run, dispatch=True
+    ):
         self.state_file = Path(state_file)
         self.lane = lane
         self.repo = Path(repo).resolve(strict=True)
@@ -159,6 +230,10 @@ class Orchestrator:
             raise AdapterError("lane is invalid")
         if not self.repo.is_dir():
             raise AdapterError("repo must be a directory")
+        scope = {
+            "lane": lane,
+            "repo": repository_identity(self.repo),
+        }
         try:
             if self.state_file.is_symlink():
                 raise AdapterError("bearer file is unsafe")
@@ -185,8 +260,12 @@ class Orchestrator:
         state_dir = self.state_file.parent / (
             "." + self.state_file.name + ".orchestrator"
         )
-        self.ledger = Ledger(state_dir)
+        self.ledger = Ledger(state_dir, scope)
         self.jobs = queue.Queue()
+        self.dispatch = dispatch
+        self.worker = None
+        if not dispatch:
+            return
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
         with self.ledger.lock:
@@ -195,6 +274,7 @@ class Orchestrator:
                 for identifier, item in self.ledger.data["turns"].items()
                 if item.get("state") == "pending"
                 and not item.get("attempted")
+                and item.get("lane") == self.lane
                 and item.get("lane") not in self.ledger.data["unavailable"]
             ]
         for identifier in resumable:
@@ -223,6 +303,8 @@ class Orchestrator:
         return result.returncode == 0
 
     def submit(self, identifier, lane, text):
+        if not self.dispatch:
+            raise AdapterError("orchestrator dispatch is disabled")
         item, created = self.ledger.create(identifier, lane, text)
         if created:
             self.jobs.put(identifier)
@@ -241,7 +323,7 @@ class Orchestrator:
                 and not item.get("attempted")
                 and item.get("lane") == self.lane
             ]
-        if requeue:
+        if requeue and self.dispatch:
             for identifier in resumable:
                 self.jobs.put(identifier)
         return True
@@ -442,7 +524,13 @@ def main(argv=None):
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
     try:
-        orchestrator = Orchestrator(args.state, args.lane, args.repo, args.codex)
+        orchestrator = Orchestrator(
+            args.state,
+            args.lane,
+            args.repo,
+            args.codex,
+            dispatch=not args.clear_unavailable,
+        )
         if args.clear_unavailable:
             if not orchestrator.clear_unavailable(requeue=False):
                 parser.exit(

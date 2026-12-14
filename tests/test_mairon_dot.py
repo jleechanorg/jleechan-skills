@@ -82,13 +82,36 @@ class DotAdapterTests(unittest.TestCase):
                 result = subprocess.CompletedProcess(
                     [], 0, "DOT_SESSION_PROBE " + json.dumps(status), ""
                 )
-                with patch.object(adapter, "_run_dot", return_value=result):
+                with (
+                    patch.object(
+                        adapter, "_structured_reader_available", return_value=True
+                    ),
+                    patch.object(adapter, "_run_dot", return_value=result),
+                ):
                     self.assertEqual(
                         adapter._health(self.dot, "work", self.args.expected_digest),
                         status["status"] == "authenticated"
                         and status["identity_match"]
                         and status["composer_available"],
                     )
+
+    def test_ping_is_offline_without_advertised_structured_reader(self):
+        with (
+            patch.object(adapter, "_structured_reader_available", return_value=False),
+            patch.object(adapter, "_run_dot") as run_dot,
+        ):
+            self.assertFalse(
+                adapter._health(self.dot, "work", self.args.expected_digest)
+            )
+        run_dot.assert_not_called()
+
+    def test_dot_invocations_disable_automatic_account_rotation(self):
+        def run(*_args, **kwargs):
+            self.assertEqual(kwargs["env"]["DOT_ROTATE_ON_LIMIT"], "0")
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        with patch.object(adapter.subprocess, "run", side_effect=run):
+            adapter._run_dot(self.dot, "work", "read-structured", "nonce")
 
     def test_offline_send_returns_nonzero_before_send(self):
         with (
@@ -109,7 +132,8 @@ class DotAdapterTests(unittest.TestCase):
                     "MAIRON-DIRECT lane=lane-a id=work-42", Path(args[0]).read_text()
                 )
                 return self.send_result()
-            self.assertEqual((operation, args), ("read", ("5000",)))
+            self.assertEqual(operation, "read-structured")
+            self.assertEqual(len(args), 1)
             return subprocess.CompletedProcess([], 0, "flattened page content", "")
 
         with (
@@ -135,7 +159,7 @@ class DotAdapterTests(unittest.TestCase):
             second, second_status = adapter._send(self.args, self.request())
         operations = [call.args[2] for call in run.call_args_list]
         self.assertEqual(operations.count("send-once"), 1)
-        self.assertEqual(operations.count("read"), 1)
+        self.assertEqual(operations.count("read-structured"), 1)
         self.assertEqual((first["state"], second["state"]), ("pending", "uncertain"))
         self.assertEqual((first_status, second_status), (0, 2))
 
@@ -249,8 +273,9 @@ class DotAdapterTests(unittest.TestCase):
                     }
                 ]
             }
+            nonce = args[0]
             return subprocess.CompletedProcess(
-                [], 0, "DOT_READ_MESSAGES " + json.dumps(payload), ""
+                [], 0, "DOT_READ_MESSAGES " + nonce + " " + json.dumps(payload), ""
             )
 
         record = {

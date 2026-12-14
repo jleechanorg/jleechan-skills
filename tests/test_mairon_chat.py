@@ -195,6 +195,257 @@ class BridgeTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.headers.get_content_type(), error.read()
 
+    def test_transient_history_read_preserves_provider_acceptance(self):
+        def runner(command, **kwargs):
+            if command[1] == "history" and not self.runner.reply_ready:
+                raise OSError("temporary read error")
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner)
+        original = {"op": "send", "id": MESSAGE_ID, "text": "Synthetic"}
+        self.assertEqual(self.post_at(url, original)[1]["state"], "pending")
+        request = {"op": "status", "id": MESSAGE_ID}
+        self.assertEqual(self.post_at(url, request)[1]["state"], "pending")
+        self.runner.reply_ready = True
+        self.assertEqual(self.post_at(url, request)[1]["state"], "replied")
+        self.assertEqual(len(self.runner.sent), 1)
+
+    def test_status_read_does_not_block_a_different_send(self):
+        started, release = threading.Event(), threading.Event()
+
+        def runner(command, **kwargs):
+            if command[1] == "history":
+                started.set()
+                release.wait(4)
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner)
+        self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Synthetic one"})
+        poll = threading.Thread(
+            target=self.post_at, args=(url, {"op": "status", "id": MESSAGE_ID})
+        )
+        poll.start()
+        self.assertTrue(started.wait(3))
+        completed = threading.Event()
+        second = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+
+        def send():
+            self.post_at(url, {"op": "send", "id": second, "text": "Synthetic two"})
+            completed.set()
+
+        worker = threading.Thread(target=send)
+        worker.start()
+        try:
+            self.assertTrue(
+                completed.wait(1.5), "Unrelated send held behind status read"
+            )
+        finally:
+            release.set()
+            worker.join()
+            poll.join()
+        self.assertEqual(len(self.runner.sent), 2)
+        self.assertEqual(len(Store(Path(self.tmp.name)).read()), 2)
+
+    def test_background_match_four_out_of_order_with_no_dispatch(self):
+        import uuid
+
+        from mairon_chat import reconcile_replies
+
+        ids = [str(uuid.uuid4()) for _ in range(4)]
+        store = Store(Path(self.tmp.name))
+        items = {
+            "instinct:" + key: {
+                "id": key,
+                "state": state,
+                "text": "synthetic",
+                "lane": "instinct",
+                "reply": None,
+            }
+            for key, state in zip(
+                ids, ["replied", "pending", "uncertain", "pending"], strict=True
+            )
+        }
+        items["instinct:" + ids[0]]["reply"] = "first"
+        store.write(items)
+
+        def history(command, **kwargs):
+            if command[1] == "chats":
+                return self.runner(command, **kwargs)
+            self.assertEqual(command[1], "history")
+            self.assertIn("--attachments", command)
+            rows = [
+                {
+                    "sender": PEER,
+                    "is_from_me": False,
+                    "text": f"MAIRON {ids[i]} | reply {i}",
+                    "attachments": [
+                        {
+                            "guid": "image1",
+                            "filename": "asset.png",
+                            "mime_type": "image/png",
+                        }
+                    ],
+                }
+                for i in (3, 1, 2)
+            ]
+            rows.insert(
+                0,
+                {
+                    "sender": "wrong",
+                    "is_from_me": False,
+                    "text": f"MAIRON {ids[2]} | wrong",
+                },
+            )
+            return CompletedProcess(command, 0, json.dumps(rows), "")
+
+        imsg = Imessage(PEER, run=history)
+        self.assertEqual(reconcile_replies(store, imsg), 3)
+        self.assertEqual(reconcile_replies(store, imsg), 0)
+        final = store.read()
+        self.assertEqual(
+            [final["instinct:" + key]["reply"] for key in ids],
+            ["first", "reply 1", "reply 2", "reply 3"],
+        )
+        self.assertEqual(final["instinct:" + ids[1]]["media"][0]["id"], "image1")
+        self.assertEqual(self.runner.sent, [])
+
+    def test_index_requires_exact_inbound_peer_and_identifier(self):
+        import sqlite3
+        from contextlib import closing
+
+        db = Path(self.tmp.name) / "messages.sqlite"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE message(text, is_from_me, service, cache_has_attachments, handle_id, date);
+                CREATE TABLE handle(id);
+                CREATE TABLE chat(chat_identifier);
+                CREATE TABLE chat_message_join(message_id,chat_id);
+            """)
+            conn.executemany("INSERT INTO handle VALUES (?)", [(PEER,), ("other",)])
+            conn.execute("INSERT INTO chat VALUES (?)", (PEER,))
+            for n, (sender, mine, media, answer) in enumerate(
+                [
+                    (1, 0, 0, "matched"),
+                    (1, 1, 0, "outbound"),
+                    (2, 0, 0, "wrong sender"),
+                    (1, 0, 1, "needs media"),
+                ],
+                1,
+            ):
+                conn.execute(
+                    "INSERT INTO message VALUES (?,?, 'iMessage',?,?,?)",
+                    (f"MAIRON {MESSAGE_ID} | {answer}", mine, media, sender, n),
+                )
+                conn.execute("INSERT INTO chat_message_join VALUES (?,1)", (n,))
+            conn.commit()
+        self.assertEqual(
+            Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]["reply"],
+            "matched",
+        )
+        self.assertEqual(Imessage("another").indexed_replies(db, {MESSAGE_ID}), {})
+
+    def test_attachment_only_private_delivery_and_retry(self):
+        upload_paths = []
+
+        def runner(command, **kwargs):
+            if command[1] == "send":
+                path = Path(command[command.index("--file") + 1])
+                self.assertEqual(path.read_bytes(), b"mock")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                self.assertIn(MESSAGE_ID, command[command.index("--text") + 1])
+                upload_paths.append(path)
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner)
+        request = {
+            "op": "send",
+            "lane": "instinct",
+            "id": MESSAGE_ID,
+            "text": "",
+            "attachment": {"name": "sample.txt", "kind": "file", "data": "bW9jaw=="},
+        }
+        for _ in range(2):
+            status, result = self.post_at(url, request)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["text"], "")
+            self.assertNotIn("upload", result)
+        self.assertEqual(len(upload_paths), 1)
+        self.assertFalse(upload_paths[0].exists())
+        self.assertNotIn(
+            "bW9jaw==", (Path(self.tmp.name) / "chat-ledger.json").read_text()
+        )
+        request["attachment"]["data"] = "eA=="
+        self.assertEqual(self.post_at(url, request)[0], 409)
+        self.assertEqual(len(upload_paths), 1)
+
+    def test_unavailable_instinct_is_never_dispatched(self):
+        url = self.start_additional(None, peer="")
+        code, response = self.post_at(
+            url, {"op": "send", "lane": "instinct", "id": MESSAGE_ID, "text": "Hello?"}
+        )
+        self.assertEqual(code, 503)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual(response["id"], MESSAGE_ID)
+        self.assertEqual(response["lane"], "instinct")
+        self.assertEqual(self.runner.sent, [])
+
+    def test_unsupported_destination_does_not_receive_upload(self):
+        state = Path(self.tmp.name)
+        (state / "other.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "other": {
+                        "kind": "https",
+                        "name": "Other",
+                        "endpoint": "https://other.example",
+                        "credential": "other.key",
+                    }
+                }
+            )
+        )
+        remote = FakeHTTPS()
+        url = self.start_additional(lambda endpoint, token: remote)
+        status, _ = self.post_at(
+            url,
+            {
+                "op": "send",
+                "lane": "other",
+                "id": MESSAGE_ID,
+                "text": "photo",
+                "attachment": {
+                    "name": "sample.txt",
+                    "kind": "file",
+                    "data": "bW9jaw==",
+                },
+            },
+        )
+        self.assertEqual(status, 422)
+        self.assertEqual([x["op"] for x in remote.calls], ["ping"])
+        self.assertEqual(self.runner.sent, [])
+
+    def test_long_poll_wakes_on_exact_turn_without_blocking_write(self):
+        import time
+
+        store = Store(Path(self.tmp.name))
+        key = "instinct:" + MESSAGE_ID
+        store.write({key: {"state": "pending"}})
+        done = threading.Event()
+
+        def wait():
+            store.wait_for_reply(key, 5)
+            done.set()
+
+        poll = threading.Thread(target=wait)
+        poll.start()
+        time.sleep(0.03)
+        store.commit("other", {"other": {"state": "replied"}})
+        self.assertFalse(done.wait(0.05))
+        store.commit(key, {key: {"state": "replied"}})
+        self.assertTrue(done.wait(1))
+        poll.join()
+
     def test_greeting_sends_once_and_reply_matches_exact_id_and_peer(self):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)

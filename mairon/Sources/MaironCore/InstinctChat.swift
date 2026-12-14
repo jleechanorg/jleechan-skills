@@ -5,12 +5,14 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let name: String
     public let kind: String
     public let online: Bool
+    public let attachments: Bool?
 
-    public init(id: String, name: String, kind: String, online: Bool) {
+    public init(id: String, name: String, kind: String, online: Bool, attachments: Bool? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
         self.online = online
+        self.attachments = attachments
     }
 }
 
@@ -23,6 +25,18 @@ public struct ChatMedia: Codable, Identifiable, Sendable, Equatable, Hashable {
         self.id = id
         self.kind = kind
         self.label = label
+    }
+}
+
+public struct ChatUpload: Codable, Sendable, Equatable {
+    public let name: String
+    public let kind: String
+    public let data: Data
+
+    public init(name: String, kind: String, data: Data) {
+        self.name = name
+        self.kind = kind
+        self.data = data
     }
 }
 
@@ -45,6 +59,7 @@ public struct InstinctChatClient: Sendable {
     static let maxTextBytes = 64 * 1024
     static let maxMediaBytes = 32 * 1024 * 1024
     static let maxAttachmentIDBytes = 256
+    static let maxUploadNameBytes = 255
     static let maxTurnMediaCount = 32
 
     public static func paired() -> Self? {
@@ -71,8 +86,8 @@ public struct InstinctChatClient: Sendable {
         return try Self.decodeLanes(data)
     }
 
-    public func send(id: UUID, text: String, lane: String = "instinct") async throws -> ChatTurn {
-        try await perform(id: id, text: text, lane: lane)
+    public func send(id: UUID, text: String, lane: String = "instinct", attachment: ChatUpload? = nil) async throws -> ChatTurn {
+        try await perform(id: id, text: text, lane: lane, attachment: attachment)
     }
 
     public func status(id: UUID, lane: String = "instinct") async throws -> ChatTurn {
@@ -84,14 +99,27 @@ public struct InstinctChatClient: Sendable {
         return try await fetchMedia(request, kind: attachment.kind)
     }
 
-    func request(id: UUID, text: String?, lane: String = "instinct") throws -> URLRequest {
+    func request(id: UUID, text: String?, lane: String = "instinct", attachment: ChatUpload? = nil) throws -> URLRequest {
         try Self.validateLane(lane)
+        if text == nil && attachment != nil { throw InstinctClientError.invalidResponse }
+        if let text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachment == nil {
+            throw InstinctClientError.invalidResponse
+        }
         if let text, text.utf8.count > Self.maxTextBytes {
             throw InstinctClientError.invalidResponse
         }
-        var body = ["op": text == nil ? "status" : "send", "id": id.uuidString.lowercased()]
+        if let attachment { try Self.validate(attachment) }
+        var body: [String: Any] = ["op": text == nil ? "status" : "send", "id": id.uuidString.lowercased()]
         body["lane"] = lane
+        if text == nil && lane == "instinct" { body["wait_ms"] = 6000 }
         body["text"] = text
+        if let attachment {
+            body["attachment"] = [
+                "name": attachment.name,
+                "kind": attachment.kind,
+                "data": attachment.data.base64EncodedString()
+            ]
+        }
         return try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: body)
     }
 
@@ -111,11 +139,12 @@ public struct InstinctChatClient: Sendable {
         return try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: body)
     }
 
-    private static func jsonRequest(url: URL, body: [String: String]) throws -> URLRequest {
+    private static func jsonRequest(url: URL, body: [String: Any]) throws -> URLRequest {
         var req = URLRequest(url: url, timeoutInterval: 25)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(body)
+        guard JSONSerialization.isValidJSONObject(body) else { throw InstinctClientError.invalidResponse }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return req
     }
 
@@ -156,6 +185,18 @@ public struct InstinctChatClient: Sendable {
         else { throw InstinctClientError.invalidResponse }
     }
 
+    private static func validate(_ upload: ChatUpload) throws {
+        let filename = upload.name
+        let trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == filename, filename != ".", filename != "..",
+              filename.utf8.count <= maxUploadNameBytes,
+              !filename.contains("/"), !filename.contains("\\"),
+              !filename.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              ["image", "video", "file"].contains(upload.kind),
+              !upload.data.isEmpty, upload.data.count <= maxMediaBytes
+        else { throw InstinctClientError.invalidResponse }
+    }
+
     static func validateMediaResponse(_ data: Data, contentType: String?, contentLength: Int?, kind: String) throws -> Data {
         let normalizedType = contentType?
             .split(separator: ";", maxSplits: 1).first
@@ -172,6 +213,16 @@ public struct InstinctChatClient: Sendable {
 
     static func validateStatus(_ status: Int) throws {
         guard status == 200 else { throw InstinctClientError.server(status) }
+    }
+
+    static func validateSendStatus(_ status: Int, data: Data, id: UUID, lane: String) throws {
+        guard status == 503 else { return try validateStatus(status) }
+        struct NotSent: Decodable { let not_sent: Bool; let id: String; let lane: String }
+        if let response = try? JSONDecoder().decode(NotSent.self, from: data),
+           response.not_sent, UUID(uuidString: response.id) == id, response.lane == lane {
+            throw InstinctClientError.notSent
+        }
+        throw InstinctClientError.server(503)
     }
 
     private static let session = URLSession(configuration: .ephemeral, delegate: RedirectBlocker(), delegateQueue: nil)
@@ -191,26 +242,33 @@ public struct InstinctChatClient: Sendable {
         }
     }
 
-    private func perform(id: UUID, text: String?, lane: String) async throws -> ChatTurn {
-        let req = try request(id: id, text: text, lane: lane)
-        let data = try await fetch(req)
+    private func perform(id: UUID, text: String?, lane: String, attachment: ChatUpload? = nil) async throws -> ChatTurn {
+        let req = try request(id: id, text: text, lane: lane, attachment: attachment)
+        let (data, response) = try await fetchResponse(req)
+        if text != nil {
+            try Self.validateSendStatus(response.statusCode, data: data, id: id, lane: lane)
+        } else {
+            try Self.validateStatus(response.statusCode)
+        }
         return try Self.decode(data, id: id, text: text, lane: lane)
     }
 
     func fetch(_ input: URLRequest) async throws -> Data {
-        let req = try authenticated(input)
-        let (data, response) = try await Self.session.data(for: req)
-        guard let http = response as? HTTPURLResponse, http.url == req.url
-        else { throw InstinctClientError.invalidResponse }
-        try Self.validateStatus(http.statusCode)
+        let (data, response) = try await fetchResponse(input)
+        try Self.validateStatus(response.statusCode)
         return data
     }
 
-    private func fetchMedia(_ input: URLRequest, kind: String) async throws -> Data {
+    private func fetchResponse(_ input: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let req = try authenticated(input)
         let (data, response) = try await Self.session.data(for: req)
         guard let http = response as? HTTPURLResponse, http.url == req.url
         else { throw InstinctClientError.invalidResponse }
+        return (data, http)
+    }
+
+    private func fetchMedia(_ input: URLRequest, kind: String) async throws -> Data {
+        let (data, http) = try await fetchResponse(input)
         try Self.validateStatus(http.statusCode)
         return try Self.validateMediaResponse(
             data,

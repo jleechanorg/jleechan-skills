@@ -295,7 +295,15 @@ private struct ConversationWorkspace: View {
     @State private var deciding = false
     @State private var decidingID = ""
     @State private var decisionNotice = ""
-    @AppStorage("mairon.lastSeenWork") private var lastSeen: Int = 0
+    @AppStorage("mairon.lastSeenByOrigin") private var seenData = Data()
+    private var lastSeen: Int {
+        get { (try? JSONDecoder().decode([String:Int].self, from: seenData))?[supervisorEndpoint] ?? 0 }
+        nonmutating set {
+            var seen = (try? JSONDecoder().decode([String:Int].self, from: seenData)) ?? [:]
+            seen[supervisorEndpoint] = newValue
+            if let bytes = try? JSONEncoder().encode(seen) { seenData = bytes }
+        }
+    }
     private var ordered: [WorkItem] { supervisorJobs.sorted { $0.updatedAt > $1.updatedAt } }
     private func isActive(_ job: WorkItem) -> Bool { ["claimed", "running", "stop_requested"].contains(job.status) }
     private var active: [WorkItem] { ordered.filter(isActive) }
@@ -421,11 +429,13 @@ private struct ConversationWorkspace: View {
                     Text("Linux").tag("linux")
                     Text("Mac").tag("mac")
                 }
+                .disabled(liveSubmitting || pendingLiveSubmission != nil)
                 Picker("Action", selection: $liveKind) {
                     Text("Check").tag("check")
                     Text("Recovery").tag("recovery")
                     Text("Agent analysis").tag("agent")
                 }
+                .disabled(liveSubmitting || pendingLiveSubmission != nil)
                 TextField("Describe the work", text: $livePayload, axis: .vertical)
                     .accessibilityIdentifier("supervisor-goal")
                     .disabled(liveSubmitting || pendingLiveSubmission != nil)

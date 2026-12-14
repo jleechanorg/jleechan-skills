@@ -63,6 +63,8 @@ def _run_dot(
     if not dot.is_file() or not os.access(dot, os.X_OK):
         raise AdapterError("Dot CLI path is unavailable or not executable")
     try:
+        env = os.environ.copy()
+        env["DOT_ROTATE_ON_LIMIT"] = "0"
         return subprocess.run(
             [str(dot), "--account", account, operation, *args],
             stdin=subprocess.DEVNULL,
@@ -70,12 +72,39 @@ def _run_dot(
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AdapterError("Dot CLI did not return a verifiable result") from exc
 
 
+def _structured_reader_available(dot: Path, account: str) -> bool:
+    """Require an advertised nonce-bound typed reader before any send."""
+    if not dot.is_file() or not os.access(dot, os.X_OK):
+        return False
+    env = os.environ.copy()
+    env["DOT_ROTATE_ON_LIMIT"] = "0"
+    try:
+        result = subprocess.run(
+            [str(dot), "--account", account],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    output = result.stdout + "\n" + result.stderr
+    return (
+        "read-structured <nonce>" in output and "DOT_READ_MESSAGES <nonce> " in output
+    )
+
+
 def _health(dot: Path, account: str, expected_digest: str) -> bool:
+    if not _structured_reader_available(dot, account):
+        return False
     try:
         result = _run_dot(dot, account, "probe", expected_digest, timeout=90)
     except AdapterError:
@@ -167,22 +196,23 @@ def _message(lane: str, work_id: str, text: str) -> str:
     )
 
 
-def _parse_messages(stdout: str) -> list[dict[str, Any]]:
-    for line in stdout.splitlines():
-        if line.startswith(READ_MARKER):
-            try:
-                payload = json.loads(line[len(READ_MARKER) :])
-            except json.JSONDecodeError as exc:
-                raise AdapterError(
-                    "Dot returned malformed structured messages"
-                ) from exc
-            messages = payload.get("messages") if isinstance(payload, dict) else None
-            if not isinstance(messages, list) or any(
-                not isinstance(item, dict) for item in messages
-            ):
-                raise AdapterError("Dot structured read has no message list")
-            return messages
-    raise AdapterError("Dot read is flattened and has no verified sender metadata")
+def _parse_messages(stdout: str, nonce: str) -> list[dict[str, Any]]:
+    prefix = f"{READ_MARKER}{nonce} "
+    records = [
+        line[len(prefix) :] for line in stdout.splitlines() if line.startswith(prefix)
+    ]
+    if len(records) != 1:
+        raise AdapterError("Dot read lacks one nonce-bound structured sender record")
+    try:
+        payload = json.loads(records[0])
+    except json.JSONDecodeError as exc:
+        raise AdapterError("Dot returned malformed structured messages") from exc
+    messages = payload.get("messages") if isinstance(payload, dict) else None
+    if not isinstance(messages, list) or any(
+        not isinstance(item, dict) for item in messages
+    ):
+        raise AdapterError("Dot structured read has no message list")
+    return messages
 
 
 def _matching_reply(
@@ -238,10 +268,11 @@ def _status(
         record["state"] = "uncertain"
         return _output(record), False
     try:
-        result = _run_dot(dot, account, "read", "5000")
+        nonce = os.urandom(16).hex()
+        result = _run_dot(dot, account, "read-structured", nonce)
         if result.returncode != 0:
-            raise AdapterError("Dot read failed")
-        messages = _parse_messages(result.stdout)
+            raise AdapterError("Dot structured read failed")
+        messages = _parse_messages(result.stdout, nonce)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         record["state"] = "uncertain"

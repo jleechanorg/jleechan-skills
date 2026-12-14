@@ -24,8 +24,17 @@ _SECRET = re.compile(
     r"(?i:bearer)\s+\S+|(?i:api[_-]?key|access[_-]?token|token|secret|password|credential)"
     r"\s*(?:[:=]|\s)\s*\S+)"
 )
-_BODY_TERMS = ("stage", "evidence", "receipt", "check", "test", "review", "risk")
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
+_FAILED_STATES = {
+    "failure",
+    "failed",
+    "error",
+    "timed_out",
+    "cancelled",
+    "action_required",
+    "startup_failure",
+    "stale",
+}
 
 
 class ReviewError(Exception):
@@ -91,23 +100,12 @@ def _safe_text(value: Any, limit: int = 240) -> str:
 def _body_evidence(body: Any) -> list[str]:
     if not isinstance(body, str):
         return []
-    evidence = []
-    for line in body.splitlines():
-        line = line.strip().lstrip("#*- ").strip()
-        if (
-            not line
-            or _SECRET.search(line)
-            or re.search(r"(?:^|\s)(?:/Users/|/home/|file://|[A-Za-z]:\\)", line)
-        ):
-            continue
-        lower = line.lower()
-        if any(term in lower for term in _BODY_TERMS):
-            safe = _safe_text(line)
-            if safe:
-                evidence.append(f"PR body: {safe}")
-        if len(evidence) == 8:
-            break
-    return evidence
+    safe = _safe_text(body, 800)
+    if not safe:
+        return []
+    truncated = len(_safe_text(body, len(body) + 1)) > 800
+    suffix = " [PR body excerpt truncated]" if truncated else ""
+    return [f"PR body claim (unverified): {safe}{suffix}"]
 
 
 def _check_evidence(result: Any, head: str) -> tuple[list[str], str | None]:
@@ -115,13 +113,20 @@ def _check_evidence(result: Any, head: str) -> tuple[list[str], str | None]:
         return [
             "Checks unavailable for this commit"
         ], "GitHub returned invalid check data"
-    evidence = []
+    failures = []
+    other = []
+    malformed = 0
     for item in result:
         if not isinstance(item, dict):
+            malformed += 1
             continue
         item_sha = item.get("headSha") or item.get("head_sha")
-        if item_sha is not None and item_sha != head:
-            continue
+        if not isinstance(item_sha, str) or not _FULL_SHA.fullmatch(item_sha):
+            attribution = "revision unverified"
+        elif item_sha == head:
+            attribution = f"at {head}"
+        else:
+            attribution = f"at different revision {item_sha}"
         name = (
             _safe_text(item.get("name") or item.get("context"), 80) or "Unnamed check"
         )
@@ -129,10 +134,24 @@ def _check_evidence(result: Any, head: str) -> tuple[list[str], str | None]:
             item.get("conclusion") or item.get("status") or item.get("state"),
             40,
         )
-        evidence.append(f"Check {name}: {state or 'unknown'} at {head}")
-    if not evidence:
+        check = f"Check {name}: {state or 'unknown'} ({attribution})"
+        if (state or "").lower() in _FAILED_STATES:
+            failures.append(check)
+        else:
+            other.append(check)
+    evidence = failures + other[:30]
+    omitted = len(other) - 30
+    if omitted > 0:
+        evidence.append(
+            f"Coverage note: {omitted} additional non-failing check records omitted; all reported failures are shown"
+        )
+    if malformed:
+        evidence.append(
+            f"Coverage incomplete: {malformed} malformed check records could not be interpreted"
+        )
+    if not result:
         evidence.append(f"No check runs reported for {head}")
-    return evidence[:30], None
+    return evidence, None
 
 
 def _state_root(state: Path) -> Path:
@@ -195,7 +214,7 @@ def _write_history(path: Path, history: list[dict[str, Any]]) -> None:
 def _history_for_cards(root: Path) -> list[dict[str, Any]]:
     entries = list(enumerate(_read_history(_history_path(root))))
     entries.sort(key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
-    return [item for _, item in entries[:100]]
+    return [item for _, item in entries]
 
 
 def _media_for_cards(
@@ -365,7 +384,7 @@ def _reviews(
         entry = latest.get((card["repository"], card["number"], card["head"]))
         if entry:
             card["decision"] = entry["action"]
-    return {"cards": cards, "history": history, "errors": errors}
+    return {"cards": cards, "history": history[:100], "errors": errors}
 
 
 def _decide(
@@ -421,7 +440,7 @@ def _decide(
                 "at": int(time.time()),
             }
         )
-        _write_history(history_path, history[-1000:])
+        _write_history(history_path, history)
     return 200, {"ok": True}
 
 

@@ -8,6 +8,13 @@ private enum LaneDelivery: String, Codable {
     case waiting
     case replied
     case uncertain
+    case failed
+}
+
+private enum LaneStatusCheck {
+    case replied
+    case pending
+    case failed
 }
 
 private struct LegacyChatLine: Codable, Identifiable {
@@ -27,6 +34,7 @@ private struct LaneMessage: Codable, Identifiable {
     var reply: String?
     var replyMedia: [ChatMedia]
     var statusNote: String?
+    var attachment: ThreadAttachment? = nil
 }
 
 /// A native chat surface backed only by destinations returned from the paired host.
@@ -36,9 +44,13 @@ struct LaneThreads: View {
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
     @State private var messagesByLane: [String: [LaneMessage]] = [:]
+    @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
+    @State private var uploadNoticeByLane: [String: String] = [:]
     @State private var draft = ""
     @State private var refreshing = false
     @State private var sendingIDs = Set<UUID>()
+    @State private var attachmentTasks: [UUID: Task<Void, Never>] = [:]
+    @State private var dispatchedAttachmentIDs = Set<UUID>()
     @State private var chooseLane = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
@@ -48,6 +60,11 @@ struct LaneThreads: View {
 
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
     private var messages: [LaneMessage] { messagesByLane[selectedLaneID] ?? [] }
+    private var selectedScope: AttachmentScope { AttachmentScope(origin: origin, laneID: selectedLaneID) }
+    private var attachmentDraftKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "draft") }
+    private var draftAttachments: [ThreadAttachment] {
+        attachmentsByDraftKey[attachmentDraftKey] ?? []
+    }
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
         Binding(get: { draft }, set: { value in
@@ -57,7 +74,7 @@ struct LaneThreads: View {
         })
     }
     private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct" else { return nil }
+        guard selectedLane?.id == "instinct", draftAttachments.isEmpty else { return nil }
         return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
     }
 
@@ -191,12 +208,27 @@ struct LaneThreads: View {
 
     @ViewBuilder private func messageRow(_ message: LaneMessage) -> some View {
         VStack(alignment: .trailing, spacing: 4) {
-            HStack {
-                Spacer(minLength: 40)
-                Text(message.text)
-                    .font(.body).foregroundStyle(.white)
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+            if !message.text.isEmpty {
+                HStack {
+                    Spacer(minLength: 40)
+                    Text(message.text)
+                        .font(.body).foregroundStyle(.white)
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                }
+            }
+            if let attachment = message.attachment {
+                HStack(spacing: 9) {
+                    AttachmentThumbnail(attachment: attachment,
+                                        scope: AttachmentScope(origin: origin, laneID: message.laneID))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(attachment.name).font(.caption.weight(.medium)).lineLimit(1)
+                        Text(attachment.kind.capitalized).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .padding(9)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }
             deliveryLabel(message)
         }
@@ -249,10 +281,26 @@ struct LaneThreads: View {
                     .accessibilityIdentifier("lane-cancel-\(message.id.uuidString)")
             }
             .font(.caption).foregroundStyle(.secondary)
-        case .sending: Text("Sending…").font(.caption).foregroundStyle(.secondary)
+        case .sending:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text(message.statusNote ?? message.attachment.map { "Uploading \($0.name)…" } ?? "Sending…")
+                if message.attachment != nil && !dispatchedAttachmentIDs.contains(message.id) {
+                    Button("Cancel") { cancelAttachmentPreparation(message) }
+                        .accessibilityIdentifier("lane-cancel-upload-\(message.id.uuidString)")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
         case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
         case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        case .failed:
+            HStack(spacing: 8) {
+                Text(message.statusNote ?? "This assistant couldn’t accept the attachment.")
+                Button("Remove") { removeFailedMessage(message) }
+                    .accessibilityIdentifier("lane-remove-failed-\(message.id.uuidString)")
+            }
+            .font(.caption).foregroundStyle(.red)
         }
     }
 
@@ -260,7 +308,7 @@ struct LaneThreads: View {
         VStack(spacing: 6) {
             Divider()
             HStack(alignment: .bottom, spacing: 10) {
-                TextField(selectedLane == nil ? "Choose a recipient" : "iMessage",
+                TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
                           text: draftBinding, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.plain)
                     .focused($composerFocused)
@@ -278,6 +326,23 @@ struct LaneThreads: View {
             .padding(.horizontal, 15).padding(.vertical, 11)
             .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(.horizontal, 12).padding(.bottom, 6)
+            if let lane = selectedLane {
+                AttachmentComposer(
+                    scope: selectedScope,
+                    laneName: lane.name,
+                    supported: lane.attachments == true,
+                    attachments: draftAttachments,
+                    onAdd: addDraftAttachment,
+                    onRemove: removeDraftAttachment
+                )
+                .padding(.horizontal, 18)
+                .padding(.bottom, 5)
+            }
+            if let notice = uploadNoticeByLane[selectedLaneID] {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            }
             if let messagesURL {
                 Link(destination: messagesURL) {
                     Label("Open in Messages", systemImage: "arrow.up.right.message")
@@ -291,7 +356,8 @@ struct LaneThreads: View {
     }
 
     private var canSend: Bool {
-        selectedLane != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        selectedLane != nil &&
+            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty)
     }
 
     private var composerBackground: Color {
@@ -318,8 +384,12 @@ struct LaneThreads: View {
             messagesByLane = [:]
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
-            lanes = prior.map { ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false) }
+            lanes = prior.map {
+                ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
+                         attachments: $0.attachments)
+            }
             draft = ""
+            for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
             restoreLaneMessages()
         }
         do {
@@ -339,7 +409,10 @@ struct LaneThreads: View {
         } catch {
             guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
             client = next
-            lanes = lanes.map { ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false) }
+            lanes = lanes.map {
+                ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
+                         attachments: $0.attachments)
+            }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
             persistMessages()
         }
@@ -368,6 +441,50 @@ struct LaneThreads: View {
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        restoreDraftAttachments(selectedScope)
+    }
+
+    private func restoreDraftAttachments(_ scope: AttachmentScope) {
+        let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode([ThreadAttachment].self, from: data) else {
+            attachmentsByDraftKey[key] = []
+            return
+        }
+        let valid = saved.prefix(1).filter { ThreadAttachmentStore.contains($0, scope: scope) }
+        attachmentsByDraftKey[key] = Array(valid)
+    }
+
+    private func saveDraftAttachments(_ attachments: [ThreadAttachment], scope: AttachmentScope) {
+        let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
+        attachmentsByDraftKey[key] = Array(attachments.prefix(1))
+        if let data = try? JSONEncoder().encode(attachmentsByDraftKey[key]) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func addDraftAttachment(_ scope: AttachmentScope, _ attachment: ThreadAttachment) {
+        guard origin == scope.origin,
+              lanes.first(where: { $0.id == scope.laneID })?.attachments == true else {
+            ThreadAttachmentStore.remove(attachment, scope: scope)
+            if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "This lane does not support attachments." }
+            return
+        }
+        let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
+        var current = attachmentsByDraftKey[key] ?? []
+        guard current.isEmpty else {
+            ThreadAttachmentStore.remove(attachment, scope: scope)
+            return
+        }
+        current.append(attachment)
+        saveDraftAttachments(current, scope: scope)
+        uploadNoticeByLane[scope.laneID] = nil
+    }
+
+    private func removeDraftAttachment(_ scope: AttachmentScope, _ attachment: ThreadAttachment) {
+        let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
+        let current = attachmentsByDraftKey[key] ?? []
+        saveDraftAttachments(current.filter { $0.id != attachment.id }, scope: scope)
     }
 
     private func migrateLegacyInstinctHistory() {
@@ -392,7 +509,7 @@ struct LaneThreads: View {
             guard known.insert(userLine.turnID).inserted else { continue }
             let answer = byTurn[userLine.turnID]?.last
             let answerText = answer?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let oldUncertain = answerText.localizedCaseInsensitiveContains("delivery status is uncertain")
+            let oldUncertain = answerText == "Delivery status is uncertain. Check Instinct before sending again."
             let hasReply = !answerText.isEmpty && !oldUncertain
             let uncertain = !hasReply
             imported.append(LaneMessage(
@@ -449,13 +566,21 @@ struct LaneThreads: View {
 
     private func sendDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachment = draftAttachments.first
         guard canSend, let lane = selectedLane else { return }
+        guard attachment == nil || lane.attachments == true else {
+            uploadNoticeByLane[lane.id] = "This assistant does not support attachments. Choose a supported lane."
+            return
+        }
+        let scope = selectedScope
         draft = ""
         UserDefaults.standard.set("", forKey: draftKey)
         let message = LaneMessage(id: UUID(), laneID: lane.id, text: text,
                                   createdAt: Date(), delivery: .queued,
                                   reply: nil, replyMedia: [],
-                                  statusNote: lane.online ? nil : "Queued · \(lane.name) is offline")
+                                  statusNote: lane.online ? nil : "Queued · \(lane.name) is offline",
+                                  attachment: attachment)
+        if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
         composerFocused = true
@@ -463,8 +588,31 @@ struct LaneThreads: View {
     }
 
     private func cancelQueued(_ id: UUID) {
+        guard let item = messages.first(where: { $0.id == id && $0.delivery == .queued }) else { return }
         mutateMessages(laneID: selectedLaneID) { values in
             values.removeAll { $0.id == id && $0.delivery == .queued }
+        }
+        if let attachment = item.attachment {
+            ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
+        }
+    }
+
+    private func cancelAttachmentPreparation(_ item: LaneMessage) {
+        guard item.delivery == .sending,
+              item.attachment != nil,
+              !dispatchedAttachmentIDs.contains(item.id) else { return }
+        attachmentTasks[item.id]?.cancel()
+        mutateMessages(laneID: item.laneID) { values in values.removeAll { $0.id == item.id } }
+        if let attachment = item.attachment {
+            ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
+        }
+    }
+
+    private func removeFailedMessage(_ item: LaneMessage) {
+        guard item.delivery == .failed else { return }
+        mutateMessages(laneID: item.laneID) { values in values.removeAll { $0.id == item.id } }
+        if let attachment = item.attachment {
+            ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
         }
     }
 
@@ -490,25 +638,62 @@ struct LaneThreads: View {
 
     private func send(_ item: LaneMessage, using client: InstinctChatClient,
                       expectedOrigin: String, laneName: String) {
-        Task {
+        let task = Task {
             defer {
                 sendingIDs.remove(item.id)
+                attachmentTasks[item.id] = nil
+                dispatchedAttachmentIDs.remove(item.id)
                 if origin == expectedOrigin { flushQueuedMessages() }
             }
+            var upload: ChatUpload?
+            if let attachment = item.attachment {
+                guard origin == expectedOrigin else { return }
+                update(item.id, laneID: item.laneID) {
+                    $0.statusNote = "Preparing \(attachment.name)…"
+                }
+                do {
+                    upload = try await Task.detached(priority: .userInitiated) {
+                        try ThreadAttachmentStore.upload(
+                            attachment,
+                            scope: AttachmentScope(origin: expectedOrigin, laneID: item.laneID)
+                        )
+                    }.value
+                } catch {
+                    if Task.isCancelled { return }
+                    guard origin == expectedOrigin else { return }
+                    update(item.id, laneID: item.laneID) {
+                        $0.delivery = .failed
+                        $0.statusNote = "\(attachment.name) is unavailable. Remove it and attach it again."
+                    }
+                    return
+                }
+                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                dispatchedAttachmentIDs.insert(item.id)
+                update(item.id, laneID: item.laneID) {
+                    $0.statusNote = "Uploading \(attachment.name)…"
+                }
+            }
             do {
-                let turn = try await client.send(id: item.id, text: item.text, lane: item.laneID)
+                let turn = try await client.send(id: item.id, text: item.text,
+                                                 lane: item.laneID, attachment: upload)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
-                if turn.state == "pending" {
+                if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
-            } catch InstinctClientError.server(503) {
+            } catch InstinctClientError.notSent {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
                     $0.delivery = .queued
                     $0.statusNote = "Queued · \(laneName) is offline"
                 }
                 setLaneOnline(laneID: item.laneID, online: false)
+            } catch InstinctClientError.server(422) {
+                guard origin == expectedOrigin else { return }
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .failed
+                    $0.statusNote = "This assistant does not support this attachment. Nothing was sent."
+                }
             } catch {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
@@ -518,58 +703,64 @@ struct LaneThreads: View {
                 startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
             }
         }
+        if item.attachment != nil { attachmentTasks[item.id] = task }
     }
 
     private func recheckPendingMessages() {
         guard let client else { return }
-        let expectedOrigin = origin
         for message in messages where message.delivery == .waiting || message.delivery == .uncertain {
-            if message.delivery == .waiting {
-                startPolling(id: message.id, laneID: message.laneID,
-                             client: client, origin: expectedOrigin)
-            } else {
-                Task { await checkStatus(for: message.id, laneID: message.laneID) }
-            }
+            startPolling(id: message.id, laneID: message.laneID, client: client, origin: origin)
         }
     }
 
     private func startPolling(id: UUID, laneID: String, client: InstinctChatClient,
                               origin expectedOrigin: String) {
-        guard !polling.contains(id) else { return }
-        polling.insert(id)
+        guard polling.insert(id).inserted else { return }
         Task {
             defer { polling.remove(id) }
-            for _ in 0..<20 {
-                guard origin == expectedOrigin else { return }
-                try? await Task.sleep(for: .seconds(3))
-                do {
-                    let turn = try await client.status(id: id, lane: laneID)
-                    guard origin == expectedOrigin else { return }
-                    apply(turn, laneID: laneID, origin: expectedOrigin)
-                    if turn.state != "pending" { return }
-                } catch { return }
+            let baseDelay = laneID == "instinct" ? 0.5 : 3.0
+            let maximumDelay = laneID == "instinct" ? 8.0 : 30.0
+            var delay = baseDelay
+            while !Task.isCancelled, scenePhase == .active, origin == expectedOrigin {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard origin == expectedOrigin, scenePhase == .active,
+                      messagesByLane[laneID]?.contains(where: { $0.id == id && $0.delivery != .replied }) == true
+                else { return }
+                switch await checkStatus(for: id, laneID: laneID, schedulePolling: false) {
+                case .replied: return
+                case .pending: delay = baseDelay
+                case .failed: delay = min(maximumDelay, max(baseDelay, delay * 2))
+                }
             }
         }
     }
 
-    private func checkStatus(for id: UUID, laneID: String) async {
-        guard let client else { return }
+    private func checkStatus(for id: UUID, laneID: String,
+                             schedulePolling: Bool = true) async -> LaneStatusCheck {
+        guard let client else { return .failed }
         let expectedOrigin = origin
         do {
             let turn = try await client.status(id: id, lane: laneID)
-            guard origin == expectedOrigin else { return }
+            guard origin == expectedOrigin else { return .failed }
             apply(turn, laneID: laneID, origin: expectedOrigin)
-            if turn.state == "pending" {
+            if turn.state == "replied" { return .replied }
+            if schedulePolling {
                 startPolling(id: id, laneID: laneID, client: client, origin: expectedOrigin)
             }
+            return .pending
         } catch {
-            guard origin == expectedOrigin else { return }
-            update(id, laneID: laneID) { $0.statusNote = "Could not check delivery. Your message was not resent." }
+            guard origin == expectedOrigin else { return .failed }
+            update(id, laneID: laneID) {
+                if $0.delivery != .replied { $0.statusNote = "Checking again when connected. No resend." }
+            }
+            return .failed
         }
     }
 
     private func apply(_ turn: ChatTurn, laneID: String, origin expectedOrigin: String) {
         guard origin == expectedOrigin, turn.lane == nil || turn.lane == laneID else { return }
+        let existing = messagesByLane[laneID]?.first(where: { $0.id == turn.id })
+        guard let existing, existing.text == turn.text else { return }
         update(turn.id, laneID: laneID) { message in
             guard message.delivery != .replied, message.text == turn.text else { return }
             switch turn.state {
@@ -582,10 +773,15 @@ struct LaneThreads: View {
                 message.delivery = .waiting
                 message.statusNote = nil
             case "uncertain":
+                guard message.delivery != .waiting else { return }
                 message.delivery = .uncertain
                 message.statusNote = "Delivery uncertain. Check status before retrying."
             default: break
             }
+        }
+        if turn.state == "pending" || turn.state == "replied",
+           let attachment = existing.attachment {
+            ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: expectedOrigin, laneID: laneID))
         }
     }
 
@@ -599,7 +795,8 @@ struct LaneThreads: View {
     private func setLaneOnline(laneID: String, online: Bool) {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
-                                kind: lanes[index].kind, online: online)
+                                kind: lanes[index].kind, online: online,
+                                attachments: lanes[index].attachments)
     }
 }
 

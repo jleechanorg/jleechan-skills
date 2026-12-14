@@ -13,11 +13,11 @@ class MaironReviewTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.state = Path(self.temporary.name)
         self.repositories = {
-            "jleechanorg/mairon": {
+            "example-org/mairon": {
                 "workflow": "Mairon staged review",
                 "decisions": True,
             },
-            "jleechanorg/roadmap": {"workflow": "Roadmap review", "decisions": False},
+            "example-org/roadmap": {"workflow": "Roadmap review", "decisions": False},
         }
         (self.state / "repositories.json").write_text(json.dumps(self.repositories))
         self.head = "a" * 40
@@ -63,11 +63,12 @@ class MaironReviewTests(unittest.TestCase):
         self.assertTrue(response["cards"][0]["decisions"])
         self.assertEqual(response["cards"][1]["workflow"], "Roadmap review")
         evidence = response["cards"][0]["evidence"]
-        self.assertIn("PR body: Stage 4 review is ready.", evidence)
-        self.assertIn("PR body: Evidence: 18 tests pass.", evidence)
+        self.assertTrue(evidence[0].startswith("PR body claim (unverified):"))
+        self.assertIn("Stage 4 review is ready.", evidence[0])
+        self.assertIn("Evidence: 18 tests pass.", evidence[0])
         self.assertFalse(any("secret-value" in item for item in evidence))
-        self.assertTrue(any("contract-tests: success" in item for item in evidence))
-        self.assertFalse(any("stale" in item for item in evidence))
+        self.assertTrue(any(f"contract-tests: success (at {self.head})" in item for item in evidence))
+        self.assertTrue(any(f"stale: failure (at different revision {'b' * 40})" in item for item in evidence))
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(args[0] == "pr" for args in calls))
 
@@ -80,7 +81,7 @@ class MaironReviewTests(unittest.TestCase):
 
         body = {
             "op": "decide",
-            "repository": "jleechanorg/mairon",
+            "repository": "example-org/mairon",
             "number": 12,
             "head": self.head,
             "action": "approve",
@@ -88,7 +89,7 @@ class MaironReviewTests(unittest.TestCase):
         with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
             status, response = handle(self.state, body)
         self.assertEqual((status, response), (200, {"ok": True}))
-        self.assertEqual(calls, [("api", "repos/jleechanorg/mairon/pulls/12")])
+        self.assertEqual(calls, [("api", "repos/example-org/mairon/pulls/12")])
         history = json.loads((self.state / "reviews/history.json").read_text())
         self.assertEqual(
             {
@@ -96,7 +97,7 @@ class MaironReviewTests(unittest.TestCase):
                 for key in ("repository", "number", "head", "action")
             },
             {
-                "repository": "jleechanorg/mairon",
+                "repository": "example-org/mairon",
                 "number": 12,
                 "head": self.head,
                 "action": "approve",
@@ -120,7 +121,7 @@ class MaironReviewTests(unittest.TestCase):
                     self.state,
                     {
                         "op": "decide",
-                        "repository": "jleechanorg/mairon",
+                        "repository": "example-org/mairon",
                         "number": 12,
                         "head": self.head,
                         "action": "request changes",
@@ -139,7 +140,7 @@ class MaironReviewTests(unittest.TestCase):
                 self.state,
                 {
                     "op": "decide",
-                    "repository": "jleechanorg/mairon",
+                    "repository": "example-org/mairon",
                     "number": 12,
                     "head": self.head,
                     "action": "approve",
@@ -149,7 +150,7 @@ class MaironReviewTests(unittest.TestCase):
         self.assertFalse((self.state / "reviews/history.json").exists())
 
     def test_unlisted_or_decision_disabled_repo_is_never_queried(self):
-        for repository in ("someone/else", "jleechanorg/roadmap"):
+        for repository in ("someone/else", "example-org/roadmap"):
             with (
                 self.subTest(repository=repository),
                 patch("scripts.mairon_reviews._run_gh") as gh,
@@ -203,8 +204,8 @@ class MaironReviewTests(unittest.TestCase):
         )
 
     def test_media_is_local_metadata_bound_to_exact_repository_number_and_head(self):
-        key = f"jleechanorg/mairon#12@{self.head}"
-        old_key = f"jleechanorg/mairon#12@{'b' * 40}"
+        key = f"example-org/mairon#12@{self.head}"
+        old_key = f"example-org/mairon#12@{'b' * 40}"
         turn_id = "12345678-1234-4234-8234-123456789abc"
         (self.state / "review-media.json").write_text(
             json.dumps(
@@ -228,7 +229,7 @@ class MaironReviewTests(unittest.TestCase):
                             ],
                         }
                     ],
-                    f"jleechanorg/roadmap#12@{self.head}": [
+                    f"example-org/roadmap#12@{self.head}": [
                         {
                             "lane": "visual_review",
                             "turnID": turn_id,
@@ -264,12 +265,12 @@ class MaironReviewTests(unittest.TestCase):
         mairon_card = next(
             card
             for card in response["cards"]
-            if card["repository"] == "jleechanorg/mairon"
+            if card["repository"] == "example-org/mairon"
         )
         roadmap_card = next(
             card
             for card in response["cards"]
-            if card["repository"] == "jleechanorg/roadmap"
+            if card["repository"] == "example-org/roadmap"
         )
         self.assertEqual(
             mairon_card["media"],
@@ -293,14 +294,14 @@ class MaironReviewTests(unittest.TestCase):
     ):
         history = [
             {
-                "repository": "jleechanorg/mairon",
+                "repository": "example-org/mairon",
                 "number": 12,
                 "head": self.head,
                 "action": "approve",
                 "at": 100,
             },
             {
-                "repository": "jleechanorg/mairon",
+                "repository": "example-org/mairon",
                 "number": 12,
                 "head": self.head,
                 "action": "request changes",
@@ -343,9 +344,130 @@ class MaironReviewTests(unittest.TestCase):
         card = next(
             card
             for card in response["cards"]
-            if card["repository"] == "jleechanorg/mairon"
+            if card["repository"] == "example-org/mairon"
         )
         self.assertEqual(card["decision"], "request changes")
+
+    def test_checks_without_sha_are_unverified_and_all_failures_survive_summary(self):
+        checks = [
+            {"name": f"passing-{index}", "status": "completed", "conclusion": "success"}
+            for index in range(32)
+        ]
+        checks.extend(
+            [
+                {"name": "late-failure", "status": "completed", "conclusion": "failure"},
+                {
+                    "headSha": "b" * 40,
+                    "name": "other-revision-failure",
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
+                None,
+            ]
+        )
+
+        def gh(*args):
+            repo = args[args.index("--repo") + 1]
+            return [
+                {
+                    "number": 12,
+                    "title": "Review",
+                    "headRefOid": self.head,
+                    "url": f"https://github.com/{repo}/pull/12",
+                    "body": "",
+                    "statusCheckRollup": checks,
+                }
+            ]
+
+        with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
+            status, response = handle(self.state, {"op": "reviews"})
+        self.assertEqual(status, 200)
+        evidence = response["cards"][0]["evidence"]
+        self.assertTrue(any("late-failure: failure (revision unverified)" in item for item in evidence))
+        self.assertTrue(any("other-revision-failure: failure (at different revision" in item for item in evidence))
+        self.assertTrue(any("Coverage note: 2 additional non-failing" in item for item in evidence))
+        self.assertTrue(any("Coverage incomplete: 1 malformed" in item for item in evidence))
+        self.assertFalse(any("passing-31" in item for item in evidence))
+
+    def test_card_decision_uses_history_older_than_display_page(self):
+        history = [
+            {
+                "repository": "example-org/mairon",
+                "number": 12,
+                "head": self.head,
+                "action": "approve",
+                "at": 1,
+            }
+        ]
+        history.extend(
+            {
+                "repository": "example-org/mairon",
+                "number": number,
+                "head": "b" * 40,
+                "action": "request changes",
+                "at": number,
+            }
+            for number in range(1, 1101)
+        )
+        (self.state / "reviews").mkdir()
+        (self.state / "reviews/history.json").write_text(json.dumps(history))
+
+        def gh(*args):
+            repo = args[args.index("--repo") + 1]
+            return [
+                {
+                    "number": 12,
+                    "title": "Review",
+                    "headRefOid": self.head,
+                    "url": f"https://github.com/{repo}/pull/12",
+                    "body": "",
+                    "statusCheckRollup": [],
+                }
+            ]
+
+        with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
+            status, response = handle(self.state, {"op": "reviews"})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(response["history"]), 100)
+        card = next(
+            card
+            for card in response["cards"]
+            if card["repository"] == "example-org/mairon"
+        )
+        self.assertEqual(card["decision"], "approve")
+
+    def test_new_decision_retains_complete_local_history(self):
+        (self.state / "reviews").mkdir()
+        history = [
+            {
+                "repository": "example-org/mairon",
+                "number": number,
+                "head": self.head,
+                "action": "approve",
+                "at": number,
+            }
+            for number in range(1, 1002)
+        ]
+        (self.state / "reviews/history.json").write_text(json.dumps(history))
+        with patch(
+            "scripts.mairon_reviews._run_gh",
+            return_value={"state": "open", "head": {"sha": self.head}},
+        ):
+            status, _ = handle(
+                self.state,
+                {
+                    "op": "decide",
+                    "repository": "example-org/mairon",
+                    "number": 2000,
+                    "head": self.head,
+                    "action": "request changes",
+                },
+            )
+        self.assertEqual(status, 200)
+        written = json.loads((self.state / "reviews/history.json").read_text())
+        self.assertEqual(len(written), 1002)
+        self.assertEqual(written[0]["number"], 1)
+        self.assertEqual(written[-1]["number"], 2000)
 
 
 if __name__ == "__main__":

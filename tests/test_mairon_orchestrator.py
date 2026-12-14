@@ -212,6 +212,7 @@ class OrchestratorTests(unittest.TestCase):
                 }
             },
             "threads": {},
+            "scope": self.service.ledger.scope,
         }
         (state_dir / "turns.json").write_text(json.dumps(data))
         (state_dir / "turns.json").chmod(0o600)
@@ -232,6 +233,7 @@ class OrchestratorTests(unittest.TestCase):
                 }
             },
             "threads": {},
+            "scope": self.service.ledger.scope,
         }
         self.service.ledger.data = data
         self.service.ledger._save()
@@ -245,6 +247,88 @@ class OrchestratorTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(restarted.status(ID1)["state"], "replied")
         self.assertEqual(len([c for c, _ in self.fake.calls if "exec" in c]), 1)
+
+    def test_pending_state_cannot_be_recovered_in_another_lane_or_checkout(self):
+        self.service.ledger.data["turns"][ID1] = {
+            "id": ID1,
+            "lane": "mac",
+            "text": "pending from the original scope",
+            "reply": None,
+            "state": "pending",
+            "attempted": False,
+        }
+        self.service.ledger._save()
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "linux", self.repo, self.codex_path, self.fake)
+        other_repo = self.root / "other-repo"
+        other_repo.mkdir()
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "mac", other_repo, self.codex_path, self.fake)
+        self.service.ledger.data["turns"][ID1]["lane"] = "linux"
+        self.service.ledger._save()
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "mac", self.repo, self.codex_path, self.fake)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_unbound_pending_state_fails_closed_without_reexecution(self):
+        data = {
+            "turns": {
+                ID1: {
+                    "id": ID1,
+                    "lane": "mac",
+                    "text": "ambiguous old prompt",
+                    "reply": None,
+                    "state": "pending",
+                    "attempted": False,
+                }
+            },
+            "threads": {},
+        }
+        self.service.ledger.data = data
+        self.service.ledger._save()
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "mac", self.repo, self.codex_path, self.fake)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_checkout_metadata_change_invalidates_recovery_scope(self):
+        self.service.ledger.data["turns"][ID1] = {
+            "id": ID1,
+            "lane": "mac",
+            "text": "pending from the previous checkout",
+            "reply": None,
+            "state": "pending",
+            "attempted": False,
+        }
+        self.service.ledger._save()
+        (self.repo / ".git").mkdir()
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "mac", self.repo, self.codex_path, self.fake)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_clear_unavailable_mode_checks_login_before_creating_a_worker(self):
+        self.service.ledger.data["unavailable"]["mac"] = "usage limit"
+        self.service.ledger.data["turns"][ID1] = {
+            "id": ID1,
+            "lane": "mac",
+            "text": "queued before outage",
+            "reply": None,
+            "state": "pending",
+            "attempted": False,
+        }
+        self.service.ledger._save()
+        self.fake.returncode = 1
+        maintenance = Orchestrator(
+            self.state,
+            "mac",
+            self.repo,
+            self.codex_path,
+            self.fake,
+            dispatch=False,
+        )
+        self.assertIsNone(maintenance.worker)
+        self.assertFalse(maintenance.clear_unavailable(requeue=False))
+        self.assertTrue(maintenance.ledger.unavailable("mac"))
+        self.assertEqual([command[1:] for command, _ in self.fake.calls], [["login", "status"]])
 
     def test_bearer_file_must_be_owner_only_and_codex_must_exist(self):
         self.state.chmod(0o644)

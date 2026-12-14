@@ -9,23 +9,39 @@ import json
 import mimetypes
 import os
 import re
+import sqlite3
 import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
+import weakref
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
     from .mairon_routing import SYSTEM_HEADER
+    from .mairon_upload import (
+        MAX_ENCODED_BYTES,
+        decode_attachment,
+        private_file,
+        supports_attachments,
+    )
 except ImportError:
     from mairon_routing import SYSTEM_HEADER
+    from mairon_upload import (
+        MAX_ENCODED_BYTES,
+        decode_attachment,
+        private_file,
+        supports_attachments,
+    )
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9._+@-]{3,254}$")
 REPLY = re.compile(r"^MAIRON\s+([0-9a-fA-F-]{36})\s*\|\s*(.*)$", re.DOTALL)
@@ -98,8 +114,6 @@ class HTTPSLane:
                 payload = response.read(65536)
                 return json.loads(payload)
         except urllib.error.HTTPError as exc:
-            if exc.code == 503:
-                raise BridgeError("destination reports not sent") from exc
             raise BridgeError("destination is unavailable") from exc
         except (
             OSError,
@@ -266,6 +280,36 @@ class Store:
         self.state = state
         self.path = state / "chat-ledger.json"
         self.lock = threading.RLock()
+        self.locks = weakref.WeakValueDictionary()
+        self.changed = threading.Condition(self.lock)
+
+    def wait_for_reply(self, key, seconds):
+        with self.changed:
+
+            def terminal():
+                item = self.read().get(key)
+                return not item or item["state"] == "replied"
+
+            self.changed.wait_for(terminal, timeout=seconds)
+
+    def turn_lock(self, key):
+        with self.lock:
+            return self.locks.setdefault(key, threading.RLock())
+
+    def snapshot(self):
+        with self.lock:
+            return self.read()
+
+    def commit(self, key, snapshot):
+        # Merge just this turn; another recipient may have progressed during I/O.
+        with self.lock:
+            current = self.read()
+            if key in snapshot:
+                current[key] = snapshot[key]
+            else:
+                current.pop(key, None)
+            self.write(current)
+            self.changed.notify_all()
 
     def read(self):
         try:
@@ -320,6 +364,7 @@ class Imessage:
         if peer and not IDENTIFIER.fullmatch(peer):
             raise BridgeError("configured peer is invalid")
         self.peer, self.executable, self.run = peer, executable, run
+        self.last_full_read = 0.0
 
     def command(self, *args):
         try:
@@ -341,6 +386,20 @@ class Imessage:
     def chat_id(self):
         if not self.peer:
             raise BridgeError("configured iMessage peer is unavailable")
+        if self.run is subprocess.run:
+            database = Path.home() / "Library/Messages/chat.db"
+            try:
+                with closing(
+                    sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+                ) as db:
+                    ids = db.execute(
+                        "SELECT rowid FROM chat WHERE chat_identifier=? AND service_name='iMessage' AND style=45",
+                        (self.peer,),
+                    ).fetchall()
+                if len(ids) == 1:
+                    return str(ids[0][0])
+            except sqlite3.Error:
+                pass
         try:
             chats = self.rows(self.command("chats", "--limit", "500", "--json"))
         except TypeError as exc:
@@ -363,9 +422,11 @@ class Imessage:
             )
         return str(matches[0]["id"])
 
-    def send(self, text):
-        chat = self.chat_id()
-        self.command("send", "--chat-id", chat, "--service", "imessage", "--text", text)
+    def send(self, text, chat, path=None):
+        args = ["send", "--chat-id", chat, "--service", "imessage", "--text", text]
+        if path is not None:
+            args.extend(["--file", str(path)])
+        self.command(*args)
 
     @staticmethod
     def _attachment_id(value):
@@ -403,30 +464,85 @@ class Imessage:
             output.append({"id": identifier, "kind": kind, "label": label})
         return output
 
-    def matched_message(self, message_id):
-        chat = self.chat_id()
+    def indexed_replies(self, database, identifiers):
+        """Use read-only, exact peer + turn lookups for text receipts outside the recent window."""
+        found = {}
+        if not self.peer or not identifiers:
+            return found
         try:
-            messages = self.rows(
-                self.command("history", "--chat-id", chat, "--limit", "100", "--json")
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                for identifier in identifiers:
+                    rows = db.execute(
+                        """SELECT m.text FROM message m
+                           JOIN chat_message_join j ON j.message_id = m.rowid
+                           JOIN chat c ON c.rowid = j.chat_id
+                           JOIN handle h ON h.rowid = m.handle_id
+                           WHERE c.chat_identifier = ? AND h.id = ?
+                             AND m.is_from_me = 0 AND m.service = 'iMessage'
+                             AND m.cache_has_attachments = 0
+                             AND m.text LIKE ? ORDER BY m.date DESC LIMIT 4""",
+                        (self.peer, self.peer, "MAIRON " + identifier + " |%"),
+                    )
+                    for (text,) in rows:
+                        match = REPLY.match(text.strip())
+                        if (
+                            match
+                            and match.group(1).lower() == identifier
+                            and match.group(2).strip()
+                        ):
+                            found[identifier] = {
+                                "reply": match.group(2).strip(),
+                                "media": [],
+                            }
+                            break
+        except sqlite3.Error:
+            # Older schemas or unavailable Messages access use the CLI reader.
+            return {}
+        return found
+
+    def replies(self, identifiers):
+        if self.run is subprocess.run:
+            indexed = self.indexed_replies(
+                Path.home() / "Library/Messages/chat.db", identifiers
             )
-        except TypeError as exc:
-            raise BridgeError("Messages history is unreadable") from exc
-        if not isinstance(messages, list):
-            raise BridgeError("Messages history is invalid")
+            if indexed or time.monotonic() - self.last_full_read < 15:
+                return indexed
+            self.last_full_read = time.monotonic()
+        chat = self.chat_id()
+        messages = self.rows(
+            self.command(
+                "history",
+                "--chat-id",
+                chat,
+                "--limit",
+                "100",
+                "--attachments",
+                "--json",
+            )
+        )
+        found = {}
         for message in messages:
-            if not isinstance(message, dict) or message.get("is_from_me", True):
-                continue
-            if message.get("sender") != self.peer:
+            if (
+                not isinstance(message, dict)
+                or message.get("is_from_me") is not False
+                or message.get("sender") != self.peer
+            ):
                 continue
             text = message.get("text")
-            if not isinstance(text, str):
+            match = REPLY.match(text.strip()) if isinstance(text, str) else None
+            if not match:
                 continue
-            match = REPLY.match(text.strip())
-            if match and match.group(1).lower() == message_id.lower():
-                answer = match.group(2).strip()
-                if answer:
-                    return {"reply": answer, "media": self._media(message)}
-        return None
+            identifier, answer = match.group(1).lower(), match.group(2).strip()
+            if identifier in identifiers and answer:
+                found.setdefault(
+                    identifier, {"reply": answer, "media": self._media(message)}
+                )
+        return found
+
+    def matched_message(self, message_id):
+        return self.replies({message_id}).get(message_id)
 
     def attachment(self, message_id, attachment_id):
         chat = self.chat_id()
@@ -470,7 +586,7 @@ class Imessage:
                 if not mime.startswith(("image/", "video/")):
                     break
                 try:
-                    path = Path(source).resolve(strict=True)
+                    path = Path(source).expanduser().resolve(strict=True)
                     if not path.is_file() or path.stat().st_size > MAX_MEDIA:
                         break
                     data = path.read_bytes()
@@ -482,6 +598,33 @@ class Imessage:
         raise BridgeError("attachment is unavailable")
 
 
+def reconcile_replies(store, imsg, *, indexed_only=False):
+    """Read only peer receipts. This path has no send or worker operation."""
+    pending = {
+        turn["id"]
+        for key, turn in store.snapshot().items()
+        if key == "instinct:" + turn["id"] and turn["state"] in ("pending", "uncertain")
+    }
+    if not pending:
+        return 0
+    matches = (
+        imsg.indexed_replies(Path.home() / "Library/Messages/chat.db", pending)
+        if indexed_only and imsg.run is subprocess.run
+        else imsg.replies(pending)
+    )
+    count = 0
+    for identifier, reply in matches.items():
+        key = "instinct:" + identifier
+        with store.turn_lock(key):
+            ledger = store.snapshot()
+            item = ledger.get(key)
+            if item and item["state"] in ("pending", "uncertain"):
+                item.update(reply, state="replied")
+                store.commit(key, ledger)
+                count += 1
+    return count
+
+
 def create_handler(
     state: Path,
     bearer: str,
@@ -489,10 +632,30 @@ def create_handler(
     runner=subprocess.run,
     executable="imsg",
     https_factory=None,
+    background=False,
 ):
     store = Store(state)
     imsg = Imessage(peer, executable=executable, run=runner)
     destinations = Destinations(state)
+
+    def watch_replies():
+        def fallback():
+            while not stopped.wait(5):
+                try:
+                    reconcile_replies(store, imsg)
+                except (BridgeError, OSError):
+                    continue
+
+        # A slow attachment history lookup must not delay independent text receipts.
+        threading.Thread(target=fallback, daemon=True).start()
+        while not stopped.wait(0.65):
+            try:
+                reconcile_replies(store, imsg, indexed_only=True)
+            except (BridgeError, OSError):
+                # A read failure does not revoke an already accepted send.
+                continue
+
+    stopped = threading.Event()
 
     def external_lane(lane_id):
         lane = destinations.lane(lane_id)
@@ -502,15 +665,15 @@ def create_handler(
 
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
+        attachments = lane["kind"] == "imessage"
         try:
             if lane["kind"] == "imessage":
                 imsg.chat_id()
             else:
                 _, client = external_lane(lane_id)
-                if (
-                    client.request({"op": "ping", "lane": lane_id}).get("ok")
-                    is not True
-                ):
+                capabilities = client.request({"op": "ping", "lane": lane_id})
+                attachments = supports_attachments(capabilities)
+                if capabilities.get("ok") is not True:
                     raise BridgeError("Destination is offline")
             online = True
         except BridgeError:
@@ -520,10 +683,15 @@ def create_handler(
             "name": lane["name"],
             "kind": lane["kind"],
             "online": online,
+            "attachments": attachments,
         }
 
     def public_turn(item):
-        return {key: value for key, value in item.items() if key != "lane_config"}
+        return {
+            key: value
+            for key, value in item.items()
+            if key not in ("lane_config", "upload")
+        }
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironChat/1"
@@ -557,7 +725,7 @@ def create_handler(
             send_may_be_accepted = False
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if length < 2 or length > 32768:
+                if length < 2 or length > MAX_ENCODED_BYTES + 65536:
                     raise ValueError
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
@@ -600,8 +768,8 @@ def create_handler(
                         or len(attachment_id) > 256
                     ):
                         raise ValueError
-                    with store.lock:
-                        turn = store.read().get(lane_id + ":" + identifier)
+                    with store.turn_lock(lane_id + ":" + identifier):
+                        turn = store.snapshot().get(lane_id + ":" + identifier)
                         if not turn or turn.get("state") != "replied":
                             return self.respond(404, {"error": "attachment not found"})
                         if not any(
@@ -640,23 +808,57 @@ def create_handler(
                 if not isinstance(body.get("id"), str):
                     raise TypeError
                 identifier = str(uuid.UUID(body["id"]))
-                with store.lock:
-                    ledger = store.read()
-                    turn_key = lane_id + ":" + identifier
+                upload = (
+                    decode_attachment(body["attachment"])
+                    if op == "send" and "attachment" in body
+                    else None
+                )
+                signature = (
+                    [upload.name, upload.kind, upload.sha256] if upload else None
+                )
+                turn_key = lane_id + ":" + identifier
+                if background and lane_id == "instinct" and op == "status":
+                    wait = body.get("wait_ms", 0)
+                    if type(wait) is not int or not 0 <= wait <= 10000:
+                        raise ValueError
+                    if wait:
+                        store.wait_for_reply(turn_key, wait / 1000)
+                with store.turn_lock(turn_key):
+                    ledger = store.snapshot()
                     item = ledger.get(turn_key)
+                    if (
+                        op == "send"
+                        and item
+                        and (
+                            item.get("upload") != signature
+                            or item["text"] != body.get("text", "")
+                        )
+                    ):
+                        return self.respond(
+                            409,
+                            {
+                                "error": "This message ID already belongs to another payload"
+                            },
+                        )
                     lane = destinations.lane(lane_id)
                     if item and item.get("lane_config") != {
                         "kind": lane["kind"],
                         "endpoint": lane.get("endpoint"),
                     }:
                         raise BridgeError("destination changed; refusing to reroute")
+                    if (
+                        item
+                        and item.get("state") == "replied"
+                        and op in ("send", "status")
+                    ):
+                        return self.respond(200, public_turn(item))
                     if lane["kind"] in ("https", "dot"):
                         _, remote = external_lane(lane_id)
                         if op == "send":
-                            text = body.get("text")
+                            text = body.get("text", "")
                             if (
                                 not isinstance(text, str)
-                                or not text.strip()
+                                or (not text.strip() and upload is None)
                                 or len(text) > 12000
                             ):
                                 raise ValueError
@@ -672,12 +874,17 @@ def create_handler(
                                 }
                             else:
                                 try:
-                                    if (
-                                        remote.request(
-                                            {"op": "ping", "lane": lane_id}
-                                        ).get("ok")
-                                        is not True
-                                    ):
+                                    caps = remote.request(
+                                        {"op": "ping", "lane": lane_id}
+                                    )
+                                    if upload and not supports_attachments(caps):
+                                        return self.respond(
+                                            422,
+                                            {
+                                                "error": "Attachments unsupported for this destination"
+                                            },
+                                        )
+                                    if caps.get("ok") is not True:
                                         raise BridgeError("Destination is offline")
                                 except BridgeError:
                                     return self.respond(
@@ -685,6 +892,7 @@ def create_handler(
                                         {
                                             "error": "destination is offline",
                                             "not_sent": True,
+                                            "id": identifier,
                                             "state": "pending",
                                             "lane": lane_id,
                                         },
@@ -701,8 +909,9 @@ def create_handler(
                                         "endpoint": lane["endpoint"],
                                     },
                                 }
+                                item["upload"] = signature
                                 ledger[turn_key] = item
-                                store.write(ledger)
+                                store.commit(turn_key, ledger)
                                 request = {
                                     "op": "send",
                                     "id": identifier,
@@ -721,24 +930,18 @@ def create_handler(
                             return self.respond(400, {"error": "invalid operation"})
                         try:
                             if request["op"] == "send":
+                                if upload:
+                                    request["attachment"] = body["attachment"]
                                 send_may_be_accepted = True
                             result = remote.request(request)
-                        except BridgeError as exc:
-                            not_sent = (
-                                request["op"] == "send"
-                                and str(exc) == "destination reports not sent"
-                            )
-                            if request["op"] == "send" and not_sent:
-                                send_may_be_accepted = False
-                                ledger.pop(turn_key, None)
-                                store.write(ledger)
+                        except BridgeError:
+                            # Transport failure after dispatch is never a negative acknowledgment.
                             return self.respond(
-                                503 if not_sent else 502,
+                                502,
                                 {
-                                    "error": "destination unavailable",
-                                    "not_sent": not_sent,
-                                    "state": "pending" if not_sent else "uncertain",
+                                    "error": "delivery status unknown",
                                     "lane": lane_id,
+                                    "id": identifier,
                                 },
                             )
                         if (
@@ -782,26 +985,27 @@ def create_handler(
                                 "text", item.get("text") if item else ""
                             )
                         if op in ("send", "status"):
-                            if not saved["text"]:
+                            saved["upload"] = item.get("upload")
+                            if not saved["text"] and not saved["upload"]:
                                 raise BridgeError(
                                     "destination returned an invalid response"
                                 )
                             ledger[turn_key] = saved
-                            store.write(ledger)
+                            store.commit(turn_key, ledger)
                         result = {
                             key: value
                             for key, value in saved.items()
-                            if key != "lane_config"
+                            if key not in ("lane_config", "upload")
                         }
                         result["lane"] = lane_id
                         if result.get("media") is None:
                             result.pop("media", None)
                         return self.respond(200, result)
                     if op == "send":
-                        text = body.get("text")
+                        text = body.get("text", "")
                         if (
                             not isinstance(text, str)
-                            or not text.strip()
+                            or (not text.strip() and upload is None)
                             or len(text) > 12000
                         ):
                             raise ValueError
@@ -811,6 +1015,7 @@ def create_handler(
                                     "message ID already belongs to different text"
                                 )
                             return self.respond(200, public_turn(item))
+                        chat = imsg.chat_id()
                         # Persist before sending. A crash or delivery error remains uncertain,
                         # and repeated requests never send the same message twice.
                         item = {
@@ -822,8 +1027,9 @@ def create_handler(
                             "media": [],
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
                         }
+                        item["upload"] = signature
                         ledger[turn_key] = item
-                        store.write(ledger)
+                        store.commit(turn_key, ledger)
                         available = ", ".join(
                             f"{entry['id']} ({entry['name']})"
                             for entry in destinations.load().values()
@@ -840,22 +1046,25 @@ def create_handler(
                             + text.strip()
                         )
                         try:
-                            imsg.send(outgoing)
+                            if upload:
+                                with private_file(state, upload) as path:
+                                    imsg.send(outgoing, chat, path)
+                            else:
+                                imsg.send(outgoing, chat)
                             item["state"] = "pending"
                             ledger[turn_key] = item
-                            store.write(ledger)
+                            store.commit(turn_key, ledger)
                         except BridgeError:
                             pass
                         return self.respond(200, public_turn(item))
                     if op == "status":
                         if not item:
                             return self.respond(404, {"error": "message not found"})
-                        if item["state"] in ("pending", "uncertain"):
+                        if not background and item["state"] in ("pending", "uncertain"):
                             try:
                                 answer = imsg.matched_message(identifier)
                             except BridgeError:
                                 answer = None
-                                item["state"] = "uncertain"
                             if answer:
                                 item["reply"], item["media"], item["state"] = (
                                     answer["reply"],
@@ -864,7 +1073,7 @@ def create_handler(
                                 )
                             item["lane"] = lane_id
                             ledger[turn_key] = item
-                            store.write(ledger)
+                            store.commit(turn_key, ledger)
                         return self.respond(200, public_turn(item))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -886,12 +1095,15 @@ def create_handler(
                         {
                             "error": "chat destination is unavailable",
                             "not_sent": True,
+                            "id": identifier,
                             "state": "pending",
                             "lane": body.get("lane", "instinct"),
                         },
                     )
                 return self.respond(503, {"error": "chat destination is unavailable"})
 
+    Handler.watch_replies = staticmethod(watch_replies)
+    Handler.stop_watcher = staticmethod(stopped.set)
     return Handler
 
 
@@ -911,9 +1123,16 @@ def main():
             peer = ""
         if len(bearer) < 32:
             raise BridgeError("credential is invalid")
-        Handler = create_handler(args.state, bearer, peer, executable=args.imsg)
+        Handler = create_handler(
+            args.state, bearer, peer, executable=args.imsg, background=True
+        )
         # Keep chat secrets and peer identity bound to this Mac.
-        ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+        with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            threading.Thread(target=Handler.watch_replies, daemon=True).start()
+            try:
+                server.serve_forever()
+            finally:
+                Handler.stop_watcher()
     except (OSError, BridgeError) as exc:
         parser.exit(1, f"mairon_chat: {exc}\n")
 

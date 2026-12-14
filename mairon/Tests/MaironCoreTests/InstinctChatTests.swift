@@ -9,11 +9,12 @@ final class InstinctChatTests: XCTestCase {
         for text in ["Hello?", nil] {
             let request = try client.request(id: id, text: text)
             XCTAssertEqual(request.url?.absoluteString, "https://mac.test:10000/v1/chat")
-            let json = try JSONDecoder().decode([String:String].self, from: XCTUnwrap(request.httpBody))
-            XCTAssertEqual(json["op"], text == nil ? "status" : "send")
-            XCTAssertEqual(json["lane"], "instinct")
-            XCTAssertEqual(json["text"], text)
-            XCTAssertEqual(json["id"], id.uuidString.lowercased())
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
+            XCTAssertEqual(json["wait_ms"] as? Int, text == nil ? 6000 : nil)
+            XCTAssertEqual(json["op"] as? String, text == nil ? "status" : "send")
+            XCTAssertEqual(json["lane"] as? String, "instinct")
+            XCTAssertEqual(json["text"] as? String, text)
+            XCTAssertEqual(json["id"] as? String, id.uuidString.lowercased())
             XCTAssertNil(json["kind"])
             XCTAssertNil(json["host"])
         }
@@ -55,6 +56,11 @@ final class InstinctChatTests: XCTestCase {
         let lanes = try InstinctChatClient.decodeLanes(data)
         XCTAssertEqual(lanes.map(\.id), ["instinct", "review"])
         XCTAssertEqual(lanes[0], ChatLane(id: "instinct", name: "Instinct", kind: "messages", online: true))
+        XCTAssertNil(lanes[0].attachments)
+        let attachmentLaneData = try JSONSerialization.data(withJSONObject: ["lanes":[
+            ["id":"vision","name":"Vision","kind":"assistant","online":true,"attachments":true]
+        ]])
+        XCTAssertEqual(try InstinctChatClient.decodeLanes(attachmentLaneData)[0].attachments, true)
         XCTAssertThrowsError(try InstinctChatClient.decodeLanes(JSONSerialization.data(withJSONObject: ["lanes":[
             ["id":"same","name":"One","kind":"messages","online":true],
             ["id":"same","name":"Two","kind":"assistant","online":false]
@@ -83,5 +89,53 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try InstinctChatClient.validateStatus(503)) { error in
             XCTAssertEqual(error as? InstinctClientError, .server(503))
         }
+    }
+
+    func testOutboundAttachmentEncodingAndValidation() throws {
+        let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
+        let id = UUID()
+        let bytes = Data([0, 1, 2, 253, 254, 255])
+        let upload = ChatUpload(name: "drawing.png", kind: "image", data: bytes)
+        let request = try client.request(id: id, text: "", lane: "review", attachment: upload)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
+        XCTAssertEqual(body["op"] as? String, "send")
+        XCTAssertEqual(body["id"] as? String, id.uuidString.lowercased())
+        XCTAssertEqual(body["lane"] as? String, "review")
+        XCTAssertEqual(body["text"] as? String, "")
+        let encodedAttachment = try XCTUnwrap(body["attachment"] as? [String:String])
+        XCTAssertEqual(encodedAttachment["name"], "drawing.png")
+        XCTAssertEqual(encodedAttachment["kind"], "image")
+        XCTAssertEqual(encodedAttachment["data"], bytes.base64EncodedString())
+
+        XCTAssertThrowsError(try client.request(id: id, text: ""))
+        XCTAssertThrowsError(try client.request(id: id, text: nil, attachment: upload))
+        XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "../secret.png", kind: "image", data: bytes)))
+        XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "safe.bin", kind: "audio", data: bytes)))
+        XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "safe.bin", kind: "file", data: Data())))
+        XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "large.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes + 1))))
+    }
+
+    func testOnlyMatchingNotSent503MarksSendAsUnsent() throws {
+        let id = UUID()
+        let matching = try JSONSerialization.data(withJSONObject: ["not_sent":true, "id":id.uuidString.lowercased(), "lane":"review"])
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(503, data: matching, id: id, lane: "review")) { error in
+            XCTAssertEqual(error as? InstinctClientError, .notSent)
+        }
+        let mismatchedLane = try JSONSerialization.data(withJSONObject: ["not_sent":true, "id":id.uuidString.lowercased(), "lane":"instinct"])
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(503, data: mismatchedLane, id: id, lane: "review")) { error in
+            XCTAssertEqual(error as? InstinctClientError, .server(503))
+        }
+        let mismatchedID = try JSONSerialization.data(withJSONObject: ["not_sent":true, "id":UUID().uuidString.lowercased(), "lane":"review"])
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(503, data: mismatchedID, id: id, lane: "review")) { error in
+            XCTAssertEqual(error as? InstinctClientError, .server(503))
+        }
+        let generic = try JSONSerialization.data(withJSONObject: ["error":"offline"])
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(503, data: generic, id: id, lane: "review")) { error in
+            XCTAssertEqual(error as? InstinctClientError, .server(503))
+        }
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(409, data: matching, id: id, lane: "review")) { error in
+            XCTAssertEqual(error as? InstinctClientError, .server(409))
+        }
+        XCTAssertNoThrow(try InstinctChatClient.validateSendStatus(200, data: Data(), id: id, lane: "review"))
     }
 }
