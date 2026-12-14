@@ -50,7 +50,7 @@ final class ConversationUITests: XCTestCase {
         }
         app.descendants(matching: .any)["new-work"].firstMatch.tap()
         XCTAssertTrue(app.buttons["supervisor-submit"].waitForExistence(timeout: 5))
-        XCTAssertTrue(tabs.buttons["Lanes"].exists)
+        XCTAssertTrue(tabs.buttons["Chat"].exists)
     }
 
     private func launch(_ scenario: String) -> XCUIApplication {

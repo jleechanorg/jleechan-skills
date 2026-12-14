@@ -9,7 +9,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
-from mairon_chat import BridgeError, Imessage, create_handler
+from mairon_chat import BridgeError, Imessage, Store, create_handler
 
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
@@ -71,6 +71,40 @@ class FakeMessages:
         raise AssertionError(command[1])
 
 
+class FakeHTTPS:
+    def __init__(self):
+        self.online = True
+        self.calls = []
+
+    def request(self, body, timeout=8):
+        self.calls.append(dict(body))
+        if not self.online:
+            raise BridgeError("destination is unreachable")
+        if body["op"] == "ping":
+            return {"ok": True, "lane": body["lane"]}
+        if body["op"] == "send":
+            return {
+                "id": body["id"],
+                "lane": body["lane"],
+                "text": body["text"],
+                "reply": None,
+                "state": "pending",
+            }
+        if body["op"] == "status":
+            return {
+                "id": body["id"],
+                "lane": body["lane"],
+                "text": "Hi",
+                "reply": "Hi there",
+                "state": "replied",
+            }
+        raise AssertionError(body["op"])
+
+    def media(self, body, timeout=8):
+        self.calls.append(dict(body))
+        return b"media", "image/png"
+
+
 class BridgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -105,11 +139,67 @@ class BridgeTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.load(error)
 
+    def start_additional(self, factory, peer=PEER, runner=None):
+        from http.server import ThreadingHTTPServer
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(
+                Path(self.tmp.name),
+                TOKEN,
+                peer,
+                runner or self.runner,
+                https_factory=factory,
+            ),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        return f"http://127.0.0.1:{server.server_port}/v1/chat"
+
+    def post_at(self, url, body, token=TOKEN):
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode(),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error)
+
+    def post_bytes(self, url, body):
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode(),
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return (
+                    response.status,
+                    response.headers.get_content_type(),
+                    response.read(),
+                )
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers.get_content_type(), error.read()
+
     def test_greeting_sends_once_and_reply_matches_exact_id_and_peer(self):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)
         self.assertEqual(result["state"], "pending")
-        self.assertIn("Instinct inference only", self.runner.sent[0])
+        self.assertIn("Answer as Instinct", self.runner.sent[0])
         self.assertIn("Hello?", self.runner.sent[0])
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)
@@ -123,7 +213,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_auth_ping_and_mismatched_id(self):
         self.assertEqual(self.post({"op": "ping"}, token="wrong")[0], 401)
-        self.assertEqual(self.post({"op": "ping"})[0], 200)
+        self.assertEqual(self.post({"op": "ping"}), (200, {"ok": True}))
         code, _ = self.post({"op": "send", "id": "invalid", "text": "hello"})
         self.assertEqual(code, 400)
 
@@ -140,6 +230,218 @@ class BridgeTests(unittest.TestCase):
 
         with self.assertRaises(BridgeError):
             Imessage("iMessage;+;chatABC", run=group_only).chat_id()
+
+    def test_destinations_route_to_their_own_https_endpoint(self):
+        state = Path(self.tmp.name)
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "reviewer": {
+                        "name": "Reviewer",
+                        "kind": "https",
+                        "endpoint": "https://reviewer.example",
+                        "credential": "reviewer.token",
+                    }
+                }
+            )
+        )
+        (state / "reviewer.token").write_text("a-reviewer-token-that-is-long-enough")
+        remote = FakeHTTPS()
+        url = self.start_additional(lambda endpoint, token: remote)
+        code, result = self.post_at(
+            url,
+            {"op": "send", "lane": "reviewer", "id": MESSAGE_ID, "text": "Review this"},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(result["lane"], "reviewer")
+        self.assertEqual([call["op"] for call in remote.calls], ["ping", "send"])
+        self.assertFalse(self.runner.sent)
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "reviewer": {
+                        "name": "Reviewer",
+                        "kind": "https",
+                        "endpoint": "https://changed.example",
+                        "credential": "reviewer.token",
+                    }
+                }
+            )
+        )
+        before = len(remote.calls)
+        code, result = self.post_at(
+            url, {"op": "status", "lane": "reviewer", "id": MESSAGE_ID}
+        )
+        self.assertEqual(code, 503)
+        self.assertEqual(len(remote.calls), before)
+
+    def test_offline_destination_is_explicitly_not_sent(self):
+        state = Path(self.tmp.name)
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "offline": {
+                        "name": "Offline",
+                        "kind": "https",
+                        "endpoint": "https://offline.example",
+                        "credential": "offline.token",
+                    }
+                }
+            )
+        )
+        (state / "offline.token").write_text("an-offline-token-that-is-long-enough")
+        remote = FakeHTTPS()
+        remote.online = False
+        url = self.start_additional(lambda endpoint, token: remote)
+        code, result = self.post_at(
+            url, {"op": "send", "lane": "offline", "id": MESSAGE_ID, "text": "Hello"}
+        )
+        self.assertEqual(code, 503)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+
+    def test_lane_list_survives_unavailable_messages(self):
+        state = Path(self.tmp.name)
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "reviewer": {
+                        "name": "Reviewer",
+                        "kind": "https",
+                        "endpoint": "https://reviewer.example",
+                        "credential": "reviewer.token",
+                    }
+                }
+            )
+        )
+        (state / "reviewer.token").write_text("a-reviewer-token-that-is-long-enough")
+        remote = FakeHTTPS()
+
+        def no_messages(command, **_kwargs):
+            raise OSError("Messages unavailable")
+
+        url = self.start_additional(lambda endpoint, token: remote, peer="")
+        code, result = self.post_at(url, {"op": "lanes"})
+        self.assertEqual(code, 200)
+        self.assertEqual(
+            [lane["id"] for lane in result["lanes"]], ["instinct", "reviewer"]
+        )
+        self.assertFalse(result["lanes"][0]["online"])
+        self.assertTrue(result["lanes"][1]["online"])
+
+    def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
+        state = Path(self.tmp.name)
+        image = state / "instinct-image.png"
+        image.write_bytes(b"pngbytes")
+        ledger = {
+            "instinct:" + MESSAGE_ID: {
+                "id": MESSAGE_ID,
+                "lane": "instinct",
+                "text": "describe",
+                "reply": "Here is the image",
+                "state": "replied",
+                "media": [{"id": "att-1", "kind": "image", "label": "after"}],
+                "lane_config": {"kind": "imessage", "endpoint": None},
+            }
+        }
+        (state / "chat-ledger.json").write_text(json.dumps(ledger))
+
+        def media_runner(command, **_kwargs):
+            if command[1] == "chats":
+                return CompletedProcess(
+                    command,
+                    0,
+                    json.dumps({"id": 7, "identifier": PEER, "service": "iMessage"}),
+                    "",
+                )
+            if command[1] == "history":
+                return CompletedProcess(
+                    command,
+                    0,
+                    json.dumps(
+                        {
+                            "id": 90,
+                            "sender": PEER,
+                            "is_from_me": False,
+                            "text": f"MAIRON {MESSAGE_ID} | Here is the image",
+                            "attachments": [
+                                {
+                                    "id": "att-1",
+                                    "path": str(image),
+                                    "mime_type": "image/png",
+                                }
+                            ],
+                        }
+                    ),
+                    "",
+                )
+            raise AssertionError(command[1])
+
+        url = self.start_additional(lambda *_: None, runner=media_runner)
+        code, mime, data = self.post_bytes(
+            url,
+            {
+                "op": "media",
+                "lane": "instinct",
+                "id": MESSAGE_ID,
+                "attachment": "att-1",
+            },
+        )
+        self.assertEqual((code, mime, data), (200, "image/png", b"pngbytes"))
+        code, _, _ = self.post_bytes(
+            url,
+            {
+                "op": "media",
+                "lane": "instinct",
+                "id": MESSAGE_ID,
+                "attachment": "not-owned",
+                "path": str(image),
+            },
+        )
+        self.assertEqual(code, 404)
+
+    def test_old_instinct_turns_migrate_without_resending(self):
+        state = Path(self.tmp.name)
+        (state / "chat-ledger.json").write_text(
+            json.dumps(
+                {
+                    MESSAGE_ID: {
+                        "id": MESSAGE_ID,
+                        "text": "old turn",
+                        "reply": "already done",
+                        "state": "replied",
+                    }
+                }
+            )
+        )
+        ledger = Store(state).read()
+        self.assertNotIn(MESSAGE_ID, ledger)
+        self.assertEqual(ledger["instinct:" + MESSAGE_ID]["state"], "replied")
+        self.assertEqual(ledger["instinct:" + MESSAGE_ID]["lane"], "instinct")
+        self.assertIn(
+            "instinct:" + MESSAGE_ID,
+            json.loads((state / "chat-ledger.json").read_text()),
+        )
+        code, result = self.post(
+            {"op": "send", "lane": "instinct", "id": MESSAGE_ID, "text": "old turn"}
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(result["state"], "replied")
+        self.assertNotIn("lane_config", result)
+        self.assertEqual(self.runner.sent, [])
+
+    def test_old_instinct_turn_collision_fails_closed(self):
+        state = Path(self.tmp.name)
+        (state / "chat-ledger.json").write_text(
+            json.dumps(
+                {
+                    MESSAGE_ID: {"id": MESSAGE_ID, "text": "old"},
+                    "instinct:" + MESSAGE_ID: {"id": MESSAGE_ID, "text": "new"},
+                }
+            )
+        )
+        with self.assertRaises(BridgeError):
+            Store(state).read()
 
 
 if __name__ == "__main__":
