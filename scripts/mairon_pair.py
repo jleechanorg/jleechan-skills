@@ -210,7 +210,7 @@ def _run(argv, *, input_text=None, timeout=30):
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise PairingError("a required device or host command failed") from exc
     if result.returncode:
         raise PairingError("a required device or host command failed")

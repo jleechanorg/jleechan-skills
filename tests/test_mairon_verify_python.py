@@ -464,3 +464,35 @@ class T(unittest.TestCase):
         ):
             self.assertEqual(verify(args), 1)
         self.assertEqual(calls[-1]["verification"]["outcome"], "rejected")
+
+    def test_runner_uses_reviewed_source_over_stale_unchecked_bytecode(self):
+        import py_compile
+
+        from scripts.mairon_verify_python import run_tests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            subject = root / "subject.py"
+            test = root / "test_example.py"
+            subject.write_text("value = 1")
+            test.write_text("""import unittest, subject
+class T(unittest.TestCase):
+    def test_value(self):
+        self.assertEqual(subject.value, 1)
+""")
+            for file in (subject, test):
+                py_compile.compile(
+                    file,
+                    doraise=True,
+                    invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+                )
+            test.write_text(
+                test.read_text().replace("subject.value, 1", "subject.value, 2")
+            )
+            self.assertTrue(
+                run_tests(root, test, "test_value", root / "first")["failures"]
+            )
+            subject.write_text("value = 2")
+            self.assertFalse(
+                run_tests(root, test, "test_value", root / "second")["failures"]
+            )

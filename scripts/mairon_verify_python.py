@@ -32,7 +32,7 @@ sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location(path.stem, path)
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
 suite = loader.loadTestsFromModule(module)
 
 class TestRun(unittest.TextTestResult):
@@ -144,6 +144,8 @@ def run_tests(root, test_file, case, private_root):
             sys.executable,
             "-I",
             "-B",
+            "-X",
+            f"pycache_prefix={private_root / 'bytecode'}",
             "-c",
             RUN_TESTS,
             str(test_file),
