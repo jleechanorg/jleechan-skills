@@ -50,8 +50,33 @@ fn record<'a>(db: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
         .ok_or_else(|| err("unknown job id"))
 }
 
+fn project_proposal(job: &mut Value) {
+    if crate::proposal::is_local_proposal(job) {
+        job["proposal"] = json!(true);
+    } else if let Some(fields) = job.as_object_mut() {
+        fields.remove("proposal");
+    }
+}
+
+fn project_proposals(response: &mut Value) {
+    if let Some(job) = response.get_mut("job") {
+        project_proposal(job);
+    }
+    if let Some(jobs) = response.get_mut("jobs").and_then(Value::as_array_mut) {
+        for job in jobs {
+            project_proposal(job);
+        }
+    }
+}
+
 /// Queue operations run under one lock. The gateway exposes only a subset.
 pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
+    let mut result = transact(dir, input)?;
+    project_proposals(&mut result);
+    Ok(result)
+}
+
+fn transact(dir: &Path, input: Value) -> Result<Value, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let lock_path = dir.join("queue.lock");
     let lock = OpenOptions::new()
@@ -130,9 +155,6 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 j["host"] = json!(target);
                 j["generation"] = json!(generation.checked_add(1).ok_or("generation overflow")?);
                 j["grant"] = Value::Null;
-                if let Some(fields) = j.as_object_mut() {
-                    fields.remove("proposal");
-                }
             } else {
                 let expires = input["expires"]
                     .as_u64()
@@ -145,9 +167,6 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                     return Err(err("grant requires exact agent goal and one invocation"));
                 }
                 j["grant"] = json!({"expires":expires,"remaining":1});
-                if let Some(fields) = j.as_object_mut() {
-                    fields.remove("proposal");
-                }
                 if let Some(spec) = input.get("local_patch") {
                     if !spec["port"]
                         .as_u64()
@@ -158,7 +177,6 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                         return Err(err("invalid local patch scope"));
                     }
                     j["grant"]["local_patch"] = spec.clone();
-                    j["proposal"] = json!(true);
                 }
             }
             changed = true;
@@ -170,8 +188,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             let verification = input.get("verification").ok_or("verification required")?;
             let job = record(&mut db, id)?;
             if job["kind"] != "agent"
-                || job["proposal"] != true
-                || job["grant"]["local_patch"].is_null()
+                || !crate::proposal::is_local_proposal(job)
                 || job["grant"]["remaining"] != 0
                 || job["status"] != "complete"
             {
@@ -251,7 +268,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 Some("queued") => j["status"] = "stopped".into(),
                 Some("claimed" | "running") => j["status"] = "stop_requested".into(),
                 Some("complete" | "failed" | "stopped" | "stop_requested" | "reconcile") => {
-                    return Ok(json!({"job": j}));
+                    return Ok(json!({"job":j}));
                 }
                 _ => return Err(err("invalid status")),
             }
@@ -522,6 +539,13 @@ mod tests {
         let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         let revision = "a".repeat(40);
         let receipt = json!({"outcome":"verified","evidence_sha256":evidence,"source_sha256":hash(source.as_bytes()),"candidate_sha256":hash(replacement.as_bytes()),"regression_sha256":hash(b"regression"),"revision":revision,"summary":"candidate passes regression"});
+        let queue_path = d.join("queue.json");
+        let mut stored: Value = serde_json::from_slice(&fs::read(&queue_path).unwrap()).unwrap();
+        stored["jobs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("proposal");
+        fs::write(&queue_path, serde_json::to_vec(&stored).unwrap()).unwrap();
         for (key, value) in [
             ("candidate_sha256", json!(hash(b"forged"))),
             ("source_sha256", json!(hash(b"wrong source"))),
@@ -566,6 +590,35 @@ mod tests {
             request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["evidence"],
             first["job"]["evidence"]
         );
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn legacy_local_patch_jobs_project_as_proposals_on_list_and_single_responses() {
+        let d = dir();
+        let local =
+            json!({"op":"submit","id":"legacy","kind":"agent","host":"mac","payload":"fix"});
+        request(&d, local.clone()).unwrap();
+        request(&d, json!({"op":"grant","id":"legacy","host":"mac","generation":0,"payload":"fix","calls":1,"expires":now()+60,"local_patch":{"port":11434,"model":"local","source":"source"}})).unwrap();
+        request(
+            &d,
+            json!({"op":"submit","id":"ordinary","kind":"agent","host":"mac","payload":"review"}),
+        )
+        .unwrap();
+        let path = d.join("queue.json");
+        let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        stored["jobs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("proposal");
+        fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+        assert_eq!(
+            request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["proposal"],
+            true
+        );
+        assert!(request(&d, json!({"op":"list"})).unwrap()["jobs"][1]["proposal"].is_null());
+        assert_eq!(request(&d, local).unwrap()["job"]["proposal"], true);
         fs::remove_dir_all(d).unwrap();
     }
 

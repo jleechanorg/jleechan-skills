@@ -78,3 +78,16 @@ the candidate, tests and repository before execution in a disposable
 environment. A Git snapshot alone cannot contain arbitrary code. A receipt
 covers the selected tests only. Treat any provider statement in a Messages
 reply as a peer report. The phone cannot independently verify inference.
+
+## Paired installation
+
+The development Mac can preconfigure a trusted phone through its app
+container. [Paired setup](README.md#set-up-a-development-phone-from-the-mac)
+checks the Linux host identity and authenticated gateway, stages a short-lived
+transfer, and requires the phone's own authenticated list result. The operator
+sees the contact and live job count without entering any connection details.
+A failed setup can be retried from the Mac. A nonce correlates the receipt
+to this attempt. It does not authenticate a user. Protect both the developer
+pairing and the phone. Device unlock and private network access remain iOS
+prerequisites. Confirm receipt correlation, secret removal, expiration,
+malformed data, Keychain failure and persistence across relaunch.

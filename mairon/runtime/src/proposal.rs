@@ -6,6 +6,10 @@ use std::{path::Path, process::Command};
 
 pub const OUTPUT_PREFIX: &str = "Proposed edit for review (local inference, no provider charge):\n";
 
+pub fn is_local_proposal(job: &Value) -> bool {
+    job["kind"] == "agent" && job["grant"]["local_patch"].is_object()
+}
+
 pub fn request(dir: &Path, job: &Value) -> Result<Command, String> {
     let spec = &job["grant"]["local_patch"];
     let model = spec["model"].as_str().ok_or("missing local model")?;

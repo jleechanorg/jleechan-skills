@@ -111,3 +111,36 @@ fn private_grant_source_stays_off_the_client() {
     redact_grants(&mut single);
     assert_eq!(single, json!({"job":{"id":"a"}}));
 }
+
+#[test]
+fn legacy_local_proposals_remain_visible_after_gateway_redaction() {
+    let state = std::env::temp_dir().join(format!("mairon-legacy-http-{}", std::process::id()));
+    std::fs::create_dir(&state).unwrap();
+    let proposal = json!({"op":"submit","id":"legacy","kind":"agent","host":"mac","payload":"fix"});
+    crate::queue::request(&state, proposal.clone()).unwrap();
+    crate::queue::request(&state, json!({"op":"grant","id":"legacy","host":"mac","generation":0,"payload":"fix","calls":1,"expires":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()+60,"local_patch":{"port":11434,"model":"local","source":"private"}})).unwrap();
+    crate::queue::request(
+        &state,
+        json!({"op":"submit","id":"ordinary","kind":"agent","host":"mac","payload":"review"}),
+    )
+    .unwrap();
+
+    let path = state.join("queue.json");
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    stored["jobs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("proposal");
+    std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+    let mut list = crate::queue::request(&state, json!({"op":"list"})).unwrap();
+    redact_grants(&mut list);
+    assert_eq!(list["jobs"][0]["proposal"], true);
+    assert!(list["jobs"][0].get("grant").is_none());
+    assert!(list["jobs"][1].get("proposal").is_none());
+    let mut single = crate::queue::request(&state, proposal).unwrap();
+    redact_grants(&mut single);
+    assert_eq!(single["job"]["proposal"], true);
+    assert!(single["job"].get("grant").is_none());
+    std::fs::remove_dir_all(state).unwrap();
+}

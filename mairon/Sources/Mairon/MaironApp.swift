@@ -169,6 +169,7 @@ private struct ConversationWorkspace: View {
         }
     }
 
+    @State private var loadedOrigin = ""
     @State private var settingsOpen = false
     @State private var talkingToInstinct = true
 
@@ -225,7 +226,16 @@ private struct ConversationWorkspace: View {
                 }
                 .sheet(isPresented: $settingsOpen) { settings }
                 .task {
+                    if await importPairing() { return }
                     if pendingLiveSubmission != nil { talkingToInstinct = false }
+                    else if !supervisorEndpoint.isEmpty { liveStatus = "Ready to refresh work." }
+                }
+                .onChange(of: supervisorEndpoint) { _, newValue in
+                    if loadedOrigin != newValue {
+                        supervisorJobs = []
+                        loadedOrigin = ""
+                        liveStatus = "Refresh work to check this connection."
+                    }
                 }
                 .onChange(of: talkingToInstinct) { _, instinct in
                     if !instinct { resumeLiveWork() }
@@ -235,6 +245,45 @@ private struct ConversationWorkspace: View {
                 }
             }
         }
+    }
+
+    private func importPairing() async -> Bool {
+        #if os(iOS)
+        let directory = URL.cachesDirectory
+        let file = directory.appendingPathComponent("mairon-pair.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        do {
+            let pair = try DevicePairing.consume(file) { endpoint, value in
+                try KeychainCredentialStore(endpoint: endpoint).save(value)
+            }
+            let origin = pair.endpoint.absoluteString
+            supervisorJobs = []
+            loadedOrigin = origin
+            supervisorEndpoint = origin
+            instinctContact = pair.contact
+            liveStatus = "Checking the private supervisor…"
+            let jobs = await pair.check(using: InstinctClient(endpoint: pair.endpoint),
+                                        result: directory.appendingPathComponent("mairon-pair-result.json"))
+            guard supervisorEndpoint == origin else { return true }
+            if let jobs {
+                supervisorJobs = jobs
+                liveStatus = "Connected · " + workSummary(jobs)
+            } else {
+                liveStatus = "Paired. Check Tailscale, then refresh work."
+            }
+        } catch {
+            liveStatus = "Setup could not finish. Retry pairing from the Mac."
+        }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private func workSummary(_ jobs: [WorkItem]) -> String {
+        let active = jobs.filter { ["claimed", "running", "stop_requested"].contains($0.status) }.count
+        let queued = jobs.filter { $0.status == "queued" }.count
+        return "\(active) in progress · \(queued) queued · \(jobs.count) total"
     }
 
     private func introduction(_ name: String, _ title: String, _ subtitle: String) -> some View {
@@ -502,6 +551,7 @@ private struct ConversationWorkspace: View {
         }
         guard let client = configuredClient() else { return }
         liveSubmitting = true
+        liveStatus = "Waiting for supervisor acceptance…"
         Task {
             defer { liveSubmitting = false }
             do {
@@ -509,7 +559,9 @@ private struct ConversationWorkspace: View {
                 guard let job = response.job, submission.matches(job) else {
                     throw InstinctClientError.invalidResponse
                 }
-                guard pendingLiveSubmission?.id == submission.id else { return }
+                guard pendingLiveSubmission?.id == submission.id,
+                      PendingWorkSubmission.validatedEndpoint(supervisorEndpoint) == submission.endpoint else { return }
+                loadedOrigin = supervisorEndpoint
                 supervisorJobs.removeAll { $0.id == job.id }
                 supervisorJobs.insert(job, at: 0)
                 pendingLiveSubmission = nil
@@ -525,10 +577,14 @@ private struct ConversationWorkspace: View {
     }
 
     private func refreshLiveWork() {
+        let origin = supervisorEndpoint
         guard let client = configuredClient() else { return }
         Task {
             do {
-                supervisorJobs = try await client.send(.list()).jobs ?? []
+                guard let jobs = try await client.send(.list()).jobs else { throw InstinctClientError.invalidResponse }
+                guard origin == supervisorEndpoint else { return }
+                loadedOrigin = origin
+                supervisorJobs = jobs
                 if let pending = pendingLiveSubmission,
                    let job = supervisorJobs.first(where: pending.matches) {
                     pendingLiveSubmission = nil
@@ -537,18 +593,20 @@ private struct ConversationWorkspace: View {
                     liveStatus = "Supervisor acceptance confirmed for \(job.id)."
                     return
                 }
-                liveStatus = "Work list refreshed."
-            } catch { liveStatus = errorMessage(error) }
+                liveStatus = "Work list refreshed. " + workSummary(jobs)
+            } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
         }
     }
 
     private func stopLiveWork(_ id: String) {
-        guard let client = configuredClient() else { return }
+        let origin = supervisorEndpoint
+        guard loadedOrigin == origin, let client = configuredClient() else { return }
         Task {
             do {
                 _ = try await client.send(.stop(id: id))
+                guard origin == supervisorEndpoint else { return }
                 liveStatus = "Stop requested. Refresh to check its status."
-            } catch { liveStatus = errorMessage(error) }
+            } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
         }
     }
 

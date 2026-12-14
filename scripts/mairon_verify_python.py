@@ -1,19 +1,22 @@
-"""Verify a reviewed Python proposal against one unittest file in a fresh Git snapshot.
+"""Verify a reviewed Python proposal against one unittest file in pinned Git snapshots.
 
-Run in a disposable environment trusted to execute the revision, test and approved
-candidate. A temporary checkout isolates file changes, not arbitrary code execution.
+Run in a disposable environment trusted to execute the revision, tests and approved
+candidate. Separate snapshots isolate ordinary test state, not arbitrary code.
 The queue worker never invokes this coordinator tool.
 """
 
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 from pathlib import Path
+
+OUTPUT_PREFIX = "Proposed edit for review (local inference, no provider charge):\n"
 
 RUN_TESTS = """
 import json, sys, unittest
@@ -25,18 +28,109 @@ loader = unittest.TestLoader()
 if case:
     loader.testNamePatterns = ["*" + case + "*"]
 suite = loader.discover(str(Path(test).parent), pattern=Path(test).name)
-result = unittest.TextTestRunner().run(suite)
+
+class TestRun(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.identities = []
+
+    def startTest(self, test):
+        self.identities.append(test.id())
+        super().startTest(test)
+
+result = unittest.TextTestRunner(resultclass=TestRun).run(suite)
 Path(output).write_text(json.dumps({
-    "ran": result.testsRun,
-    "failed": bool(result.failures),
-    "errors": bool(result.errors),
-    "passed": result.wasSuccessful() and not result.skipped and not result.expectedFailures,
+    "ids": result.identities,
+    "failures": [test.id() for test, _ in result.failures],
+    "errors": [test.id() for test, _ in result.errors],
+    "skipped": [test.id() for test, _ in result.skipped],
+    "expected_failures": [test.id() for test, _ in result.expectedFailures],
 }))
 """
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def occurrences(data, needle):
+    if not needle:
+        return 0
+    count = 0
+    start = 0
+    while True:
+        index = data.find(needle, start)
+        if index < 0:
+            return count
+        count += 1
+        start = index + 1
+
+
+def run_tests(root, test_file, case, private_root):
+    temp_root = private_root / "tmp"
+    env_root = private_root / "env"
+    for name in (
+        "tmp",
+        "home",
+        "cache",
+        "config",
+        "data",
+        "state",
+    ):
+        (temp_root if name == "tmp" else env_root / name).mkdir(parents=True)
+
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in {"PATH", "LANG", "LC_ALL", "SYSTEMROOT"}
+    }
+    env.update(
+        {
+            "HOME": str(env_root / "home"),
+            "TMPDIR": str(temp_root),
+            "TMP": str(temp_root),
+            "TEMP": str(temp_root),
+            "XDG_CACHE_HOME": str(env_root / "cache"),
+            "XDG_CONFIG_HOME": str(env_root / "config"),
+            "XDG_DATA_HOME": str(env_root / "data"),
+            "XDG_STATE_HOME": str(env_root / "state"),
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+    )
+    result_file = private_root / "runner-result.json"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            RUN_TESTS,
+            str(test_file),
+            case,
+            str(result_file),
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=180,
+    )
+    if completed.returncode:
+        detail = completed.stderr.decode(errors="replace")[-2000:]
+        raise RuntimeError(f"test runner error (exit {completed.returncode}): {detail}")
+    try:
+        result = json.loads(result_file.read_bytes())
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"test runner result is unavailable: {error}") from error
+    expected = {"ids", "failures", "errors", "skipped", "expected_failures"}
+    if (
+        set(result) != expected
+        or any(not isinstance(result[key], list) for key in expected)
+        or any(not isinstance(item, str) for key in expected for item in result[key])
+    ):
+        raise RuntimeError("test runner returned a malformed result")
+    return result
 
 
 def verify(args):
@@ -49,22 +143,40 @@ def verify(args):
     job = next(j for j in queue(op="list")["jobs"] if j["id"] == args.id)
     if job.get("verification") is not None:
         raise ValueError("job already has an immutable verification receipt")
-    source = job["grant"]["local_patch"]["source"].encode()
-    report = job["evidence"][-1]
+    grant = job.get("grant") or {}
+    local_patch = grant.get("local_patch") or {}
+    source_value = local_patch.get("source")
+    legacy_proposal = job.get("proposal") is None and isinstance(source_value, str)
+    if (
+        job.get("kind") != "agent"
+        or not (job.get("proposal") is True or legacy_proposal)
+        or not isinstance(source_value, str)
+        or grant.get("remaining") != 0
+        or job.get("status") != "complete"
+    ):
+        raise ValueError("verification requires a completed local proposal")
+    source = source_value.encode("utf-8")
+    report = (job.get("evidence") or [])[-1]
+    output = report.get("value", {}).get("output")
     candidate = args.candidate.read_bytes()
     test = args.regression.read_bytes()
     if (
-        job["status"] != "complete"
-        or not job.get("proposal")
-        or job["grant"]["remaining"] != 0
-        or not source
+        not source
         or not candidate.strip()
-        or len(report["value"]["output"]) >= 8192
+        or len(candidate) >= 8192
         or not re.fullmatch(r"[A-Za-z0-9_.]+", args.case)
         or sha(candidate) != args.approved_sha256
-        or report["value"]["output"].partition("\n")[2].encode() != candidate
+        or not isinstance(output, str)
+        or len(output.encode("utf-8")) >= 8192
+        or output.encode("utf-8") != OUTPUT_PREFIX.encode("utf-8") + candidate
     ):
-        raise ValueError("expected a complete proposal matching the approved bytes")
+        raise ValueError(
+            "worker output must match the approved candidate bytes exactly"
+        )
+    try:
+        candidate.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("candidate is not UTF-8 Python source") from error
     rev = subprocess.check_output(
         [
             "git",
@@ -79,20 +191,18 @@ def verify(args):
     if rev != args.revision:
         raise ValueError("pin the full Git commit ID")
 
-    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as archive:
+    with tempfile.TemporaryFile() as archive:
         subprocess.run(
-            ["git", "--no-replace-objects", "archive", rev], stdout=archive, check=True
+            ["git", "--no-replace-objects", "archive", rev],
+            stdout=archive,
+            check=True,
         )
 
-        def snapshot(name):
-            root = Path(tmp).resolve() / name
-            root.mkdir()
+        def extract_snapshot(root):
+            root.mkdir(parents=True)
             archive.seek(0)
-            with tarfile.open(fileobj=archive) as tree:
-                tree.extractall(root, filter="data")
-            return root
-
-        root = snapshot("baseline")
+            with tarfile.open(fileobj=archive) as snapshot:
+                snapshot.extractall(root, filter="data")
 
         def regular(root, name):
             path = root / name
@@ -104,71 +214,88 @@ def verify(args):
                 raise ValueError("expected a regular file in the pinned tree")
             return path
 
-        target = regular(root, args.target)
-        tests = regular(root, args.test_file)
-        original = target.read_bytes()
+        def run_snapshot(label, replacement=None, case=""):
+            with tempfile.TemporaryDirectory(prefix=f"mairon-verify-{label}-") as temp:
+                private_root = Path(temp).resolve()
+                root = private_root / "snapshot" / "repo"
+                root.parent.mkdir()
+                extract_snapshot(root)
+                target = regular(root, args.target)
+                tests = regular(root, args.test_file)
+                if target == tests:
+                    raise ValueError("candidate and test must be different files")
+                original = target.read_bytes()
+                tests.write_bytes(test)
+                if replacement is not None:
+                    target.write_bytes(replacement)
+                result = run_tests(root, tests, case, private_root / "isolation")
+                expected_target = replacement if replacement is not None else original
+                if target.read_bytes() != expected_target or tests.read_bytes() != test:
+                    raise RuntimeError("test run modified the candidate or regression")
+                return result
+
+        # Read the pinned bytes in a short-lived isolated checkout. The helper
+        # returns only file data, then the directory is discarded.
+        with tempfile.TemporaryDirectory(prefix="mairon-verify-source-") as temp:
+            private_root = Path(temp).resolve()
+            root = private_root / "snapshot" / "repo"
+            root.parent.mkdir()
+            extract_snapshot(root)
+            original_target = regular(root, args.target).read_bytes()
+            if not re.fullmatch(r"\w+\.py", Path(args.test_file).name):
+                raise ValueError("test file must be a Python unittest module")
+            if occurrences(original_target, source) != 1:
+                raise ValueError("granted source excerpt must occur exactly once")
+
+        updated = original_target.replace(source, candidate, 1)
+        focused = run_snapshot("baseline-regression", case=args.case)
         if (
-            target == tests
-            or not re.fullmatch(r"\w+\.py", tests.name)
-            or original.count(source) != 1
+            len(focused["ids"]) != 1
+            or focused["errors"]
+            or focused["skipped"]
+            or focused["expected_failures"]
+            or not focused["failures"]
         ):
             raise ValueError(
-                "the granted excerpt must identify exactly one source location"
+                "expected exactly one failing regression without setup errors"
             )
-        tests.write_bytes(test)
+        test_id = focused["ids"][0]
 
-        def run(root, tests, case):
-            # A new interpreter keeps imports and bytecode from the baseline
-            # out of the candidate run. Read unittest results, never log text.
-            with tempfile.TemporaryDirectory() as results:
-                report_path = Path(results) / "result.json"
-                subprocess.run(
-                    [
-                        sys.executable,
-                        "-I",
-                        "-B",
-                        "-c",
-                        RUN_TESTS,
-                        str(tests),
-                        case,
-                        str(report_path),
-                    ],
-                    cwd=root,
-                    check=True,
-                    timeout=180,
-                )
-                return json.loads(report_path.read_bytes())
-
-        baseline = run(root, tests, args.case)
-        if baseline["ran"] != 1 or not baseline["failed"] or baseline["errors"]:
-            raise ValueError("expected one failing regression without setup errors")
-        if target.read_bytes() != original or tests.read_bytes() != test:
-            raise ValueError("baseline changed the source or regression")
-        updated = original.replace(source, candidate)
         outcome, summary = "rejected", "Candidate did not compile"
         try:
             compile(updated, args.target, "exec")
         except SyntaxError as error:
             print(error, file=sys.stderr)
         else:
-            for case, label in [(args.case, "Regression"), ("", "Test suite")]:
-                root = snapshot(label)
-                target = regular(root, args.target)
-                tests = regular(root, args.test_file)
-                tests.write_bytes(test)
-                target.write_bytes(updated)
-                result = run(root, tests, case)
-                summary = f"{label} failed or incomplete"
-                if (
-                    not result["passed"]
-                    or not result["ran"]
-                    or (case and result["ran"] != 1)
-                    or tests.read_bytes() != test
-                    or target.read_bytes() != updated
-                ):
-                    break
+            regression = run_snapshot("candidate-regression", updated, args.case)
+            if (
+                regression["errors"]
+                or regression["skipped"]
+                or regression["expected_failures"]
+            ):
+                raise RuntimeError(
+                    "test runner error while checking candidate regression"
+                )
+            if regression["ids"] != [test_id]:
+                raise RuntimeError("candidate regression test identity changed")
+            if regression["failures"]:
+                summary = "candidate failed the focused regression"
             else:
-                outcome, summary = "verified", f"{args.case} and {tests.name} passed"
+                suite = run_snapshot("candidate-suite", updated)
+                if (
+                    suite["ids"].count(test_id) != 1
+                    or suite["errors"]
+                    or suite["skipped"]
+                    or suite["expected_failures"]
+                ):
+                    raise RuntimeError(
+                        "candidate test suite collection or setup changed"
+                    )
+                if suite["failures"]:
+                    summary = "candidate failed the test file"
+                else:
+                    outcome = "verified"
+                    summary = f"{args.case} and {Path(args.test_file).name} passed"
 
     receipt = {
         "outcome": outcome,

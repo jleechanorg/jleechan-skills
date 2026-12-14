@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 See [the system diagram and acceptance criteria](REPAIR-AND-CHAT.md).
-The app opens on Instinct. Add one recipient in Settings and review each
+The app opens on Instinct. Use paired setup or add a recipient in Settings and review each
 draft in Messages. Switch to Supervisor to choose a worker, submit work
 or refresh results. The destinations keep separate drafts. The review
 fixtures are available only in fixture scenarios.
@@ -82,6 +82,29 @@ JSON submit, list or stop and Authorization Bearer. Enter the HTTPS origin
 and credential in the app. Keychain entries are scoped to that origin.
 The bearer authorizes the whole single-user queue. No merge or deployment
 operation is exposed.
+
+### Set up a development phone from the Mac
+
+Install the signed app on an already paired development iPhone. Unlock the
+phone and connect it to the private network. From the repository root on
+the paired Mac, use the phone identifier from `xcrun devicectl list devices`,
+the Linux SSH alias and the local Instinct JSON file with one `imsg_contact`.
+
+```sh
+python3 scripts/mairon_pair.py --device "$device" --host "$queue_host" \
+    --contact-file "$contact_file"
+```
+
+The helper verifies the authenticated list on the queue host's own
+Tailscale Serve origin and transfers the contact, origin and bearer into
+the app's private cache via developer pairing. This grants access to the
+single-user queue. Only provision a trusted phone. The phone consumes and
+removes the transfer on launch, rejects data past its five-minute expiry,
+and stores the credential in origin-specific Keychain storage. A matching
+receipt reports the live job count. An offline result means the connection
+has not been verified. Reconnect Tailscale and refresh Supervisor. Settings
+remains available for manual recovery. Pairing sends no messages and makes
+no new task requests.
 
 ## Local authority and recovery
 
