@@ -502,6 +502,23 @@ class MediaTests(Fixture):
         self.assertEqual(ask(guid=escaped_guid, attachment=escaped_token)[0], 404)
         self.assertEqual(self.post({"op": "media", "lane": "instinct", "guid": guid, "attachment": token, "path": "/x"})[0], 400)
 
+    def test_sent_upload_media_resolves_through_the_header_guid_the_client_holds(self):
+        root = Path(self.tmp.name) / "Attachments"
+        root.mkdir()
+        (root / "photo.png").write_bytes(b"png")
+        self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
+        _, header = self.header_row(T1)
+        follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
+        self.chat.attach(follower, "photo.png", filename=str(root / "photo.png"))
+        self.serve()
+        item = self.thread()["items"][0]
+        self.assertEqual(item["guid"], header)
+        token = item["attachments"][0]["id"]
+        ask = lambda **kw: self.post({"op": "media", "lane": "instinct", **kw}, raw=True)
+        self.assertEqual(ask(guid=header, attachment=token), (200, b"png"))
+        self.assertEqual(ask(guid=follower_guid, attachment=token), (200, b"png"))
+        self.assertEqual(ask(guid=header, attachment="0" * 32)[0], 404)
+
 
 class GoldenTests(Fixture):
     def test_golden_page_is_the_contract_for_clients(self):

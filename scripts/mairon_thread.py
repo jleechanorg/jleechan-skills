@@ -622,14 +622,23 @@ class ThreadReader:
             rows = self.by_guids(db, chat, [guid])
             if not rows:
                 return None
-            found = db.execute(
-                "SELECT a.ROWID AS id, a.filename AS filename, a.mime_type AS mime FROM attachment a"
-                " JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID"
-                " WHERE maj.message_id = ?",
-                (rows[0]["rowid"],),
-            ).fetchall()
-            for a in found:
-                if hmac.compare_digest(self.token(guid, a["id"]), token) and a["filename"]:
-                    mime = a["mime"] or mimetypes.guess_type(a["filename"])[0] or ""
-                    return a["filename"], mime
+            # followers() folds a sent upload's file row into its header item, so the
+            # client asks with the header guid; the token stays bound to the file's row.
+            nxt = db.execute(
+                ROW + " AND m.ROWID > ? AND NOT " + TAPBACK_SQL + " ORDER BY m.ROWID LIMIT 1",
+                (chat, rows[0]["rowid"]),
+            ).fetchone()
+            if nxt and nxt["is_from_me"] and nxt["has_att"]:
+                rows.append(nxt)
+            for row in rows:
+                found = db.execute(
+                    "SELECT a.ROWID AS id, a.filename AS filename, a.mime_type AS mime FROM attachment a"
+                    " JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID"
+                    " WHERE maj.message_id = ?",
+                    (row["rowid"],),
+                ).fetchall()
+                for a in found:
+                    if hmac.compare_digest(self.token(row["guid"], a["id"]), token) and a["filename"]:
+                        mime = a["mime"] or mimetypes.guess_type(a["filename"])[0] or ""
+                        return a["filename"], mime
         return None
