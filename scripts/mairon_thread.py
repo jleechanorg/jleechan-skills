@@ -68,8 +68,8 @@ def decode_cursor(value):
 def apple_ms(value):
     if not value:
         return 0
-    seconds = value / 1e9 if abs(value) > 1e11 else value
-    return int(seconds * 1000) + APPLE_EPOCH_MS
+    millis = value // 1_000_000 if abs(value) > 1e11 else int(value * 1000)
+    return millis + APPLE_EPOCH_MS
 
 
 def decode_attributed_body(blob):
@@ -548,7 +548,8 @@ class ThreadReader:
             canon = correlate(self.index, ledger)
             follow, hidden = self.followers(db, chat, ledger, canon)
             for guid in list(kept):
-                if guid in hidden:
+                # An already-delivered header must be refreshed when its file row shows up later.
+                if cursor and guid in hidden:
                     touched.add(hidden[guid])
             if cursor and digest_changed:
                 changed = db.execute(

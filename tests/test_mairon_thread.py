@@ -306,6 +306,14 @@ class ReaderTests(Fixture):
         self.assertEqual([a["name"] for a in items[0]["attachments"]], ["photo.png"])
         self.assertEqual(items[1]["origin"], "external")
         self.assertNotIn(follower_guid, [i["guid"] for i in items])
+        seen, page = [], self.thread(limit=1)
+        while True:
+            seen += [i["guid"] for i in page["items"]]
+            if not page["has_earlier"]:
+                break
+            page = self.thread(before=page["prev_before"], limit=1)
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(sorted(seen), sorted(i["guid"] for i in items))
 
     def test_no_handle_or_path_leaks_and_attachment_ids_are_opaque(self):
         rowid, guid = self.chat.msg("see file", sender=PEER)
