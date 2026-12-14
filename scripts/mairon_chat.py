@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import itertools
 import json
 import mimetypes
 import os
@@ -28,26 +29,55 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
+    from .mairon_poll import PollSchedule
     from .mairon_routing import SYSTEM_HEADER
+    from .mairon_thread import (
+        ChatUnavailable,
+        ThreadInvalid,
+        ThreadReader,
+        decode_attributed_body,
+        decode_cursor,
+    )
     from .mairon_upload import (
         MAX_ENCODED_BYTES,
-        decode_attachment,
+        decode_attachments,
         private_file,
         supports_attachments,
+        supports_attachment_kinds,
+        supports_multiple_attachments,
+        upload_signature,
     )
 except ImportError:
+    from mairon_poll import PollSchedule
     from mairon_routing import SYSTEM_HEADER
+    from mairon_thread import (
+        ChatUnavailable,
+        ThreadInvalid,
+        ThreadReader,
+        decode_attributed_body,
+        decode_cursor,
+    )
     from mairon_upload import (
         MAX_ENCODED_BYTES,
-        decode_attachment,
+        decode_attachments,
         private_file,
         supports_attachments,
+        supports_attachment_kinds,
+        supports_multiple_attachments,
+        upload_signature,
     )
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9._+@-]{3,254}$")
 REPLY = re.compile(r"^MAIRON\s+([0-9a-fA-F-]{36})\s*\|\s*(.*)$", re.DOTALL)
 MAX_MEDIA = 32 * 1024 * 1024
+# A Dot send pings and then sends inside one request; mairon/desktop/server.py
+# CHAT_UPSTREAM_TIMEOUT must exceed their sum.
+DOT_PING_TIMEOUT = 45
+DOT_SEND_TIMEOUT = 120
 DESTINATION_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms"}
+THREAD_POLL_SECONDS = 0.65
+THREAD_CACHE_SECONDS = 0.5
 
 
 class BridgeError(Exception):
@@ -179,7 +209,7 @@ class DotLane:
                 input=json.dumps(body),
                 text=True,
                 capture_output=True,
-                timeout=10 if body["op"] == "ping" else 120,
+                timeout=DOT_PING_TIMEOUT if body["op"] == "ping" else DOT_SEND_TIMEOUT,
                 check=False,
             )
             data = json.loads(result.stdout)
@@ -283,6 +313,7 @@ class Store:
         self.lock = threading.RLock()
         self.locks = weakref.WeakValueDictionary()
         self.changed = threading.Condition(self.lock)
+        self.listeners = []
 
     def wait_for_reply(self, key, seconds):
         with self.changed:
@@ -311,6 +342,8 @@ class Store:
                 current.pop(key, None)
             self.write(current)
             self.changed.notify_all()
+        for listener in self.listeners:
+            listener()
 
     def read(self):
         try:
@@ -521,18 +554,26 @@ class Imessage:
             ) as db:
                 for identifier in identifiers:
                     rows = db.execute(
-                        """SELECT m.text FROM message m
+                        """SELECT m.text, m.attributedBody FROM message m
                            JOIN chat_message_join j ON j.message_id = m.rowid
                            JOIN chat c ON c.rowid = j.chat_id
                            JOIN handle h ON h.rowid = m.handle_id
                            WHERE c.chat_identifier = ? AND h.id = ?
                              AND m.is_from_me = 0 AND m.service = 'iMessage'
                              AND m.cache_has_attachments = 0
-                             AND m.text LIKE ? ORDER BY m.date DESC LIMIT 4""",
-                        (self.peer, self.peer, "MAIRON " + identifier + " |%"),
+                             AND (m.text LIKE ?
+                                  OR instr(m.attributedBody, CAST(? AS BLOB)) > 0)
+                           ORDER BY m.date ASC, m.rowid ASC LIMIT 4""",
+                        (
+                            self.peer,
+                            self.peer,
+                            "MAIRON " + identifier + " |%",
+                            "MAIRON " + identifier,
+                        ),
                     )
-                    for (text,) in rows:
-                        match = REPLY.match(text.strip())
+                    for text, body in rows:
+                        text = text or decode_attributed_body(body)
+                        match = REPLY.match(text.strip()) if text else None
                         if (
                             match
                             and match.group(1).lower() == identifier
@@ -548,8 +589,8 @@ class Imessage:
             return {}
         return found
 
-    def replies(self, identifiers):
-        if self.run is subprocess.run:
+    def replies(self, identifiers, full=False):
+        if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
                 Path.home() / "Library/Messages/chat.db", identifiers
             )
@@ -641,7 +682,12 @@ class Imessage:
         raise BridgeError("attachment is unavailable")
 
 
-def reconcile_replies(store, imsg, *, indexed_only=False):
+def stamp(item, stage):
+    """Record when a turn first reached a delivery stage (dispatch, accepted, replied)."""
+    item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
+
+
+def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
         turn["id"]
@@ -653,6 +699,8 @@ def reconcile_replies(store, imsg, *, indexed_only=False):
     matches = (
         imsg.indexed_replies(Path.home() / "Library/Messages/chat.db", pending)
         if indexed_only and imsg.run is subprocess.run
+        else imsg.replies(pending, full=True)
+        if full
         else imsg.replies(pending)
     )
     count = 0
@@ -663,9 +711,22 @@ def reconcile_replies(store, imsg, *, indexed_only=False):
             item = ledger.get(key)
             if item and item["state"] in ("pending", "uncertain"):
                 item.update(reply, state="replied")
+                stamp(item, "replied")
                 store.commit(key, ledger)
                 count += 1
     return count
+
+
+def poll_tick(store, imsg):
+    """One scheduled check: at most one indexed read and one history read."""
+    count = 0
+    if imsg.run is subprocess.run:
+        count = reconcile_replies(store, imsg, indexed_only=True)
+    try:
+        return count + reconcile_replies(store, imsg, full=True)
+    except (BridgeError, OSError):
+        # A read failure does not revoke an accepted send; keep the indexed matches.
+        return count
 
 
 def create_handler(
@@ -677,34 +738,96 @@ def create_handler(
     https_factory=None,
     background=False,
     attachment_root=None,
+    dot_factory=None,
+    database=None,
+    thread_sleep=time.sleep,
+    thread_clock=time.monotonic,
+    schedule=None,
 ):
     store = Store(state)
+    schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
+    if database is None and runner is subprocess.run:
+        database = Path.home() / "Library/Messages/chat.db"
+    reader = ThreadReader(
+        database, peer, bearer.encode(), attachment_root=imsg.attachment_root
+    )
+    generations, thread_cache, thread_lock = itertools.count(), {}, threading.Lock()
+    current = [next(generations)]
+    # Any ledger write (send, watcher transition) invalidates shared thread pages.
+    store.listeners.append(lambda: current.__setitem__(0, next(generations)))
+
+    def thread_response(body):
+        try:
+            if set(body) - THREAD_KEYS or body.get("lane", "instinct") != "instinct":
+                raise ThreadInvalid
+            after, before = body.get("after"), body.get("before")
+            if after is not None and before is not None:
+                raise ThreadInvalid
+            cursor = decode_cursor(after) if after is not None else None
+            if before is not None:
+                decode_cursor(before)
+            limit, wait = body.get("limit", 100), body.get("wait_ms", 0)
+            if (
+                type(limit) is not int
+                or not 1 <= limit <= 200
+                or type(wait) is not int
+                or not 0 <= wait <= 10000
+                or (wait and cursor is None)
+            ):
+                raise ThreadInvalid
+        except ThreadInvalid:
+            return 400, {"error": "invalid thread request", "code": "thread_invalid"}
+        try:
+            deadline = thread_clock() + wait / 1000
+            while wait and reader.probe() == (cursor[0], cursor[1]) and thread_clock() < deadline:
+                thread_sleep(THREAD_POLL_SECONDS)
+            key = (after, before, limit)
+            with thread_lock:
+                hit = thread_cache.get(key)
+                if (
+                    hit
+                    and hit[0] == current[0]
+                    and thread_clock() - hit[1] < THREAD_CACHE_SECONDS
+                ):
+                    return 200, hit[2]
+                generation = current[0]
+                response, updates = reader.page(store.snapshot(), after, before, limit)
+                for turn_key, fields in updates.items():
+                    with store.turn_lock(turn_key):
+                        ledger = store.snapshot()
+                        turn = ledger.get(turn_key)
+                        if turn and any(not turn.get(f) for f in fields):
+                            for field, value in fields.items():
+                                turn.setdefault(field, value)
+                            store.commit(turn_key, ledger)
+                thread_cache.clear()
+                thread_cache[key] = (generation, thread_clock(), response)
+                return 200, response
+        except (ChatUnavailable, sqlite3.Error):
+            return 503, {"error": "chat unavailable"}
 
     def watch_replies():
-        def fallback():
-            while not stopped.wait(5):
-                try:
-                    reconcile_replies(store, imsg)
-                except (BridgeError, OSError):
-                    continue
-
-        # A slow attachment history lookup must not delay independent text receipts.
-        threading.Thread(target=fallback, daemon=True).start()
-        while not stopped.wait(0.65):
+        while schedule.wait():
             try:
-                reconcile_replies(store, imsg, indexed_only=True)
-            except (BridgeError, OSError):
-                # A read failure does not revoke an already accepted send.
-                continue
-
-    stopped = threading.Event()
+                matched = poll_tick(store, imsg)
+                if matched:
+                    schedule.kick()
+                print(
+                    f"mairon_poll: tick matched={matched} next={schedule.next_delay()}",
+                    file=sys.stderr,
+                )
+            except Exception as exc:
+                # One loop owns all polling: any failure is logged and retried next tick.
+                print("mairon_poll: tick failed:", repr(exc), file=sys.stderr)
 
     def external_lane(lane_id):
         lane = destinations.lane(lane_id)
         if lane["kind"] not in ("https", "dot"):
             raise BridgeError("destination is unavailable")
+        if lane["kind"] == "dot" and dot_factory:
+            return lane, dot_factory(state, lane)
         return lane, destinations.client(lane, https_factory)
 
     def lane_revision(lane):
@@ -719,15 +842,33 @@ def create_handler(
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
+        multiple_attachments = False
+        threaded_replies = False
+        busy = False
+        attachment_kinds = ["image", "video", "file"] if attachments else []
         try:
             if lane["kind"] == "imessage":
                 imsg.chat_id()
             else:
                 _, client = external_lane(lane_id)
                 capabilities = client.request({"op": "ping", "lane": lane_id})
+                if not isinstance(capabilities, dict):
+                    raise BridgeError("Destination capability response is invalid")
                 attachments = supports_attachments(capabilities)
+                multiple_attachments = supports_multiple_attachments(capabilities)
+                threaded_replies = capabilities.get("threaded_replies") is True
+                kinds = capabilities.get("attachment_kinds", [])
+                attachment_kinds = (
+                    [kind for kind in kinds if kind in ("image", "video", "file")]
+                    if isinstance(kinds, list)
+                    else (["image", "video", "file"] if attachments else [])
+                )
+                if kinds is None and attachments:
+                    attachment_kinds = ["image", "video", "file"]
                 if capabilities.get("ok") is not True:
                     raise BridgeError("Destination is offline")
+                # Online but held by another session; sends still need an authenticated probe.
+                busy = capabilities.get("busy") is True
             online = True
         except BridgeError:
             online = False
@@ -736,15 +877,22 @@ def create_handler(
             "name": lane["name"],
             "kind": lane["kind"],
             "online": online,
+            "busy": busy,
             "revision": lane_revision(lane),
             "attachments": attachments,
+            "multiple_attachments": multiple_attachments,
+            "attachment_kinds": attachment_kinds,
+            "threaded_replies": threaded_replies,
         }
 
     def public_turn(item):
         return {
             key: value
             for key, value in item.items()
-            if key not in ("lane_config", "upload")
+            if key
+            not in (
+                "lane_config", "upload", "reply_to", "timeline", "message_guid", "reply_guid"
+            )
         }
 
     class Handler(BaseHTTPRequestHandler):
@@ -791,6 +939,8 @@ def create_handler(
                     except ImportError:
                         from mairon_reviews import handle
                     return self.respond(*handle(store.state, body))
+                if op == "thread":
+                    return self.respond(*thread_response(body))
                 if op == "lanes":
                     configured = destinations.load()
                     lane_ids = ["instinct", *configured]
@@ -806,11 +956,39 @@ def create_handler(
                     lane = destinations.lane(lane_id)
                     if lane["kind"] == "imessage":
                         imsg.chat_id()
+                        capabilities = {"ok": True}
                     else:
                         _, client = external_lane(lane_id)
-                        client.request({"op": "ping", "lane": lane_id})
-                    self.respond(200, {"ok": True})
+                        capabilities = client.request({"op": "ping", "lane": lane_id})
+                        if (
+                            not isinstance(capabilities, dict)
+                            or capabilities.get("ok") is not True
+                        ):
+                            raise BridgeError("Destination capability response is invalid")
+                    self.respond(200, capabilities)
                     return
+                if op == "media" and "guid" in body:
+                    guid, token = body.get("guid"), body.get("attachment")
+                    if (
+                        set(body) != {"op", "lane", "guid", "attachment"}
+                        or lane_id != "instinct"
+                        or not isinstance(guid, str)
+                        or not 0 < len(guid) <= 128
+                        or not isinstance(token, str)
+                        or not 0 < len(token) <= 256
+                    ):
+                        raise ValueError
+                    try:
+                        found = reader.attachment(guid, token)
+                    except (ChatUnavailable, sqlite3.Error):
+                        found = None
+                    data = imsg._read_attachment_file(found[0]) if found else None
+                    if data is None:
+                        return self.respond(404, {"error": "attachment not found"})
+                    mime = found[1]
+                    if not mime.startswith(("image/", "video/")):
+                        mime = "application/octet-stream"
+                    return self.respond_bytes(200, data, mime)
                 if op == "media":
                     if not isinstance(body.get("id"), str):
                         raise TypeError
@@ -872,14 +1050,42 @@ def create_handler(
                 if not isinstance(body.get("id"), str):
                     raise TypeError
                 identifier = str(uuid.UUID(body["id"]))
-                upload = (
-                    decode_attachment(body["attachment"])
-                    if op == "send" and "attachment" in body
-                    else None
+                has_single = "attachment" in body
+                has_multiple = "attachments" in body
+                if has_single and has_multiple:
+                    raise ValueError
+                if op != "send" and (has_single or has_multiple):
+                    raise ValueError
+                upload_key = (
+                    "attachment" if has_single else
+                    "attachments" if has_multiple else None
                 )
-                signature = (
-                    [upload.name, upload.kind, upload.sha256] if upload else None
+                uploads = (
+                    decode_attachments(
+                        [body["attachment"]] if has_single else body["attachments"]
+                    )
+                    if upload_key
+                    else []
                 )
+                signature = upload_signature(uploads)
+                reply_to = body.get("reply_to")
+                if reply_to is not None:
+                    if (
+                        op != "send"
+                        or
+                        not isinstance(reply_to, dict)
+                        or set(reply_to) != {"lane", "kind", "id"}
+                        or reply_to.get("lane") != lane_id
+                        or reply_to.get("kind") not in ("reply_id", "message_id")
+                        or not isinstance(reply_to.get("id"), str)
+                        or not reply_to["id"].strip()
+                        or len(reply_to["id"]) > 512
+                    ):
+                        return self.respond(
+                            409,
+                            {"error": "Reply target is invalid or belongs to another lane",
+                             "not_sent": True, "id": identifier, "lane": lane_id},
+                        )
                 turn_key = lane_id + ":" + identifier
                 if background and lane_id == "instinct" and op == "status":
                     wait = body.get("wait_ms", 0)
@@ -896,6 +1102,7 @@ def create_handler(
                         and (
                             item.get("upload") != signature
                             or item["text"] != body.get("text", "")
+                            or item.get("reply_to") != reply_to
                         )
                     ):
                         return self.respond(
@@ -905,10 +1112,43 @@ def create_handler(
                             },
                         )
                     lane = destinations.lane(lane_id)
-                    if "revision" in body and body["revision"] != lane_revision(lane):
-                        return self.respond(
-                            409, {"error": "Destination changed. Select it again."}
+                    # The installed imsg send interface has one --file and no parent GUID.
+                    # Refuse the whole turn before staging files or invoking Messages.
+                    if lane["kind"] == "imessage" and (reply_to is not None or len(uploads) > 1):
+                        reason = (
+                            "The current Mac sender cannot send native threaded replies."
+                            if reply_to is not None else
+                            "The current Mac sender accepts only one attachment per message."
                         )
+                        return self.respond(
+                            422, {"error": reason, "not_sent": True,
+                                  "id": identifier, "lane": lane_id},
+                        )
+                    if reply_to is not None:
+                        originals = [
+                            turn for key, turn in ledger.items()
+                            if key.startswith(lane_id + ":")
+                            and isinstance(turn, dict)
+                            and turn.get(reply_to["kind"]) == reply_to["id"]
+                        ]
+                        if (
+                            len(originals) != 1
+                            or originals[0].get("lane_config") != {
+                                "kind": lane["kind"],
+                                "endpoint": lane.get("endpoint"),
+                            }
+                        ):
+                            return self.respond(
+                                409,
+                                {"error": "Reply target is not a server-issued message on this lane",
+                                 "not_sent": True, "id": identifier, "lane": lane_id},
+                            )
+                    if "revision" in body and body["revision"] != lane_revision(lane):
+                        refused = {"error": "Destination changed. Select it again."}
+                        if op == "send" and not item:
+                            # Refused before any ledger write or dispatch: safe to report not sent.
+                            refused.update(not_sent=True, id=identifier, lane=lane_id)
+                        return self.respond(409, refused)
                     if item and item.get("lane_config") != {
                         "kind": lane["kind"],
                         "endpoint": lane.get("endpoint"),
@@ -921,12 +1161,12 @@ def create_handler(
                     ):
                         return self.respond(200, public_turn(item))
                     if lane["kind"] in ("https", "dot"):
-                        remote = destinations.client(lane, https_factory)
+                        _, remote = external_lane(lane_id)
                         if op == "send":
                             text = body.get("text", "")
                             if (
                                 not isinstance(text, str)
-                                or (not text.strip() and upload is None)
+                                or (not text.strip() and not uploads)
                                 or len(text) > 12000
                             ):
                                 raise ValueError
@@ -945,15 +1185,44 @@ def create_handler(
                                     caps = remote.request(
                                         {"op": "ping", "lane": lane_id}
                                     )
-                                    if upload and not supports_attachments(caps):
-                                        return self.respond(
-                                            422,
-                                            {
-                                                "error": "Attachments unsupported for this destination"
-                                            },
+                                    if not isinstance(caps, dict):
+                                        raise BridgeError(
+                                            "Destination capability response is invalid"
                                         )
                                     if caps.get("ok") is not True:
                                         raise BridgeError("Destination is offline")
+                                    if caps.get("busy") is True:
+                                        # Held by another session: refuse before any ledger write.
+                                        raise BridgeError("Destination is busy")
+                                    if uploads and not supports_attachments(caps):
+                                        return self.respond(
+                                            422,
+                                            {
+                                                "error": "Attachments unsupported for this destination",
+                                                "not_sent": True,
+                                                "id": identifier,
+                                                "state": "pending",
+                                                "lane": lane_id,
+                                            },
+                                        )
+                                    if uploads and not supports_attachment_kinds(caps, uploads):
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support these attachment types",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
+                                    if len(uploads) > 1 and not supports_multiple_attachments(caps):
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support multiple attachments in one message",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
+                                    if reply_to is not None and caps.get("threaded_replies") is not True:
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support threaded replies",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
                                 except BridgeError:
                                     return self.respond(
                                         503,
@@ -978,6 +1247,7 @@ def create_handler(
                                     },
                                 }
                                 item["upload"] = signature
+                                item["reply_to"] = reply_to
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
                                 request = {
@@ -986,6 +1256,8 @@ def create_handler(
                                     "text": text,
                                     "lane": lane_id,
                                 }
+                                if reply_to is not None:
+                                    request["reply_to"] = reply_to
                         elif op == "status":
                             if not item:
                                 return self.respond(404, {"error": "message not found"})
@@ -998,8 +1270,8 @@ def create_handler(
                             return self.respond(400, {"error": "invalid operation"})
                         try:
                             if request["op"] == "send":
-                                if upload:
-                                    request["attachment"] = body["attachment"]
+                                if uploads:
+                                    request[upload_key] = body[upload_key]
                                 send_may_be_accepted = True
                             result = remote.request(request)
                         except BridgeError:
@@ -1031,6 +1303,15 @@ def create_handler(
                             raise BridgeError(
                                 "destination returned an invalid response"
                             )
+                        for id_field in ("message_id", "reply_id"):
+                            if id_field in result and result[id_field] is not None and (
+                                not isinstance(result[id_field], str)
+                                or not result[id_field].strip()
+                                or len(result[id_field]) > 512
+                            ):
+                                raise BridgeError(
+                                    "destination returned an invalid message identifier"
+                                )
                         if item and result["text"] != item["text"]:
                             raise BridgeError(
                                 "destination returned a different message"
@@ -1041,7 +1322,10 @@ def create_handler(
                             raise BridgeError("destination returned an invalid reply")
                         saved = {
                             key: result.get(key)
-                            for key in ("id", "text", "reply", "state", "media")
+                            for key in (
+                                "id", "text", "reply", "state", "media",
+                                "message_id", "reply_id",
+                            )
                         }
                         saved["lane"] = lane_id
                         saved["lane_config"] = {
@@ -1054,6 +1338,7 @@ def create_handler(
                             )
                         if op in ("send", "status"):
                             saved["upload"] = item.get("upload")
+                            saved["reply_to"] = item.get("reply_to")
                             if not saved["text"] and not saved["upload"]:
                                 raise BridgeError(
                                     "destination returned an invalid response"
@@ -1073,7 +1358,7 @@ def create_handler(
                         text = body.get("text", "")
                         if (
                             not isinstance(text, str)
-                            or (not text.strip() and upload is None)
+                                or (not text.strip() and not uploads)
                             or len(text) > 12000
                         ):
                             raise ValueError
@@ -1096,6 +1381,7 @@ def create_handler(
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
                         }
                         item["upload"] = signature
+                        item["reply_to"] = None
                         ledger[turn_key] = item
                         store.commit(turn_key, ledger)
                         available = ", ".join(
@@ -1113,17 +1399,23 @@ def create_handler(
                             + "\n\n"
                             + text.strip()
                         )
+                        stamp(item, "dispatch")
+                        store.commit(turn_key, ledger)
                         try:
-                            if upload:
-                                with private_file(state, upload) as path:
+                            if uploads:
+                                with private_file(state, uploads[0]) as path:
                                     imsg.send(outgoing, chat, path)
                             else:
                                 imsg.send(outgoing, chat)
+                            stamp(item, "accepted")
                             item["state"] = "pending"
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
                         except BridgeError:
                             pass
+                        finally:
+                            # The send was dispatched: poll on the fast ladder.
+                            schedule.kick()
                         return self.respond(200, public_turn(item))
                     if op == "status":
                         if not item:
@@ -1139,6 +1431,7 @@ def create_handler(
                                     answer["media"],
                                     "replied",
                                 )
+                                stamp(item, "replied")
                             item["lane"] = lane_id
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
@@ -1171,7 +1464,7 @@ def create_handler(
                 return self.respond(503, {"error": "chat destination is unavailable"})
 
     Handler.watch_replies = staticmethod(watch_replies)
-    Handler.stop_watcher = staticmethod(stopped.set)
+    Handler.stop_watcher = staticmethod(schedule.stop)
     return Handler
 
 

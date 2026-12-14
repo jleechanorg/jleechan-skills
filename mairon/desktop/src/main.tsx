@@ -283,9 +283,17 @@ function App() {
   async function decide(card: Card, a: "approve" | "request changes") {
     busy(true);
     try {
-      const result = await chat<{ ok: boolean }>(decisionPayload(card, a));
+      const result = await chat<{ ok: boolean; already_recorded?: boolean; decision?: string }>(decisionPayload(card, a));
       if (!result.ok) throw Error("Decision not confirmed.");
-      report("Recorded for " + card.head.slice(0, 12));
+      if (result.already_recorded) {
+        if (result.decision !== "approve" && result.decision !== "request changes") {
+          throw Error("Check History for the recorded decision.");
+        }
+        const outcome = result.decision === "approve" ? "Approved" : "Changes requested";
+        report(outcome + " previously for " + card.head.slice(0, 12) + ". No new decision was recorded.");
+      } else {
+        report("Recorded for " + card.head.slice(0, 12));
+      }
       void refresh();
     } catch (e) {
       report((e as Error).message);

@@ -102,27 +102,37 @@ def _structured_reader_available(dot: Path, account: str) -> bool:
     )
 
 
-def _health(dot: Path, account: str, expected_digest: str) -> bool:
+def _probe(dot: Path, account: str, expected_digest: str) -> str:
+    """Return healthy, busy (another session holds the profile) or down."""
     if not _structured_reader_available(dot, account):
-        return False
+        return "down"
     try:
         result = _run_dot(dot, account, "probe", expected_digest, timeout=90)
     except AdapterError:
-        return False
+        return "down"
     for line in result.stdout.splitlines():
         if not line.startswith("DOT_SESSION_PROBE "):
             continue
         try:
             probe = json.loads(line[len("DOT_SESSION_PROBE ") :])
         except json.JSONDecodeError:
-            return False
-        return (
-            result.returncode == 0
-            and probe.get("status") == "authenticated"
+            return "down"
+        if result.returncode != 0:
+            return "down"
+        if probe.get("status") == "busy":
+            return "busy"
+        healthy = (
+            probe.get("status") == "authenticated"
             and probe.get("identity_match") is True
             and probe.get("composer_available") is True
         )
-    return False
+        return "healthy" if healthy else "down"
+    return "down"
+
+
+def _health(dot: Path, account: str, expected_digest: str) -> bool:
+    """Sends stay gated on a real authenticated probe; busy is not healthy."""
+    return _probe(dot, account, expected_digest) == "healthy"
 
 
 def _ensure_state_dir(path: Path) -> None:
@@ -220,20 +230,27 @@ def _matching_reply(
 ) -> str | None:
     marker = f"MAIRON-REPLY {re.escape(record['id'])}"
     header = re.compile(rf"(?m)^{marker}(?:\s|$)")
+    # Page timestamps are often absent, so bind to conversation order: only
+    # assistant messages after our own sent MAIRON-DIRECT message qualify.
+    sent = re.compile(rf"(?m)^MAIRON-DIRECT lane=\S+ id={re.escape(record['id'])}$")
+    anchor = None
+    for index, message in enumerate(messages):
+        text = message.get("text")
+        if message.get("role") == "user" and isinstance(text, str) and sent.search(text):
+            anchor = index
+    if anchor is None:
+        return None
     matches: list[str] = []
-    for message in messages:
+    for message in messages[anchor + 1 :]:
         if message.get("sender") != "assistant" or message.get("role") != "assistant":
             continue
         message_id = message.get("message_id")
-        timestamp = message.get("timestamp")
         text = message.get("text")
         if (
             not isinstance(message_id, str)
             or not message_id
             or message_id == record.get("message_id")
         ):
-            continue
-        if not isinstance(timestamp, (int, float)) or timestamp < record["sent_at"]:
             continue
         if not isinstance(text, str):
             continue
@@ -406,7 +423,10 @@ def handle(
 ) -> tuple[dict[str, Any], int]:
     op = request.get("op")
     if op == "ping":
-        return {"ok": _health(args.dot, args.account, args.expected_digest)}, 0
+        state = _probe(args.dot, args.account, args.expected_digest)
+        if state == "busy":
+            return {"ok": True, "busy": True}, 0
+        return {"ok": state == "healthy"}, 0
     if op not in ("send", "status"):
         raise AdapterError("Unsupported operation")
     if op == "send":

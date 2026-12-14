@@ -29,8 +29,12 @@ MAX_CHAT_REQUEST = 46 * 1024 * 1024
 MAX_WORK_REQUEST = 64 * 1024
 MAX_MEDIA_UPLOAD = 32 * 1024 * 1024
 MAX_JSON_RESPONSE = 4 * 1024 * 1024
-MAX_MEDIA_RESPONSE = 24 * 1024 * 1024
+MAX_MEDIA_RESPONSE = MAX_MEDIA_UPLOAD
 MAX_STATIC_ASSET = 32 * 1024 * 1024
+# A Dot send is a 45 s ping then a 120 s send in one bridge request
+# (scripts/mairon_chat.py DOT_*_TIMEOUT); the proxy must not be the shortest link.
+CHAT_UPSTREAM_TIMEOUT = 175
+WORK_UPSTREAM_TIMEOUT = 12
 _LANE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
@@ -118,6 +122,14 @@ def _safe_json(value, secrets: tuple[str, ...]):
     return value
 
 
+def _token(value, limit: int) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= limit
+        and all(32 < ord(char) < 127 for char in value)
+    )
+
+
 def _validate_chat(body: dict) -> tuple[str, int]:
     op = body.get("op")
     if op == "lanes" or op == "reviews":
@@ -145,10 +157,34 @@ def _validate_chat(body: dict) -> tuple[str, int]:
     if op == "ping":
         if set(body) - {"op", "lane"}:
             raise ValueError
+    elif op == "thread":
+        if set(body) - {"op", "lane", "after", "before", "limit", "wait_ms"}:
+            raise ValueError
+        if lane != "instinct" or ("after" in body and "before" in body):
+            raise ValueError
+        for key in ("after", "before"):
+            if key in body and not _token(body[key], 256):
+                raise ValueError
+        limit = body.get("limit", 1)
+        wait_ms = body.get("wait_ms", 0)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 200
+            or isinstance(wait_ms, bool)
+            or not isinstance(wait_ms, int)
+            or not 0 <= wait_ms <= 10_000
+        ):
+            raise ValueError
+    elif op == "media" and "guid" in body:
+        if set(body) != {"op", "lane", "guid", "attachment"} or not (
+            _token(body["guid"], 200) and _token(body["attachment"], 256)
+        ):
+            raise ValueError
     elif op in ("send", "status", "media"):
         allowed = {"op", "id", "lane"}
         if op == "send":
-            allowed.update(("text", "attachment", "revision"))
+            allowed.update(("text", "attachment", "attachments", "revision", "reply_to"))
         elif op == "media":
             allowed.add("attachment")
         if op == "status":
@@ -161,11 +197,28 @@ def _validate_chat(body: dict) -> tuple[str, int]:
             text = body.get("text", "")
             if not isinstance(text, str) or len(text) > 12_000:
                 raise ValueError
-            attachment = body.get("attachment")
-            if attachment is None:
-                if not text.strip():
+            if "reply_to" in body:
+                target = body["reply_to"]
+                if (
+                    not isinstance(target, dict)
+                    or set(target) != {"lane", "kind", "id"}
+                    or target["lane"] != lane
+                    or target["kind"] not in ("message_id", "reply_id")
+                    or not isinstance(target["id"], str)
+                    or not target["id"].strip()
+                    or len(target["id"]) > 512
+                ):
+                    raise ValueError
+            if "attachments" in body:
+                uploads = body["attachments"]
+                if "attachment" in body or not isinstance(uploads, list) or not 1 <= len(uploads) <= 10:
                     raise ValueError
             else:
+                uploads = [body["attachment"]] if "attachment" in body else []
+            if not uploads and not text.strip():
+                raise ValueError
+            remaining = MAX_MEDIA_UPLOAD
+            for attachment in uploads:
                 if (
                     not isinstance(attachment, dict)
                     or set(attachment) != {"name", "kind", "data"}
@@ -182,8 +235,9 @@ def _validate_chat(body: dict) -> tuple[str, int]:
                     decoded = base64.b64decode(attachment["data"], validate=True)
                 except (ValueError, binascii.Error) as exc:
                     raise ValueError from exc
-                if not decoded or len(decoded) > MAX_MEDIA_UPLOAD:
+                if not decoded or len(decoded) > remaining:
                     raise ValueError
+                remaining -= len(decoded)
                 mime = (
                     mimetypes.guess_type(attachment["name"])[0]
                     or "application/octet-stream"
@@ -451,12 +505,12 @@ def create_handler(
                     http.client.HTTPSConnection(
                         upstream_host,
                         upstream_port,
-                        timeout=12,
+                        timeout=WORK_UPSTREAM_TIMEOUT,
                         context=ssl.create_default_context(),
                     )
                     if is_https
                     else http.client.HTTPConnection(
-                        upstream_host, upstream_port, timeout=12
+                        upstream_host, upstream_port, timeout=CHAT_UPSTREAM_TIMEOUT
                     )
                 )
                 try:

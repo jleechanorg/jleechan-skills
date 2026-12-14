@@ -1,11 +1,20 @@
 """Synthetic Playwright coverage for desktop chat. Every /v1 request is intercepted."""
 
+import argparse
 import asyncio
 import base64
+import copy
+import json
 import re
 from pathlib import Path
 
 from playwright.async_api import async_playwright
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, default=18799)
+parser.add_argument("--screenshot", help="write a screenshot of the merged thread here")
+ARGS = parser.parse_args()
+BASE = f"http://127.0.0.1:{ARGS.port}/"
 
 
 ROOT = Path(__file__).parent
@@ -52,6 +61,11 @@ async def run():
         send_counts = {}
         status_counts = {}
         media_requests = []
+        reply_targets = set()
+        media_fetch_started = asyncio.Event()
+        media_fetch_release = asyncio.Event()
+        slow_media_turns = set()
+        broken_video_sent = set()
         file_upload_sent = asyncio.Event()
         uncertain_dispatched = asyncio.Event()
 
@@ -75,9 +89,10 @@ async def run():
                 await request.fulfill(
                     json={
                         "lanes": [
-                            {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True},
-                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True},
-                            {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False},
+                            {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+                            {"id": "single", "name": "Single image", "kind": "https", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image"], "threaded_replies": False},
+                            {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False, "multiple_attachments": False, "attachment_kinds": [], "threaded_replies": False},
                         ]
                     }
                 )
@@ -87,29 +102,55 @@ async def run():
                 await request.fulfill(json={"cards": [], "history": [], "errors": []})
                 return
 
+            if op == "thread":
+                # An older relay does not know the op; the chat falls back to per-turn behaviour.
+                await request.fulfill(status=400, json={"error": "invalid operation"})
+                return
+
             if op == "send":
                 identifier = body["id"]
                 send_requests.append(body)
                 send_counts[identifier] = send_counts.get(identifier, 0) + 1
                 if send_counts[identifier] != 1:
                     violations.append("duplicate send: " + identifier)
-                if lane not in ("instinct", "mac", "linux"):
+                if lane not in ("instinct", "mac", "single", "linux"):
                     violations.append("unknown recipient lane")
                 if lane == "linux":
                     violations.append("offline lane received a send")
 
-                attachment = body.get("attachment")
-                if attachment:
+                if "attachment" in body and "attachments" in body:
+                    violations.append("send used both legacy and plural attachment fields")
+                attachments = body.get("attachments")
+                if attachments is None:
+                    attachments = [body["attachment"]] if body.get("attachment") else []
+                if len(attachments) > 1 and lane != "mac":
+                    violations.append("unsupported recipient received a multi-attachment send")
+                for attachment in attachments:
                     decoded = base64.b64decode(attachment["data"], validate=True)
                     expected = {
                         "portrait.png": (IMAGE, "image"),
                         "clip.webm": (VIDEO, "video"),
+                        "second.png": (IMAGE, "image"),
                         "notes.txt": (b"synthetic file", "file"),
                     }.get(attachment["name"])
                     if not expected or decoded != expected[0] or attachment["kind"] != expected[1]:
                         violations.append("outbound attachment bytes or kind mismatched")
                     if attachment["name"] == "notes.txt":
                         file_upload_sent.set()
+                reply_to = body.get("reply_to")
+                if reply_to is not None:
+                    expected_target = (
+                        reply_to.get("lane"),
+                        reply_to.get("kind"),
+                        reply_to.get("id"),
+                    )
+                    if lane != "mac" or expected_target not in reply_targets:
+                        violations.append("reply target was unsupported, unknown, or crossed lanes")
+                if body.get("text") == "Mixed reply":
+                    if lane != "mac" or len(attachments) != 2 or reply_to is None:
+                        violations.append("mixed reply was split or lost its native target")
+                    if [item["name"] for item in attachments] != ["portrait.png", "clip.webm"]:
+                        violations.append("mixed attachment selection order was not preserved")
 
                 if body.get("text") == "known not sent":
                     await request.fulfill(
@@ -124,6 +165,12 @@ async def run():
                     )
                     return
                 sent[identifier] = body
+                sent[identifier]["_message_id"] = "message-" + identifier
+                sent[identifier]["_reply_id"] = "reply-" + identifier
+                reply_targets.add((lane, "message_id", "message-" + identifier))
+                reply_targets.add((lane, "reply_id", "reply-" + identifier))
+                if body.get("text") == "Slow media switch":
+                    slow_media_turns.add(identifier)
                 if body.get("text") == "uncertain delivery":
                     uncertain_dispatched.set()
                     await request.fulfill(status=502, json={"error": "delivery unknown"})
@@ -136,6 +183,9 @@ async def run():
                         "reply": None,
                         "state": "pending",
                         "media": [],
+                        "message_id": "message-" + identifier,
+                        "reply_id": "reply-" + identifier,
+                        "reply_to": reply_to,
                     }
                 )
                 return
@@ -159,6 +209,9 @@ async def run():
                             "reply": None,
                             "state": "pending",
                             "media": [],
+                            "message_id": original["_message_id"],
+                            "reply_id": original["_reply_id"],
+                            "reply_to": original.get("reply_to"),
                         }
                     )
                 else:
@@ -170,6 +223,9 @@ async def run():
                             "reply": "Reply to " + lane + ": " + (original.get("text") or original.get("attachment", {}).get("name", "file")),
                             "state": "replied",
                             "media": received_media(lane, identifier),
+                            "message_id": original["_message_id"],
+                            "reply_id": original["_reply_id"],
+                            "reply_to": original.get("reply_to"),
                         }
                     )
                 return
@@ -183,6 +239,14 @@ async def run():
                     await request.fulfill(status=404, body=b"")
                     return
                 media_requests.append((lane, identifier, attachment_id))
+                if lane == "mac" and identifier in slow_media_turns:
+                    if attachment_id.endswith("-image"):
+                        media_fetch_started.set()
+                        await media_fetch_release.wait()
+                    if attachment_id.endswith("-video") and identifier not in broken_video_sent:
+                        broken_video_sent.add(identifier)
+                        await request.fulfill(body=b"not a video", content_type="video/webm")
+                        return
                 if attachment_id.endswith("-image"):
                     await request.fulfill(body=IMAGE, content_type="image/png")
                 elif attachment_id.endswith("-video"):
@@ -200,7 +264,7 @@ async def run():
             await request.fulfill(status=400, json={"error": "unexpected"})
 
         await page.route("**/v1/**", route)
-        await page.goto("http://127.0.0.1:18799/")
+        await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
         await page.get_by_role("tab", name=re.compile("^Instinct")).wait_for()
 
@@ -221,6 +285,22 @@ async def run():
         await page.get_by_text("offline queue cancellation", exact=True).wait_for()
         await page.get_by_role("button", name="Cancel").click()
         assert not await page.get_by_text("offline queue cancellation", exact=True).count()
+        # A send in the same task as a cancel must not resurrect the canceled draft.
+        await box.fill("same-task canceled")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("same-task canceled", exact=True).wait_for()
+        await box.fill("same-task kept")
+        await page.evaluate(
+            """() => {
+              [...document.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click();
+              document.querySelector(".chat-composer__send").click();
+            }"""
+        )
+        await page.get_by_text("same-task kept", exact=True).wait_for()
+        await asyncio.sleep(0.3)
+        assert not await page.get_by_text("same-task canceled", exact=True).count(), "canceled draft resurrected"
+        await page.get_by_role("button", name="Cancel").click()
+        assert not await page.get_by_text("same-task kept", exact=True).count()
         assert not sent
 
         # Image upload preview is removable before creating a send.
@@ -241,6 +321,7 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await page.get_by_text("Photo note", exact=True).wait_for()
         await page.get_by_text("Reply to instinct: Photo note", exact=True).wait_for()
+        assert await page.get_by_role("button", name="Reply to received message").count() == 0
 
         # The received photo and video render and the muted synthetic clip plays.
         photo = page.locator(".chat-media__image")
@@ -274,15 +355,76 @@ async def run():
         assert await page.locator(".chat-media__file pre").count() == 1
         assert await page.locator(".chat-media__file iframe, .chat-media__file object, .chat-media__file embed").count() == 0
 
-        # Switch lane and send a video. Replies and media must stay on that lane.
+        # A slow media request survives destination switches and turn updates.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
-        await box.fill("Video note")
-        await page.locator("input[type=file]").set_input_files(
-            {"name": "clip.webm", "mimeType": "video/webm", "buffer": VIDEO}
+        await box.fill("Slow media switch")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("Reply to mac: Slow media switch", exact=True).wait_for()
+        await asyncio.wait_for(media_fetch_started.wait(), timeout=8)
+        await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        assert await page.locator(".chat-media__image").count() == 1
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        media_fetch_release.set()
+        slow_image = page.locator(".chat-media__image")
+        await slow_image.wait_for(timeout=3000)
+        assert await slow_image.evaluate("(image) => image.naturalWidth === 64")
+
+        # A successful HTTP response with undecodable video is reported and retryable.
+        video_failure = page.locator(".chat-media__failure button")
+        await video_failure.wait_for()
+        await video_failure.click()
+        video = page.locator(".chat-media__video")
+        await video.wait_for()
+        await video.evaluate("""async (element) => {
+          element.muted = true;
+          await element.play();
+        }""")
+        assert await video.evaluate("(element) => !element.paused")
+
+        # Native reply targets stay attached to the exact original and recipient.
+        slow_turn = next(item for item in sent.values() if item.get("text") == "Slow media switch")
+        target_id = slow_turn["_reply_id"]
+        await page.get_by_role("button", name="Reply to received message").last.click()
+        await page.locator(".chat-quote__text").wait_for()
+        assert await page.locator(".chat-quote__text").inner_text() == (
+            "Reply to mac: Slow media switch"
         )
+        await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        assert await page.locator(".chat-quote").count() == 0
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        assert await page.locator(".chat-quote").count() == 1
+
+        # Mixed photo and video are one logical request and one exact native reply target.
+        photo_file = {"name": "portrait.png", "mimeType": "image/png", "buffer": IMAGE}
+        video_file = {"name": "clip.webm", "mimeType": "video/webm", "buffer": VIDEO}
+        await box.fill("Video note")
+        assert await page.locator("input[type=file]").evaluate("(input) => input.multiple")
+        await page.locator("input[type=file]").set_input_files([photo_file, video_file])
+        assert await page.locator(".chat-upload").count() == 2
+        await page.get_by_role("button", name="Remove attachment clip.webm").click()
+        assert await page.locator(".chat-upload").count() == 1
+        await page.locator("input[type=file]").set_input_files(video_file)
+        assert await page.locator(".chat-upload").count() == 2
         await page.locator(".chat-composer__send").click()
         await page.get_by_text("Video note", exact=True).wait_for()
         await page.get_by_text("Reply to mac: Video note", exact=True).wait_for()
+        mixed = next(item for item in sent.values() if item.get("text") == "Video note")
+        assert mixed["reply_to"] == {
+            "lane": "mac",
+            "kind": "reply_id",
+            "id": target_id,
+        }, mixed
+        assert [item["name"] for item in mixed["attachments"]] == [
+            "portrait.png",
+            "clip.webm",
+        ]
+        assert [item["kind"] for item in mixed["attachments"]] == ["image", "video"]
+
+        # A single-file lane advertises its restriction and never accepts a batch.
+        await page.get_by_role("tab", name=re.compile("^Single image")).click()
+        assert "One attachment per message" in await page.get_by_test_id("chat-attachment-capability").inner_text()
+        assert not await page.locator("input[type=file]").evaluate("(input) => input.multiple")
+
         # Send a file-only note with an empty body.
         await page.get_by_role("tab", name=re.compile("^Instinct")).click()
         await page.locator("input[type=file]").set_input_files(
@@ -291,9 +433,8 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await asyncio.wait_for(file_upload_sent.wait(), timeout=3)
         await page.get_by_text("Reply to instinct: notes.txt", exact=True).wait_for()
-        assert len(sent) == 3, list(sent.values())
+        assert len(sent) == 4
         assert {item["lane"] for item in sent.values()} == {"instinct", "mac"}
-        assert sorted(item["attachment"]["kind"] for item in sent.values()) == ["file", "image", "video"]
         file_note = next(item for item in sent.values() if item.get("attachment", {}).get("name") == "notes.txt")
         assert file_note["text"] == ""
         for lane_id, identifier, _ in media_requests:
@@ -327,8 +468,206 @@ async def run():
         )
         assert not violations, violations
         assert not page_errors, page_errors
-        assert len(sent) == 4
+        assert len(sent) == 5
+        await browser.close()
+
+
+LANES = [
+    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+]
+GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
+EPOCH = GOLDEN["epoch"]
+
+
+def thread_item(guid, ts, text, *, from_me=False, **extra):
+    return {
+        "guid": guid, "ts": ts, "from_me": from_me, "text": text, "reply_to": None,
+        "reactions": [], "attachments": [], "edited": False, "retracted": False,
+        "origin": "external", "turn": None, **extra,
+    }
+
+
+def thread_page(items, after, *, more=False, before=None, earlier=False):
+    return {
+        "items": items, "next_after": after, "prev_before": before, "has_earlier": earlier,
+        "has_more": more, "epoch": EPOCH, "server_time": 1765739000000,
+    }
+
+
+async def run_thread():
+    """A fixture relay serves the merged Instinct thread; no real message is read or sent."""
+    base_ts = GOLDEN["items"][0]["ts"]
+    pushed = asyncio.Queue()
+    thread_requests = []
+    media_requests = []
+    sends = []
+    violations = []
+    sent_turn = {}
+    closed = asyncio.Event()
+    older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
+    current = copy.deepcopy(GOLDEN["items"])
+
+    def key(item):
+        turn = item["turn"]
+        return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
+
+    async def push(page):
+        for item in page["items"]:
+            current[:] = [other for other in current if key(other) != key(item) and other["guid"] != item["guid"]]
+            current.append(item)
+        await pushed.put(page)
+
+    def newest():
+        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
+
+    async def route(request):
+        body = request.request.post_data_json
+        op = body.get("op")
+        if request.request.url.endswith("/v1/work"):
+            await request.fulfill(json={"jobs": []})
+        elif op == "lanes":
+            await request.fulfill(json={"lanes": LANES})
+        elif op == "reviews":
+            await request.fulfill(json={"cards": [], "history": [], "errors": []})
+        elif op == "thread":
+            thread_requests.append(body)
+            if body.get("before"):
+                await request.fulfill(json=thread_page([older], "v3:5:0", earlier=False))
+            elif "after" not in body:
+                await request.fulfill(json=newest())
+            else:
+                if body.get("wait_ms") != 6000:
+                    violations.append("incremental thread poll did not long-poll")
+                waiter = asyncio.ensure_future(pushed.get())
+                closer = asyncio.ensure_future(closed.wait())
+                done, pending = await asyncio.wait({waiter, closer}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                try:
+                    if waiter in done:
+                        await request.fulfill(json=waiter.result())
+                    else:
+                        await request.fulfill(json=thread_page([], body["after"]))
+                except Exception:
+                    pass
+        elif op == "media":
+            media_requests.append(body)
+            if "id" in body or not body.get("guid"):
+                violations.append("thread media used the per-turn form")
+            await request.fulfill(body=IMAGE, content_type="image/png")
+        elif op == "send":
+            sends.append(body)
+            sent_turn.update(body)
+            await request.fulfill(json={"id": body["id"], "lane": "instinct", "text": body["text"], "reply": None, "state": "pending", "media": []})
+        elif op == "status":
+            await request.fulfill(json={"id": body["id"], "lane": "instinct", "text": sent_turn["text"], "reply": "ok", "state": "replied", "media": []})
+        else:
+            violations.append("unexpected chat operation: " + str(op))
+            await request.fulfill(status=400, json={"error": "unexpected"})
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(channel="chrome", headless=True, args=["--disable-gpu"])
+        context = await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})
+        page = await context.new_page()
+        page.set_default_timeout(12000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.route("**/v1/**", route)
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Chat").click()
+        items = page.get_by_test_id("thread-item")
+        await items.nth(len(GOLDEN["items"]) - 1).wait_for()
+
+        # The whole thread renders: external text, a Mairon turn, another-device outgoing text,
+        # an unsent tombstone, an edit mark, a quoted reply, a collapsed tapback and an attachment.
+        assert await items.count() == len(GOLDEN["items"]), "a tapback or placeholder became an extra bubble"
+        await page.get_by_text("Morning. Did the build finish?", exact=True).wait_for()
+        phone = page.locator('[data-guid="g-phone-1"]')
+        assert "chat-message--outgoing" in await phone.get_attribute("class")
+        assert await phone.get_attribute("data-origin") == "external"
+        assert "Edited" in await phone.inner_text()
+        assert "2" in await phone.get_by_test_id("thread-reactions").inner_text()
+        assert await page.locator('[data-guid="g-turn-1"]').get_by_test_id("thread-reactions").inner_text() == "\U0001F44D"
+        await page.get_by_text("Message unsent", exact=True).wait_for()
+        quote = page.locator('[data-guid="g-native-1"]').get_by_test_id("thread-quote")
+        assert "Sent from my phone: please rerun them" in await quote.inner_text()
+        await page.get_by_text("failures.txt", exact=True).wait_for()
+        order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        assert order == [item["guid"] for item in GOLDEN["items"]], order
+
+        # Load earlier pages by the stored cursor and prepends the older message.
+        await page.get_by_test_id("thread-load-earlier").click()
+        await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
+        assert await items.first.get_attribute("data-guid") == "g-old-1"
+        assert await page.get_by_test_id("thread-load-earlier").count() == 0
+        assert thread_requests[-1]["before"] == "v3:5:0"
+
+        # A message typed elsewhere appears without a reload, with an image through the guid media op.
+        await push(thread_page(
+            [thread_item("g-ext-2", base_ts + 400_000, "Typed on my laptop", attachments=[{"id": "att-2", "kind": "image", "name": "photo.png", "mime": "image/png", "size": len(IMAGE)}])],
+            "v3:42:0a1b", more=True))
+        await page.get_by_text("Typed on my laptop", exact=True).wait_for()
+        await page.locator('[data-guid="g-ext-2"] img').wait_for()
+        assert media_requests and media_requests[-1]["guid"] == "g-ext-2" and media_requests[-1]["attachment"] == "att-2"
+
+        # has_more makes the client ask again at once from the advanced cursor; the second page
+        # carries the real row for the placeholder turn (same turn id), so nothing duplicates.
+        real = copy.deepcopy(GOLDEN["items"][-1])
+        real["guid"] = "g-real-2"
+        await push(thread_page([real], "v3:43:0a1b"))
+        await page.locator('[data-guid="g-real-2"]').wait_for()
+        assert await page.get_by_text("Follow up on the relay failures", exact=True).count() == 1
+        afters = [request["after"] for request in thread_requests if "after" in request]
+        assert afters[:3] == ["v3:41:0a1b", "v3:42:0a1b", "v3:43:0a1b"], afters
+
+        # Send, then thread delivers the turn row and its answer: one bubble per message.
+        await page.locator("textarea.chat-composer__input").fill("Please summarize the thread")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("Please summarize the thread", exact=True).wait_for()
+        await asyncio.sleep(0.6)
+        turn_id = sends[0]["id"]
+        await push(thread_page([
+            thread_item("g-sent-1", base_ts + 500_000, "Please summarize the thread", from_me=True, origin="mairon",
+                        turn={"id": turn_id, "state": "pending", "answers": None}),
+            thread_item("g-answer-1", base_ts + 510_000, "Summary: all quiet.",
+                        turn={"id": None, "state": "replied", "answers": turn_id}),
+        ], "v3:45:0a1b"))
+        await page.get_by_text("Summary: all quiet.", exact=True).wait_for()
+        await asyncio.sleep(0.8)
+        assert await page.get_by_text("Please summarize the thread", exact=True).count() == 1
+        assert len(sends) == 1
+
+        # A second device with its own storage shows the same history in the same order.
+        second = await (await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})).new_page()
+        await second.route("**/v1/**", route)
+        await second.goto(BASE)
+        await second.get_by_role("button", name="Chat").click()
+        await second.locator('[data-guid="g-ext-1"]').wait_for()
+        second_order = await second.get_by_test_id("thread-item").evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        first_order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
+        assert len(second_order) == len(set(second_order))
+        await second.close()
+
+        assert "Sent" == (await page.locator('[data-guid="g-sent-1"] .chat-state').inner_text()), "an answered turn still shows awaiting reply"
+        if ARGS.screenshot:
+            await page.set_viewport_size({"width": 1280, "height": 2100})
+            await page.get_by_test_id("thread-item").first.scroll_into_view_if_needed()
+            await page.screenshot(path=ARGS.screenshot)
+
+        # Switching lanes aborts the poller: no further thread request starts.
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        await asyncio.sleep(0.5)
+        seen = len(thread_requests)
+        await asyncio.sleep(1.5)
+        assert len(thread_requests) == seen, "thread poller kept running after leaving the lane"
+        closed.set()
+        assert not violations, violations
+        assert not errors, errors
+        print("Synthetic browser thread passed:", len(thread_requests), "thread requests;", len(media_requests), "media reads.")
         await browser.close()
 
 
 asyncio.run(run())
+asyncio.run(run_thread())

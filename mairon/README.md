@@ -62,6 +62,13 @@ remaining usage. An interrupted send is uncertain. Dot requires a matching
 account and an available composer. A flattened browser read lacks sender
 identity, so it cannot establish a verified Dot reply.
 
+Two conditions show a destination as Offline. An orchestrator that reports a
+usage limit stays unavailable after the limit lifts until it is restarted with
+`--clear-unavailable`. A Dot destination needs an installed `dot.sh` that
+provides `read-structured <nonce>`; an older copy leaves it Offline. After
+changing `scripts/mairon_chat.py`, reinstall the relay so the running copy
+matches the repository.
+
 Configure each repository in `repositories.json` on the paired Mac.
 For example, `{"owner/repo":{"workflow":"Review checks and evidence","decisions":true}}`
 sets the displayed workflow and permits local decisions for that repository.
@@ -80,7 +87,7 @@ number, full current head SHA, human owner, and unresolved state. For example:
     "number": 42,
     "head": "0123456789abcdef0123456789abcdef01234567",
     "ownerType": "human",
-    "owner": "jeffrey",
+    "owner": "alice",
     "state": "unresolved"
   }
 ]

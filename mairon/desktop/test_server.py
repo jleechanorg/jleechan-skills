@@ -1,6 +1,7 @@
 import hmac
 import http.client
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -280,6 +281,90 @@ class MaironDesktopServerTests(unittest.TestCase):
                 self.assertEqual(status, 400)
             self.assertEqual(len(FakeChat.requests), before)
 
+    def test_chat_proxy_outwaits_the_slowest_lane_operation(self):
+        # The bridge gives a Dot send up to 120 s (scripts/mairon_chat.py DotLane);
+        # a shorter proxy timeout turns a slow but healthy lane into a 502.
+        real, timeouts = http.client.HTTPConnection, []
+
+        def connection(host, port, timeout=None, **kwargs):
+            if port == self.chat.server_port:
+                timeouts.append(timeout)
+            return real(host, port, timeout=timeout, **kwargs)
+
+        with patch("mairon.desktop.server.http.client.HTTPConnection", connection):
+            status, _, _ = self.request("POST", "/v1/chat", b'{"op":"ping"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreater(timeouts[0], self.dot_ping_then_send_seconds())
+
+    def dot_ping_then_send_seconds(self):
+        # A Dot send runs a ping and then the send back to back inside one /v1/chat request.
+        from scripts.mairon_chat import DotLane
+
+        spent = []
+
+        def run(command, timeout=None, **kwargs):
+            spent.append(timeout)
+            return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+        lane = DotLane(Path(tempfile.gettempdir()), {"id": "dot", "account": "fixture"})
+        with patch("scripts.mairon_chat.subprocess.run", run):
+            lane.request({"op": "ping", "lane": "dot"})
+            lane.request({"op": "send", "lane": "dot", "id": "x", "text": "x"})
+        return sum(spent)
+
+    def test_thread_and_guid_media_operations_are_validated_before_proxying(self):
+        cursor = "v3:41:0a1b"
+        valid = (
+            {"op": "thread", "lane": "instinct"},
+            {"op": "thread", "lane": "instinct", "limit": 200, "wait_ms": 6000},
+            {"op": "thread", "lane": "instinct", "after": cursor, "limit": 1},
+            {"op": "thread", "lane": "instinct", "before": cursor},
+            {"op": "media", "lane": "instinct", "guid": "G-1", "attachment": "att-1"},
+        )
+        for payload in valid:
+            with self.subTest(payload=payload):
+                before = len(FakeChat.requests)
+                status, _, _ = self.request(
+                    "POST", "/v1/chat", json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(FakeChat.requests[-1][2], payload)
+                self.assertEqual(len(FakeChat.requests), before + 1)
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        invalid = (
+            {"op": "thread", "lane": "mac"},
+            {"op": "thread", "lane": "instinct", "after": cursor, "before": cursor},
+            {"op": "thread", "lane": "instinct", "limit": 201},
+            {"op": "thread", "lane": "instinct", "limit": 0},
+            {"op": "thread", "lane": "instinct", "limit": True},
+            {"op": "thread", "lane": "instinct", "wait_ms": 10001},
+            {"op": "thread", "lane": "instinct", "after": ""},
+            {"op": "thread", "lane": "instinct", "after": "x" * 257},
+            {"op": "thread", "lane": "instinct", "after": "a\nb"},
+            {"op": "thread", "lane": "instinct", "chat": "other"},
+            {"op": "thread", "lane": "instinct", "id": identifier},
+            {"op": "media", "lane": "instinct", "guid": "G-1"},
+            {"op": "media", "lane": "instinct", "guid": "", "attachment": "att-1"},
+            {"op": "media", "lane": "instinct", "guid": "a\nb", "attachment": "att-1"},
+            {
+                "op": "media",
+                "lane": "instinct",
+                "id": identifier,
+                "guid": "G-1",
+                "attachment": "att-1",
+            },
+        )
+        for payload in invalid:
+            before = len(FakeChat.requests)
+            with self.subTest(payload=payload):
+                status, _, raw = self.request(
+                    "POST", "/v1/chat", json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 400)
+                self.assertNotEqual(json.loads(raw)["error"], "invalid operation")
+            self.assertEqual(len(FakeChat.requests), before)
+
     def test_chat_media_is_binary_bounded_and_redirects_are_not_followed_or_relayed(
         self,
     ):
@@ -301,6 +386,21 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertEqual(json.loads(body), {"error": "upstream redirect refused"})
         self.assertNotIn("Location", headers)
         self.assertNotIn("Set-Cookie", headers)
+
+    def test_chat_media_relays_every_attachment_the_send_path_accepts(self):
+        request = {
+            "op": "media",
+            "id": "12345678-1234-4234-8234-123456789abc",
+            "attachment": "asset-1",
+        }
+        FakeChat.media_content = b"\x00" * MAX_MEDIA_UPLOAD
+        status, _, body = self.request("POST", "/v1/chat", json.dumps(request).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), MAX_MEDIA_UPLOAD)
+        FakeChat.media_content = b"\x00" * (MAX_MEDIA_UPLOAD + 1)
+        status, _, body = self.request("POST", "/v1/chat", json.dumps(request).encode())
+        self.assertEqual(status, 413)
+        self.assertEqual(json.loads(body), {"error": "media response too large"})
 
     def test_chat_media_relays_octet_stream_for_inert_file_previews(self):
         FakeChat.media_content = b"plain text <script>never execute</script>"
@@ -367,6 +467,29 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertEqual(
             self.request("POST", "/v1/chat", json.dumps(body).encode())[0], 400
         )
+
+    def test_mixed_reply_preserves_target_order_and_aggregate_limit(self):
+        target = {"lane": "studio", "kind": "reply_id", "id": "original-guid"}
+        body = {
+            "op": "send", "lane": "studio", "reply_to": target,
+            "id": "12345678-1234-4234-8234-123456789abc",
+            "attachments": [
+                {"kind": "video", "name": "clip.mp4", "data": "YWJj"},
+                {"kind": "image", "name": "photo.png", "data": "ZA=="},
+            ],
+        }
+        def submit(**updates):
+            return self.request("POST", "/v1/chat", json.dumps(dict(body, **updates)).encode())[0]
+
+        with patch("mairon.desktop.server.MAX_MEDIA_UPLOAD", 4):
+            self.assertEqual(submit(), 200)
+            self.assertEqual(FakeChat.requests[-1][2], dict(body, text=""))
+            self.assertEqual(submit(attachments=body["attachments"] * 2), 400)
+        self.assertEqual(submit(reply_to=dict(target, lane="other")), 400)
+        self.assertEqual(submit(reply_to=dict(target, id="")), 400)
+        self.assertEqual(submit(attachment=body["attachments"][0]), 400)
+        self.assertEqual(submit(attachments=body["attachments"] * 6), 400)
+        self.assertEqual(len(FakeChat.requests), 1)
 
     def test_attachment_size_ceiling_accepts_configured_boundary_and_rejects_overflow(
         self,

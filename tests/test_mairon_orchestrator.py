@@ -1,21 +1,41 @@
+import base64
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from scripts.mairon_orchestrator import AdapterError, Orchestrator, create_handler
+from scripts.mairon_orchestrator import (
+    AdapterError,
+    Orchestrator,
+    create_handler,
+    parse_usage_limit_reset,
+    verify_pinned,
+)
 
 TOKEN = "a" * 48
 ID1 = "11111111-1111-4111-8111-111111111111"
 ID2 = "22222222-2222-4222-8222-222222222222"
 THREAD1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 THREAD2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+AGY_CONVERSATION = "f7db9b7c-ddec-4723-abfb-30494c8326f9"
+IMAGE1 = {
+    "name": "first.png",
+    "kind": "image",
+    "data": base64.b64encode(b"synthetic image one").decode(),
+}
+IMAGE2 = {
+    "name": "second.jpg",
+    "kind": "image",
+    "data": base64.b64encode(b"synthetic image two").decode(),
+}
 
 
 class FakeCodex:
@@ -28,17 +48,39 @@ class FakeCodex:
         self.release = threading.Event()
         self.block = False
         self.returncode = 0
+        self.images = []
 
     def __call__(self, command, **kwargs):
         with self.lock:
             self.calls.append((list(command), dict(kwargs)))
-            index = len([call for call in self.calls if "exec" in call[0]]) - 1
+            index = (
+                len(
+                    [
+                        call
+                        for call in self.calls
+                        if len(call[0]) > 2
+                        and call[0][1] == "exec"
+                        and call[0][2] != "--help"
+                    ]
+                )
+                - 1
+            )
         if command[1:3] == ["login", "status"]:
             return subprocess.CompletedProcess(command, self.returncode, "", "")
+        if command[1:3] == ["exec", "--help"]:
+            return subprocess.CompletedProcess(
+                command, self.returncode, "  -i, --image <FILE>\n", ""
+            )
         if self.block:
             self.started.set()
             self.release.wait(2)
         output = Path(command[command.index("-o") + 1])
+        image_paths = [
+            Path(command[index + 1])
+            for index, arg in enumerate(command[:-1])
+            if arg == "--image"
+        ]
+        self.images.append([path.read_bytes() for path in image_paths])
         output.write_text(self.replies[min(index, len(self.replies) - 1)])
         thread = self.threads[min(index, len(self.threads) - 1)]
         stdout = json.dumps({"type": "thread.started", "thread_id": thread}) + "\n"
@@ -100,9 +142,27 @@ class OrchestratorTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"turn {identifier} did not reach {state}")
 
+    def exec_calls(self):
+        return [
+            (command, kwargs)
+            for command, kwargs in self.fake.calls
+            if len(command) > 2 and command[1] == "exec" and command[2] != "--help"
+        ]
+
     def test_ping_authenticates_and_checks_the_configured_codex_login(self):
         self.assertEqual(self.post({"op": "ping", "lane": "mac"}, "wrong")[0], 401)
-        self.assertEqual(self.post({"op": "ping", "lane": "mac"}), (200, {"ok": True}))
+        self.assertEqual(
+            self.post({"op": "ping", "lane": "mac"}),
+            (
+                200,
+                {
+                    "ok": True,
+                    "attachments": True,
+                    "multiple_attachments": True,
+                    "attachment_kinds": ["image"],
+                },
+            ),
+        )
         command, kwargs = self.fake.calls[0]
         self.assertEqual(command, [str(self.codex_path.resolve()), "login", "status"])
         self.assertEqual(kwargs["cwd"], self.repo.resolve())
@@ -116,7 +176,7 @@ class OrchestratorTests(unittest.TestCase):
         done = self.wait_for_state(ID1, "replied")
         self.assertEqual(done["reply"], "answer one")
         self.assertEqual(self.post(first)[1], done)
-        self.assertEqual(len([c for c, _ in self.fake.calls if "exec" in c]), 1)
+        self.assertEqual(len(self.exec_calls()), 1)
 
         second = {"op": "send", "lane": "mac", "id": ID2, "text": "second prompt"}
         self.post(second)
@@ -138,6 +198,124 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(exec_calls[1][1]["input"], "second prompt")
         self.assertEqual(self.service.ledger.thread("mac"), THREAD2)
         self.assertEqual(self.service.ledger.thread("linux"), None)
+
+    def test_multiple_images_are_one_private_idempotent_codex_turn(self):
+        self.post({"op": "ping", "lane": "mac"})
+        request = {
+            "op": "send",
+            "lane": "mac",
+            "id": ID1,
+            "text": "Compare these",
+            "attachments": [IMAGE1, IMAGE2],
+        }
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["reply"], "answer one")
+        calls = self.exec_calls()
+        self.assertEqual(len(calls), 1)
+        command, kwargs = calls[0]
+        indices = [i for i, arg in enumerate(command) if arg == "--image"]
+        self.assertEqual(len(indices), 2)
+        self.assertTrue(
+            all(
+                Path(command[i + 1]).parent.parent.parent
+                == self.service.ledger.directory
+                for i in indices
+            )
+        )
+        self.assertEqual(kwargs["input"], "Compare these")
+        self.assertEqual(
+            self.fake.images[0], [b"synthetic image one", b"synthetic image two"]
+        )
+        deadline = time.monotonic() + 1
+        stored = self.service.ledger.directory / "attachments" / ID1
+        while time.monotonic() < deadline and stored.exists():
+            time.sleep(0.01)
+        self.assertFalse(stored.exists())
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(len(self.exec_calls()), 1)
+        changed = {**request, "attachments": [IMAGE2, IMAGE1]}
+        self.assertEqual(self.post(changed)[0], 400)
+
+    def test_attachment_only_image_turn_uses_one_image_input(self):
+        self.post({"op": "ping", "lane": "mac"})
+        request = {
+            "op": "send",
+            "lane": "mac",
+            "id": ID1,
+            "text": "",
+            "attachments": [IMAGE1],
+        }
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["state"], "replied")
+        call = self.exec_calls()[0]
+        self.assertEqual(
+            call[1]["input"], "Review the attached image and describe what it shows."
+        )
+        self.assertEqual(len(self.fake.images[0]), 1)
+
+    def test_video_or_file_fails_closed_before_codex_dispatch(self):
+        self.post({"op": "ping", "lane": "mac"})
+        for kind, name, identifier in (
+            ("video", "clip.mp4", ID1),
+            ("file", "notes.txt", ID2),
+        ):
+            upload = {"name": name, "kind": kind, "data": IMAGE1["data"]}
+            code, value = self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": identifier,
+                    "text": "Review",
+                    "attachments": [upload],
+                }
+            )
+            self.assertEqual(code, 422)
+            self.assertEqual(
+                value,
+                {
+                    "not_sent": True,
+                    "id": identifier,
+                    "lane": "mac",
+                    "error": "unsupported_attachment",
+                },
+            )
+        self.assertEqual(self.exec_calls(), [])
+        root = self.service.ledger.directory / "attachments"
+        self.assertFalse(root.exists() and list(root.iterdir()))
+
+    def test_attachment_name_and_total_size_are_validated_before_dispatch(self):
+        self.post({"op": "ping", "lane": "mac"})
+        bad_name = {**IMAGE1, "name": "../x.png"}
+        self.assertEqual(
+            self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": ID1,
+                    "text": "Review",
+                    "attachments": [bad_name],
+                }
+            )[0],
+            400,
+        )
+        large = {
+            "name": "large.png",
+            "kind": "image",
+            "data": base64.b64encode(b"x" * (32 * 1024 * 1024 + 1)).decode(),
+        }
+        self.assertEqual(
+            self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": ID2,
+                    "text": "Review",
+                    "attachments": [large],
+                }
+            )[0],
+            400,
+        )
+        self.assertEqual(self.exec_calls(), [])
 
     def test_same_id_with_different_text_and_unknown_status_fail_closed(self):
         self.post({"op": "send", "lane": "mac", "id": ID1, "text": "prompt"})
@@ -328,7 +506,9 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIsNone(maintenance.worker)
         self.assertFalse(maintenance.clear_unavailable(requeue=False))
         self.assertTrue(maintenance.ledger.unavailable("mac"))
-        self.assertEqual([command[1:] for command, _ in self.fake.calls], [["login", "status"]])
+        self.assertEqual(
+            [command[1:] for command, _ in self.fake.calls], [["login", "status"]]
+        )
 
     def test_bearer_file_must_be_owner_only_and_codex_must_exist(self):
         self.state.chmod(0o644)
@@ -344,6 +524,320 @@ class OrchestratorTests(unittest.TestCase):
         directory = self.service.ledger.directory
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.service.ledger.path.stat().st_mode & 0o777, 0o600)
+
+
+CLAUDE_SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+
+class LatchAndEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.state = self.root / "bearer"
+        self.state.write_text(TOKEN)
+        self.state.chmod(0o600)
+        self.exe = self.root / "agent"
+        self.exe.write_text("#!/bin/sh\nexit 0\n")
+        self.exe.chmod(0o700)
+        self.now = 1_800_000_000.0
+        self.calls = []
+        self.limit_text = None
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_fake(self, command, **kwargs):
+        self.calls.append(list(command))
+        if command[1:3] == ["auth", "status"] or command[1:3] == ["login", "status"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.limit_text:
+            body = json.dumps({"type": "result", "is_error": True, "result": self.limit_text})
+            return subprocess.CompletedProcess(command, 1, body, "")
+        body = json.dumps(
+            {"type": "result", "is_error": False, "result": "claude says hi", "session_id": CLAUDE_SESSION}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def service(self, engine="claude", dispatch=True):
+        return Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.run_fake,
+            dispatch=dispatch, engine=engine, clock=lambda: self.now,
+        )
+
+    def wait(self, service, state):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            item = service.status(ID1)
+            if item and item["state"] == state:
+                return item
+            time.sleep(0.01)
+        self.fail("turn did not reach " + state)
+
+    def test_claude_engine_runs_print_mode_and_resumes_its_session(self):
+        service = self.service()
+        self.assertTrue(service.ping()["ok"])
+        service.submit(ID1, "linux", "hello")
+        self.assertEqual(self.wait(service, "replied")["reply"], "claude says hi")
+        run = next(c for c in self.calls if "-p" in c)
+        self.assertEqual(run[1:3], ["-p", "--output-format"])
+        self.assertNotIn("exec", run)
+        self.assertEqual(service.ledger.thread("linux"), CLAUDE_SESSION)
+        service.submit(ID2, "linux", "again")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any("--resume" in c for c in self.calls):
+            time.sleep(0.01)
+        self.assertIn(CLAUDE_SESSION, next(c for c in self.calls if "--resume" in c))
+
+    def agy_run(self, command, **kwargs):
+        self.calls.append(list(command))
+        if command[1:] == ["usage"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.limit_text:
+            body = json.dumps(
+                {"conversation_id": "", "status": "ERROR", "response": "", "error": self.limit_text}
+            )
+            return subprocess.CompletedProcess(command, 1, body, "error: " + self.limit_text)
+        # Shape captured from agy 1.5.30 `--output-format json`.
+        body = json.dumps(
+            {"conversation_id": AGY_CONVERSATION, "status": "SUCCESS", "response": "PONG\n",
+             "duration_seconds": 2.47, "num_turns": 1, "usage": {"total_tokens": 34590}}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def test_agy_engine_pins_model_passes_prompt_and_resumes_conversation(self):
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.agy_run, engine="agy",
+            clock=lambda: self.now,
+        )
+        self.assertTrue(service.ping()["ok"])
+        service.submit(ID1, "linux", "hello")
+        self.assertEqual(self.wait(service, "replied")["reply"], "PONG")
+        run = next(c for c in self.calls if any(a.startswith("--print=") for a in c))
+        self.assertEqual(run[run.index("--model") + 1], "gemini-4-hydrogen-high")
+        self.assertEqual(run[run.index("--mode") + 1], "accept-edits")
+        self.assertEqual(run[run.index("--output-format") + 1], "json")
+        self.assertIn("--print=hello", run)
+        self.assertNotIn("--conversation", run)
+        self.assertEqual(service.ledger.thread("linux"), AGY_CONVERSATION)
+        service.submit(ID2, "linux", "again")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any("--conversation" in c for c in self.calls):
+            time.sleep(0.01)
+        resumed = next(c for c in self.calls if "--conversation" in c)
+        self.assertEqual(resumed[resumed.index("--conversation") + 1], AGY_CONVERSATION)
+
+    def test_agy_quota_error_latches_lane_with_iso_reset_time(self):
+        self.limit_text = "Gemini Models Five Hour Limit Remaining 0% resets 2026-12-14T23:14:56Z"
+        self.now = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc).timestamp()
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.agy_run, engine="agy",
+            clock=lambda: self.now,
+        )
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        self.assertEqual(service.ledger.data["unavailable"]["linux"], "usage limit reported")
+        self.assertEqual(
+            service.ledger.data["unavailable_until"]["linux"],
+            int(datetime(2026, 12, 14, 23, 14, 56, tzinfo=timezone.utc).timestamp()),
+        )
+
+    def test_parseable_usage_limit_latch_expires_and_unparseable_persists(self):
+        self.limit_text = "You've hit your weekly limit · resets 7pm (America/Los_Angeles)"
+        service = self.service()
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        until = service.ledger.data["unavailable_until"]["linux"]
+        self.assertGreater(until, self.now)
+        self.assertEqual(service.ledger.data["unavailable"]["linux"], "usage limit reported")
+        self.assertFalse(service.ping())
+        self.now = until + 1
+        self.limit_text = None
+        self.assertTrue(service.ping()["ok"])
+        self.assertFalse(service.ledger.unavailable("linux"))
+        self.assertNotIn("linux", service.ledger.data["unavailable_until"])
+
+    def test_fresh_latch_without_reset_time_persists_until_operator_clears(self):
+        self.limit_text = "You've hit your usage limit. Try again later."
+        service = self.service()
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        self.assertNotIn("linux", service.ledger.data["unavailable_until"])
+        self.now += 10 * 86400
+        self.limit_text = None
+        self.assertFalse(service.ping())
+        self.assertTrue(service.clear_unavailable(requeue=False))
+        self.assertTrue(service.ping()["ok"])
+
+    def test_reset_time_formats(self):
+        now = 1_800_000_000.0
+        self.assertEqual(parse_usage_limit_reset("usage limit reached|1800003600", now), 1_800_003_600)
+        self.assertIsNone(parse_usage_limit_reset("usage limit reached|1700000000", now))
+        self.assertIsNone(parse_usage_limit_reset("You've hit your usage limit.", now))
+        stamp = parse_usage_limit_reset(
+            "You've hit your usage limit. Try again at Dec 18th, 2030 8:37 PM.", now
+        )
+        self.assertGreater(stamp, now)
+        self.assertEqual(
+            parse_usage_limit_reset("resets 7pm (America/Los_Angeles)", 1_800_000_000.0) % 3600, 0
+        )
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=cwd, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+class AgentLoopTests(unittest.TestCase):
+    """Real git worktrees and a real verify command; only the model engine is faked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q")
+        (self.repo / "value.txt").write_text("bad\n")
+        (self.repo / "check.py").write_text(
+            "import sys\nsys.exit(0 if open('value.txt').read().strip() == 'good' else 1)\n"
+        )
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "seed failing regression")
+        self.base = git(self.repo, "rev-parse", "HEAD")
+        self.state = self.root / "bearer"
+        self.state.write_text(TOKEN)
+        self.state.chmod(0o600)
+        self.exe = self.root / "agent"
+        self.exe.write_text("#!/bin/sh\nexit 0\n")
+        self.exe.chmod(0o700)
+        self.fix_on_attempt = 2
+        self.turns = []
+        self.die = False
+        self.verify = f"{sys.executable} check.py"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def engine(self, command, **kwargs):
+        if command[1:3] == ["auth", "status"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.die:
+            raise SystemExit
+        self.turns.append(Path(kwargs["cwd"]))
+        if len(self.turns) >= self.fix_on_attempt:
+            (Path(kwargs["cwd"]) / "value.txt").write_text("good\n")
+        body = json.dumps(
+            {"type": "result", "is_error": False, "result": "done", "session_id": CLAUDE_SESSION}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def service(self):
+        return Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.engine, engine="claude"
+        )
+
+    def finish(self, service, state):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            value = service.tasks.status(ID1)
+            if value and value["state"] == state:
+                return value
+            time.sleep(0.02)
+        self.fail(f"task did not reach {state}: {service.tasks.status(ID1)}")
+
+    def spec(self, attempts=3):
+        return {"acceptance": "value.txt must say good", "verify": self.verify, "max_attempts": attempts}
+
+    def kinds(self, value):
+        return [event["type"] for event in value["events"]]
+
+    def test_failing_verify_retries_then_passes_in_a_separate_worktree(self):
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        value = self.finish(service, "succeeded")
+        self.assertEqual(
+            self.kinds(value),
+            ["accepted", "worktree_ready",
+             "attempt_started", "engine_finished", "verify_started", "verify_failed", "retrying",
+             "attempt_started", "engine_finished", "verify_started", "verify_passed", "succeeded"],
+        )
+        self.assertEqual([e["seq"] for e in value["events"]], list(range(1, 13)))
+        self.assertTrue(value["result"]["passed"])
+        self.assertIn("attempts", value["result"])
+        self.assertEqual(value["attempts"], 2)
+        self.assertTrue(all(turn != self.repo.resolve() for turn in self.turns))
+        self.assertEqual((self.repo / "value.txt").read_text(), "bad\n")
+        pinned = verify_pinned(self.repo, value["result"]["commit"], self.verify)
+        self.assertTrue(pinned["passed"])
+        self.assertEqual(pinned["commit"], value["result"]["commit"])
+        self.assertFalse(verify_pinned(self.repo, self.base, self.verify)["passed"])
+        self.assertEqual(service.tasks.status(ID1, since=10)["events"][0]["seq"], 11)
+
+    def test_task_that_never_passes_verify_is_never_reported_as_success(self):
+        self.fix_on_attempt = 99
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec(attempts=2))
+        value = self.finish(service, "failed")
+        self.assertEqual(value["attempts"], 2)
+        self.assertFalse(value["result"]["passed"])
+        self.assertNotIn("succeeded", self.kinds(value))
+
+    def test_interrupted_worker_reconnects_and_resumes_without_losing_events(self):
+        self.die = True
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            e["type"] == "attempt_started" for e in service.tasks.status(ID1)["events"]
+        ):
+            time.sleep(0.02)
+        time.sleep(0.2)
+        self.die = False
+        restarted = self.service()
+        seen = restarted.tasks.status(ID1)
+        self.assertEqual(seen["state"], "interrupted")
+        cursor = seen["next"]
+        with self.assertRaises(ValueError):
+            restarted.tasks.submit(ID1, "linux", self.spec(attempts=4))
+        restarted.tasks.submit(ID1, "linux", self.spec())
+        self.finish(restarted, "succeeded")
+        later = [e["type"] for e in restarted.tasks.status(ID1, since=cursor)["events"]]
+        self.assertEqual(later[0], "resumed")
+        self.assertEqual(later[-1], "succeeded")
+
+    def test_http_task_ops_and_unconfigured_decision_delivery(self):
+        service = self.service()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(service))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(body):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/v1/chat",
+                data=json.dumps(body).encode(),
+                headers={"Authorization": "Bearer " + TOKEN},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        accepted = post({"op": "task", "lane": "linux", "id": ID1, **self.spec()})
+        self.assertEqual(accepted["state"], "accepted")
+        self.finish(service, "succeeded")
+        self.assertEqual(post({"op": "task_status", "lane": "linux", "id": ID1})["state"], "succeeded")
+        head = "a" * 40
+        result = post(
+            {"op": "decisions", "lane": "linux",
+             "requests": [{"repository": "o/r", "number": 1, "head": head}]}
+        )
+        self.assertEqual(
+            result["delivery"], {"ios_push": "unconfigured", "instinct_imessage": "unconfigured"}
+        )
+        self.assertEqual(len(result["pending"]), 1)
 
 
 if __name__ == "__main__":

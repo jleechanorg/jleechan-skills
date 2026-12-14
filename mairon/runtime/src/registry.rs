@@ -212,7 +212,9 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
+/// Read one regular, non-executable blob from a pinned commit. `None` means
+/// the path does not exist at that commit.
+fn pinned_blob(repo: &Path, sha: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
     if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("catalog revision must be a full commit SHA".into());
     }
@@ -226,49 +228,129 @@ fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
         return Err("catalog revision must identify a commit".into());
     }
 
-    let tree_entry = git_stdout(
-        repo,
-        &[
-            "ls-tree",
-            "-z",
-            "--full-tree",
-            sha,
-            "--",
-            "mairon/catalog.json",
-        ],
-    )?;
-    let entry = tree_entry
-        .strip_suffix(&[0])
-        .ok_or_else(|| "catalog file is missing from the pinned commit".to_owned())?;
+    let tree_entry = git_stdout(repo, &["ls-tree", "-z", "--full-tree", sha, "--", path])?;
+    let Some(entry) = tree_entry.strip_suffix(&[0]) else {
+        return Ok(None);
+    };
     let tab = entry
         .iter()
         .position(|byte| *byte == b'\t')
-        .ok_or_else(|| "invalid Git tree entry for catalog".to_owned())?;
-    let (metadata, path) = (&entry[..tab], &entry[tab + 1..]);
-    if path != b"mairon/catalog.json" {
-        return Err("unexpected Git tree path for catalog".into());
+        .ok_or_else(|| format!("invalid Git tree entry for {path}"))?;
+    let (metadata, entry_path) = (&entry[..tab], &entry[tab + 1..]);
+    if entry_path != path.as_bytes() {
+        return Err(format!("unexpected Git tree path for {path}"));
     }
     let fields: Vec<_> = metadata.split(|byte| *byte == b' ').collect();
     if fields.len() != 3 || fields[0] != b"100644" || fields[1] != b"blob" {
-        return Err(
-            "catalog must be a regular, non-executable Git blob; symlinks are rejected".into(),
-        );
+        return Err(format!(
+            "{path} must be a regular, non-executable Git blob; symlinks are rejected"
+        ));
     }
+    git_stdout(repo, &["cat-file", "blob", &format!("{sha}:{path}")]).map(Some)
+}
 
-    let bytes = git_stdout(
-        repo,
-        &["cat-file", "blob", &format!("{sha}:mairon/catalog.json")],
-    )?;
+fn pinned_catalog(repo: &Path, sha: &str) -> Result<Catalog, String> {
+    let bytes = pinned_blob(repo, sha, "mairon/catalog.json")?
+        .ok_or_else(|| "catalog file is missing from the pinned commit".to_owned())?;
     let catalog: Catalog =
         serde_json::from_slice(&bytes).map_err(|error| format!("invalid catalog JSON: {error}"))?;
     catalog.validate()?;
     Ok(catalog)
 }
 
+/// Tool guidance and per-repo workflow rules kept in the operator's own Git
+/// repository at `mairon/handbook.json`. Read-only text; never executed.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Handbook {
+    version: u32,
+    #[serde(default)]
+    tools: Vec<ToolGuide>,
+    #[serde(default)]
+    repos: Vec<RepoRules>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ToolGuide {
+    tool: String,
+    guidance: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RepoRules {
+    repo: String,
+    rules: Vec<String>,
+}
+
+impl Handbook {
+    fn validate(&self, catalog: &Catalog) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("unsupported handbook version: {}", self.version));
+        }
+        let mut seen = HashSet::new();
+        for guide in &self.tools {
+            if !catalog.tools.iter().any(|t| t.id == guide.tool)
+                || !seen.insert(guide.tool.as_str())
+                || !nonempty(&guide.guidance)
+            {
+                return Err(format!("invalid handbook entry for tool {}", guide.tool));
+            }
+        }
+        let mut repos = HashSet::new();
+        for entry in &self.repos {
+            if !nonempty(&entry.repo)
+                || !repos.insert(entry.repo.as_str())
+                || entry.rules.is_empty()
+                || !entry.rules.iter().all(|rule| nonempty(rule))
+            {
+                return Err(format!("invalid handbook rules for repo {}", entry.repo));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Load the handbook pinned at the catalog commit. A commit without a handbook
+/// file yields `None`; a present but invalid file is an error.
+fn pinned_handbook(repo: &Path, sha: &str, catalog: &Catalog) -> Result<Option<Handbook>, String> {
+    let Some(bytes) = pinned_blob(repo, sha, "mairon/handbook.json")? else {
+        return Ok(None);
+    };
+    let handbook: Handbook = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid handbook JSON: {error}"))?;
+    handbook.validate(catalog)?;
+    Ok(Some(handbook))
+}
+
 pub(crate) fn run(repo: &Path, sha: &str, scenario_path: Option<&Path>) -> Result<(), String> {
     let sha = sha.to_ascii_lowercase();
     let catalog = pinned_catalog(repo, &sha)?;
-    emit(catalog, &sha, scenario_path)
+    let handbook = pinned_handbook(repo, &sha, &catalog)?;
+    emit(catalog, handbook, &sha, scenario_path)
+}
+
+/// Place the scenario and enqueue exactly one worker job for the selected
+/// route. Refuses, enqueuing nothing, when no route qualifies.
+pub(crate) fn dispatch(
+    repo: &Path,
+    sha: &str,
+    scenario_path: &Path,
+    queue_dir: &Path,
+) -> Result<(), String> {
+    let sha = sha.to_ascii_lowercase();
+    let catalog = pinned_catalog(repo, &sha)?;
+    let bytes =
+        fs::read(scenario_path).map_err(|error| format!("could not read scenario: {error}"))?;
+    let scenario = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid scenario JSON: {error}"))?;
+    let result = crate::placement::dispatch(&catalog, scenario, &sha, queue_dir)?;
+    println!(
+        "{}",
+        serde_json::to_string(&result).map_err(|error| error.to_string())?
+    );
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -317,7 +399,13 @@ pub(crate) fn registered(path: &Path, scenario: Option<&Path>) -> Result<(), Str
         return Err("expected a version 1 registration with an absolute repository path".into());
     }
     let catalog = pinned_catalog(&config.repository, &config.catalog_sha)?;
-    emit(config.selected(catalog)?, &config.catalog_sha, scenario)
+    let handbook = pinned_handbook(&config.repository, &config.catalog_sha, &catalog)?;
+    emit(
+        config.selected(catalog)?,
+        handbook,
+        &config.catalog_sha,
+        scenario,
+    )
 }
 
 fn ask(prompt: &str) -> Result<String, String> {
@@ -428,7 +516,12 @@ pub(crate) fn setup(repo: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn emit(catalog: Catalog, sha: &str, scenario_path: Option<&Path>) -> Result<(), String> {
+fn emit(
+    catalog: Catalog,
+    handbook: Option<Handbook>,
+    sha: &str,
+    scenario_path: Option<&Path>,
+) -> Result<(), String> {
     let placement = if let Some(path) = scenario_path {
         let bytes = fs::read(path).map_err(|error| format!("could not read scenario: {error}"))?;
         let scenario = serde_json::from_slice(&bytes)
@@ -440,6 +533,9 @@ fn emit(catalog: Catalog, sha: &str, scenario_path: Option<&Path>) -> Result<(),
     let mut result = json!({"catalog_sha": sha, "catalog": catalog});
     if let Some(placement) = placement {
         result["placement"] = placement;
+    }
+    if let Some(handbook) = handbook {
+        result["handbook"] = json!(handbook);
     }
     println!(
         "{}",
