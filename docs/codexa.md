@@ -48,18 +48,21 @@ import sys
 from pathlib import Path
 
 cwd = Path.cwd()
-for index, arg in enumerate(sys.argv[1:], 1):
+args = sys.argv[1:]
+i = 0
+while i < len(args):
+    arg = args[i]
     if arg == "--":
         break
-    if arg in ("-C", "--cd") and index + 1 < len(sys.argv):
-        cwd = Path(sys.argv[index + 1]).resolve()
-        break
+    if arg in ("-C", "--cd") and i + 1 < len(args):
+        cwd = Path(args[i + 1]).resolve()
+        i += 2
+        continue
     if arg.startswith("-C") and len(arg) > 2:
         cwd = Path(arg[3:] if arg.startswith("-C=") else arg[2:]).resolve()
-        break
-    if arg.startswith("--cd="):
+    elif arg.startswith("--cd="):
         cwd = Path(arg.split("=", 1)[1]).resolve()
-        break
+    i += 1
 home = Path.home()
 codex_home = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
 # Trusted projects can expose skills through both directory layouts.

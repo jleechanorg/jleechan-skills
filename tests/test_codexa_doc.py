@@ -185,6 +185,7 @@ class CodexaDocTests(unittest.TestCase):
                     ('codexa "-C=$TEST_PROJECT" -m override-model "two words"', [f"-C={project}", "-m", "override-model", "two words"]),
                     ('codexa --cd "$TEST_PROJECT" -m override-model "two words"', ["--cd", str(project), "-m", "override-model", "two words"]),
                     ('codexa "--cd=$TEST_PROJECT" -c model=override-model "two words"', [f"--cd={project}", "-c", "model=override-model", "two words"]),
+                    ('codexa -C / exec -C "$TEST_PROJECT" -m override-model "two words"', ["-C", "/", "exec", "-C", str(project), "-m", "override-model", "two words"]),
                 ):
                     script = (
                         'source "$TEST_RC_FILE"\n'
