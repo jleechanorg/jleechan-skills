@@ -95,6 +95,10 @@ class DotAdapterTests(unittest.TestCase):
                         and status["composer_available"],
                     )
 
+    def test_installed_dot_script_advertises_structured_reader(self):
+        real = Path(__file__).resolve().parents[1] / ".claude/skills/dot/scripts/dot.sh"
+        self.assertTrue(adapter._structured_reader_available(real, "work"))
+
     def test_ping_is_offline_without_advertised_structured_reader(self):
         with (
             patch.object(adapter, "_structured_reader_available", return_value=False),

@@ -459,7 +459,7 @@ async function settlePage(page, currentMode) {
     unavailable('not signed in');
   }
 
-  if (currentMode !== 'read') unavailable('composer not found');
+  if (currentMode !== 'read' && currentMode !== 'read-structured') unavailable('composer not found');
   if (session.status === 200 && session.isJson && session.hasUser) clearAuthFailed(USER_DATA_DIR);
   return page;
 }
@@ -645,6 +645,23 @@ async function read(page, n) {
   let bodyText = await readText();
   if (await clickRetryIfSnag(page, bodyText, 3000)) bodyText = await readText();
   console.log(bodyText.slice(-n));
+}
+
+// Typed reader: role-labelled messages bound to the caller's nonce. Timestamps
+// come only from a rendered <time datetime>; a message without one reports null.
+async function readStructured(page, nonce) {
+  const messages = await page.evaluate(() => Array.from(document.querySelectorAll('[data-message-author-role]')).map(el => {
+    const role = el.getAttribute('data-message-author-role');
+    const when = Date.parse((el.closest('article')?.querySelector('time[datetime]') || el.querySelector('time[datetime]'))?.getAttribute('datetime') || '');
+    return {
+      message_id: el.getAttribute('data-message-id') || '',
+      sender: role,
+      role,
+      timestamp: Number.isFinite(when) ? when / 1000 : null,
+      text: (el.innerText || '').trim(),
+    };
+  }));
+  console.log('DOT_READ_MESSAGES ' + nonce + ' ' + JSON.stringify({ messages }));
 }
 
 async function send(page, file, dry, opts = {}) {
@@ -851,6 +868,7 @@ if (isMainModule()) {
             } else {
               const page = await launch();
               if (mode === 'read') await read(page, Number(arg || 5000));
+              else if (mode === 'read-structured') await readStructured(page, arg);
               else if (mode === 'submit-draft') await submitDraft(page);
               else if (mode === 'clear-draft') await clearDraft(page);
               else await send(page, arg, process.env.DOT_DRY_RUN === '1');
