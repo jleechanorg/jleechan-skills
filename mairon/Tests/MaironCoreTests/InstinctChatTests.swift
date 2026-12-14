@@ -274,4 +274,53 @@ final class InstinctChatTests: XCTestCase {
         }
         XCTAssertNoThrow(try InstinctChatClient.validateSendStatus(200, data: Data(), id: id, lane: "review"))
     }
+
+    func testConcurrentSendAndTransientStatusErrorStillReachReply() async throws {
+        let id = UUID()
+        func turn(_ state: String, reply: String? = nil) -> ChatTurn {
+            ChatTurn(id: id, text: "Synthetic", reply: reply, state: state, lane: "instinct",
+                     media: nil, messageID: nil, replyID: nil)
+        }
+        // Replies to status checks in order: a transient error, a stale "uncertain" snapshot from
+        // the concurrent send, a normal pending answer, a second error, then the reply.
+        let script = StatusScript([nil, turn("uncertain"), turn("pending"), nil, turn("replied", reply: "Done")])
+        let pause = SleepLog()
+        var start = ChatTurnTracker()
+        start.apply(turn("pending"))
+        let final = await ChatTurnTracker.settle(
+            start,
+            status: { try await script.next() },
+            sleep: { try await pause.record($0) },
+            base: 0.5,
+            maximum: 8
+        )
+        XCTAssertEqual(final.phase, .replied)
+        XCTAssertEqual(final.reply, "Done")
+        let delays = await pause.delays
+        XCTAssertEqual(delays, [0.5, 1.0, 0.5, 0.5, 1.0])
+        var failedSend = ChatTurnTracker()
+        failedSend.sendFailed()
+        XCTAssertEqual(failedSend.phase, .uncertain)
+        failedSend.apply(turn("pending"))
+        XCTAssertEqual(failedSend.phase, .waiting)
+        failedSend.sendFailed()
+        XCTAssertEqual(failedSend.phase, .waiting)
+    }
+}
+
+private actor StatusScript {
+    private var answers: [ChatTurn?]
+    init(_ answers: [ChatTurn?]) { self.answers = answers }
+    func next() throws -> ChatTurn {
+        guard !answers.isEmpty, let answer = answers.removeFirst() else { throw URLError(.timedOut) }
+        return answer
+    }
+}
+
+private actor SleepLog {
+    private(set) var delays: [Double] = []
+    func record(_ delay: Double) throws {
+        delays.append(delay)
+        if delays.count > 20 { throw CancellationError() }
+    }
 }

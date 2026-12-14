@@ -94,6 +94,57 @@ public struct ChatTurn: Codable, Identifiable, Sendable, Equatable {
     }
 }
 
+/// Local delivery state of one chat turn. A server snapshot never moves a turn backwards and a
+/// failed status check never changes it, so a late or stale answer cannot undo what is known.
+public struct ChatTurnTracker: Sendable, Equatable {
+    public enum Phase: String, Sendable { case sending, waiting, uncertain, replied }
+
+    public private(set) var phase: Phase
+    public private(set) var reply: String?
+
+    public init(phase: Phase = .sending) { self.phase = phase }
+
+    public mutating func apply(_ turn: ChatTurn) {
+        guard phase != .replied else { return }
+        switch turn.state {
+        case "replied":
+            phase = .replied
+            reply = turn.reply
+        case "pending": phase = .waiting
+        case "uncertain": if phase != .waiting { phase = .uncertain }
+        default: break
+        }
+    }
+
+    /// A transport error after dispatch is never a negative acknowledgment.
+    public mutating func sendFailed() {
+        if phase == .sending { phase = .uncertain }
+    }
+
+    /// Checks status until the turn is replied or the task is cancelled. A failed check backs off
+    /// and retries; it never ends the wait.
+    public static func settle(
+        _ start: ChatTurnTracker,
+        status: @Sendable () async throws -> ChatTurn,
+        sleep: @Sendable (Double) async throws -> Void,
+        base: Double,
+        maximum: Double
+    ) async -> ChatTurnTracker {
+        var tracker = start
+        var delay = base
+        while tracker.phase != .replied {
+            do { try await sleep(delay) } catch { break }
+            do {
+                tracker.apply(try await status())
+                delay = base
+            } catch {
+                delay = min(maximum, max(base, delay * 2))
+            }
+        }
+        return tracker
+    }
+}
+
 /// Dedicated Mac Messages origin and credential. No supervisor or model fallback.
 public struct InstinctChatClient: Sendable {
     let endpoint: URL
