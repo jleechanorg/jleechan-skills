@@ -118,11 +118,12 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
+        if chatLinks { app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1" }
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -228,6 +229,17 @@ final class ConversationUITests: XCTestCase {
         readOnly.tap()
         XCTAssertTrue(app.staticTexts["No decision available for this revision."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Approve this revision"].exists)
+    }
+
+    func testChatRendersSyntheticMessageAndReplyLinks() {
+        let app = fixtureApp("populated", lanes: true, chatLinks: true)
+        openTab(app, "Chat")
+        let sent = app.links["https://example.invalid/message"].firstMatch
+        let reply = app.links["https://example.invalid/reply"].firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.links["file:///tmp/demo"].exists)
+        snap("chat-tappable-links")
     }
 
     func testStartTrackedTaskWorkerSelectionAndStatus() {
