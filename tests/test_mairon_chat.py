@@ -12,11 +12,12 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
-from mairon_chat import BridgeError, Imessage, Store, create_handler
+from mairon_chat import REPLY, BridgeError, Imessage, Store, create_handler
 
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 MESSAGE_ID = "f0a1640d-9c12-41ba-884c-2b3d591b0241"
+OTHER_MESSAGE_ID = "0b6c2a51-7d43-4e8f-9a12-3c5d7e9f1b24"
 UPLOAD_IDS = [
     "10000000-0000-4000-8000-000000000001",
     "10000000-0000-4000-8000-000000000002",
@@ -971,7 +972,11 @@ class BridgeTests(unittest.TestCase):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)
         self.assertEqual(result["state"], "pending")
-        self.assertIn("Answer as Instinct", self.runner.sent[0])
+        header = self.runner.sent[0].split("\n\n", 1)[0]
+        self.assertTrue(header.startswith(f"MAIRON {MESSAGE_ID}\n"))
+        wire = next(l for l in header.splitlines() if l.endswith("| <your reply>"))
+        match = REPLY.match(wire[wire.index("MAIRON "):].replace("<your reply>", "ok"))
+        self.assertEqual(match.groups(), (MESSAGE_ID, "ok"))
         self.assertIn("Hello?", self.runner.sent[0])
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)
@@ -1104,6 +1109,15 @@ class BridgeTests(unittest.TestCase):
         url = self.start_additional(lambda endpoint, token: remote)
         code, result = self.post_at(
             url, {"op": "send", "lane": "offline", "id": MESSAGE_ID, "text": "Hello"}
+        )
+        self.assertEqual(code, 503)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+
+        # A destination another session holds (busy) is refused before dispatch too.
+        remote.online, remote.busy, remote.calls = True, True, []
+        code, result = self.post_at(
+            url, {"op": "send", "lane": "offline", "id": OTHER_MESSAGE_ID, "text": "Hello"}
         )
         self.assertEqual(code, 503)
         self.assertTrue(result["not_sent"])

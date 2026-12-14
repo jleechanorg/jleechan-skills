@@ -188,7 +188,8 @@ export type ThreadAttachment = {
 };
 
 export type ThreadTurn = {
-  id: string;
+  // null on an answer row: the relay names the answered turn in `answers` instead.
+  id: string | null;
   state: "pending" | "uncertain" | "replied";
   answers?: string | null;
 };
@@ -277,10 +278,11 @@ function parseItem(raw: unknown): ThreadItem {
   if (value.turn) {
     const source = record(value.turn);
     if (!["pending", "uncertain", "replied"].includes(String(source.state))) fail();
+    const answers = source.answers ? token(source.answers, 64) : null;
     turn = {
-      id: token(source.id, 64),
+      id: answers && source.id === null ? null : token(source.id, 64),
       state: source.state as ThreadTurn["state"],
-      answers: source.answers ? token(source.answers, 64) : null,
+      answers,
     };
   }
   return {

@@ -1191,6 +1191,9 @@ def create_handler(
                                         )
                                     if caps.get("ok") is not True:
                                         raise BridgeError("Destination is offline")
+                                    if caps.get("busy") is True:
+                                        # Held by another session: refuse before any ledger write.
+                                        raise BridgeError("Destination is busy")
                                     if uploads and not supports_attachments(caps):
                                         return self.respond(
                                             422,

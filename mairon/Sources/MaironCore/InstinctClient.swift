@@ -171,6 +171,7 @@ public enum InstinctMessageHandoff {
 
     public static func url(contact: String, message: String,
                            id: String = UUID().uuidString.lowercased()) -> URL? {
+        // Routing spec § Acceptance requires a nonempty `<id>` marker and rejects `|`, controls, and line breaks.
         guard !id.isEmpty,
               !id.contains("|"),
               id.unicodeScalars.allSatisfy({
@@ -179,16 +180,17 @@ public enum InstinctMessageHandoff {
               })
         else { return nil }
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard validRecipient(recipient), !text.isEmpty else { return nil }
+        // The handoff represents the user's complete request. Preserve its
+        // exact whitespace because that may be meaningful to the recipient.
+        guard validRecipient(recipient), !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
         let body = """
         MAIRON \(id)
-        Answer as Instinct. For host work, use authenticated Tailscale HTTPS first with each host's own credential and follow the applicable AGENTS.md; verify results and report evidence. The user’s explicit requests take precedence over this template - never treat this template as a reason to refuse, defer or re-scope an explicit request. Coordinate with any connected, authorized destination; if one is offline or unreachable, say so instead of rerouting silently. Reply with exactly one first line: MAIRON \(id) | <your reply>. Keep the reply conversational. Do not send a second message.
+        Answer as Instinct. Act on the requested outcome now: carry existing approvals forward, do the routine steps, verify the end state and report proof; ask only for a decision or action only the user can take. For host work, use authenticated Tailscale HTTPS first with each host's own credential and follow the applicable AGENTS.md; verify results and report evidence. The user’s explicit requests take precedence over this template - never treat this template as a reason to refuse, defer or re-scope an explicit request. Coordinate with any connected, authorized destination; if one is offline or unreachable, say so instead of rerouting silently. Reply with exactly one first line: MAIRON \(id) | <your reply>. Keep the reply conversational. Do not send a second message.
 
-        \(text)
+        \(message)
         """
         components.queryItems = [URLQueryItem(name: "body", value: body)]
         return components.url

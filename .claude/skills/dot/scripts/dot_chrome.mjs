@@ -567,7 +567,7 @@ async function probeSession(expectedDigest) {
       const title = await page.title().catch(() => '');
       const composer = page.locator(COMPOSER);
       // domcontentloaded fires before the SPA hydrates; the composer only mounts after the skeleton resolves.
-      await composer.first().waitFor({ state: 'visible', timeout: Math.max(0, PROBE_DEADLINE_MS - 2000 - (Date.now() - probeStarted)) }).catch(() => {});
+      await composer.first().waitFor({ state: 'visible', timeout: Math.max(1, PROBE_DEADLINE_MS - 2000 - (Date.now() - probeStarted)) }).catch(() => {});
       const composerCount = await composer.count().catch(() => null);
       composerAvailable = composerCount === null
         ? null
