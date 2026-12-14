@@ -44,6 +44,9 @@ class VerificationTest(unittest.TestCase):
             )
 
         git(["init", "-q"])
+        (root / ".gitattributes").write_text("tracked.cfg export-ignore\n")
+        (root / "tracked.cfg").write_text("enabled")
+        git(["add", "--", "tracked.cfg", ".gitattributes"])
         git(["add", "--", "subject.py", "tests/test_subject.py"])
         git(
             [
@@ -440,3 +443,24 @@ def load_tests(loader, tests, pattern):
                 with self.assertRaises((ValueError, RuntimeError)):
                     verify(args)
                 self.assertEqual([call["op"] for call in calls], ["list"])
+
+    def test_export_rules_cannot_hide_tracked_files(self):
+        temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
+        self.addCleanup(temp.cleanup)
+        tests.write_text("""import unittest, subject
+from pathlib import Path
+class T(unittest.TestCase):
+    def test_value(self):
+        self.assertFalse(Path("tracked.cfg").exists())
+        self.assertEqual(subject.value, 1)
+""")
+        calls = []
+        with (
+            contextlib.chdir(root),
+            patch(
+                "subprocess.check_output",
+                side_effect=self.queue_mock(args, "value = 0", "value = 1", calls),
+            ),
+        ):
+            self.assertEqual(verify(args), 1)
+        self.assertEqual(calls[-1]["verification"]["outcome"], "rejected")

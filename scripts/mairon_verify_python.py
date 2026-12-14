@@ -26,7 +26,7 @@ test, case, output = sys.argv[1:]
 sys.path.insert(0, str(Path.cwd()))
 loader = unittest.TestLoader()
 if case:
-    loader.testNamePatterns = ["*" + case + "*"]
+    loader.testNamePatterns = [case, "*." + case]
 path = Path(test)
 sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location(path.stem, path)
@@ -43,7 +43,7 @@ class TestRun(unittest.TextTestResult):
         self.ambiguous = False
 
     def startTest(self, test):
-        if case and case not in test.id():
+        if case and test.id() != case and not test.id().endswith("." + case):
             raise RuntimeError("test loader ignored the regression selector")
         code = getattr(test, test._testMethodName).__code__
         if Path(code.co_filename).resolve() != path.resolve():
@@ -173,6 +173,47 @@ def run_tests(root, test_file, case, private_root):
     return result
 
 
+def archive_tree(revision, archive):
+    """Read pinned blobs directly. Git archive applies export-ignore and export-subst."""
+    git = ["git", "--no-replace-objects"]
+    entries = subprocess.check_output(
+        [*git, "ls-tree", "-rz", "--full-tree", revision]
+    ).split(b"\0")
+    files = []
+    with tempfile.TemporaryFile() as requests:
+        for entry in filter(None, entries):
+            meta, name = entry.split(b"\t", 1)
+            mode, kind, oid = meta.split()
+            if kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
+                raise ValueError("verification requires a tree without submodules")
+            files.append((mode, oid, os.fsdecode(name)))
+            requests.write(oid + b"\n")
+        requests.seek(0)
+        with (
+            subprocess.Popen(
+                [*git, "cat-file", "--batch"], stdin=requests, stdout=subprocess.PIPE
+            ) as blobs,
+            tarfile.open(fileobj=archive, mode="w") as snapshot,
+        ):
+            for mode, oid, name in files:
+                got, kind, size = blobs.stdout.readline().split()
+                if got != oid or kind != b"blob":
+                    raise ValueError("unexpected Git object")
+                info = tarfile.TarInfo(name)
+                if mode == b"120000":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = os.fsdecode(blobs.stdout.read(int(size)))
+                    snapshot.addfile(info)
+                else:
+                    info.mode = int(mode, 8) & 0o777
+                    info.size = int(size)
+                    snapshot.addfile(info, blobs.stdout)
+                if blobs.stdout.read(1) != b"\n":
+                    raise ValueError("incomplete Git object")
+            if blobs.wait():
+                raise ValueError("could not read the pinned Git tree")
+
+
 def verify(args):
     def queue(**request):
         result = subprocess.check_output(
@@ -233,11 +274,7 @@ def verify(args):
         raise ValueError("pin the full Git commit ID")
 
     with tempfile.TemporaryFile() as archive:
-        subprocess.run(
-            ["git", "--no-replace-objects", "archive", rev],
-            stdout=archive,
-            check=True,
-        )
+        archive_tree(rev, archive)
 
         def extract_snapshot(root):
             root.mkdir(parents=True)

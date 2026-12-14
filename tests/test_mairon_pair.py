@@ -86,6 +86,21 @@ class MaironPairTests(unittest.TestCase):
                 "ubuntu.example.ts.net",
             )
 
+    def test_shadowed_work_route_refuses_pairing(self):
+        for subpath in ("/v1", "/v1/", "/v1/work"):
+            serve = {
+                "Web": {
+                    "queue.example.ts.net:8443": {
+                        "Handlers": {
+                            "/": {"Proxy": "http://127.0.0.1:18794"},
+                            subpath: {"Proxy": "http://127.0.0.1:9999"},
+                        }
+                    }
+                }
+            }
+            with self.subTest(subpath=subpath), self.assertRaises(PairingError):
+                find_supervisor_endpoint(serve, "queue.example.ts.net")
+
     def test_pairing_payload_has_short_lifetime_and_valid_nonce(self):
         payload = make_pairing_payload(
             contact="peer@example.org",

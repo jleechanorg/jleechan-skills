@@ -31,6 +31,10 @@ status = json.loads(subprocess.check_output(["tailscale", "status", "--json"]))
 dns_name = status.get("Self", {}).get("DNSName", "").rstrip(".").lower()
 if not dns_name or parts.hostname.rstrip(".").lower() != dns_name:
     raise SystemExit(5)
+serve = json.loads(subprocess.check_output(["tailscale", "serve", "status", "--json"]))
+handlers = serve["Web"][parts.netloc]["Handlers"]
+if set(handlers) != {"/"} or handlers["/"].get("Proxy") != "http://127.0.0.1:18794":
+    raise SystemExit(6)
 bearer = pathlib.Path.home().joinpath(".config/mairon/bearer").read_text().strip()
 if len(bearer) < 32:
     raise SystemExit(2)
@@ -95,26 +99,16 @@ def endpoint_from_serve_key(key: str) -> str:
     return f"https://{parts.hostname}:{port}"
 
 
-def _walk_serve(node):
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if isinstance(value, dict):
-                handlers = value.get("Handlers") or value.get("handlers")
-                if isinstance(handlers, dict):
-                    handler = handlers.get("/")
-                    if (
-                        isinstance(handler, dict)
-                        and handler.get("Proxy") == "http://127.0.0.1:18794"
-                    ):
-                        yield key
-            yield from _walk_serve(value)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _walk_serve(item)
-
-
 def find_supervisor_endpoint(serve_status: dict, dns_name: str) -> str:
-    candidates = {endpoint_from_serve_key(key) for key in _walk_serve(serve_status)}
+    # Require a dedicated HTTPS origin. A narrower handler could intercept
+    # the Authorization header even when the root proxy looks correct.
+    candidates = set()
+    for key, route in serve_status.get("Web", {}).items():
+        handlers = route.get("Handlers", {})
+        if handlers.get("/", {}).get("Proxy") == "http://127.0.0.1:18794":
+            if set(handlers) != {"/"}:
+                raise PairingError("the supervisor requires a dedicated Serve origin")
+            candidates.add(endpoint_from_serve_key(key))
     expected_host = dns_name.rstrip(".").lower()
     if not expected_host or len(candidates) != 1:
         raise PairingError("Tailscale Serve must expose exactly one Mairon gateway")
@@ -440,9 +434,7 @@ def pair(
                     raise
             sleeper(1)
         _clear_staged_pair(device, temporary, copy_to, runner)
-        raise PairingError(
-            "the iPhone did not confirm setup before the pairing request expired"
-        )
+        raise PairingError("no matching iPhone receipt within the setup wait")
 
 
 def _clear_staged_pair(device, temporary, copy_to, runner):
