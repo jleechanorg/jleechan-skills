@@ -197,7 +197,9 @@ sending one JSON request to the local queue CLI on the queue host, with
 op `instinct-note` and line set to that first line. Check the sender and
 work ID before importing. Refresh the app to see the latest note.
 
-Both draft types include the correlation ID and the user's original message.
+Both draft types include the correlation ID. A free-form draft contains the
+user's original message; a job-status draft contains a generated question
+scoped to the job ID, not the original task request.
 The header requests authenticated Tailscale HTTPS with host-specific credentials
 for host work, follows repository guidance and asks the recipient to report
 unreachable destinations without silently substituting another. A greeting

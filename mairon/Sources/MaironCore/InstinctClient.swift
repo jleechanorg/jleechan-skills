@@ -171,6 +171,7 @@ public enum InstinctMessageHandoff {
 
     public static func url(contact: String, message: String,
                            id: String = UUID().uuidString.lowercased()) -> URL? {
+        // Routing spec § Acceptance requires a nonempty `<id>` marker and rejects `|`, controls, and line breaks.
         guard !id.isEmpty,
               !id.contains("|"),
               id.unicodeScalars.allSatisfy({
