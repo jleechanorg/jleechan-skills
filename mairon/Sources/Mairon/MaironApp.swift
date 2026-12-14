@@ -359,7 +359,7 @@ private struct ConversationWorkspace: View {
                     .accessibilityIdentifier("messages-fallback")
                 }
                 Spacer()
-                Text("Instinct inference only").font(.caption2).foregroundStyle(.tertiary)
+                Text("Instinct via Messages").font(.caption2).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: 700)
         }
@@ -558,7 +558,7 @@ private struct ConversationWorkspace: View {
                         .font(.caption).textSelection(.enabled)
                 }
             }
-            if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "Please reply MAIRON \(job.id) | followed by your status for this work ID.") {
+            if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "What is the status of work \(job.id)?", id: job.id) {
                 Link("Ask Instinct about this job", destination: link)
             }
             if ["queued", "claimed", "running"].contains(job.status) {

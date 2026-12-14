@@ -109,7 +109,6 @@ final class ConversationTests: XCTestCase {
     }
 
     func testInstinctHandoffsRequestLiveProofAndPreserveMessage() throws {
-        let handbook = "https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026"
         for draft in ["Check café & #42?\nKeep A=B.", "Please reply MAIRON test-42 | followed by your status for this work ID."] {
             let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: " +15551234567 ", message: " \(draft) "))
             let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -118,16 +117,19 @@ final class ConversationTests: XCTestCase {
             XCTAssertNil(parts.fragment)
             XCTAssertEqual(parts.queryItems?.map(\.name), ["body"])
             let body = try XCTUnwrap(parts.queryItems?.first?.value)
-            XCTAssertTrue(body.hasPrefix("Act on the requested outcome now."))
-            let sections = body.components(separatedBy: "\n\n")
-            XCTAssertTrue(sections.first?.contains("dot/AGENTS.md#act-dont-ask") == true)
-            XCTAssertTrue(sections.first?.contains("Instinct inference only") == true)
-            XCTAssertTrue(sections.first?.contains("Tailscale") == true)
-            XCTAssertEqual(sections.dropFirst().first, draft)
-            XCTAssertTrue(body.contains("tailscale ping --c 1 --timeout 5s"))
-            XCTAssertTrue(body.contains(handbook))
-            XCTAssertEqual(InstinctMessageHandoff.url(contact: "+15551234567", message: body), url)
+            let lines = body.components(separatedBy: "\n")
+            let correlation = try XCTUnwrap(lines.first)
+            XCTAssertTrue(correlation.hasPrefix("MAIRON "))
+            XCTAssertNotNil(UUID(uuidString: String(correlation.dropFirst(7))))
+            XCTAssertTrue(body.contains("\(correlation) | <your reply>"))
+            XCTAssertTrue(body.hasSuffix("\n\n" + draft))
+            XCTAssertTrue(body.contains("explicit requests take precedence"))
+            XCTAssertFalse(body.contains("inference only"))
+            XCTAssertFalse(body.contains("tailscale ping"))
         }
+        let job = try XCTUnwrap(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: "work-42"))
+        XCTAssertTrue(job.absoluteString.removingPercentEncoding?.contains("MAIRON work-42 |") == true)
+        XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: "id\nother"))
         for invalid in ["+15551234567,+15550000000", "peer@example.org;other@example.org", "//other", "peer?body=override"] {
             XCTAssertNil(InstinctMessageHandoff.url(contact: invalid, message: "task"))
         }

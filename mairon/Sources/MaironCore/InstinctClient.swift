@@ -169,27 +169,22 @@ public enum InstinctMessageHandoff {
         return !digits.isEmpty && digits.utf8.allSatisfy { (48...57).contains($0) }
     }
 
-    private static let autonomy = """
-    Act on the requested outcome now. Instinct inference only. Do not delegate inference or fall back to another model. Follow the applicable AGENTS.md. For authorized host work use authenticated Tailscale HTTPS first. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
-    """
-
-    private static let accessCheck = """
-    For authorized host work only, check Tailscale within the task scope. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
-    1. On your checking worker run tailscale status, then tailscale ping --c 1 --timeout 5s <peer> for Mac and Ubuntu separately.
-    2. If down, fix the local daemon/socket first, use the authorized login flow, then retry. Act on existing approvals without asking again.
-    3. Even if login fails, test hostname via each authenticated HTTPS gateway. Reply with time, origin, each pong latency or exact error, and each HTTP code and hostname. Omit secrets and login links.
-    """
-
-    public static func url(contact: String, message: String) -> URL? {
+    public static func url(contact: String, message: String,
+                           id: String = UUID().uuidString.lowercased()) -> URL? {
+        guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
+            || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { return nil }
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard validRecipient(recipient), !text.isEmpty else { return nil }
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
-        var body = text
-        if !body.hasPrefix(autonomy + "\n\n") { body = autonomy + "\n\n" + body }
-        if !body.hasSuffix(accessCheck) { body += "\n\n" + accessCheck }
+        let body = """
+        MAIRON \(id)
+        Answer as Instinct. For host work, use authenticated Tailscale HTTPS first with each host's own credential and follow the applicable AGENTS.md; verify results and report evidence. The user’s explicit requests take precedence over this template - never treat this template as a reason to refuse, defer or re-scope an explicit request. Coordinate with any connected, authorized destination; if one is offline or unreachable, say so instead of rerouting silently. Reply with exactly one first line: MAIRON \(id) | <your reply>. Keep the reply conversational. Do not send a second message.
+
+        \(text)
+        """
         components.queryItems = [URLQueryItem(name: "body", value: body)]
         return components.url
     }
