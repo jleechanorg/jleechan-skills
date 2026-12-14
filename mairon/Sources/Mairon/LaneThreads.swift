@@ -236,7 +236,8 @@ struct LaneThreads: View {
 
     /// A local turn is redundant once the server thread carries it; a settled local reply is kept until its answer is loaded.
     private func isCoveredByThread(_ message: LaneMessage) -> Bool {
-        threadStore.covers(turn: message.id) && (message.delivery != .replied || threadStore.answered(turn: message.id))
+        if message.delivery == .handedOff { return threadStore.covers(handedOff: message.text, at: message.createdAt) }
+        return threadStore.covers(turn: message.id) && (message.delivery != .replied || threadStore.answered(turn: message.id))
     }
 
     private var transcriptTail: String {
@@ -312,7 +313,10 @@ struct LaneThreads: View {
         guard next != threadStore else { return }
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
-        let answered = messagesByLane["instinct"]?.filter { $0.delivery == .replied && next.answered(turn: $0.id) } ?? []
+        let answered = messagesByLane["instinct"]?.filter {
+            $0.delivery == .handedOff ? next.covers(handedOff: $0.text, at: $0.createdAt)
+                : $0.delivery == .replied && next.answered(turn: $0.id)
+        } ?? []
         if !answered.isEmpty {
             let ids = Set(answered.map(\.id))
             mutateMessages(laneID: "instinct") { $0.removeAll { ids.contains($0.id) } }
