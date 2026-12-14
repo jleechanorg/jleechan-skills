@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { View, Text } from "react-native-web";
@@ -40,6 +41,7 @@ import {
 } from "./model";
 import type { CmuxWorkspace, CmuxWorkspaceSnapshot } from "./api";
 import Chat from "./Chat";
+import { DecisionQueue, loadDecisionFixture } from "./DecisionQueue";
 import "./style.css";
 
 const nav = [
@@ -967,6 +969,9 @@ function App() {
               )}
               {page === "Cards" && (
                 <>
+                  {import.meta.env.DEV && new URLSearchParams(location.search).get("decision-queue-fixture") === "1" && (
+                    <DecisionQueue load={loadDecisionFixture} />
+                  )}
                   <label className="search">
                     <Search size={17} />
                     <input
