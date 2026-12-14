@@ -183,8 +183,24 @@ final class ConversationUITests: XCTestCase {
         }
     }
 
+    func testChatIsFirstAndSelectedOnLaunch() {
+        let app = fixtureApp("populated", lanes: true)
+        let tabs = app.tabBars.firstMatch.buttons
+        XCTAssertEqual(tabs.allElementsBoundByIndex.map(\.label), ["Chat", "Queue", "Cards", "History"])
+        XCTAssertTrue(tabs["Chat"].isSelected)
+        XCTAssertTrue(app.buttons["lane-recipient-header"].waitForExistence(timeout: 5))
+        snap("chat-first-launch")
+        openTab(app, "Queue")
+        XCTAssertTrue(tabs["Queue"].isSelected)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tabs["Chat"].waitForExistence(timeout: 10))
+        XCTAssertTrue(tabs["Chat"].isSelected)
+    }
+
     func testQueueCountsOnlyExplicitHumanDecisions() {
         let app = fixtureApp("populated")
+        openTab(app, "Queue")
         let header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (1)")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (2)")).firstMatch.exists)
@@ -194,6 +210,7 @@ final class ConversationUITests: XCTestCase {
     func testTrackedTileOpensListInPopulatedAndEmptyStates() {
         for state in ["populated", "empty", "offline", "stale"] {
             let app = fixtureApp(state)
+            openTab(app, "Queue")
             let tile = app.buttons["tracked-work-tile"]
             XCTAssertTrue(tile.waitForExistence(timeout: 5), state)
             tile.tap()
