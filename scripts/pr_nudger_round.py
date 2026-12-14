@@ -293,19 +293,27 @@ def retry_now(args):
         sys.exit(f"retry-now with --name {args.name!r} needs an explicit --config")
     state_dir = load(args.config).get("state_dir")
     state = Path(state_dir).expanduser() / "receipts.sqlite3" if state_dir else None
+    updated = False
     if state and state.is_file():
         with sqlite3.connect(state) as db:
-            db.execute("UPDATE target SET next_due=? WHERE repo=? AND number=?",
-                       (time.time(), args.repo, args.pr))
+            cursor = db.execute("UPDATE target SET next_due=? WHERE repo=? AND number=?",
+                                (time.time(), args.repo, args.pr))
+            updated = cursor.rowcount > 0
     elif not args.kick:
         sys.exit("retry-now needs the config's state_dir with a receipts.sqlite3 from an earlier tick")
+    if not updated and not args.kick:
+        sys.exit(f"{args.repo}#{args.pr} is not in the receipts database")
     if args.kick:
         label, service = lane_targets(args.name)
         uid = os.getuid()
         command = (["launchctl", "kickstart", f"gui/{uid}/{label}"]
                    if sys.platform == "darwin" else ["systemctl", "--user", "start", service])
         subprocess.run(command, check=True, timeout=30)
-    print(f"{args.repo}#{args.pr} is due now")
+    if updated:
+        print(f"{args.repo}#{args.pr} is due now")
+    else:
+        state_note = "no receipt row was updated" if state and state.is_file() else "no receipt database was available"
+        print(f"{args.repo}#{args.pr} tick started; {state_note}")
 
 
 def _table_columns(db, table):

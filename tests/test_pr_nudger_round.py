@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -243,10 +245,35 @@ class RoundTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
         self.assertFalse((state / "receipts.sqlite3").exists())
-        with patch.object(round_cli.subprocess, "run") as run:
+        output = io.StringIO()
+        with patch.object(round_cli.subprocess, "run") as run, redirect_stdout(output):
             self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick")
         run.assert_called_once()
         self.assertFalse((state / "receipts.sqlite3").exists())
+        self.assertIn("tick started", output.getvalue())
+        self.assertNotIn("is due now", output.getvalue())
+
+    def test_retry_now_reports_when_no_receipt_row_was_updated(self):
+        state = self.root / "empty-target-state"
+        state.mkdir()
+        self.config.write_text(json.dumps({"state_dir": str(state), "targets": []}))
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
+            db.execute("INSERT INTO target VALUES ('base/project', 99, 9e12)")
+
+        with patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaisesRegex(SystemExit, "not in the receipts database"):
+                self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
+        run.assert_not_called()
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)
+
+        output = io.StringIO()
+        with patch.object(round_cli.subprocess, "run") as run, redirect_stdout(output):
+            self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick")
+        run.assert_called_once()
+        self.assertIn("tick started", output.getvalue())
+        self.assertNotIn("is due now", output.getvalue())
 
     def test_retry_now_kick_supports_named_lanes(self):
         self.config.write_text(json.dumps({"state_dir": str(self.root / "missing"), "targets": []}))
