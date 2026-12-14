@@ -1,0 +1,144 @@
+{
+  "items": [
+    {
+      "guid": "g-ext-1",
+      "ts": 1765738800000,
+      "from_me": false,
+      "text": "Morning. Did the build finish?",
+      "reply_to": null,
+      "reactions": [],
+      "attachments": [],
+      "edited": false,
+      "retracted": false,
+      "origin": "external",
+      "turn": null
+    },
+    {
+      "guid": "g-turn-1",
+      "ts": 1765738860000,
+      "from_me": true,
+      "text": "Check the nightly build and summarize failures",
+      "reply_to": null,
+      "reactions": [
+        {
+          "type": "liked",
+          "emoji": "👍",
+          "from_me": false,
+          "ts": 1765738890000
+        }
+      ],
+      "attachments": [],
+      "edited": false,
+      "retracted": false,
+      "origin": "mairon",
+      "turn": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "state": "replied",
+        "answers": null
+      }
+    },
+    {
+      "guid": "g-reply-1",
+      "ts": 1765738920000,
+      "from_me": false,
+      "text": "Two tests failed, both in the relay suite.",
+      "reply_to": null,
+      "reactions": [],
+      "attachments": [
+        {
+          "id": "att-1",
+          "kind": "file",
+          "name": "failures.txt",
+          "mime": "text/plain",
+          "size": 2048
+        }
+      ],
+      "edited": false,
+      "retracted": false,
+      "origin": "external",
+      "turn": {
+        "id": null,
+        "state": "replied",
+        "answers": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "guid": "g-phone-1",
+      "ts": 1765738980000,
+      "from_me": true,
+      "text": "Sent from my phone: please rerun them",
+      "reply_to": null,
+      "reactions": [
+        {
+          "type": "loved",
+          "emoji": "❤️",
+          "from_me": false,
+          "ts": 1765739000000
+        },
+        {
+          "type": "loved",
+          "emoji": "❤️",
+          "from_me": true,
+          "ts": 1765739010000
+        }
+      ],
+      "attachments": [],
+      "edited": true,
+      "retracted": false,
+      "origin": "external",
+      "turn": null
+    },
+    {
+      "guid": "g-native-1",
+      "ts": 1765739040000,
+      "from_me": false,
+      "text": "Rerunning now",
+      "reply_to": {
+        "guid": "g-phone-1",
+        "excerpt": "Sent from my phone: please rerun them"
+      },
+      "reactions": [],
+      "attachments": [],
+      "edited": false,
+      "retracted": false,
+      "origin": "external",
+      "turn": null
+    },
+    {
+      "guid": "g-unsent-1",
+      "ts": 1765739100000,
+      "from_me": false,
+      "text": null,
+      "reply_to": null,
+      "reactions": [],
+      "attachments": [],
+      "edited": false,
+      "retracted": true,
+      "origin": "external",
+      "turn": null
+    },
+    {
+      "guid": "turn:22222222-2222-4222-8222-222222222222",
+      "ts": 1765739160000,
+      "from_me": true,
+      "text": "Follow up on the relay failures",
+      "reply_to": null,
+      "reactions": [],
+      "attachments": [],
+      "edited": false,
+      "retracted": false,
+      "origin": "mairon",
+      "turn": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "state": "pending",
+        "answers": null
+      }
+    }
+  ],
+  "next_after": "v3:41:0a1b",
+  "prev_before": null,
+  "has_earlier": false,
+  "has_more": false,
+  "epoch": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "server_time": 1765739200000
+}

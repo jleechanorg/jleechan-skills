@@ -256,6 +256,18 @@ cmd_simple() {
   esac
 }
 
+cmd_read_structured() {
+  local nonce="${1:-}" rc=0
+  [[ "$nonce" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "usage: dot.sh [--account <name>] read-structured <nonce>" >&2; exit 2; }
+  run_chrome read-structured "$nonce" || rc=$?
+  [[ $rc -eq 124 ]] && { CHROME_OUT="DOT_CHROME_UNAVAILABLE: timeout"; rc=10; }
+  [[ $rc -eq 10 ]] && { echo "$CHROME_OUT" >&2; emit_store_forensics; exit 2; }
+  [[ $rc -eq 0 ]] || { echo "$CHROME_OUT"; exit "$rc"; }
+  [[ "$CHROME_OUT" == "DOT_READ_MESSAGES $nonce "* ]] || { echo "dot.sh: structured read returned no nonce-bound record" >&2; exit 2; }
+  snapshot_cookie_store "$(profile_cookies_db)"
+  echo "$CHROME_OUT"
+}
+
 cmd_read() {
   local n="${1:-5000}" rc=0
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "chars must be an integer" >&2; exit 2; }
@@ -427,6 +439,7 @@ cmd_restore_session() {
 if [[ "${DOT_SKIP_DISPATCH:-0}" != "1" ]]; then
   case "${1:-}" in
     read) shift; cmd_read "$@" ;;
+    read-structured) shift; cmd_read_structured "$@" ;;
     submit-draft) shift; cmd_simple submit-draft ;;
     clear-draft) shift; cmd_simple clear-draft ;;
     probe) shift; cmd_probe "$@" ;;
@@ -436,6 +449,6 @@ if [[ "${DOT_SKIP_DISPATCH:-0}" != "1" ]]; then
     existing-profile-only) shift; cmd_existing_profile_only "$@" ;;
     restore-session) shift; cmd_restore_session "$@" ;;
     login|auth) shift; cmd_login "$@" ;;
-    *) echo "usage: dot.sh [--account <name>] [--secondary] [--url <url>] read [chars] | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
+    *) echo "usage: dot.sh [--account <name>] [--secondary] [--url <url>] read [chars] | read-structured <nonce> (prints DOT_READ_MESSAGES <nonce> <json>) | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
   esac
 fi

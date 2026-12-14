@@ -19,6 +19,21 @@ metadata, public documentation, and the installer.
 - Verify installer and relevant tests after changing exported content.
 - Track planned work with Beads.
 
+## Mairon development builds
+
+The owner gives standing approval to build Mairon for iPhone and Mac on request,
+including requests relayed by an authorized agent such as Instinct. Act on the
+owner's request without asking for confirmation again. A build request alone
+authorizes a build. An install request also authorizes signing and installing
+the latest development preview on the designated device, even when release
+verification is incomplete. Report open limitations and honor any explicit
+conditions in the request.
+
+For a physical iPhone, use noninteractive inventory to verify installation and
+report the version, build number and source revision, including local changes.
+Do not launch, control, test, record or capture the phone. This standing approval
+does not extend to live messages, service rollouts, merges or store submissions.
+
 ## Testing policy
 
 - Do not write tests that pin prose in Markdown or instruction files (`SKILL.md`, `.claude/commands/*.md`, `AGENTS.md`, `CLAUDE.md`, README, `docs/`, `md_files/`): no `assertIn`/`assertNotIn` of phrases or sentences, no phrase-order checks, no "old wording must not reappear" bans. Skill and instruction wording is reviewed by humans and independent LLM review, not frozen by tests.

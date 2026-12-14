@@ -1,0 +1,155 @@
+{
+  "epoch": "<hmac>",
+  "has_earlier": false,
+  "has_more": false,
+  "items": [
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00001",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": "typed in Messages",
+      "ts": 1000,
+      "turn": null
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": true,
+      "guid": "G00002",
+      "origin": "mairon",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": "ledger words",
+      "ts": 2000,
+      "turn": {
+        "answers": null,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "state": "replied"
+      }
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00003",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": "the answer",
+      "ts": 3000,
+      "turn": {
+        "answers": "11111111-1111-4111-8111-111111111111",
+        "id": null,
+        "state": "replied"
+      }
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00004",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": {
+        "excerpt": "ledger words",
+        "guid": "G00002"
+      },
+      "retracted": false,
+      "text": "native reply",
+      "ts": 4000,
+      "turn": null
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": true,
+      "guid": "G00005",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": "from my other device",
+      "ts": 5000,
+      "turn": null
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00006",
+      "origin": "external",
+      "reactions": [
+        {
+          "emoji": "\ud83d\udc4d",
+          "from_me": false,
+          "ts": 7000,
+          "type": "like"
+        }
+      ],
+      "reply_to": null,
+      "retracted": false,
+      "text": "liked one",
+      "ts": 6000,
+      "turn": null
+    },
+    {
+      "attachments": [
+        {
+          "id": "<opaque>",
+          "kind": "image",
+          "mime": "image/png",
+          "name": "photo.png",
+          "size": 7
+        }
+      ],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00008",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": null,
+      "ts": 8000,
+      "turn": null
+    },
+    {
+      "attachments": [],
+      "edited": true,
+      "from_me": false,
+      "guid": "G00009",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": false,
+      "text": "was edited",
+      "ts": 9000,
+      "turn": null
+    },
+    {
+      "attachments": [],
+      "edited": false,
+      "from_me": false,
+      "guid": "G00010",
+      "origin": "external",
+      "reactions": [],
+      "reply_to": null,
+      "retracted": true,
+      "text": null,
+      "ts": 10000,
+      "turn": null
+    }
+  ],
+  "next_after": "<cursor>",
+  "prev_before": null,
+  "reset": false,
+  "server_time": 0,
+  "stale": false
+}
