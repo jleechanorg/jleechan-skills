@@ -120,13 +120,45 @@ final class ConversationTests: XCTestCase {
             XCTAssertTrue(body.hasPrefix("Act on the requested outcome now."))
             let sections = body.components(separatedBy: "\n\n")
             XCTAssertTrue(sections.first?.contains("dot/AGENTS.md#act-dont-ask") == true)
+            XCTAssertTrue(sections.first?.contains("Instinct inference only") == true)
+            XCTAssertTrue(sections.first?.contains("Tailscale") == true)
             XCTAssertEqual(sections.dropFirst().first, draft)
             XCTAssertTrue(body.contains("tailscale ping --c 1 --timeout 5s"))
             XCTAssertTrue(body.contains(handbook))
             XCTAssertEqual(InstinctMessageHandoff.url(contact: "+15551234567", message: body), url)
         }
+        for invalid in ["+15551234567,+15550000000", "peer@example.org;other@example.org", "//other", "peer?body=override"] {
+            XCTAssertNil(InstinctMessageHandoff.url(contact: invalid, message: "task"))
+        }
         XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "  "))
         XCTAssertNil(InstinctMessageHandoff.url(contact: " ", message: "test"))
+    }
+
+    func testWorkProposalDisplaysVerifiedStatusOnlyForMatchingEvidence() throws {
+        let encodedJob = #"{"id":"job-42","kind":"agent","host":"mac","payload":"Fix the bug","status":"complete","updated_at":100,"proposal":true,"evidence":[{"sha256":"evidence-1","at":100,"value":{"output":"candidate"}}],"verification":{"outcome":"verified","evidence_sha256":"evidence-1","source_sha256":"source-1","candidate_sha256":"candidate-1","regression_sha256":"test-1","revision":"abcdef0","summary":"Regression passes"}}"#
+        let job = try JSONDecoder().decode(WorkItem.self, from: Data(encodedJob.utf8))
+        let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as! [String: Any]
+        XCTAssertEqual(roundTrip["proposal"] as? Bool, true)
+        let verification = roundTrip["verification"] as? [String: Any]
+        XCTAssertEqual(verification?["outcome"] as? String, "verified")
+        XCTAssertEqual(verification?["evidence_sha256"] as? String, "evidence-1")
+        XCTAssertEqual(verification?["summary"] as? String, "Regression passes")
+        XCTAssertEqual(job.displayStatus, "Verified repair · Regression passes")
+
+        let stale = encodedJob.replacingOccurrences(of: #""sha256":"evidence-1""#,
+                                                   with: #""sha256":"old-evidence""#)
+        XCTAssertEqual(try JSONDecoder().decode(WorkItem.self, from: Data(stale.utf8)).displayStatus,
+                       "Proposal · unverified")
+
+        let rejected = encodedJob.replacingOccurrences(of: "verified", with: "rejected")
+            .replacingOccurrences(of: "Regression passes", with: "Regression failed")
+        XCTAssertEqual(try JSONDecoder().decode(WorkItem.self, from: Data(rejected.utf8)).displayStatus,
+                       "Rejected proposal · Regression failed")
+
+        let legacy = try JSONDecoder().decode(WorkItem.self, from: Data(
+            #"{"id":"legacy","kind":"recovery","host":"linux","payload":"Run","status":"complete","updated_at":100}"#.utf8
+        ))
+        XCTAssertEqual(legacy.displayStatus, "complete")
     }
     func testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

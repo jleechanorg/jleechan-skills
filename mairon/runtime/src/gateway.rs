@@ -88,6 +88,7 @@ fn loopback_auth_and_permissions() {
         ("fixture", "claim", 403),
         ("fixture", "grant", 403),
         ("fixture", "handoff", 403),
+        ("fixture", "verify", 403),
         ("fixture", "instinct-note", 403),
         ("fixture", "list", 200),
     ] {

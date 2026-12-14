@@ -6,16 +6,25 @@ final class ConversationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.navigationBars["Mairon chat"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["supervisor-endpoint"].exists)
+        let composer = app.descendants(matching: .any)["instinct-message"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["supervisor-submit"].exists)
+        XCTAssertFalse(app.secureTextFields["supervisor-token"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Instinct conversation"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["connection-settings"].tap()
+        XCTAssertTrue(app.textFields["supervisor-endpoint"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.secureTextFields["supervisor-token"].exists)
         XCTAssertTrue(app.textFields["instinct-contact"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["instinct-message"].exists)
         XCTAssertTrue(app.buttons["Save credential in Keychain"].exists)
-        XCTAssertTrue(app.staticTexts["live-status"].exists)
-        if !app.textFields["supervisor-goal"].exists { app.swipeUp() }
-        XCTAssertTrue(app.textFields["supervisor-goal"].exists)
-        XCTAssertTrue(app.buttons["Submit to supervisor"].exists)
+        app.buttons["Done"].tap()
+        app.buttons["Supervisor"].tap()
+        XCTAssertTrue(app.staticTexts["live-status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["supervisor-goal"].exists)
+        XCTAssertTrue(app.buttons["supervisor-submit"].exists)
+        XCTAssertFalse(composer.exists)
 
         let visibleLabels = app.descendants(matching: .any).allElementsBoundByIndex.compactMap(\.label)
         XCTAssertFalse(visibleLabels.contains { $0.localizedCaseInsensitiveContains("authorization: bearer ") })

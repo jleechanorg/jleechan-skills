@@ -4,6 +4,8 @@ use crate::storage;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
 
+pub const OUTPUT_PREFIX: &str = "Proposed edit for review (local inference, no provider charge):\n";
+
 pub fn request(dir: &Path, job: &Value) -> Result<Command, String> {
     let spec = &job["grant"]["local_patch"];
     let model = spec["model"].as_str().ok_or("missing local model")?;
@@ -61,9 +63,55 @@ pub fn save(dir: &Path, source: &str, data: &str) -> Result<String, String> {
         return Err("proposal repeats a source line without context".into());
     }
     storage::write(&dir.join("replacement.txt"), replacement.as_bytes())?;
-    Ok(format!(
-        "Proposed edit for review (local inference, no provider charge):\n{replacement}"
-    ))
+    Ok(format!("{OUTPUT_PREFIX}{replacement}"))
+}
+
+/// The trusted coordinator checks out the revision and runs the tests.
+/// Bind its decision to the bytes the worker actually reported.
+pub fn check_receipt(job: &Value, receipt: &Value) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Receipt<'a> {
+        outcome: &'a str,
+        evidence_sha256: &'a str,
+        source_sha256: &'a str,
+        candidate_sha256: &'a str,
+        regression_sha256: &'a str,
+        revision: &'a str,
+        summary: &'a str,
+    }
+    let r = <Receipt as serde::Deserialize>::deserialize(receipt).map_err(|e| e.to_string())?;
+    let hex = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if !matches!(r.outcome, "verified" | "rejected")
+        || r.summary.trim().is_empty()
+        || !hex(r.revision, 40)
+        || !hex(r.regression_sha256, 64)
+    {
+        return Err("invalid verification receipt".into());
+    }
+    let report = job["evidence"]
+        .as_array()
+        .and_then(|items| items.last())
+        .ok_or("proposal report missing")?;
+    let source = job["grant"]["local_patch"]["source"]
+        .as_str()
+        .ok_or("missing source")?;
+    let candidate = report["value"]["output"]
+        .as_str()
+        .filter(|s| s.chars().count() < 8192)
+        .and_then(|s| s.strip_prefix(OUTPUT_PREFIX))
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("truncated or missing proposal")?;
+    let digest = |s: &str| format!("{:x}", Sha256::digest(s.as_bytes()));
+    if report["sha256"] != r.evidence_sha256
+        || digest(source) != r.source_sha256
+        || digest(candidate) != r.candidate_sha256
+    {
+        return Err("verification does not match the reported proposal".into());
+    }
+    Ok(())
 }
 
 #[test]
@@ -84,12 +132,16 @@ fn reject_single_line_echo_from_multiline_excerpt() {
     let source = "def config(args):\n    return Path(args[1])";
     let reply = |text: &str| json!({"done":true,"done_reason":"stop","response":text}).to_string();
     let echoed = save(&dir, source, &reply("return Path(args[1])\n"));
+    assert_eq!(
+        echoed.unwrap_err(),
+        "proposal repeats a source line without context"
+    );
+    assert!(!dir.join("replacement.txt").exists());
     let changed = save(
         &dir,
         source,
         &reply("def config(args): return Path(args[-1])"),
     );
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(echoed.is_err());
     assert!(changed.is_ok());
 }

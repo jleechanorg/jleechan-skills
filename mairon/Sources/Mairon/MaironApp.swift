@@ -7,7 +7,13 @@ struct MaironApp: App {
     @StateObject private var reviews = FixtureReviews()
 
     var body: some Scene {
-        WindowGroup("Mairon") { ReviewWorkspace(reviews: reviews) }
+        WindowGroup("Mairon") {
+            if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil {
+                ConversationWorkspace()
+            } else {
+                ReviewWorkspace(reviews: reviews)
+            }
+        }
     }
 }
 
@@ -124,7 +130,6 @@ private struct ReviewWorkspace: View {
     }
 }
 
-/// No remote dispatch: all controls exercise the local fixture model.
 private struct ConversationWorkspace: View {
     @State private var conversation: Conversation
     @State private var client = InstinctClient()
@@ -137,7 +142,7 @@ private struct ConversationWorkspace: View {
     @AppStorage("mairon.pendingWorkSubmission") private var pendingSubmissionData = ""
     @State private var bearerDraft = ""
     @State private var supervisorJobs: [WorkItem] = []
-    @State private var liveStatus = "Supervisor is not configured. Fixture mode is available."
+    @State private var liveStatus = "Set up the private supervisor in Settings."
     @State private var livePayload = ""
     @State private var liveHost = "linux"
     @State private var liveKind = "check"
@@ -164,80 +169,198 @@ private struct ConversationWorkspace: View {
         }
     }
 
+    @State private var settingsOpen = false
+    @State private var talkingToInstinct = true
+
     var body: some View {
-        NavigationStack {
-            List {
-                if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil {
-                    Section("Connection") {
-                        TextField("HTTPS supervisor base URL", text: $supervisorEndpoint)
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("supervisor-endpoint")
-                        if let pending = pendingLiveSubmission,
-                           supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) != pending.endpoint {
-                            Button("Use saved request endpoint") {
-                                supervisorEndpoint = pending.endpoint
-                            }
-                            .accessibilityIdentifier("restore-pending-endpoint")
-                        }
-                        SecureField("Bearer credential", text: $bearerDraft)
-                            .accessibilityIdentifier("supervisor-token")
-                        Button("Save credential in Keychain", action: saveCredential)
-                            .disabled(bearerDraft.isEmpty)
-                        TextField("Instinct phone number or address", text: $instinctContact)
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("instinct-contact")
-                        TextField("Message to Instinct", text: $instinctMessageDraft, axis: .vertical)
-                            .accessibilityIdentifier("instinct-message")
-                        if let messageURL = messagesURL {
-                            Link("Continue conversation with Instinct in Messages", destination: messageURL)
-                        }
-                        Text(liveStatus).font(.caption).accessibilityIdentifier("live-status")
+        if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
+            fixtureChat
+        } else {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    Picker("Destination", selection: $talkingToInstinct) {
+                        Text("Instinct").tag(true)
+                        Text("Supervisor").tag(false)
                     }
-                    Section("Supervisor work") {
-                        TextField("Goal for the supervisor", text: $livePayload)
-                            .accessibilityIdentifier("supervisor-goal")
-                            .disabled(liveSubmitting || pendingLiveSubmission != nil)
-                        Picker("Host", selection: $liveHost) {
-                            Text("Linux").tag("linux")
-                            Text("Mac").tag("mac")
-                        }.disabled(liveSubmitting || pendingLiveSubmission != nil)
-                        Picker("Work type", selection: $liveKind) {
-                            Text("Check").tag("check")
-                            Text("Recovery").tag("recovery")
-                            Text("Agent analysis").tag("agent")
-                        }.disabled(liveSubmitting || pendingLiveSubmission != nil)
-                        Button(pendingLiveSubmission == nil ? "Submit to supervisor" : "Retry saved request", action: submitLiveWork)
-                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                      (pendingLiveSubmission.map { $0.endpoint != supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) } ?? false))
-                            .accessibilityIdentifier("supervisor-submit")
-                        Button("Refresh work", action: refreshLiveWork)
-                        ForEach(supervisorJobs) { job in
-                            VStack(alignment: .leading) {
-                                Text("\(job.kind) · \(job.host) · \(job.status)")
-                                Text(job.id).font(.caption2).textSelection(.enabled)
-                                Text(Date(timeIntervalSince1970: TimeInterval(job.updatedAt)), style: .relative)
-                                    .font(.caption2)
-                                Text(job.payload).font(.caption)
-                                if let note = job.instinctNote {
-                                    Text("Instinct · \(note)").font(.callout).textSelection(.enabled)
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
+
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            if talkingToInstinct {
+                                introduction("Instinct", "What would you like me to work on?",
+                                             "Review and send in Messages. Replies arrive there. Mairon requests Instinct inference only.")
+                                if instinctContact.isEmpty {
+                                    Button("Add Instinct contact") { settingsOpen = true }
+                                        .buttonStyle(.bordered)
+                                } else if !instinctMessageDraft.isEmpty && messagesURL == nil {
+                                    Text("Enter one Instinct address in Settings.").foregroundStyle(.secondary)
                                 }
-                                if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "Please reply MAIRON \(job.id) | followed by your status for this work ID.") {
-                                    Link("Ask Instinct about this job", destination: link)
-                                        .buttonStyle(.borderless)
+                            } else {
+                                if supervisorJobs.isEmpty {
+                                    introduction("Mairon", "What should I run?",
+                                                 "Choose a worker and a task below. Agent analysis needs a separate grant.")
                                 }
-                                if let evidence = job.evidence {
-                                    ForEach(Array(evidence.enumerated()), id: \.offset) { _, item in
-                                        Text("\(item.sha256) · \(item.value.displayText)")
-                                            .font(.caption2).textSelection(.enabled)
-                                    }
-                                }
-                                if ["queued", "claimed", "running"].contains(job.status) {
-                                    Button("Request stop") { stopLiveWork(job.id) }
+                                Text(liveStatus).foregroundStyle(.secondary).font(.footnote)
+                                    .accessibilityIdentifier("live-status")
+                                ForEach(supervisorJobs.sorted { $0.updatedAt > $1.updatedAt }) { job in
+                                    workExchange(job)
                                 }
                             }
                         }
+                        .frame(maxWidth: 680, alignment: .leading)
+                        .padding()
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    composer
+                }
+                .navigationTitle("Mairon")
+                .toolbar {
+                    if !talkingToInstinct {
+                        Button("Refresh work", systemImage: "arrow.clockwise", action: refreshLiveWork)
+                    }
+                    Button("Settings", systemImage: "gearshape") { settingsOpen = true }
+                        .accessibilityIdentifier("connection-settings")
+                }
+                .sheet(isPresented: $settingsOpen) { settings }
+                .task {
+                    if pendingLiveSubmission != nil { talkingToInstinct = false }
+                }
+                .onChange(of: talkingToInstinct) { _, instinct in
+                    if !instinct { resumeLiveWork() }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active && !talkingToInstinct { resumeLiveWork() }
+                }
+            }
+        }
+    }
+
+    private func introduction(_ name: String, _ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(name, systemImage: "bubble.left.fill").font(.headline).foregroundStyle(.teal)
+            Text(title).font(.title2.weight(.semibold))
+            Text(subtitle).foregroundStyle(.secondary)
+        }
+        .padding(.top, 20)
+    }
+
+    private var composer: some View {
+        VStack(spacing: 10) {
+            Divider()
+            if !talkingToInstinct {
+                HStack {
+                    Picker("Host", selection: $liveHost) {
+                        Text("Linux").tag("linux")
+                        Text("Mac").tag("mac")
+                    }
+                    Picker("Work type", selection: $liveKind) {
+                        Text("Check").tag("check")
+                        Text("Recovery").tag("recovery")
+                        Text("Agent analysis").tag("agent")
                     }
                 }
+                .disabled(liveSubmitting || pendingLiveSubmission != nil)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                if talkingToInstinct {
+                    TextField("Message Instinct", text: $instinctMessageDraft, axis: .vertical)
+                        .accessibilityIdentifier("instinct-message")
+                    if let url = messagesURL {
+                        Link(destination: url) {
+                            Image(systemName: "arrow.up.circle.fill").font(.title)
+                        }
+                        .accessibilityLabel("Review in Messages")
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(.tertiary)
+                    }
+                } else {
+                    TextField("Describe the task", text: $livePayload, axis: .vertical)
+                        .accessibilityIdentifier("supervisor-goal")
+                        .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                    Button(action: submitLiveWork) {
+                        Image(systemName: pendingLiveSubmission == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
+                            .font(.title)
+                    }
+                    .accessibilityLabel(pendingLiveSubmission == nil ? "Submit to supervisor" : "Retry saved request")
+                    .accessibilityIdentifier("supervisor-submit")
+                    .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .lineLimit(1...6)
+            .textFieldStyle(.plain)
+            .padding(12)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 22))
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        }
+        .frame(maxWidth: 720)
+    }
+
+    private func workExchange(_ job: WorkItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(job.payload).textSelection(.enabled).padding(12)
+                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Label("Mairon · \(job.host) · \(job.kind)", systemImage: "bubble.left.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+            Text(job.displayStatus).font(.headline)
+            if let note = job.instinctNote { Text("Instinct · \(note)").textSelection(.enabled) }
+            if let last = job.evidence?.last, case .object(let fields) = last.value,
+               case .string(let output) = fields["output"] {
+                Text(output).lineLimit(6).textSelection(.enabled)
+            }
+            Text(job.id).font(.caption.monospaced()).textSelection(.enabled)
+            DisclosureGroup("Evidence") {
+                ForEach(Array((job.evidence ?? []).enumerated()), id: \.offset) { _, item in
+                    Text("\(item.sha256) · \(item.value.displayText)")
+                        .font(.caption).textSelection(.enabled)
+                }
+            }
+            if let link = InstinctMessageHandoff.url(contact: instinctContact, message: "Please reply MAIRON \(job.id) | followed by your status for this work ID.") {
+                Link("Ask Instinct about this job", destination: link)
+            }
+            if ["queued", "claimed", "running"].contains(job.status) {
+                Button("Request stop") { stopLiveWork(job.id) }
+            }
+            Divider()
+        }
+    }
+
+    private var settings: some View {
+        NavigationStack {
+            Form {
+                Section("Instinct · Messages") {
+                    TextField("Instinct phone number or address", text: $instinctContact)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("instinct-contact")
+                }
+                Section("Supervisor · Private HTTPS") {
+                    TextField("HTTPS supervisor base URL", text: $supervisorEndpoint)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("supervisor-endpoint")
+                    if let pending = pendingLiveSubmission,
+                       supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) != pending.endpoint {
+                        Button("Use saved request endpoint") { supervisorEndpoint = pending.endpoint }
+                            .accessibilityIdentifier("restore-pending-endpoint")
+                    }
+                    SecureField("Bearer credential", text: $bearerDraft)
+                        .accessibilityIdentifier("supervisor-token")
+                    Button("Save credential in Keychain", action: saveCredential)
+                        .disabled(bearerDraft.isEmpty)
+                    Text(liveStatus).font(.caption).accessibilityIdentifier("settings-status")
+                }
+            }
+            .navigationTitle("Settings")
+            .toolbar { Button("Done") { settingsOpen = false } }
+        }
+        .onDisappear { bearerDraft = "" }
+    }
+
+    private var fixtureChat: some View {
+        NavigationStack {
+            List {
                 Section("Chat fixture · Local only, no remote actions") {
                     switch conversation.status {
                     case .denied:
@@ -290,10 +413,6 @@ private struct ConversationWorkspace: View {
                 }
             }
             .navigationTitle("Mairon chat")
-            .task { resumeLiveWork() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { resumeLiveWork() }
-            }
         }
     }
 

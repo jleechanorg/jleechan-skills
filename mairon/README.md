@@ -21,6 +21,12 @@ flowchart LR
     Instinct -->|verified reply via coordinator| Queue
 ```
 
+See [the system diagram and acceptance criteria](REPAIR-AND-CHAT.md).
+The app opens on Instinct. Add one recipient in Settings and review each
+draft in Messages. Switch to Supervisor to choose a worker, submit work
+or refresh results. The destinations keep separate drafts. The review
+fixtures are available only in fixture scenarios.
+
 ## Try it without installing a service
 
 From the repository root, use Rust 1.89 or later. The first build may need
@@ -112,6 +118,41 @@ to loopback, and saves the proposed replacement in the job directory.
 Completion means the proposal is available for review. Inspect the edit,
 apply it in an isolated checkout, and run the same failing test before
 accepting a fix. The worker never executes generated code.
+
+### Verify a reviewed Python proposal
+
+The app shows a finished local proposal as **Proposal · unverified**. A trusted
+coordinator can attach a decision to that same job with the local queue CLI.
+The HTTPS gateway only reads this decision. The original worker report stays
+intact, and a conflicting second decision is refused.
+
+For a Python project using unittest, run the repository's
+`scripts/mairon_verify_python.py` on the queue host from the target Git
+repository, with Python 3.12+ and Git. Review the pinned revision, the entire
+test file including the new regression, and the exact replacement first.
+Supply the SHA-256 of the bytes you approved. Run in a disposable environment
+with no unrelated credentials. The temporary Git snapshot protects the
+working tree from edits but provides no security sandbox for executing code.
+
+```sh
+python3 "$verifier" --mairon "$binary" --state "$queue" --id "$job" \
+  --revision "$full_commit" --target "$source_path" \
+  --test-file "$test_path" --regression "$reviewed_test_file" --case "$test_name" \
+  --candidate "$replacement_file" --approved-sha256 "$approved_digest"
+```
+
+Both paths identify existing files relative to the pinned repository root.
+The granted excerpt must occur exactly once. The coordinator overlays the
+reviewed test file and requires one failing test matching the case selector.
+It compiles the exact substitution, reruns that test and runs the entire
+test file. Only a clean pass earns **Verified repair**. A compilation failure
+or failing test gives **Rejected proposal**. Setup errors leave the proposal
+unverified. Refresh work to see the decision and summary.
+
+The local `verify` operation trusts the coordinator for test execution and
+revision provenance. It checks the job, final evidence digest, granted source
+and candidate hashes, and stores the revision and test file digest. It cannot
+apply the edit or merge a change.
 
 ## Instinct status receipts
 

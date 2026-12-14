@@ -15,6 +15,8 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
     public let payload: String
     public let status: String
     public let evidence: [WorkEvidence]?
+    public let proposal: Bool?
+    public let verification: WorkVerification?
     public let updatedAt: Int64
 
     enum CodingKeys: String, CodingKey {
@@ -22,6 +24,38 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
         case updatedAt = "updated_at"
         case submittedHost = "submitted_host"
         case instinctNote = "instinct_note"
+        case proposal, verification
+    }
+
+    public var displayStatus: String {
+        guard proposal == true, status == "complete" else { return status }
+        guard let verification,
+              evidence?.last?.sha256 == verification.evidenceSHA256 else {
+            return "Proposal · unverified"
+        }
+        switch verification.outcome {
+        case "verified": return "Verified repair · \(verification.summary)"
+        case "rejected": return "Rejected proposal · \(verification.summary)"
+        default: return "Proposal · unverified"
+        }
+    }
+}
+
+public struct WorkVerification: Codable, Equatable, Sendable {
+    public let outcome: String
+    public let evidenceSHA256: String
+    public let sourceSHA256: String
+    public let candidateSHA256: String
+    public let regressionSHA256: String
+    public let revision: String
+    public let summary: String
+
+    enum CodingKeys: String, CodingKey {
+        case outcome, revision, summary
+        case evidenceSHA256 = "evidence_sha256"
+        case sourceSHA256 = "source_sha256"
+        case candidateSHA256 = "candidate_sha256"
+        case regressionSHA256 = "regression_sha256"
     }
 }
 
@@ -90,11 +124,11 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
 
 public enum InstinctMessageHandoff {
     private static let autonomy = """
-    Act on the requested outcome now. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
+    Act on the requested outcome now. Instinct inference only. Do not delegate inference or fall back to another model. Follow the applicable AGENTS.md. For authorized host work use authenticated Tailscale HTTPS first. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
     """
 
     private static let accessCheck = """
-    Mairon: get Tailscale working. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
+    For authorized host work only, check Tailscale within the task scope. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
     1. On your checking worker run tailscale status, then tailscale ping --c 1 --timeout 5s <peer> for Mac and Ubuntu separately.
     2. If down, fix the local daemon/socket first, use the authorized login flow, then retry. Act on existing approvals without asking again.
     3. Even if login fails, test hostname via each authenticated HTTPS gateway. Reply with time, origin, each pong latency or exact error, and each HTTP code and hostname. Omit secrets and login links.
@@ -103,7 +137,9 @@ public enum InstinctMessageHandoff {
     public static func url(contact: String, message: String) -> URL? {
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !recipient.isEmpty, !text.isEmpty else { return nil }
+        guard !recipient.isEmpty, !text.isEmpty,
+              recipient.rangeOfCharacter(from: CharacterSet(charactersIn: ",;/?#&%:").union(.controlCharacters)) == nil
+        else { return nil }
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
