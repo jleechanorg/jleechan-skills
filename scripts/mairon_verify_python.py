@@ -28,8 +28,35 @@ loader = unittest.TestLoader()
 if case:
     loader.testNamePatterns = [case, "*." + case]
 path = Path(test)
-sys.path.insert(0, str(path.parent))
-spec = importlib.util.spec_from_file_location(path.stem, path)
+# Authority: mairon/README.md:174-181 requires running the selected test from the pinned snapshot.
+# Preserve regular package context while compiling source directly to avoid bytecode.
+root = Path.cwd().resolve()
+parent = path.parent.resolve()
+package_dirs = []
+cursor = parent
+while cursor != root and cursor.is_relative_to(root):
+    if not (cursor / "__init__.py").is_file():
+        package_dirs = []
+        break
+    package_dirs.append(cursor)
+    cursor = cursor.parent
+if package_dirs and cursor == root:
+    package_dirs.reverse()
+    parts = [directory.name for directory in package_dirs]
+    for index, directory in enumerate(package_dirs, start=1):
+        name = ".".join(parts[:index])
+        init = directory / "__init__.py"
+        package_spec = importlib.util.spec_from_file_location(
+            name, init, submodule_search_locations=[str(directory)]
+        )
+        package = importlib.util.module_from_spec(package_spec)
+        sys.modules[name] = package
+        exec(compile(init.read_bytes(), str(init), "exec"), package.__dict__)
+    module_name = ".".join(parts + [path.stem])
+else:
+    sys.path.insert(0, str(path.parent))
+    module_name = path.stem
+spec = importlib.util.spec_from_file_location(module_name, path)
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
@@ -216,6 +243,7 @@ def archive_tree(revision, archive):
                 raise ValueError("could not read the pinned Git tree")
 
 
+# Authority: mairon/README.md:177-188 requires pinned test execution and receipt provenance checks.
 def verify(args):
     def queue(**request):
         result = subprocess.check_output(

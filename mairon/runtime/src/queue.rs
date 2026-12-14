@@ -539,6 +539,9 @@ mod tests {
         let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         let revision = "a".repeat(40);
         let receipt = json!({"outcome":"verified","evidence_sha256":evidence,"source_sha256":hash(source.as_bytes()),"candidate_sha256":hash(replacement.as_bytes()),"regression_sha256":hash(b"regression"),"revision":revision,"summary":"candidate passes regression"});
+        let mut sha256_revision = receipt.clone();
+        sha256_revision["revision"] = json!("b".repeat(64));
+        assert!(crate::proposal::check_receipt(&report["job"], &sha256_revision).is_ok());
         let queue_path = d.join("queue.json");
         let mut stored: Value = serde_json::from_slice(&fs::read(&queue_path).unwrap()).unwrap();
         stored["jobs"][0]
@@ -551,6 +554,9 @@ mod tests {
             ("source_sha256", json!(hash(b"wrong source"))),
             ("evidence_sha256", json!(hash(b"other report"))),
             ("revision", json!("not-a-commit")),
+            ("revision", json!("c".repeat(39))),
+            ("revision", json!("c".repeat(41))),
+            ("revision", json!("c".repeat(63))),
             ("trusted", json!(true)),
             ("outcome", json!("complete")),
         ] {

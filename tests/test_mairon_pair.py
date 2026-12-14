@@ -74,6 +74,14 @@ class MaironPairTests(unittest.TestCase):
             find_supervisor_endpoint(serve, "ubuntu.example.ts.net")
         with self.assertRaises(PairingError):
             find_supervisor_endpoint({"Web": {}}, "ubuntu.example.ts.net")
+        for serve_status in (
+            None,
+            {"Web": None},
+            {"Web": {"bad": None}},
+            {"Web": {"bad": {"Handlers": {"/": None}}}},
+        ):
+            with self.subTest(serve_status=serve_status), self.assertRaises(PairingError):
+                find_supervisor_endpoint(serve_status, "ubuntu.example.ts.net")
         with self.assertRaises(PairingError):
             find_supervisor_endpoint(
                 {
