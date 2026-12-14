@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import itertools
 import json
 import mimetypes
 import os
@@ -29,6 +30,12 @@ from urllib.parse import urlsplit
 
 try:
     from .mairon_routing import SYSTEM_HEADER
+    from .mairon_thread import (
+        ChatUnavailable,
+        ThreadInvalid,
+        ThreadReader,
+        decode_cursor,
+    )
     from .mairon_upload import (
         MAX_ENCODED_BYTES,
         decode_attachments,
@@ -40,6 +47,12 @@ try:
     )
 except ImportError:
     from mairon_routing import SYSTEM_HEADER
+    from mairon_thread import (
+        ChatUnavailable,
+        ThreadInvalid,
+        ThreadReader,
+        decode_cursor,
+    )
     from mairon_upload import (
         MAX_ENCODED_BYTES,
         decode_attachments,
@@ -54,6 +67,9 @@ IDENTIFIER = re.compile(r"^[A-Za-z0-9._+@-]{3,254}$")
 REPLY = re.compile(r"^MAIRON\s+([0-9a-fA-F-]{36})\s*\|\s*(.*)$", re.DOTALL)
 MAX_MEDIA = 32 * 1024 * 1024
 DESTINATION_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms"}
+THREAD_POLL_SECONDS = 0.65
+THREAD_CACHE_SECONDS = 0.5
 
 
 class BridgeError(Exception):
@@ -289,6 +305,7 @@ class Store:
         self.lock = threading.RLock()
         self.locks = weakref.WeakValueDictionary()
         self.changed = threading.Condition(self.lock)
+        self.listeners = []
 
     def wait_for_reply(self, key, seconds):
         with self.changed:
@@ -317,6 +334,8 @@ class Store:
                 current.pop(key, None)
             self.write(current)
             self.changed.notify_all()
+        for listener in self.listeners:
+            listener()
 
     def read(self):
         try:
@@ -690,10 +709,72 @@ def create_handler(
     background=False,
     attachment_root=None,
     dot_factory=None,
+    database=None,
+    thread_sleep=time.sleep,
+    thread_clock=time.monotonic,
 ):
     store = Store(state)
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
+    if database is None and runner is subprocess.run:
+        database = Path.home() / "Library/Messages/chat.db"
+    reader = ThreadReader(
+        database, peer, bearer.encode(), attachment_root=imsg.attachment_root
+    )
+    generations, thread_cache, thread_lock = itertools.count(), {}, threading.Lock()
+    current = [next(generations)]
+    # Any ledger write (send, watcher transition) invalidates shared thread pages.
+    store.listeners.append(lambda: current.__setitem__(0, next(generations)))
+
+    def thread_response(body):
+        try:
+            if set(body) - THREAD_KEYS or body.get("lane", "instinct") != "instinct":
+                raise ThreadInvalid
+            after, before = body.get("after"), body.get("before")
+            if after is not None and before is not None:
+                raise ThreadInvalid
+            cursor = decode_cursor(after) if after is not None else None
+            if before is not None:
+                decode_cursor(before)
+            limit, wait = body.get("limit", 100), body.get("wait_ms", 0)
+            if (
+                type(limit) is not int
+                or not 1 <= limit <= 200
+                or type(wait) is not int
+                or not 0 <= wait <= 10000
+                or (wait and cursor is None)
+            ):
+                raise ThreadInvalid
+        except ThreadInvalid:
+            return 400, {"error": "invalid thread request", "code": "thread_invalid"}
+        try:
+            deadline = thread_clock() + wait / 1000
+            while wait and reader.probe() == (cursor[0], cursor[1]) and thread_clock() < deadline:
+                thread_sleep(THREAD_POLL_SECONDS)
+            key = (after, before, limit)
+            with thread_lock:
+                hit = thread_cache.get(key)
+                if (
+                    hit
+                    and hit[0] == current[0]
+                    and thread_clock() - hit[1] < THREAD_CACHE_SECONDS
+                ):
+                    return 200, hit[2]
+                generation = current[0]
+                response, updates = reader.page(store.snapshot(), after, before, limit)
+                for turn_key, fields in updates.items():
+                    with store.turn_lock(turn_key):
+                        ledger = store.snapshot()
+                        turn = ledger.get(turn_key)
+                        if turn and any(not turn.get(f) for f in fields):
+                            for field, value in fields.items():
+                                turn.setdefault(field, value)
+                            store.commit(turn_key, ledger)
+                thread_cache.clear()
+                thread_cache[key] = (generation, thread_clock(), response)
+                return 200, response
+        except (ChatUnavailable, sqlite3.Error):
+            return 503, {"error": "chat unavailable"}
 
     def watch_replies():
         def fallback():
@@ -777,7 +858,10 @@ def create_handler(
         return {
             key: value
             for key, value in item.items()
-            if key not in ("lane_config", "upload", "reply_to", "timeline")
+            if key
+            not in (
+                "lane_config", "upload", "reply_to", "timeline", "message_guid", "reply_guid"
+            )
         }
 
     class Handler(BaseHTTPRequestHandler):
@@ -824,6 +908,8 @@ def create_handler(
                     except ImportError:
                         from mairon_reviews import handle
                     return self.respond(*handle(store.state, body))
+                if op == "thread":
+                    return self.respond(*thread_response(body))
                 if op == "lanes":
                     configured = destinations.load()
                     lane_ids = ["instinct", *configured]
@@ -850,6 +936,28 @@ def create_handler(
                             raise BridgeError("Destination capability response is invalid")
                     self.respond(200, capabilities)
                     return
+                if op == "media" and "guid" in body:
+                    guid, token = body.get("guid"), body.get("attachment")
+                    if (
+                        set(body) != {"op", "lane", "guid", "attachment"}
+                        or lane_id != "instinct"
+                        or not isinstance(guid, str)
+                        or not 0 < len(guid) <= 128
+                        or not isinstance(token, str)
+                        or not 0 < len(token) <= 256
+                    ):
+                        raise ValueError
+                    try:
+                        found = reader.attachment(guid, token)
+                    except (ChatUnavailable, sqlite3.Error):
+                        found = None
+                    data = imsg._read_attachment_file(found[0]) if found else None
+                    if data is None:
+                        return self.respond(404, {"error": "attachment not found"})
+                    mime = found[1]
+                    if not mime.startswith(("image/", "video/")):
+                        mime = "application/octet-stream"
+                    return self.respond_bytes(200, data, mime)
                 if op == "media":
                     if not isinstance(body.get("id"), str):
                         raise TypeError
