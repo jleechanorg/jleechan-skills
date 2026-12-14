@@ -287,6 +287,55 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(len(self.runner.sent), 2)
         self.assertEqual(len(Store(Path(self.tmp.name)).read()), 2)
 
+    def test_concurrent_send_and_transient_status_error_keep_one_timeline(self):
+        sending, release = threading.Event(), threading.Event()
+        history_failures = [1]
+
+        def runner(command, **kwargs):
+            if command[1] == "send":
+                sending.set()
+                release.wait(4)
+            if command[1] == "history" and history_failures[0]:
+                history_failures[0] -= 1
+                raise OSError("temporary read error")
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner)
+        results = {}
+        sender = threading.Thread(
+            target=lambda: results.update(
+                send=self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Synthetic"})
+            )
+        )
+        sender.start()
+        self.assertTrue(sending.wait(3))
+        status = threading.Thread(
+            target=lambda: results.update(
+                early=self.post_at(url, {"op": "status", "id": MESSAGE_ID})
+            )
+        )
+        status.start()
+        release.set()
+        sender.join()
+        status.join()
+        self.assertEqual(results["send"][1]["state"], "pending")
+        self.assertEqual(results["early"][0], 200)
+        self.assertEqual(results["early"][1]["state"], "pending")
+        self.runner.reply_ready = True
+        history_failures[0] = 1
+        self.assertEqual(
+            self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1]["state"], "pending"
+        )
+        self.assertEqual(
+            self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1]["state"], "replied"
+        )
+        self.assertEqual(len(self.runner.sent), 1)
+        turn = Store(Path(self.tmp.name)).read()["instinct:" + MESSAGE_ID]
+        stages = turn["timeline"]
+        self.assertEqual(list(stages), ["dispatch", "accepted", "replied"])
+        self.assertEqual(sorted(stages.values()), list(stages.values()))
+        self.assertNotIn("timeline", self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1])
+
     def test_background_match_four_out_of_order_with_no_dispatch(self):
         import uuid
 

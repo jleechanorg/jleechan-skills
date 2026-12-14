@@ -647,6 +647,11 @@ class Imessage:
         raise BridgeError("attachment is unavailable")
 
 
+def stamp(item, stage):
+    """Record when a turn first reached a delivery stage (dispatch, accepted, replied)."""
+    item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
+
+
 def reconcile_replies(store, imsg, *, indexed_only=False):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
@@ -669,6 +674,7 @@ def reconcile_replies(store, imsg, *, indexed_only=False):
             item = ledger.get(key)
             if item and item["state"] in ("pending", "uncertain"):
                 item.update(reply, state="replied")
+                stamp(item, "replied")
                 store.commit(key, ledger)
                 count += 1
     return count
@@ -771,7 +777,7 @@ def create_handler(
         return {
             key: value
             for key, value in item.items()
-            if key not in ("lane_config", "upload", "reply_to")
+            if key not in ("lane_config", "upload", "reply_to", "timeline")
         }
 
     class Handler(BaseHTTPRequestHandler):
@@ -1249,12 +1255,15 @@ def create_handler(
                             + "\n\n"
                             + text.strip()
                         )
+                        stamp(item, "dispatch")
+                        store.commit(turn_key, ledger)
                         try:
                             if uploads:
                                 with private_file(state, uploads[0]) as path:
                                     imsg.send(outgoing, chat, path)
                             else:
                                 imsg.send(outgoing, chat)
+                            stamp(item, "accepted")
                             item["state"] = "pending"
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
@@ -1275,6 +1284,7 @@ def create_handler(
                                     answer["media"],
                                     "replied",
                                 )
+                                stamp(item, "replied")
                             item["lane"] = lane_id
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
