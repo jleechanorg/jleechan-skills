@@ -109,7 +109,7 @@ final class ConversationTests: XCTestCase {
     }
 
     func testInstinctHandoffsRequestLiveProofAndPreserveMessage() throws {
-        for draft in [" \nCheck café & #42?\nKeep A=B.\n ", "Please reply MAIRON test-42 | followed by your status for this work ID."] {
+        for draft in [" \nCheck café & #42? + keep A=B.\n ", "Please reply MAIRON test-42 | followed by your status for this work ID."] {
             let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: " +15551234567 ", message: draft))
             let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
             XCTAssertEqual(parts.scheme, "sms")
@@ -123,6 +123,10 @@ final class ConversationTests: XCTestCase {
             XCTAssertNotNil(UUID(uuidString: String(correlation.dropFirst(7))))
             XCTAssertTrue(body.contains("\(correlation) | <your reply>"))
             XCTAssertTrue(body.hasSuffix("\n\n" + draft))
+            XCTAssertTrue(try XCTUnwrap(parts.percentEncodedQuery).contains("%20"))
+            if draft.contains("+") {
+                XCTAssertTrue(try XCTUnwrap(parts.percentEncodedQuery).contains("+"))
+            }
         }
         for id in ["work-42", "job:1", "feature/fix", "job 42"] {
             let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: id))
