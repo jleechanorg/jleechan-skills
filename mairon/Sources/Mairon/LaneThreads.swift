@@ -320,18 +320,7 @@ struct LaneThreads: View {
             .padding(.leading, 4).padding(.trailing, 36)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
-        } else if message.delivery == .waiting || message.delivery == .uncertain {
-            HStack(spacing: 8) {
-                if message.delivery == .waiting { ProgressView().controlSize(.mini) }
-                Text(message.statusNote ?? (message.delivery == .waiting
-                     ? "Waiting for reply…" : "Delivery status needs checking."))
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Check") { Task { await checkStatus(for: message.id, laneID: message.laneID) } }
-                    .font(.caption)
-                    .accessibilityIdentifier("lane-check-\(message.id.uuidString)")
-            }
-            .padding(.leading, 34).padding(.trailing, 4)
+
         }
     }
 
@@ -354,9 +343,9 @@ struct LaneThreads: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-        case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
+        case .waiting: Text("Sent").font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
-        case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        case .uncertain: Text("Delivery unconfirmed").font(.caption).foregroundStyle(.orange)
         case .failed:
             HStack(spacing: 8) {
                 Text(message.statusNote ?? "This assistant couldn’t accept the attachment.")
