@@ -27,7 +27,7 @@ pub fn request(dir: &Path, job: &Value) -> Result<Command, String> {
         return Err("local inference required".into());
     }
     let prompt = format!("Propose a minimal source edit for the following task. Return only the replacement for the supplied excerpt, no markdown. Preserve all unaffected code.\nTask: {}\nSource:\n{}",job["payload"].as_str().ok_or("missing task")?,source);
-    let body = json!({"model":model,"stream":false,"think":true,"options":{"temperature":0,"num_predict":2048},"prompt":prompt});
+    let body = json!({"model":model,"stream":false,"options":{"temperature":0,"num_predict":2048},"prompt":prompt});
     let path = dir.join("request.json");
     storage::write(&path, body.to_string().as_bytes())?;
     let mut cmd = Command::new("curl");
@@ -55,6 +55,11 @@ pub fn save(dir: &Path, source: &str, data: &str) -> Result<String, String> {
     {
         return Err("no complete change proposed".into());
     }
+    // A model may echo just the faulty line instead of replacing the excerpt.
+    let edit = replacement.trim();
+    if !edit.contains('\n') && source.lines().any(|line| line.trim() == edit) {
+        return Err("proposal repeats a source line without context".into());
+    }
     storage::write(&dir.join("replacement.txt"), replacement.as_bytes())?;
     Ok(format!(
         "Proposed edit for review (local inference, no provider charge):\n{replacement}"
@@ -70,4 +75,21 @@ fn reject_incomplete_and_unchanged_edits() {
     ] {
         assert!(save(d, "source", &reply.to_string()).is_err());
     }
+}
+
+#[test]
+fn reject_single_line_echo_from_multiline_excerpt() {
+    let dir = std::env::temp_dir().join(format!("mairon-echo-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = "def config(args):\n    return Path(args[1])";
+    let reply = |text: &str| json!({"done":true,"done_reason":"stop","response":text}).to_string();
+    let echoed = save(&dir, source, &reply("return Path(args[1])\n"));
+    let changed = save(
+        &dir,
+        source,
+        &reply("def config(args): return Path(args[-1])"),
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(echoed.is_err());
+    assert!(changed.is_ok());
 }
