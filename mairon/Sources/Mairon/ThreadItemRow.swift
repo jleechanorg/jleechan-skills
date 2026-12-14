@@ -4,6 +4,8 @@ import SwiftUI
 /// One message of the whole Instinct conversation: typed in Messages, on another device, or sent by Mairon.
 struct ThreadItemRow: View {
     let item: ThreadItem
+    /// The peer's answer to this Mairon turn is in the thread, so no delivery status applies any more.
+    var answered = false
     var quoteLoaded = false
     var onQuote: (String) -> Void = { _ in }
     var onCheck: (UUID) -> Void = { _ in }
@@ -78,7 +80,7 @@ struct ThreadItemRow: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if item.origin == "mairon", item.fromMe, let state = item.turn?.state {
+        if item.origin == "mairon", item.fromMe, !answered, let state = item.turn?.state {
             switch state {
             case "pending":
                 Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)

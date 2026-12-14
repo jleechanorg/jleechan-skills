@@ -84,8 +84,9 @@ final class ThreadStoreTests: XCTestCase {
         }
         let good = item("g1", 1_700_000_000_000)
         XCTAssertNoThrow(try decode(page([good], after: "v3:1:0011223344556677")))
-        let many = (0...200).map { item("g\($0)", 1_700_000_000_000 + $0) }
+        let many = (0...500).map { item("g\($0)", 1_700_000_000_000 + $0) }
         XCTAssertThrowsError(try decode(page(many, after: "v3:1:0011223344556677")))
+        XCTAssertNoThrow(try decode(page(Array(many.prefix(300)), after: "v3:1:0011223344556677")), "extras and placeholders may exceed the request limit")
         XCTAssertThrowsError(try decode(page([good, good], after: "v3:1:0011223344556677")))
         XCTAssertThrowsError(try decode(page([item("g\u{7}1", 1_700_000_000_000)], after: "v3:1:0011223344556677")))
         XCTAssertThrowsError(try decode(page([item("", 1_700_000_000_000)], after: "v3:1:0011223344556677")))
@@ -198,21 +199,33 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertTrue(store.answered(turn: id))
     }
 
-    func testHandedOffDraftIsCoveredByTheMatchingOutgoingExternalItem() {
-        let sent = Date(timeIntervalSince1970: 1_700_000_000)
-        let ms = 1_700_000_000_000
+    func testHandedOffDraftIsCoveredByItsRealHeaderRow() throws {
+        let id = UUID()
+        let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status please", id: id.uuidString.lowercased()))
+        let body = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "body" }?.value)
         var store = ThreadStore()
         store.apply(page([
-            ThreadItem(guid: "late", ts: ms + 601_000, fromMe: true, text: "later", origin: "external"),
-            ThreadItem(guid: "incoming", ts: ms, fromMe: false, text: "hello", origin: "external"),
-            ThreadItem(guid: "mairon", ts: ms, fromMe: true, text: "hello", origin: "mairon"),
-            ThreadItem(guid: "match", ts: ms + 5000, fromMe: true, text: "  hi there \n", origin: "external")
+            ThreadItem(guid: "other", ts: 10, fromMe: true, text: "MAIRON \(UUID().uuidString.lowercased())\nAutonomy rules: x", origin: "external"),
+            ThreadItem(guid: "plain", ts: 11, fromMe: true, text: "Status please", origin: "external"),
+            ThreadItem(guid: "incoming", ts: 12, fromMe: false, text: body, origin: "external")
         ]), kind: .newest)
-        XCTAssertTrue(store.covers(handedOff: "hi there", at: sent))
-        XCTAssertFalse(store.covers(handedOff: "hello", at: sent), "only an outgoing external row stands in for a handoff")
-        XCTAssertFalse(store.covers(handedOff: "later", at: sent), "more than ten minutes apart is a different message")
-        XCTAssertFalse(store.covers(handedOff: "  ", at: sent))
-        XCTAssertFalse(store.covers(handedOff: "hi there", at: sent.addingTimeInterval(700)))
+        XCTAssertFalse(store.covers(handedOff: id), "other ids, bare text and incoming rows do not match")
+        store.apply(page([ThreadItem(guid: "sent", ts: 20, fromMe: true, text: body, origin: "external")]), kind: .after)
+        XCTAssertEqual(store.items.last?.text?.components(separatedBy: "\n").first, "MAIRON \(id.uuidString.lowercased())")
+        XCTAssertTrue(store.covers(handedOff: id))
+        XCTAssertFalse(store.covers(handedOff: UUID()))
+        XCTAssertTrue(store.contains(guid: "sent"))
+        XCTAssertFalse(store.contains(guid: "missing"))
+    }
+
+    func testAnAnswerArrivingLaterLeavesTheSentItemStaleButAnswered() {
+        let id = UUID()
+        let key = id.uuidString.lowercased()
+        var store = ThreadStore()
+        store.apply(page([ThreadItem(guid: "q", ts: 1, fromMe: true, text: "q", origin: "mairon", turn: ThreadTurnRef(id: key, state: "pending"))]), kind: .newest)
+        store.apply(page([ThreadItem(guid: "a", ts: 2, text: "a", turn: ThreadTurnRef(state: "replied", answers: key))]), kind: .after)
+        XCTAssertEqual(store.items.first { $0.guid == "q" }?.turn?.state, "pending", "the relay does not re-emit the sent row when its answer arrives")
+        XCTAssertTrue(store.answered(turn: id), "so the row must be told the turn is answered")
     }
 
     func testEpochChangeDropsTheCacheAndReloadsFromTheNewestPage() {

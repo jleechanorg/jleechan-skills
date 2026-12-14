@@ -137,21 +137,24 @@ struct LaneThreads: View {
             UserDefaults.standard.set(value, forKey: draftKey)
         })
     }
-    private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct",
-              InstinctMessageHandoff.route(relayOnline: selectedLane?.online == true,
-                                           hasReply: replyDraft != nil,
-                                           hasAttachments: !draftAttachments.isEmpty) == .messagesHandoff
-        else { return nil }
-        return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
+    private var showsMessagesHandoff: Bool {
+        selectedLane?.id == "instinct"
+            && InstinctMessageHandoff.route(relayOnline: selectedLane?.online == true,
+                                            hasReply: replyDraft != nil,
+                                            hasAttachments: !draftAttachments.isEmpty) == .messagesHandoff
+            && InstinctMessageHandoff.url(contact: instinctContact, message: draft) != nil
     }
 
-    private func handOffToMessages(_ url: URL) {
+    /// The note's id is the draft's MAIRON correlation id, so the Messages row can be recognised in the thread.
+    private func handOffToMessages() {
+        let id = UUID()
+        guard let url = InstinctMessageHandoff.url(contact: instinctContact, message: draft,
+                                                   id: id.uuidString.lowercased()) else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
         UserDefaults.standard.set("", forKey: draftKey)
         mutateMessages(laneID: "instinct") {
-            $0.append(LaneMessage(id: UUID(), laneID: "instinct", text: text, createdAt: Date(),
+            $0.append(LaneMessage(id: id, laneID: "instinct", text: text, createdAt: Date(),
                                   delivery: .handedOff, reply: nil, replyMedia: [],
                                   statusNote: "Sent with Messages; replies appear here when Mairon reconnects"))
         }
@@ -236,8 +239,12 @@ struct LaneThreads: View {
 
     /// A local turn is redundant once the server thread carries it; a settled local reply is kept until its answer is loaded.
     private func isCoveredByThread(_ message: LaneMessage) -> Bool {
-        if message.delivery == .handedOff { return threadStore.covers(handedOff: message.text, at: message.createdAt) }
-        return threadStore.covers(turn: message.id) && (message.delivery != .replied || threadStore.answered(turn: message.id))
+        Self.isCovered(message, by: threadStore)
+    }
+
+    private static func isCovered(_ message: LaneMessage, by store: ThreadStore) -> Bool {
+        if message.delivery == .handedOff { return store.covers(handedOff: message.id) }
+        return store.covers(turn: message.id) && (message.delivery != .replied || store.answered(turn: message.id))
     }
 
     private var transcriptTail: String {
@@ -245,7 +252,7 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(threadUnsupported)"
+        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(threadUnsupported)|\(selectedLane?.id ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
@@ -276,7 +283,8 @@ struct LaneThreads: View {
         ForEach(threadStore.items) { item in
             ThreadItemRow(
                 item: item,
-                quoteLoaded: item.replyTo.map { quote in threadStore.items.contains { $0.guid == quote.guid } } ?? false,
+                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } },
                 onCheck: { id in Task { await checkStatus(for: id, laneID: "instinct") } }
             )
@@ -314,8 +322,7 @@ struct LaneThreads: View {
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
         let answered = messagesByLane["instinct"]?.filter {
-            $0.delivery == .handedOff ? next.covers(handedOff: $0.text, at: $0.createdAt)
-                : $0.delivery == .replied && next.answered(turn: $0.id)
+            ($0.delivery == .replied || $0.delivery == .handedOff) && Self.isCovered($0, by: next)
         } ?? []
         if !answered.isEmpty {
             let ids = Set(answered.map(\.id))
@@ -611,8 +618,8 @@ struct LaneThreads: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
             }
-            if let messagesURL {
-                Button { handOffToMessages(messagesURL) } label: {
+            if showsMessagesHandoff {
+                Button { handOffToMessages() } label: {
                     Label("Open in Messages", systemImage: "arrow.up.right.message")
                         .font(.caption)
                 }

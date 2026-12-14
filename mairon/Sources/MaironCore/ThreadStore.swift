@@ -232,14 +232,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return byGUID.values.contains { $0.turn?.id?.lowercased() == key }
     }
 
-    /// True when a message typed outside Mairon matches a draft handed to Messages: outgoing, same trimmed text, within ten minutes.
-    public func covers(handedOff text: String, at date: Date) -> Bool {
-        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sent = Int(date.timeIntervalSince1970 * 1000)
-        return !wanted.isEmpty && byGUID.values.contains {
+    /// True when the store holds a message, without sorting the whole conversation.
+    public func contains(guid: String) -> Bool { byGUID[guid] != nil }
+
+    /// True when the Messages row for a handed-off draft is in the store: an outgoing message that
+    /// was not sent by Mairon and whose first line is that draft's `MAIRON <id>` correlation header.
+    public func covers(handedOff id: UUID) -> Bool {
+        let header = ("MAIRON " + id.uuidString).lowercased()
+        return byGUID.values.contains {
             $0.fromMe && $0.origin == "external" && !$0.isPlaceholder
-                && $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) == wanted
-                && abs($0.ts - sent) <= 600_000
+                && ($0.text ?? "").components(separatedBy: "\n").first?
+                    .trimmingCharacters(in: .whitespaces).lowercased() == header
         }
     }
 

@@ -160,6 +160,8 @@ public struct InstinctChatClient: Sendable {
     static let maxThreadIDBytes = 256
     static let maxTurnMediaCount = 32
     static let maxThreadItems = 200
+    /// A page holds up to `limit` new rows plus re-emitted edits, tapback targets and placeholders.
+    static let maxThreadPageItems = 500
     static let maxThreadWaitMs = 10_000
     static let maxThreadGUIDBytes = 128
     static let maxItemAttachments = 32
@@ -383,7 +385,7 @@ public struct InstinctChatClient: Sendable {
 
     static func decodeThread(_ data: Data) throws -> ThreadPage {
         let page = try JSONDecoder().decode(ThreadPage.self, from: data)
-        guard page.items.count <= maxThreadItems,
+        guard page.items.count <= maxThreadPageItems,
               Set(page.items.map(\.guid)).count == page.items.count,
               !page.epoch.isEmpty, page.epoch.utf8.count <= maxThreadGUIDBytes,
               (page.nextAfter.map { (try? validateCursor($0)) != nil } ?? true),
@@ -400,11 +402,15 @@ public struct InstinctChatClient: Sendable {
             && (item.text?.utf8.count ?? 0) <= maxTextBytes
             && item.attachments.count <= maxItemAttachments
             && item.reactions.count <= maxItemReactions
-            && item.attachments.allSatisfy { !$0.id.isEmpty && $0.id.utf8.count <= maxAttachmentIDBytes
-                && !hasControl($0.id) && ["image", "video", "file"].contains($0.kind) }
-            && (item.replyTo.map { (try? validateThreadID($0.guid)) != nil
+            && item.attachments.allSatisfy { validID($0.id, max: maxAttachmentIDBytes)
+                && ["image", "video", "file"].contains($0.kind) }
+            && (item.replyTo.map { validID($0.guid, max: maxThreadGUIDBytes)
                 && ($0.excerpt?.utf8.count ?? 0) <= maxExcerptBytes } ?? true)
-            && ((item.turn?.id).map { !$0.isEmpty && $0.utf8.count <= maxThreadIDBytes && !hasControl($0) } ?? true)
+            && ((item.turn?.id).map { validID($0, max: maxThreadIDBytes) } ?? true)
+    }
+
+    private static func validID(_ value: String, max: Int) -> Bool {
+        !value.isEmpty && value.utf8.count <= max && !hasControl(value)
     }
 
     private static func hasControl(_ value: String) -> Bool {
@@ -412,8 +418,7 @@ public struct InstinctChatClient: Sendable {
     }
 
     private static func validateThreadID(_ value: String) throws {
-        guard !value.isEmpty, value.utf8.count <= maxThreadGUIDBytes, !hasControl(value)
-        else { throw InstinctClientError.invalidResponse }
+        guard validID(value, max: maxThreadGUIDBytes) else { throw InstinctClientError.invalidResponse }
     }
 
     private static func validateCursor(_ value: String) throws {
