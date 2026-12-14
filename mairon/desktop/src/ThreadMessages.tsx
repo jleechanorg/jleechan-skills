@@ -1,0 +1,199 @@
+import { Paperclip, Reply, LoaderCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { threadMedia } from "./api";
+import { reactionChips } from "./chatState";
+import type { ThreadAttachment, ThreadItem } from "./chatState";
+
+function formatStamp(timestamp: number): string {
+  const when = new Date(timestamp);
+  const sameDay = when.toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat(undefined, {
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(when);
+}
+
+function formatSize(size: number): string {
+  if (size < 1024) return size + " bytes";
+  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+  return (size / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function ThreadAttachmentView({
+  lane,
+  guid,
+  attachment,
+}: {
+  lane: string;
+  guid: string;
+  attachment: ThreadAttachment;
+}) {
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const inline = attachment.kind === "image" || attachment.kind === "video";
+  useEffect(() => {
+    if (!inline) return;
+    let active = true;
+    let created = "";
+    setFailed(false);
+    threadMedia(lane, guid, attachment.id)
+      .then((blob) => {
+        if (!active) return;
+        created = URL.createObjectURL(blob);
+        setUrl(created);
+      })
+      .catch(() => active && setFailed(true));
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+      setUrl("");
+    };
+  }, [lane, guid, attachment.id, inline, attempt]);
+  const download = () =>
+    void threadMedia(lane, guid, attachment.id)
+      .then((blob) => {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = attachment.name || "attachment";
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      })
+      .catch(() => setFailed(true));
+  return (
+    <div className="chat-media" data-testid="thread-attachment">
+      {url && attachment.kind === "image" && (
+        <img src={url} className="chat-media__image" alt={attachment.name || "Shared image"} onError={() => setFailed(true)} />
+      )}
+      {url && attachment.kind === "video" && (
+        <video src={url} className="chat-media__video" controls onError={() => setFailed(true)} />
+      )}
+      {inline && !url && !failed && (
+        <div className="chat-media__loading">
+          <LoaderCircle size={15} />
+          <span>Loading attachment</span>
+        </div>
+      )}
+      {attachment.kind === "file" && (
+        <div className="chat-media__file-metadata">
+          <Paperclip size={16} aria-hidden="true" />
+          <span className="chat-media__file-details">
+            <strong className="chat-media__file-name">{attachment.name || "Received file"}</strong>
+            <span className="chat-media__file-info">
+              {attachment.mime || "application/octet-stream"}
+              {attachment.size !== undefined ? " · " + formatSize(attachment.size) : ""}
+            </span>
+          </span>
+          <button type="button" className="chat-thread__link" onClick={download}>
+            Download
+          </button>
+        </div>
+      )}
+      {failed && (
+        <div className="chat-media__failure">
+          <span className="chat-media__error">Attachment unavailable.</span>
+          <button type="button" onClick={() => (inline ? setAttempt(attempt + 1) : download())}>
+            Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TURN_LABEL: Record<string, string> = {
+  pending: "Sent · awaiting reply",
+  uncertain: "Checking delivery",
+  replied: "Sent",
+};
+
+export function ThreadMessages({
+  items,
+  lane,
+  laneName,
+}: {
+  items: ThreadItem[];
+  lane: string;
+  laneName: string;
+}) {
+  const jump = (guid: string) =>
+    document
+      .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
+      ?.scrollIntoView({ block: "center" });
+  const loaded = new Set(items.map((item) => item.guid));
+  return (
+    <>
+      {items.map((item) => (
+        <div key={item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid} className="chat-exchange">
+          <div
+            className={"chat-message chat-message--" + (item.from_me ? "outgoing" : "incoming")}
+            data-testid="thread-item"
+            data-guid={item.guid}
+            data-origin={item.origin}
+          >
+            {!item.from_me && (
+              <div className="chat-message__sender">
+                <div className="chat-avatar">{laneName.slice(0, 1).toUpperCase()}</div>
+                <span>{laneName}</span>
+              </div>
+            )}
+            {item.reply_to && (
+              <button
+                type="button"
+                className="chat-message__quoted chat-message__quoted--link"
+                data-testid="thread-quote"
+                disabled={!loaded.has(item.reply_to.guid)}
+                onClick={() => jump(item.reply_to!.guid)}
+              >
+                <span>
+                  <Reply size={11} /> Replying to
+                </span>
+                <span className="chat-message__quoted-text">
+                  {item.reply_to.excerpt ?? "Earlier message"}
+                </span>
+              </button>
+            )}
+            {item.retracted ? (
+              <span className="chat-message__text chat-message__text--unsent">Message unsent</span>
+            ) : (
+              item.text && (
+                <span className="chat-message__text">
+                  {item.text}
+                  {item.truncated ? "…" : ""}
+                </span>
+              )
+            )}
+            {!item.retracted &&
+              item.attachments.map((attachment) => (
+                <ThreadAttachmentView key={attachment.id} lane={lane} guid={item.guid} attachment={attachment} />
+              ))}
+            {reactionChips(item).length > 0 && (
+              <div className="chat-reactions" data-testid="thread-reactions">
+                {reactionChips(item).map((chip) => (
+                  <span
+                    key={chip.emoji}
+                    className={"chat-reaction" + (chip.mine ? " chat-reaction--mine" : "")}
+                    aria-label={chip.count + " " + chip.emoji + (chip.mine ? ", including you" : "")}
+                  >
+                    {chip.emoji}
+                    {chip.count > 1 ? " " + chip.count : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="chat-message__meta">
+              <span>{formatStamp(item.ts)}</span>
+              {item.edited && !item.retracted && <span>Edited</span>}
+              {item.turn && !item.turn.answers && (
+                <span className={"chat-state chat-state--" + item.turn.state}>
+                  {TURN_LABEL[item.turn.state]}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
