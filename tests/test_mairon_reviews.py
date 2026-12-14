@@ -601,3 +601,19 @@ class MaironReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DecisionDeliveryImportTests(unittest.TestCase):
+    def test_missing_delivery_module_fails_at_import_not_mid_request(self):
+        # The per-function imports left DecisionDeliveryError unbound in the except
+        # clause, so a missing module surfaced as UnboundLocalError during a request.
+        import importlib.util
+        import sys
+
+        spec = importlib.util.spec_from_file_location(
+            "mairon_reviews_isolated", Path(__file__).parents[1] / "scripts" / "mairon_reviews.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        hidden = {"mairon_decision_delivery": None, "scripts.mairon_decision_delivery": None}
+        with patch.dict(sys.modules, hidden), self.assertRaises(ImportError):
+            spec.loader.exec_module(module)

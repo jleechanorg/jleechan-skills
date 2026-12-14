@@ -31,11 +31,12 @@
   100000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = auto; SWIFT_VERSION = 5.0; }; name = Release; };
   100000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {
    CODE_SIGN_STYLE = Automatic;
-   CURRENT_PROJECT_VERSION = 1;
+   CURRENT_PROJECT_VERSION = 10;
    GENERATE_INFOPLIST_FILE = YES;
    IPHONEOS_DEPLOYMENT_TARGET = 17.0;
    MACOSX_DEPLOYMENT_TARGET = 14.0;
    MARKETING_VERSION = 0.1.0;
+   INFOPLIST_KEY_NSCameraUsageDescription = "Capture a photo to attach to your selected conversation.";
    INFOPLIST_KEY_UILaunchScreen_Generation = YES; PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype; "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*]" = AppIcon;
    PRODUCT_NAME = "$(TARGET_NAME)";
    SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -44,11 +45,12 @@
   }; name = Debug; };
   100000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {
    CODE_SIGN_STYLE = Automatic;
-   CURRENT_PROJECT_VERSION = 1;
+   CURRENT_PROJECT_VERSION = 10;
    GENERATE_INFOPLIST_FILE = YES;
    IPHONEOS_DEPLOYMENT_TARGET = 17.0;
    MACOSX_DEPLOYMENT_TARGET = 14.0;
    MARKETING_VERSION = 0.1.0;
+   INFOPLIST_KEY_NSCameraUsageDescription = "Capture a photo to attach to your selected conversation.";
    INFOPLIST_KEY_UILaunchScreen_Generation = YES; PRODUCT_BUNDLE_IDENTIFIER = local.mairon.prototype; "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*]" = AppIcon;
    PRODUCT_NAME = "$(TARGET_NAME)";
    SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";

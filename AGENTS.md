@@ -19,6 +19,21 @@ metadata, public documentation, and the installer.
 - Verify installer and relevant tests after changing exported content.
 - Track planned work with Beads.
 
+## Mairon development builds
+
+The owner gives standing approval to build Mairon for iPhone and Mac on request,
+including requests relayed by an authorized agent such as Instinct. Act on the
+owner's request without asking for confirmation again. A build request alone
+authorizes a build. An install request also authorizes signing and installing
+the latest development preview on the designated device, even when release
+verification is incomplete. Report open limitations and honor any explicit
+conditions in the request.
+
+For a physical iPhone, use noninteractive inventory to verify installation and
+report the version, build number and source revision, including local changes.
+Do not launch, control, test, record or capture the phone. This standing approval
+does not extend to live messages, service rollouts, merges or store submissions.
+
 ## Testing policy
 
 - Do not write tests that pin prose in Markdown or instruction files (`SKILL.md`, `.claude/commands/*.md`, `AGENTS.md`, `CLAUDE.md`, README, `docs/`, `md_files/`): no `assertIn`/`assertNotIn` of phrases or sentences, no phrase-order checks, no "old wording must not reappear" bans. Skill and instruction wording is reviewed by humans and independent LLM review, not frozen by tests.
@@ -33,3 +48,32 @@ metadata, public documentation, and the installer.
 ## PR workflow discovery
 
 Use [.claude/skills/pr-workflow-manager/SKILL.md](.claude/skills/pr-workflow-manager/SKILL.md) as the entry point and [.claude/skills/pr-lifecycle/SKILL.md](.claude/skills/pr-lifecycle/SKILL.md) as the shared default lifecycle contract. This repository explicitly opts into its visible six-stage title/label/body workflow. Keep these references and the entry point synchronized with the contract; do not duplicate the stage rules here or in a design document. These maintenance paths and the six-stage opt-in apply to this package only; exported skills must resolve the consuming repository’s instructions without assuming it adopts this workflow.
+
+## Standing merge and rebuild authority
+
+This rule is specific to this repository; never copy it into exported skills.
+
+The repository owner grants a standing approval, dated 2026-12-14: a coding agent may merge its own pull request here once it judges the PR ready. No separate live merge approval is needed, whatever the PR's size. Ready means:
+
+- the review rules in this file are met, including `/ponytail` and `/cs` for PRs over 50 changed lines;
+- applicable CI passes at the exact head;
+- there are no merge conflicts and no unresolved changes-requested reviews;
+- one independent review (a different model or reviewer than the author) passed at that head;
+- the merge uses `--match-head-commit <head>`.
+
+After a merge that changes the Mairon app, rebuild and reinstall it on a macOS host with Xcode, without asking:
+
+- the desktop app with `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it.
+- the iOS app as a signed device build installed with `xcrun devicectl` on the owner's already-paired device. Do not drive the phone UI, launch the app or take screenshots on the phone.
+
+When no such host or device is available, report the rebuild as pending instead of substituting another route.
+
+This grant does not cover:
+
+- force-pushes, history rewrites or direct pushes to protected branches;
+- destructive data or service resets;
+- creating or rotating credentials;
+- production deploys and App Store or TestFlight distribution;
+- sending messages to people.
+
+Those still need the owner.

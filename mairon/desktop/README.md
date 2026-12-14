@@ -35,7 +35,22 @@ Chat keeps separate drafts and transcripts per recipient. Locally queued
 messages can be canceled. Confirm Send now when a destination comes back.
 An uncertain message is checked by ID without being sent again. A selected
 file stays in memory until sent or removed. Reattach it if the page reloads.
-The browser and WKWebView have separate local storage. Work, evidence and review
+The browser and WKWebView have separate local storage.
+
+## Shared code
+
+Chat and Queue screens are built from React Native Web `View`, `Text` and
+`Pressable` components. `src/model.ts` (review cards and decisions) and
+`src/chatState.ts` (turn states and merge rules) are plain TypeScript with no
+component code, so they are not moved into components. Only `chatState.ts` touches
+the browser (`localStorage` for drafts and history); a native client would reuse
+both modules by supplying its own storage. The earlier plan to move this state
+into React Native Web components is dropped because components cannot own state
+that another client must share.
+
+A repository entry in `repositories.json` may add `"rules":{"requiredChecks":["name"]}`.
+Each review card then lists, as evidence, whether that check passed, failed,
+is pending or is missing at the card's exact head. It does not block a decision. Work, evidence and review
 decisions use the shared services.
 
 The service binds to IPv4 loopback and checks the Host and Origin of incoming

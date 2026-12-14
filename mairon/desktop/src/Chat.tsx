@@ -22,15 +22,30 @@ import {
 } from "react";
 import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
+import { ThreadMessages } from "./ThreadMessages";
 import {
+  ChatReplyTarget,
   ChatMedia,
   ChatTurn,
   LaneDraft,
+  ReplyQuote,
+  ThreadMode,
+  ThreadState,
+  clearThread,
+  emptyThread,
+  failedDeliveryState,
   loadComposer,
+  loadThread,
   loadTurns,
+  mergeThread,
   mergeTurn,
+  parseThreadPage,
   saveComposer,
+  saveThread,
   saveTurns,
+  threadList,
+  uncoveredTurns,
+  withoutTurn,
 } from "./chatState";
 import "./chat.css";
 
@@ -41,6 +56,9 @@ type Lane = {
   kind: string;
   online: boolean;
   attachments?: boolean;
+  multiple_attachments?: boolean;
+  attachment_kinds?: string[];
+  threaded_replies?: boolean;
 };
 type TurnResponse = {
   id: string;
@@ -49,6 +67,9 @@ type TurnResponse = {
   reply?: string | null;
   state: "pending" | "replied" | "uncertain";
   media?: ChatMedia[];
+  message_id?: string;
+  reply_id?: string;
+  reply_to?: ChatReplyTarget;
 };
 type AttachmentInput = { kind: string; name: string; data: string };
 type DeliveryError = Error & { notSent?: boolean };
@@ -56,15 +77,49 @@ type Upload = { file: File; preview?: string };
 type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
+const ATTACHMENT_COUNT_LIMIT = 10;
 const TEXT_PREVIEW_LIMIT = 12_000;
 const POLL_MIN = 500;
 const POLL_MAX = 30000;
 const POLL_ERROR_MIN = 2000;
+const THREAD_LANE = "instinct";
+const THREAD_STALE_MS = 60_000;
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+function foreground(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (!document.hidden) return resolve();
+    const done = () => {
+      document.removeEventListener("visibilitychange", check);
+      resolve();
+    };
+    const check = () => {
+      if (!document.hidden) done();
+    };
+    document.addEventListener("visibilitychange", check);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
 
 type Children = {
   children?: React.ReactNode;
   className?: string;
   accessibilityLabel?: string;
+  "data-testid"?: string;
+  role?: string;
 };
 type PressableProps = Children & {
   onPress?: () => void;
@@ -74,9 +129,9 @@ type PressableProps = Children & {
   accessibilityState?: { selected?: boolean };
 };
 
-function View({ children, className, accessibilityLabel }: Children) {
+function View({ children, className, accessibilityLabel, "data-testid": testID, role }: Children) {
   return (
-    <div className={className} aria-label={accessibilityLabel}>
+    <div className={className} aria-label={accessibilityLabel} data-testid={testID} role={role}>
       {children}
     </div>
   );
@@ -86,6 +141,8 @@ function Text({
   children,
   className,
   numberOfLines,
+  "data-testid": testID,
+  role,
 }: Children & { numberOfLines?: number }) {
   const style = numberOfLines
     ? ({
@@ -96,7 +153,7 @@ function Text({
       } as React.CSSProperties)
     : undefined;
   return (
-    <span className={className} style={style}>
+    <span className={className} style={style} data-testid={testID} role={role}>
       {children}
     </span>
   );
@@ -112,6 +169,7 @@ function Pressable(props: PressableProps) {
       aria-label={props.accessibilityLabel}
       role={props.accessibilityRole}
       aria-selected={props.accessibilityState?.selected}
+      data-testid={props["data-testid"]}
     >
       {props.children}
     </button>
@@ -273,10 +331,10 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const [drafts, setDrafts] = useState<Record<string, LaneDraft>>(
     () => loadComposer().drafts,
   );
-  const [quotes, setQuotes] = useState<
-    Record<string, { id: string; text: string } | null>
-  >(() => loadComposer().quotes);
-  const [uploads, setUploads] = useState<Record<string, Upload | null>>({});
+  const [quotes, setQuotes] = useState<Record<string, ReplyQuote | null>>(
+    () => loadComposer().quotes,
+  );
+  const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
@@ -284,37 +342,125 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const [laneError, setLaneError] = useState("");
   const [sendError, setSendError] = useState("");
   const [attachmentNotice, setAttachmentNotice] = useState("");
+  const [thread, setThread] = useState<ThreadState>(() => loadThread());
+  const [threadSupported, setThreadSupported] = useState(true);
+  const [threadStale, setThreadStale] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const threadRef = useRef(thread);
 
+  // Every writer goes through commitTurns, so the ref is always the newest turns even
+  // before React renders; a handler in the same task never builds on a stale copy.
   const turnsRef = useRef(turns);
+  const commitTurns = useCallback((change: (current: typeof turns) => typeof turns) => {
+    const current = turnsRef.current;
+    const next = change(current);
+    if (next === current) return;
+    turnsRef.current = next;
+    setTurns(next);
+  }, []);
   const mediaUrlsRef = useRef(mediaUrls);
   const filePreviewsRef = useRef(filePreviews);
   const mediaInflightRef = useRef(new Set<string>());
   const objectUrlsRef = useRef(new Set<string>());
+  const mountedRef = useRef(true);
   const scrollRef = useRef<ScrollHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const lane = lanes.find((item) => item.id === selectedLane);
   const laneTurns = turns[selectedLane] ?? [];
+  const threadMode = selectedLane === THREAD_LANE && threadSupported;
+  const threadItems = useMemo(
+    () => (threadMode ? threadList(thread) : []),
+    [thread, threadMode],
+  );
+  const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
+  const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length]);
+  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
   const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
-  const upload = uploads[selectedLane] ?? null;
-  const messageText = quote
-    ? "Replying to “" +
-      quote.text +
-      "”" +
-      (text.trim() ? "\n\n" + text.trim() : "")
-    : text.trim();
-  const canCompose = Boolean(text.trim() || upload);
-  const queuedFiles = useRef(new Map<string, File>());
+  const laneUploads = uploads[selectedLane] ?? [];
+  const hasUpload = laneUploads.length > 0;
+  const messageText = text.trim();
+  const uploadKinds = lane?.attachment_kinds ??
+    (lane?.attachments ? ["image", "video", "file"] : []);
+  const uploadLimitError = laneUploads.some(
+    (item) => !uploadKinds.includes(attachmentKind(item.file)),
+  )
+    ? "This destination does not accept every selected attachment type."
+    : laneUploads.length > 1 && lane?.multiple_attachments !== true
+      ? "This destination supports one attachment per message."
+      : null;
+  const attachmentCapabilityNotice = !lane
+    ? ""
+    : !lane.attachments
+      ? "Attachments are unavailable for this destination."
+      : [
+          lane.multiple_attachments === true ? "" : "One attachment per message.",
+          lane.attachment_kinds &&
+          lane.attachment_kinds.length < 3
+            ? "Accepts " +
+              lane.attachment_kinds.join(" and ") +
+              " attachments."
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+  const replyLimitError = quote
+    ? lane?.threaded_replies !== true
+      ? "This destination cannot send a native threaded reply. Cancel the reply to start a new message."
+      : quote.lane !== selectedLane
+        ? "The reply belongs to another conversation. Cancel it before sending."
+        : quote.revision !== lane.revision
+          ? "The destination changed. Refresh this conversation and choose the reply again."
+          : null
+    : null;
+  const canCompose = Boolean(messageText || hasUpload);
+  const canSend =
+    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
+  const queuedFiles = useRef(new Map<string, File[]>());
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
-  useEffect(() => {
-    turnsRef.current = turns;
-  }, [turns]);
+  const mediaRetry = (key: string) => {
+    setMediaUrls((current) => {
+      const oldUrl = current[key];
+      if (oldUrl) {
+        URL.revokeObjectURL(oldUrl);
+        objectUrlsRef.current.delete(oldUrl);
+      }
+      const next = { ...current };
+      delete next[key];
+      mediaUrlsRef.current = next;
+      return next;
+    });
+    setMediaErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    setFilePreviews((current) => {
+      const next = { ...current };
+      delete next[key];
+      filePreviewsRef.current = next;
+      return next;
+    });
+  };
+  const mediaFailed = (key: string) => {
+    setMediaUrls((current) => {
+      const oldUrl = current[key];
+      if (oldUrl) {
+        URL.revokeObjectURL(oldUrl);
+        objectUrlsRef.current.delete(oldUrl);
+      }
+      const next = { ...current };
+      delete next[key];
+      mediaUrlsRef.current = next;
+      return next;
+    });
+    setMediaErrors((current) => ({ ...current, [key]: true }));
+  };
   useEffect(() => {
     mediaUrlsRef.current = mediaUrls;
   }, [mediaUrls]);
@@ -327,6 +473,90 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   useEffect(() => {
     saveComposer({ drafts, quotes });
   }, [drafts, quotes]);
+
+  const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
+    const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
+    threadRef.current = next;
+    setThread(next);
+    saveThread(next);
+  }, []);
+
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || !threadSupported) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const run = async () => {
+      let delay = POLL_ERROR_MIN;
+      let lastSync = Date.now();
+      let catchUp = false;
+      while (!signal.aborted) {
+        if (document.hidden) {
+          await foreground(signal);
+          catchUp = Date.now() - lastSync > THREAD_STALE_MS;
+          continue;
+        }
+        const cursor = threadRef.current.after;
+        const mode: ThreadMode = catchUp || !cursor ? "newest" : "after";
+        try {
+          const page = await chat<unknown>(
+            {
+              op: "thread",
+              lane: THREAD_LANE,
+              limit: catchUp ? 200 : 100,
+              ...(mode === "after" ? { after: cursor, wait_ms: 6000 } : {}),
+            },
+            signal,
+          );
+          if (signal.aborted) break;
+          applyThread(page, mode);
+          catchUp = false;
+          lastSync = Date.now();
+          delay = POLL_ERROR_MIN;
+          setThreadStale(false);
+        } catch (error) {
+          if (signal.aborted) break;
+          const failure = error as { status?: number; body?: { error?: string } };
+          if (failure.status === 400 && failure.body?.error === "invalid operation") {
+            setThreadSupported(false);
+            break;
+          }
+          setThreadStale(true);
+          await pause(delay, signal);
+          delay = Math.min(POLL_MAX, delay * 2);
+        }
+      }
+    };
+    void run();
+    return () => controller.abort();
+  }, [selectedLane, threadSupported, applyThread]);
+
+  const loadEarlier = async () => {
+    const cursor = threadRef.current.before;
+    if (!cursor || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      applyThread(
+        await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }),
+        "before",
+      );
+    } catch {
+      setThreadStale(true);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const revision = lane?.revision;
+  const revisionRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || !revision) return;
+    if (revisionRef.current && revisionRef.current !== revision) {
+      clearThread();
+      threadRef.current = emptyThread();
+      setThread(threadRef.current);
+    }
+    revisionRef.current = revision;
+  }, [selectedLane, revision]);
 
   const refreshLanes = useCallback(async () => {
     try {
@@ -372,7 +602,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
 
   const updateTurn = useCallback(
     (laneId: string, id: string, change: Partial<ChatTurn>) => {
-      setTurns((current) => {
+      commitTurns((current) => {
         const existing = current[laneId]?.find((turn) => turn.id === id);
         if (!existing) return current;
         return {
@@ -383,7 +613,16 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
         };
       });
     },
-    [],
+    [commitTurns],
+  );
+  const applyReceipt = useCallback(
+    (laneId: string, id: string, result: TurnResponse) => {
+      const change: Partial<ChatTurn> = { ...result };
+      if (typeof result.message_id === "string") change.messageId = result.message_id;
+      if (typeof result.reply_id === "string") change.replyId = result.reply_id;
+      updateTurn(laneId, id, change);
+    },
+    [updateTurn],
   );
 
   useEffect(() => {
@@ -418,7 +657,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             )
               throw Error("Mismatched receipt");
             if (stopped) break;
-            updateTurn(lane, id, result);
+            applyReceipt(lane, id, result);
             if (result.state === "replied") break;
             delay = lane === "instinct" ? POLL_MIN : 2200;
           } catch {
@@ -440,10 +679,9 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
       stopped = true;
       clearInterval(timer);
     };
-  }, [updateTurn]);
+  }, [applyReceipt]);
 
   useEffect(() => {
-    let cancelled = false;
     for (const [laneId, items] of Object.entries(turns)) {
       if (laneId !== selectedLane) continue;
       for (const turn of items) {
@@ -460,10 +698,10 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           mediaInflightRef.current.add(key);
           void media(laneId, turn.id, item.id)
             .then(async (blob) => {
-              if (cancelled) return;
+              if (!mountedRef.current) return;
               if (item.kind === "file") {
                 const preview = await inspectTextFile(blob);
-                if (cancelled) return;
+                if (!mountedRef.current) return;
                 const reportedSize = item.size;
                 const info = {
                   mime: safeMimeType(item.mime || blob.type),
@@ -482,10 +720,11 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
               }
               const url = URL.createObjectURL(blob);
               objectUrlsRef.current.add(url);
+              mediaUrlsRef.current = { ...mediaUrlsRef.current, [key]: url };
               setMediaUrls((value) => ({ ...value, [key]: url }));
             })
             .catch(() => {
-              if (!cancelled)
+              if (mountedRef.current)
                 setMediaErrors((value) => ({ ...value, [key]: true }));
             })
             .finally(() => {
@@ -494,12 +733,16 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
         }
       }
     }
-    return () => {
-      cancelled = true;
-    };
   }, [turns, mediaErrors, selectedLane]);
 
-  useEffect(() => () => objectUrlsRef.current.forEach(URL.revokeObjectURL), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      objectUrlsRef.current.forEach(URL.revokeObjectURL);
+      objectUrlsRef.current.clear();
+    };
+  }, []);
 
   const setDraft = (value: string) =>
     setDrafts((all) => ({
@@ -511,52 +754,91 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
     }));
 
   const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
+    const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
-    if (!file) return;
+    if (!files.length) return;
     if (!lane?.attachments) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
       return;
     }
-    if (file.size > ATTACHMENT_LIMIT) {
-      setAttachmentNotice("Attachments must be 32 MB or smaller.");
+    const existing = uploads[selectedLane] ?? [];
+    const allFiles = [...existing.map((item) => item.file), ...files];
+    const allowed = lane.attachment_kinds ??
+      (lane.attachments ? ["image", "video", "file"] : []);
+    if (allFiles.length > ATTACHMENT_COUNT_LIMIT) {
+      setAttachmentNotice("A message can contain at most 10 attachments.");
+      return;
+    }
+    if (allFiles.length > 1 && lane.multiple_attachments !== true) {
+      setAttachmentNotice("This destination supports one attachment per message.");
+      return;
+    }
+    if (allFiles.some((item) => !allowed.includes(attachmentKind(item)))) {
+      setAttachmentNotice("This destination does not accept every selected attachment type.");
+      return;
+    }
+    if (
+      allFiles.some((item) => item.size <= 0) ||
+      allFiles.reduce((total, item) => total + item.size, 0) > ATTACHMENT_LIMIT
+    ) {
+      setAttachmentNotice("Attachments must total 32 MB or less.");
       return;
     }
     setAttachmentNotice("");
-    const old = uploads[selectedLane]?.preview;
-    if (old) URL.revokeObjectURL(old);
-    setUploads((all) => ({
-      ...all,
-      [selectedLane]: {
+    const next = [
+      ...existing,
+      ...files.map((file) => ({
         file,
         preview: file.type.startsWith("image/")
           ? URL.createObjectURL(file)
           : undefined,
-      },
+      })),
+    ];
+    setUploads((all) => ({
+      ...all,
+      [selectedLane]: next,
     }));
   };
 
-  const clearUpload = () => {
-    if (upload?.preview) URL.revokeObjectURL(upload.preview);
-    setUploads((all) => ({ ...all, [selectedLane]: null }));
+  const clearUpload = (index: number) => {
+    const current = uploads[selectedLane] ?? [];
+    const removed = current[index];
+    if (removed?.preview) URL.revokeObjectURL(removed.preview);
+    setUploads((all) => ({
+      ...all,
+      [selectedLane]: current.filter((_, position) => position !== index),
+    }));
   };
 
   const cancelQueued = (turn: ChatTurn) => {
     if (dispatching.current.has(turn.id)) return;
     queuedFiles.current.delete(turn.id);
-    setTurns((current) => ({
-      ...current,
-      [turn.lane]: current[turn.lane].filter((t) => t.id !== turn.id),
-    }));
+    commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
   const dispatch = async (turn: ChatTurn) => {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
-    const file = queuedFiles.current.get(id);
-    if (turn.attachmentName && !file) {
+    const destination = lanes.find((item) => item.id === laneId);
+    if (
+      turn.replyTo &&
+      (!destination ||
+        destination.threaded_replies !== true ||
+        turn.replyTo.lane !== laneId ||
+        turn.replyRevision !== destination.revision)
+    ) {
       updateTurn(laneId, id, {
         state: "not_sent",
-        error: "Reattach the file before sending.",
+        error: "The selected native reply target is unavailable. Nothing was sent.",
+      });
+      return;
+    }
+    const files = queuedFiles.current.get(id) ?? [];
+    const requiredFiles = turn.attachmentNames?.length ??
+      (turn.attachmentName ? 1 : 0);
+    if (requiredFiles && files.length !== requiredFiles) {
+      updateTurn(laneId, id, {
+        state: "not_sent",
+        error: "Reattach every file before sending.",
       });
       return;
     }
@@ -576,14 +858,16 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
     setTurns(reserved);
     dispatching.current.add(id);
     let submitted = false;
+    let attachmentCount = 0;
     try {
-      const attachment = file
-        ? {
-            kind: attachmentKind(file),
-            name: file.name,
-            data: await fileAsBase64(file),
-          }
-        : undefined;
+      const attachments = await Promise.all(
+        files.map(async (file) => ({
+          kind: attachmentKind(file),
+          name: file.name,
+          data: await fileAsBase64(file),
+        })),
+      );
+      attachmentCount = attachments.length;
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
@@ -591,7 +875,20 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
         lane: laneId,
         id,
         text,
-        attachment,
+        ...(turn.replyTo
+          ? {
+              reply_to: {
+                lane: turn.replyTo.lane,
+                kind: turn.replyTo.kind,
+                id: turn.replyTo.id,
+              },
+            }
+          : {}),
+        ...(attachments.length === 1
+          ? { attachment: attachments[0] }
+          : attachments.length > 1
+            ? { attachments }
+            : {}),
       });
       if (
         result.id !== id ||
@@ -599,17 +896,17 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
         (result.lane && result.lane !== laneId)
       )
         throw Error("Receipt mismatch");
-      updateTurn(laneId, id, result);
+      applyReceipt(laneId, id, result);
     } catch (error) {
       const failure = error as DeliveryError & { status?: number };
-      const known =
-        !submitted ||
-        failure.notSent ||
-        failure.status === 422 ||
-        failure.status === 400;
       updateTurn(laneId, id, {
-        state: known ? "not_sent" : "uncertain",
-        error: failure.message,
+        state: failedDeliveryState(submitted, failure),
+        error:
+          turn.replyTo && failure.status === 422
+            ? "This destination cannot send native threaded replies. The message was not sent."
+            : attachmentCount > 1 && failure.status === 422
+              ? "This destination did not accept the attachment batch. Nothing was sent."
+              : failure.message,
       });
     } finally {
       queuedFiles.current.delete(id);
@@ -618,8 +915,16 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   };
   const send = async () => {
     if (!lane || !canCompose) return;
-    if (upload && !lane.attachments) {
+    if (!lane.attachments && hasUpload) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
+      return;
+    }
+    if (uploadLimitError) {
+      setAttachmentNotice(uploadLimitError);
+      return;
+    }
+    if (replyLimitError) {
+      setSendError(replyLimitError);
       return;
     }
     const turn: ChatTurn = {
@@ -629,9 +934,15 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
       state: "queued",
       revision: lane.revision,
       createdAt: Date.now(),
-      attachmentName: upload?.file.name,
+      attachmentName: laneUploads[0]?.file.name,
+      attachmentNames: laneUploads.map((item) => item.file.name),
+      replyTo: quote
+        ? { lane: quote.lane, kind: quote.kind, id: quote.id }
+        : undefined,
+      replyRevision: quote?.revision,
+      replyText: quote?.text,
     };
-    if (upload) queuedFiles.current.set(turn.id, upload.file);
+    if (hasUpload) queuedFiles.current.set(turn.id, laneUploads.map((item) => item.file));
     const queued = {
       ...turnsRef.current,
       [lane.id]: [...(turnsRef.current[lane.id] ?? []), turn],
@@ -651,21 +962,30 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   };
 
   const cancelDraft = () => {
-    if (upload?.preview) URL.revokeObjectURL(upload.preview);
+    for (const item of laneUploads) if (item.preview) URL.revokeObjectURL(item.preview);
     setDrafts((all) => ({
       ...all,
       [selectedLane]: { text: "", replyTo: null },
     }));
     setQuotes((all) => ({ ...all, [selectedLane]: null }));
-    setUploads((all) => ({ ...all, [selectedLane]: null }));
+    setUploads((all) => ({ ...all, [selectedLane]: [] }));
     setSendError("");
   };
 
-  const quoteReply = (turn: ChatTurn) => {
-    if (!turn.reply) return;
+  const quoteReply = (turn: ChatTurn, kind: "reply_id" | "message_id") => {
+    if (lane?.threaded_replies !== true) return;
+    const id = kind === "reply_id" ? turn.replyId : turn.messageId;
+    const quoted = kind === "reply_id" ? turn.reply : turn.text;
+    if (!id || !quoted || turn.lane !== selectedLane) return;
     setQuotes((all) => ({
       ...all,
-      [selectedLane]: { id: turn.id, text: turn.reply!.trim().slice(0, 700) },
+      [selectedLane]: {
+        lane: turn.lane,
+        kind,
+        id,
+        text: quoted.trim().slice(0, 700),
+        revision: lane.revision,
+      },
     }));
     window.setTimeout(
       () =>
@@ -769,6 +1089,15 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             </Pressable>
           </View>
         )}
+        {threadMode && threadStale && (
+          <View className="chat-banner chat-banner--notice" role="status">
+            <Text>
+              {thread.syncedAt
+                ? "Showing the saved conversation as of " + formatTime(thread.syncedAt) + "."
+                : "The conversation could not be loaded."}
+            </Text>
+          </View>
+        )}
         {sendError && (
           <View className="chat-banner chat-banner--notice">
             <Text>{sendError}</Text>
@@ -785,7 +1114,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           className="chat-thread__scroll"
           contentContainerClassName="chat-thread__content"
         >
-          {laneTurns.length === 0 ? (
+          {visibleTurns.length === 0 && threadItems.length === 0 ? (
             <View className="chat-welcome">
               <Image
                 source={{ uri: icon }}
@@ -813,16 +1142,41 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             </View>
           ) : (
             <View className="chat-messages">
-              {laneTurns.map((turn) => (
+              {threadMode && thread.hasEarlier && (
+                <Pressable
+                  className="chat-thread__earlier"
+                  data-testid="thread-load-earlier"
+                  disabled={loadingEarlier}
+                  onPress={() => void loadEarlier()}
+                >
+                  <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
+                </Pressable>
+              )}
+              {threadMode && (
+                <ThreadMessages
+                  items={threadItems}
+                  lane={THREAD_LANE}
+                  laneName={lane?.name ?? "Instinct"}
+                />
+              )}
+              {visibleTurns.map((turn) => (
                 <View key={turn.lane + ":" + turn.id} className="chat-exchange">
                   <View className="chat-message chat-message--outgoing">
-                    <Text className="chat-message__text">{turn.text}</Text>
-                    {turn.attachmentName && (
-                      <View className="chat-message__attachment">
-                        <Paperclip size={15} />
-                        <Text>{turn.attachmentName}</Text>
-                      </View>
+                    {turn.replyTo && turn.replyText && (
+                      <div className="chat-message__quoted">
+                        <span>Replying to</span>
+                        <Text>{turn.replyText}</Text>
+                      </div>
                     )}
+                    <Text className="chat-message__text">{turn.text}</Text>
+                    {(turn.attachmentNames ??
+                      (turn.attachmentName ? [turn.attachmentName] : [])
+                    ).map((name) => (
+                      <View key={name} className="chat-message__attachment">
+                        <Paperclip size={15} />
+                        <Text>{name}</Text>
+                      </View>
+                    ))}
                     <View className="chat-message__meta">
                       <Text>{formatTime(turn.createdAt)}</Text>
                       <Text className={"chat-state chat-state--" + turn.state}>
@@ -838,8 +1192,24 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                                   ? "Not sent"
                                   : "Checking delivery"}
                       </Text>
+                      {lane?.threaded_replies === true && turn.messageId && (
+                        <Pressable
+                          className="chat-reply"
+                          accessibilityLabel="Reply to sent message"
+                          onPress={() => quoteReply(turn, "message_id")}
+                        >
+                          <Reply size={14} />
+                          <Text>Reply</Text>
+                        </Pressable>
+                      )}
                     </View>
                   </View>
+                  {turn.replyTo && turn.replyText && (
+                    <View className="chat-delivery-note" data-testid="sent-reply-target">
+                      <Reply size={14} />
+                      <Text>Threaded reply to {turn.replyText}</Text>
+                    </View>
+                  )}
                   {turn.state === "replied" && turn.reply && (
                     <View className="chat-message chat-message--incoming">
                       <View className="chat-message__sender">
@@ -866,7 +1236,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                             : undefined);
                         return (
                           <View key={item.id} className="chat-media">
-                            {url && item.kind === "image" && (
+                            {url && !mediaErrors[key] && item.kind === "image" && (
                               <img
                                 src={url}
                                 className="chat-media__image"
@@ -875,13 +1245,15 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                                     ? item.label + " image"
                                     : "Shared image"
                                 }
+                                onError={() => mediaFailed(key)}
                               />
                             )}
-                            {url && item.kind === "video" && (
+                            {url && !mediaErrors[key] && item.kind === "video" && (
                               <video
                                 src={url}
                                 className="chat-media__video"
                                 controls
+                                onError={() => mediaFailed(key)}
                               />
                             )}
                             {item.kind === "file" && (
@@ -925,16 +1297,18 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                                   </View>
                                 )}
                                 {mediaErrors[key] && (
-                                  <Text className="chat-media__error">
-                                    File contents unavailable
-                                  </Text>
+                                  <div className="chat-media__failure">
+                                    <Text className="chat-media__error">File contents unavailable.</Text>
+                                    <button onClick={() => mediaRetry(key)}>Retry</button>
+                                  </div>
                                 )}
                               </div>
                             )}
-                            {item.kind !== "file" && !url && mediaErrors[key] && (
-                              <Text className="chat-media__error">
-                                Attachment unavailable
-                              </Text>
+                            {item.kind !== "file" && mediaErrors[key] && (
+                              <div className="chat-media__failure">
+                                <Text className="chat-media__error">Attachment unavailable.</Text>
+                                <button onClick={() => mediaRetry(key)}>Retry</button>
+                              </div>
                             )}
                             {item.kind !== "file" && !url && !mediaErrors[key] && (
                               <View className="chat-media__loading">
@@ -951,16 +1325,17 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                         );
                       })}
                       <View className="chat-message__footer">
-                        <Text className="chat-message__meta-text">
-                          {formatTime(turn.createdAt)}
-                        </Text>
-                        <Pressable
-                          className="chat-reply"
-                          onPress={() => quoteReply(turn)}
-                        >
-                          <Reply size={14} />
-                          <Text>Reply</Text>
-                        </Pressable>
+                        <Text className="chat-message__meta-text">{formatTime(turn.createdAt)}</Text>
+                        {lane?.threaded_replies === true && turn.replyId && (
+                          <Pressable
+                            className="chat-reply"
+                            accessibilityLabel="Reply to received message"
+                            onPress={() => quoteReply(turn, "reply_id")}
+                          >
+                            <Reply size={14} />
+                            <Text>Reply</Text>
+                          </Pressable>
+                        )}
                       </View>
                     </View>
                   )}
@@ -1011,7 +1386,8 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
               </Text>
             </View>
             <Pressable
-              accessibilityLabel="Remove reply quote"
+              accessibilityLabel="Cancel native reply"
+              data-testid="cancel-native-reply"
               className="chat-quote__close"
               onPress={() =>
                 setQuotes((all) => ({ ...all, [selectedLane]: null }))
@@ -1021,34 +1397,50 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             </Pressable>
           </View>
         )}
-        {upload && (
-          <View className="chat-upload">
-            {upload.preview ? (
-              <img
-                src={upload.preview}
-                className="chat-upload__image"
-                alt="Attachment preview"
-              />
-            ) : (
-              <Paperclip size={16} />
-            )}
-            <View className="chat-upload__details">
-              <Text className="chat-upload__name">{upload.file.name}</Text>
-              <Text className="chat-upload__size">
-                {Math.max(1, Math.ceil(upload.file.size / 1024))} KB
-              </Text>
-            </View>
-            <Pressable
-              className="chat-upload__remove"
-              accessibilityLabel="Remove attachment"
-              onPress={clearUpload}
-            >
-              <X size={16} />
-            </Pressable>
-          </View>
+        {laneUploads.length > 0 && (
+          <div className="chat-upload-list" data-testid="chat-upload-list">
+            {laneUploads.map((item, index) => (
+              <View className="chat-upload" key={item.file.name + ":" + index}>
+                {item.preview ? (
+                  <img src={item.preview} className="chat-upload__image" alt={"Preview of " + item.file.name} />
+                ) : (
+                  <Paperclip size={16} />
+                )}
+                <View className="chat-upload__details">
+                  <Text className="chat-upload__name">{item.file.name}</Text>
+                  <Text className="chat-upload__size">
+                    {Math.max(1, Math.ceil(item.file.size / 1024))} KB
+                  </Text>
+                </View>
+                <Pressable
+                  className="chat-upload__remove"
+                  accessibilityLabel={"Remove attachment " + item.file.name}
+                  data-testid={"remove-upload-" + index}
+                  onPress={() => clearUpload(index)}
+                >
+                  <X size={16} />
+                </Pressable>
+              </View>
+            ))}
+          </div>
         )}
         {attachmentNotice && (
           <Text className="chat-composer__notice">{attachmentNotice}</Text>
+        )}
+        {attachmentCapabilityNotice && (
+          <Text className="chat-composer__capability" role="status" data-testid="chat-attachment-capability">
+            {attachmentCapabilityNotice}
+          </Text>
+        )}
+        {uploadLimitError && (
+          <Text className="chat-composer__notice" role="status" data-testid="chat-attachment-limit">
+            {uploadLimitError}
+          </Text>
+        )}
+        {replyLimitError && (
+          <Text className="chat-composer__notice" role="status" data-testid="chat-reply-limit">
+            {replyLimitError}
+          </Text>
         )}
         <View
           className={
@@ -1060,7 +1452,11 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             className="chat-composer__attach"
             accessibilityLabel="Attach a file"
             onPress={() => fileRef.current?.click()}
-            disabled={!lane || Boolean(upload)}
+            disabled={
+              !lane?.attachments ||
+              (!lane.multiple_attachments && laneUploads.length >= 1) ||
+              laneUploads.length >= ATTACHMENT_COUNT_LIMIT
+            }
           >
             <FilePlus2 size={19} />
           </Pressable>
@@ -1068,6 +1464,12 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             ref={fileRef}
             className="chat-file-input"
             type="file"
+            multiple={lane?.multiple_attachments === true}
+            accept={lane?.attachment_kinds?.length
+              ? lane.attachment_kinds.map((kind) =>
+                  kind === "image" ? "image/*" : kind === "video" ? "video/*" : "*/*",
+                ).join(",")
+              : undefined}
             onChange={selectFile}
             aria-label="Choose a photo, video or file"
           />
@@ -1097,10 +1499,10 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           <Pressable
             className={
               "chat-composer__send " +
-              (canCompose && lane ? "chat-composer__send--ready" : "")
+              (canSend ? "chat-composer__send--ready" : "")
             }
             accessibilityLabel="Send message"
-            disabled={!canCompose || !lane}
+            disabled={!canSend}
             onPress={() => void send()}
           >
             <Send size={17} />

@@ -12,9 +12,10 @@ struct AttachmentComposerSyntheticTests {
     static func main() throws {
         try storageAndUploadRoundTripIsLaneScoped()
         try preparationRejectsInvalidInputs()
+        try orderedBatchAndCameraGates()
         try mediaClassificationAndRendering()
         try unsupportedComposerRendersItsLimitation()
-        print("AttachmentComposer synthetic tests passed (4)")
+        print("AttachmentComposer synthetic tests passed (5)")
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -31,10 +32,15 @@ struct AttachmentComposerSyntheticTests {
             data: bytes, name: "synthetic-image.png", kind: "image",
             contentType: UTType.png.identifier, scope: instinct
         )
+        let second = try ThreadAttachmentStore.prepare(
+            data: Data([9, 8, 7]), name: "second.mov", kind: "video",
+            contentType: UTType.mpeg4Movie.identifier, scope: instinct
+        )
         let file = try ThreadAttachmentStore.fileURL(for: attachment, scope: instinct)
         let originDirectory = file.deletingLastPathComponent().deletingLastPathComponent()
         defer {
             ThreadAttachmentStore.remove(attachment, scope: instinct)
+            ThreadAttachmentStore.remove(second, scope: instinct)
             try? FileManager.default.removeItem(at: originDirectory)
         }
 
@@ -44,6 +50,10 @@ struct AttachmentComposerSyntheticTests {
         let upload = try ThreadAttachmentStore.upload(attachment, scope: instinct)
         require(upload == ChatUpload(name: attachment.name, kind: "image", data: bytes),
                 "upload carries exact name, kind, and bytes")
+        let batch = try ThreadAttachmentStore.uploads([attachment, second], scope: instinct)
+        require(batch.map(\.name) == ["synthetic-image.png", "second.mov"] &&
+                batch.map(\.data) == [bytes, Data([9, 8, 7])],
+                "mixed photo/video batch preserves selected order and each payload")
         require((try? ThreadAttachmentStore.read(attachment, scope: linux)) == nil,
                 "lane scope prevents cross-lane reads")
         require((try? ThreadAttachmentStore.read(attachment, scope: otherOrigin)) == nil,
@@ -106,6 +116,41 @@ struct AttachmentComposerSyntheticTests {
         let imageData = bitmap.representation(using: .png, properties: [:])!
         require(AttachmentThumbnail.renderedImage(from: imageData) != nil,
                 "synthetic image data follows the image rendering path")
+    }
+
+    private static func orderedBatchAndCameraGates() throws {
+        require(AttachmentComposer.maximumItems(multiple: true) == 10,
+                "multi picker caps selection at ten")
+        require(AttachmentComposer.maximumItems(multiple: false) == 1,
+                "single-attachment lane caps selection at one")
+        require(AttachmentComposer.permits("image", allowedKinds: ["image"]),
+                "images-only lane permits photos")
+        require(!AttachmentComposer.permits("video", allowedKinds: ["image"]),
+                "images-only lane excludes video from pickers and files")
+        require(AttachmentComposer.cameraPermission(.denied) == .unavailable, "denied camera cannot open")
+        require(AttachmentComposer.cameraPermission(.restricted) == .unavailable, "restricted camera cannot open")
+        require(AttachmentComposer.cameraPermission(.notDetermined) == .request, "only first use requests permission")
+        require(AttachmentComposer.cameraPermission(.authorized) == .capture, "authorized camera can capture")
+        require(!AttachmentComposer.cameraEnabled(sourceAvailable: false, allowedKinds: nil),
+                "camera row disables when hardware source is unavailable")
+        require(!AttachmentComposer.cameraEnabled(sourceAvailable: true, allowedKinds: ["video"]),
+                "camera row disables when lane cannot accept images")
+        require(AttachmentComposer.cameraEnabled(sourceAvailable: true, allowedKinds: ["image"]),
+                "camera row enables for available still-image destinations")
+        require(AttachmentComposer.limitationNotice(for: "Vision", supported: true,
+                                                    multiple: false, allowedKinds: ["image"])
+            == "One attachment per message. Images only.",
+            "single images-only destination shows both restrictions")
+        require(AttachmentComposer.limitationNotice(for: "Text", supported: false,
+                                                    multiple: true, allowedKinds: nil)
+            == "Attachments aren’t available for Text.",
+            "unsupported destination has a clear limitation")
+
+        let scope = AttachmentScope(origin: "https://synthetic.example.invalid", laneID: "batch")
+        let one = ThreadAttachment(id: UUID(), name: "one", kind: "file", byteCount: 16 * 1024 * 1024 + 1)
+        let two = ThreadAttachment(id: UUID(), name: "two", kind: "file", byteCount: 16 * 1024 * 1024 + 1)
+        require((try? ThreadAttachmentStore.uploads([one, two], scope: scope)) == nil,
+                "32 MB total batch cap applies across files")
     }
 
     @MainActor

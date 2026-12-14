@@ -459,7 +459,7 @@ async function settlePage(page, currentMode) {
     unavailable('not signed in');
   }
 
-  if (currentMode !== 'read') unavailable('composer not found');
+  if (currentMode !== 'read' && currentMode !== 'read-structured') unavailable('composer not found');
   if (session.status === 200 && session.isJson && session.hasUser) clearAuthFailed(USER_DATA_DIR);
   return page;
 }
@@ -558,6 +558,7 @@ async function probeSession(expectedDigest) {
   try {
     await launchExistingProfileOnly(PROBE_LAUNCH_TIMEOUT_MS);
     const operation = (async () => {
+      const probeStarted = Date.now();
       const page = await ctx.newPage();
       await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: PROBE_DEADLINE_MS });
       const session = await checkAuthSession(page, PROBE_FETCH_TIMEOUT_MS);
@@ -565,6 +566,8 @@ async function probeSession(expectedDigest) {
       endpointStatus = hasHttpStatus ? session.status : null;
       const title = await page.title().catch(() => '');
       const composer = page.locator(COMPOSER);
+      // domcontentloaded fires before the SPA hydrates; the composer only mounts after the skeleton resolves.
+      await composer.first().waitFor({ state: 'visible', timeout: Math.max(0, PROBE_DEADLINE_MS - 2000 - (Date.now() - probeStarted)) }).catch(() => {});
       const composerCount = await composer.count().catch(() => null);
       composerAvailable = composerCount === null
         ? null
@@ -588,7 +591,9 @@ async function probeSession(expectedDigest) {
       new Promise((resolve) => { deadlineTimer = setTimeout(() => { timedOut = true; resolve(); }, PROBE_DEADLINE_MS); }),
     ]);
   } catch (error) {
-    status = error instanceof ExistingProfileUnavailable ? 'unavailable' : 'unknown';
+    // Another live session holding the profile is busy, not broken; launch failures stay unavailable.
+    const busy = error instanceof ExistingProfileUnavailable && ['profile_lock_present', 'profile_owner_present'].includes(error.code);
+    status = busy ? 'busy' : error instanceof ExistingProfileUnavailable ? 'unavailable' : 'unknown';
     if (error instanceof ExistingProfileUnavailable && error.code === 'chrome_launch_failed') {
       cleanupState = 'unresolved';
     }
@@ -645,6 +650,16 @@ async function read(page, n) {
   let bodyText = await readText();
   if (await clickRetryIfSnag(page, bodyText, 3000)) bodyText = await readText();
   console.log(bodyText.slice(-n));
+}
+
+// Typed reader: role-labelled messages bound to the caller's nonce; timestamp only from a rendered <time datetime>, else null.
+async function readStructured(page, nonce) {
+  const messages = await page.evaluate(() => Array.from(document.querySelectorAll('[data-message-author-role]')).map(el => {
+    const role = el.getAttribute('data-message-author-role');
+    const when = Date.parse((el.closest('article')?.querySelector('time[datetime]') || el.querySelector('time[datetime]'))?.getAttribute('datetime') || '');
+    return { message_id: el.getAttribute('data-message-id') || '', sender: role, role, timestamp: Number.isFinite(when) ? when / 1000 : null, text: (el.innerText || '').trim() };
+  }));
+  console.log('DOT_READ_MESSAGES ' + nonce + ' ' + JSON.stringify({ messages }));
 }
 
 async function send(page, file, dry, opts = {}) {
@@ -851,6 +866,7 @@ if (isMainModule()) {
             } else {
               const page = await launch();
               if (mode === 'read') await read(page, Number(arg || 5000));
+              else if (mode === 'read-structured') await readStructured(page, arg);
               else if (mode === 'submit-draft') await submitDraft(page);
               else if (mode === 'clear-draft') await clearDraft(page);
               else await send(page, arg, process.env.DOT_DRY_RUN === '1');

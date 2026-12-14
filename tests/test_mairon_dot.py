@@ -95,6 +95,33 @@ class DotAdapterTests(unittest.TestCase):
                         and status["composer_available"],
                     )
 
+    def busy_probe(self, *_, **__):
+        probe = {"status": "busy", "identity_match": None, "composer_available": None}
+        return subprocess.CompletedProcess([], 0, "DOT_SESSION_PROBE " + json.dumps(probe), "")
+
+    def test_ping_reports_a_profile_held_by_another_session_as_busy_not_offline(self):
+        with (
+            patch.object(adapter, "_structured_reader_available", return_value=True),
+            patch.object(adapter, "_run_dot", side_effect=self.busy_probe),
+        ):
+            self.assertEqual(adapter.handle(self.args, {"op": "ping"}), ({"ok": True, "busy": True}, 0))
+            self.assertFalse(adapter._health(self.dot, "work", self.args.expected_digest))
+
+    def test_busy_profile_never_dispatches_a_send(self):
+        with (
+            patch.object(adapter, "_structured_reader_available", return_value=True),
+            patch.object(adapter, "_run_dot", side_effect=self.busy_probe) as run_dot,
+        ):
+            output, status = adapter._send(self.args, self.request())
+        self.assertEqual(status, 2)
+        self.assertEqual([call.args[2] for call in run_dot.call_args_list], ["probe"])
+        saved = adapter._read_record(adapter._state_path(self.state, "work-42"))
+        self.assertEqual(saved["phase"], "preflight_failed")
+
+    def test_installed_dot_script_advertises_structured_reader(self):
+        real = Path(__file__).resolve().parents[1] / ".claude/skills/dot/scripts/dot.sh"
+        self.assertTrue(adapter._structured_reader_available(real, "work"))
+
     def test_ping_is_offline_without_advertised_structured_reader(self):
         with (
             patch.object(adapter, "_structured_reader_available", return_value=False),
@@ -208,69 +235,52 @@ class DotAdapterTests(unittest.TestCase):
         self.assertEqual((output["state"], status), ("uncertain", 2))
         run_dot.assert_not_called()
 
-    def test_structured_reply_requires_matching_id_sender_role_and_new_timestamp(self):
-        messages = [
-            {
-                "message_id": "old",
-                "sender": "assistant",
-                "role": "assistant",
-                "timestamp": 101,
-                "text": "MAIRON-REPLY some-other-id\nWrong task",
-            },
-            {
-                "message_id": "user",
-                "sender": "user",
-                "role": "user",
-                "timestamp": 102,
-                "text": "MAIRON-REPLY work-42\nUser text",
-            },
-            {
-                "message_id": "late",
-                "sender": "assistant",
-                "role": "assistant",
-                "timestamp": 99,
-                "text": "MAIRON-REPLY work-42\nOld response",
-            },
-            {
-                "message_id": "reply-1",
-                "sender": "assistant",
-                "role": "assistant",
-                "timestamp": 103,
-                "text": "MAIRON-REPLY work-42\nThe bounded result",
-            },
-        ]
-        record = {
-            "id": "work-42",
-            "lane": "lane-a",
-            "text": "Inspect this task",
-            "sent_at": 100,
-            "message_id": "sent-1",
-        }
+    def test_structured_reply_must_follow_sent_message_without_timestamps(self):
+        def msg(mid, role, text):
+            return {
+                "message_id": mid,
+                "sender": role,
+                "role": role,
+                "timestamp": None,
+                "text": text,
+            }
+
+        sent = msg(
+            "sent-1",
+            "user",
+            "MAIRON-DIRECT lane=lane-a id=work-42\nInspect this task",
+        )
+        before = msg("early", "assistant", "MAIRON-REPLY work-42\nStale")
+        other = msg("other", "assistant", "MAIRON-REPLY some-other-id\nWrong task")
+        reply = msg("reply-1", "assistant", "MAIRON-REPLY work-42\nThe bounded result")
+        record = {"id": "work-42", "lane": "lane-a", "text": "Inspect this task"}
+        self.assertIsNone(adapter._matching_reply([before, sent], record))
+        self.assertIsNone(adapter._matching_reply([reply], record))
+        messages = [before, sent, other, reply]
         self.assertEqual(
             adapter._matching_reply(messages, record), "The bounded result"
         )
-        messages.append(
-            {
-                "message_id": "reply-2",
-                "sender": "assistant",
-                "role": "assistant",
-                "timestamp": 104,
-                "text": "MAIRON-REPLY work-42\nDuplicate",
-            }
-        )
-        self.assertIsNone(adapter._matching_reply(messages, record))
+        duplicate = msg("reply-2", "assistant", "MAIRON-REPLY work-42\nDuplicate")
+        self.assertIsNone(adapter._matching_reply(messages + [duplicate], record))
 
     def test_status_accepts_only_structured_new_assistant_reply(self):
         def run_dot(dot, account, operation, *args, **kwargs):
             payload = {
                 "messages": [
                     {
+                        "message_id": "sent-1",
+                        "sender": "user",
+                        "role": "user",
+                        "timestamp": None,
+                        "text": "MAIRON-DIRECT lane=lane-a id=work-42\nInspect this task",
+                    },
+                    {
                         "message_id": "reply-1",
                         "sender": "assistant",
                         "role": "assistant",
-                        "timestamp": 200,
+                        "timestamp": None,
                         "text": "MAIRON-REPLY work-42\nVerified result",
-                    }
+                    },
                 ]
             }
             nonce = args[0]
