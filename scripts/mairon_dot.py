@@ -102,27 +102,37 @@ def _structured_reader_available(dot: Path, account: str) -> bool:
     )
 
 
-def _health(dot: Path, account: str, expected_digest: str) -> bool:
+def _probe(dot: Path, account: str, expected_digest: str) -> str:
+    """Return healthy, busy (another session holds the profile) or down."""
     if not _structured_reader_available(dot, account):
-        return False
+        return "down"
     try:
         result = _run_dot(dot, account, "probe", expected_digest, timeout=90)
     except AdapterError:
-        return False
+        return "down"
     for line in result.stdout.splitlines():
         if not line.startswith("DOT_SESSION_PROBE "):
             continue
         try:
             probe = json.loads(line[len("DOT_SESSION_PROBE ") :])
         except json.JSONDecodeError:
-            return False
-        return (
-            result.returncode == 0
-            and probe.get("status") == "authenticated"
+            return "down"
+        if result.returncode != 0:
+            return "down"
+        if probe.get("status") == "busy":
+            return "busy"
+        healthy = (
+            probe.get("status") == "authenticated"
             and probe.get("identity_match") is True
             and probe.get("composer_available") is True
         )
-    return False
+        return "healthy" if healthy else "down"
+    return "down"
+
+
+def _health(dot: Path, account: str, expected_digest: str) -> bool:
+    """Sends stay gated on a real authenticated probe; busy is not healthy."""
+    return _probe(dot, account, expected_digest) == "healthy"
 
 
 def _ensure_state_dir(path: Path) -> None:
@@ -413,7 +423,10 @@ def handle(
 ) -> tuple[dict[str, Any], int]:
     op = request.get("op")
     if op == "ping":
-        return {"ok": _health(args.dot, args.account, args.expected_digest)}, 0
+        state = _probe(args.dot, args.account, args.expected_digest)
+        if state == "busy":
+            return {"ok": True, "busy": True}, 0
+        return {"ok": state == "healthy"}, 0
     if op not in ("send", "status"):
         raise AdapterError("Unsupported operation")
     if op == "send":

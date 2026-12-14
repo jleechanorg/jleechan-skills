@@ -443,7 +443,8 @@ exports.chromium = {
                 self.assertEqual(result["endpoint_status"], endpoint_status)
                 self.assertIsNone(result["identity_match"])
 
-    def test_locked_profile_is_unavailable_without_launch_or_lock_cleanup(self):
+    def test_locked_profile_is_busy_without_launch_or_lock_cleanup(self):
+        # Another session legitimately holding the profile is busy, not broken.
         lock = self.profile / "SingletonLock"
         lock.symlink_to("unknown-host-12345")
         before = sorted(path.name for path in self.profile.iterdir())
@@ -453,12 +454,18 @@ exports.chromium = {
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self._result(proc.stdout)
-        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["status"], "busy")
         self.assertIsNone(result["endpoint_status"])
         self.assertIsNone(result["identity_match"])
         self.assertFalse(self.state_path.exists())
         self.assertTrue(lock.is_symlink())
         self.assertEqual(sorted(path.name for path in self.profile.iterdir()), before)
+
+    def test_missing_profile_stays_unavailable_not_busy(self):
+        shutil.rmtree(self.profile)
+        proc = self._run_probe(hashlib.sha256(SESSION_EMAIL.encode("utf-8")).hexdigest())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._result(proc.stdout)["status"], "unavailable")
 
     def test_existing_profile_launch_options_remain_unchanged(self):
         proc = subprocess.run(

@@ -591,7 +591,9 @@ async function probeSession(expectedDigest) {
       new Promise((resolve) => { deadlineTimer = setTimeout(() => { timedOut = true; resolve(); }, PROBE_DEADLINE_MS); }),
     ]);
   } catch (error) {
-    status = error instanceof ExistingProfileUnavailable ? 'unavailable' : 'unknown';
+    // Another live session holding the profile is busy, not broken; launch failures stay unavailable.
+    const busy = error instanceof ExistingProfileUnavailable && ['profile_lock_present', 'profile_owner_present'].includes(error.code);
+    status = busy ? 'busy' : error instanceof ExistingProfileUnavailable ? 'unavailable' : 'unknown';
     if (error instanceof ExistingProfileUnavailable && error.code === 'chrome_launch_failed') {
       cleanupState = 'unresolved';
     }

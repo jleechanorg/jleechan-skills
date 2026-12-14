@@ -95,6 +95,29 @@ class DotAdapterTests(unittest.TestCase):
                         and status["composer_available"],
                     )
 
+    def busy_probe(self, *_, **__):
+        probe = {"status": "busy", "identity_match": None, "composer_available": None}
+        return subprocess.CompletedProcess([], 0, "DOT_SESSION_PROBE " + json.dumps(probe), "")
+
+    def test_ping_reports_a_profile_held_by_another_session_as_busy_not_offline(self):
+        with (
+            patch.object(adapter, "_structured_reader_available", return_value=True),
+            patch.object(adapter, "_run_dot", side_effect=self.busy_probe),
+        ):
+            self.assertEqual(adapter.handle(self.args, {"op": "ping"}), ({"ok": True, "busy": True}, 0))
+            self.assertFalse(adapter._health(self.dot, "work", self.args.expected_digest))
+
+    def test_busy_profile_never_dispatches_a_send(self):
+        with (
+            patch.object(adapter, "_structured_reader_available", return_value=True),
+            patch.object(adapter, "_run_dot", side_effect=self.busy_probe) as run_dot,
+        ):
+            output, status = adapter._send(self.args, self.request())
+        self.assertEqual(status, 2)
+        self.assertEqual([call.args[2] for call in run_dot.call_args_list], ["probe"])
+        saved = adapter._read_record(adapter._state_path(self.state, "work-42"))
+        self.assertEqual(saved["phase"], "preflight_failed")
+
     def test_installed_dot_script_advertises_structured_reader(self):
         real = Path(__file__).resolve().parents[1] / ".claude/skills/dot/scripts/dot.sh"
         self.assertTrue(adapter._structured_reader_available(real, "work"))

@@ -844,6 +844,7 @@ def create_handler(
         attachments = lane["kind"] == "imessage"
         multiple_attachments = False
         threaded_replies = False
+        busy = False
         attachment_kinds = ["image", "video", "file"] if attachments else []
         try:
             if lane["kind"] == "imessage":
@@ -866,6 +867,8 @@ def create_handler(
                     attachment_kinds = ["image", "video", "file"]
                 if capabilities.get("ok") is not True:
                     raise BridgeError("Destination is offline")
+                # Online but held by another session; sends still need an authenticated probe.
+                busy = capabilities.get("busy") is True
             online = True
         except BridgeError:
             online = False
@@ -874,6 +877,7 @@ def create_handler(
             "name": lane["name"],
             "kind": lane["kind"],
             "online": online,
+            "busy": busy,
             "revision": lane_revision(lane),
             "attachments": attachments,
             "multiple_attachments": multiple_attachments,

@@ -91,6 +91,7 @@ class FakeHTTPS:
         self.supports_multiple_attachments = False
         self.attachment_kinds = None
         self.threaded_replies = False
+        self.busy = False
         self.message_id_override = None
         self.reply_id_override = None
 
@@ -112,6 +113,7 @@ class FakeHTTPS:
                 "multiple_attachments": self.supports_multiple_attachments,
                 "attachment_kinds": self.attachment_kinds,
                 "threaded_replies": self.threaded_replies,
+                **({"busy": True} if self.busy else {}),
             }
         if body["op"] == "send":
             self.texts[body["id"]] = body["text"]
@@ -1135,6 +1137,13 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertFalse(result["lanes"][0]["online"])
         self.assertTrue(result["lanes"][1]["online"])
+        self.assertFalse(result["lanes"][1]["busy"])
+
+        # A destination whose profile another session holds is online and busy, not offline.
+        remote.busy = True
+        code, result = self.post_at(url, {"op": "lanes"})
+        self.assertEqual(code, 200)
+        self.assertEqual((result["lanes"][1]["online"], result["lanes"][1]["busy"]), (True, True))
 
     def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
         state = Path(self.tmp.name)
