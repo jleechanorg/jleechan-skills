@@ -16,15 +16,14 @@ Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks you
 
 ```bash
 (
-  set -e
-  [ ! -L "$HOME/.codex/codexa" ]
-  mkdir -p "$HOME/.codex/codexa"
-  rm -f "$HOME/.codex/codexa/AGENTS.md"
-  : > "$HOME/.codex/codexa/AGENTS.md"
+  [ ! -L "$HOME/.codex/codexa" ] || exit 1
+  mkdir -p "$HOME/.codex/codexa" "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" || exit 1
+  rm -f "$HOME/.codex/codexa/AGENTS.md" || exit 1
+  : > "$HOME/.codex/codexa/AGENTS.md" || exit 1
   for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
     dst="$HOME/.codex/codexa/$item"
-    [ -L "$dst" ] || [ ! -d "$dst" ]
-    ln -sfn "../$item" "$dst"
+    { [ -L "$dst" ] || [ ! -d "$dst" ]; } || exit 1
+    ln -sfn "../$item" "$dst" || exit 1
   done
 )
 ```

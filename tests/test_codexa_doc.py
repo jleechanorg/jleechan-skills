@@ -90,7 +90,7 @@ class CodexaDocTests(unittest.TestCase):
 
             codexa_home = fake_home / ".codex" / "codexa"
 
-            # 0a. Pre-existing symlink at ~/.codex/codexa pointing to ~/.codex must be rejected without touching ~/.codex
+            # 0a. Pre-existing symlink at ~/.codex/codexa pointing to ~/.codex must be rejected (even under ||) without touching ~/.codex
             codexa_home.symlink_to(fake_home / ".codex")
             bad_setup = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-c", setup_block],
@@ -99,6 +99,13 @@ class CodexaDocTests(unittest.TestCase):
                 text=True,
             )
             self.assertNotEqual(bad_setup.returncode, 0)
+            bad_setup_cond = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", f"{setup_block.strip()} || echo stopped"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_setup_cond.stdout.strip(), "stopped")
             self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
             self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
             codexa_home.unlink()
@@ -155,6 +162,10 @@ class CodexaDocTests(unittest.TestCase):
                 self.assertTrue((codexa_home / "auth.json").is_symlink())
                 self.assertEqual((codexa_home / "auth.json").resolve(), (fake_home / ".codex" / "auth.json").resolve())
                 self.assertTrue((codexa_home / "config.toml").is_symlink())
+                self.assertTrue((codexa_home / "sessions").is_symlink())
+                self.assertTrue((codexa_home / "sessions").is_dir())
+                self.assertTrue((codexa_home / "archived_sessions").is_symlink())
+                self.assertTrue((codexa_home / "archived_sessions").is_dir())
 
             expected_skills = {
                 str((proj_skill_a / "SKILL.md").resolve()),
