@@ -1,6 +1,7 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { threadMedia } from "./api";
+import { ChatLinkText } from "./ChatLinkText";
 import { reactionChips } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
 
@@ -161,8 +162,7 @@ export function ThreadMessages({
             ) : (
               item.text && (
                 <span className="chat-message__text">
-                  {item.text}
-                  {item.truncated ? "…" : ""}
+                  {item.truncated ? item.text + "…" : <ChatLinkText text={item.text} />}
                 </span>
               )
             )}
