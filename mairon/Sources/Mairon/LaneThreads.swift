@@ -9,6 +9,7 @@ private enum LaneDelivery: String, Codable {
     case replied
     case uncertain
     case failed
+    case handedOff
 }
 
 private enum LaneStatusCheck {
@@ -54,6 +55,7 @@ private struct LaneMessage: Codable, Identifiable {
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
@@ -92,6 +94,13 @@ struct LaneThreads: View {
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
     @State private var polling = Set<UUID>()
+    @State private var threadStore = ThreadStore()
+    @State private var threadLoadedOrigin = ""
+    @State private var threadUnsupported = false
+    @State private var threadSyncFailing = false
+    @State private var threadLoadingEarlier = false
+    @State private var threadNotice: String?
+    @State private var threadLastSync: Date?
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
 
@@ -105,6 +114,12 @@ struct LaneThreads: View {
                      multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
         ]
+    }
+
+    /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
+    private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
+        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] != nil else { return nil }
+        return { UIFixtureThread.serve($0) }
     }
 
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
@@ -122,9 +137,28 @@ struct LaneThreads: View {
             UserDefaults.standard.set(value, forKey: draftKey)
         })
     }
-    private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct", replyDraft == nil, draftAttachments.isEmpty else { return nil }
-        return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
+    private var showsMessagesHandoff: Bool {
+        selectedLane?.id == "instinct"
+            && InstinctMessageHandoff.route(relayOnline: selectedLane?.online == true,
+                                            hasReply: replyDraft != nil,
+                                            hasAttachments: !draftAttachments.isEmpty) == .messagesHandoff
+            && InstinctMessageHandoff.url(contact: instinctContact, message: draft) != nil
+    }
+
+    /// The note's id is the draft's MAIRON correlation id, so the Messages row can be recognised in the thread.
+    private func handOffToMessages() {
+        let id = UUID()
+        guard let url = InstinctMessageHandoff.url(contact: instinctContact, message: draft,
+                                                   id: id.uuidString.lowercased()) else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        UserDefaults.standard.set("", forKey: draftKey)
+        mutateMessages(laneID: "instinct") {
+            $0.append(LaneMessage(id: id, laneID: "instinct", text: text, createdAt: Date(),
+                                  delivery: .handedOff, reply: nil, replyMedia: [],
+                                  statusNote: "Sent with Messages; replies appear here when Mairon reconnects"))
+        }
+        openURL(url)
     }
 
     var body: some View {
@@ -180,8 +214,11 @@ struct LaneThreads: View {
                 await reconnectWhileQueued()
             }
             .refreshable { await refreshLanes() }
+            .task(id: threadSyncKey) { await syncThread() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await refreshLanes() } }
+                guard phase == .active else { return }
+                recheckPendingMessages()
+                Task { await refreshLanes() }
             }
             .onChange(of: selectedLaneID) { _, _ in
                 restoreLaneMessages()
@@ -189,6 +226,156 @@ struct LaneThreads: View {
                 flushQueuedMessages()
             }
             .background(Color.clear)
+        }
+    }
+
+    // MARK: Whole-conversation thread (Instinct lane only)
+
+    private var showsThread: Bool { selectedLaneID == "instinct" && !threadUnsupported }
+
+    private var localTurns: [LaneMessage] {
+        showsThread ? messages.filter { !isCoveredByThread($0) } : messages
+    }
+
+    /// A local turn is redundant once the server thread carries it; a settled local reply is kept until its answer is loaded.
+    private func isCoveredByThread(_ message: LaneMessage) -> Bool {
+        Self.isCovered(message, by: threadStore)
+    }
+
+    private static func isCovered(_ message: LaneMessage, by store: ThreadStore) -> Bool {
+        if message.delivery == .handedOff { return store.covers(handedOff: message.id) }
+        return store.covers(turn: message.id) && (message.delivery != .replied || store.answered(turn: message.id))
+    }
+
+    private var transcriptTail: String {
+        "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.count)"
+    }
+
+    private var threadSyncKey: String {
+        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(threadUnsupported)|\(selectedLane?.id ?? "")"
+    }
+
+    private var threadKey: String { "mairon.thread.v1.\(origin)" }
+
+    @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
+        if threadStore.canLoadEarlier {
+            Button {
+                loadEarlier()
+            } label: {
+                if threadLoadingEarlier { ProgressView().controlSize(.small) } else { Text("Load earlier messages") }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity)
+            .disabled(threadLoadingEarlier)
+            .accessibilityIdentifier("thread-load-earlier")
+        }
+        if let notice = threadNotice {
+            Text(notice).font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("thread-notice")
+        }
+        if threadStore.stale || threadSyncFailing {
+            Label(staleBannerText, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("thread-stale-banner")
+        }
+        ForEach(threadStore.items) { item in
+            ThreadItemRow(
+                item: item,
+                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
+                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } },
+                onCheck: { id in Task { await checkStatus(for: id, laneID: "instinct") } }
+            )
+            .id(item.guid)
+        }
+        ForEach(localTurns) { message in
+            messageRow(message)
+                .id(message.id)
+        }
+    }
+
+    private var staleBannerText: String {
+        guard let threadLastSync else { return "Can't reach Messages on the Mac. Showing the last synced conversation." }
+        return "Can't reach Messages on the Mac. Last synced \(threadLastSync.formatted(date: .omitted, time: .shortened))."
+    }
+
+    private func threadFetcher() -> ((ThreadRequest) async throws -> ThreadPage)? {
+        if let fixture = Self.uiFixtureThread { return fixture }
+        guard let client else { return nil }
+        return { try await client.thread($0) }
+    }
+
+    private func restoreThread() {
+        guard threadLoadedOrigin != origin else { return }
+        threadLoadedOrigin = origin
+        threadStore = UserDefaults.standard.data(forKey: threadKey)
+            .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
+    }
+
+    private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
+        var next = threadStore
+        next.apply(page, kind: kind)
+        threadLastSync = Date()
+        guard next != threadStore else { return }
+        threadStore = next
+        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+        let answered = messagesByLane["instinct"]?.filter {
+            ($0.delivery == .replied || $0.delivery == .handedOff) && Self.isCovered($0, by: next)
+        } ?? []
+        if !answered.isEmpty {
+            let ids = Set(answered.map(\.id))
+            mutateMessages(laneID: "instinct") { $0.removeAll { ids.contains($0.id) } }
+        }
+    }
+
+    /// Foreground only: one request in flight, long-polling for rows after the stored cursor.
+    private func syncThread() async {
+        guard showsThread, selectedLane != nil, scenePhase == .active, !origin.isEmpty,
+              let fetch = threadFetcher() else { return }
+        let expectedOrigin = origin
+        restoreThread()
+        var backoff = ThreadBackoff()
+        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active {
+            let request = threadStore.nextRequest()
+            do {
+                let page = try await fetch(request)
+                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                applyThread(page, kind: request.kind)
+                threadSyncFailing = false
+                backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
+            } catch InstinctClientError.threadUnsupported {
+                if !Task.isCancelled { threadUnsupported = true }
+                return
+            } catch InstinctClientError.threadInvalid {
+                guard !Task.isCancelled else { return }
+                threadStore.clear()
+                backoff.failed()
+            } catch {
+                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                threadSyncFailing = true
+                backoff.failed()
+            }
+            if backoff.delay > 0 { try? await Task.sleep(for: .seconds(backoff.delay)) }
+        }
+    }
+
+    private func loadEarlier() {
+        guard !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
+        threadLoadingEarlier = true
+        threadNotice = nil
+        let expectedOrigin = origin
+        Task {
+            defer { threadLoadingEarlier = false }
+            do {
+                let page = try await fetch(request)
+                guard origin == expectedOrigin else { return }
+                applyThread(page, kind: .before)
+            } catch {
+                guard origin == expectedOrigin else { return }
+                threadNotice = "Couldn’t load earlier messages. Try again."
+            }
         }
     }
 
@@ -225,7 +412,7 @@ struct LaneThreads: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if selectedLane != nil && messages.isEmpty {
+                    if selectedLane != nil && messages.isEmpty && !showsThread {
                         VStack(spacing: 10) {
                             Image("MaironPortrait").resizable().scaledToFill()
                                 .frame(width: 56, height: 56).clipShape(Circle())
@@ -237,9 +424,13 @@ struct LaneThreads: View {
                         .frame(maxWidth: .infinity, minHeight: 340)
                         .accessibilityIdentifier("lane-empty-thread")
                     }
-                    ForEach(messages) { message in
-                        messageRow(message)
-                            .id(message.id)
+                    if showsThread {
+                        threadRows(proxy)
+                    } else {
+                        ForEach(messages) { message in
+                            messageRow(message)
+                                .id(message.id)
+                        }
                     }
                     Color.clear.frame(height: 1).id("lane-bottom")
                 }
@@ -254,7 +445,7 @@ struct LaneThreads: View {
                     composerFocused = false
                 }
             })
-            .onChange(of: messages.count) { _, _ in
+            .onChange(of: transcriptTail) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
                 }
@@ -357,6 +548,7 @@ struct LaneThreads: View {
         case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
         case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        case .handedOff: Text(message.statusNote ?? "Sent with Messages").font(.caption).foregroundStyle(.secondary)
         case .failed:
             HStack(spacing: 8) {
                 Text(message.statusNote ?? "This assistant couldn’t accept the attachment.")
@@ -426,8 +618,8 @@ struct LaneThreads: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
             }
-            if let messagesURL {
-                Link(destination: messagesURL) {
+            if showsMessagesHandoff {
+                Button { handOffToMessages() } label: {
                     Label("Open in Messages", systemImage: "arrow.up.right.message")
                         .font(.caption)
                 }
@@ -487,6 +679,9 @@ struct LaneThreads: View {
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
+            threadStore = ThreadStore()
+            threadLoadedOrigin = ""
+            threadUnsupported = false
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
@@ -839,8 +1034,10 @@ struct LaneThreads: View {
 
     private func recheckPendingMessages() {
         guard let client else { return }
-        for message in messages where message.delivery == .waiting || message.delivery == .uncertain {
-            startPolling(id: message.id, laneID: message.laneID, client: client, origin: origin)
+        for laneMessages in messagesByLane.values {
+            for message in laneMessages where message.delivery == .waiting || message.delivery == .uncertain {
+                startPolling(id: message.id, laneID: message.laneID, client: client, origin: origin)
+            }
         }
     }
 
@@ -931,6 +1128,43 @@ struct LaneThreads: View {
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
                                 attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies)
+    }
+}
+
+/// UI-test only relay: a fixed conversation served through the same cursor contract as the real one.
+private enum UIFixtureThread {
+    private static let turn = "0a1b2c3d-0000-4000-8000-000000000001"
+    private static let base = 1_700_000_000_000
+
+    private static let earlier = [
+        ThreadItem(guid: "fx-old-1", ts: base, fromMe: false, text: "Earlier note typed on my phone"),
+        ThreadItem(guid: "fx-old-2", ts: base + 1000, fromMe: true, text: "Earlier message from my watch")
+    ]
+
+    private static let latest = [
+        ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
+                   origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
+        ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
+                   turn: ThreadTurnRef(state: "replied", answers: turn)),
+        ThreadItem(guid: "fx-external", ts: base + 12_000, text: "Typed directly in Messages",
+                   replyTo: ThreadQuote(guid: "fx-mairon", excerpt: "Question sent by Mairon"),
+                   reactions: [ThreadReaction(type: "like", fromMe: true, ts: base + 12_500),
+                               ThreadReaction(type: "like", fromMe: false, ts: base + 12_600)]),
+        ThreadItem(guid: "fx-device", ts: base + 13_000, fromMe: true, text: "Sent from another device", edited: true),
+        ThreadItem(guid: "fx-gone", ts: base + 14_000, text: nil, retracted: true)
+    ]
+
+    static func serve(_ request: ThreadRequest) -> ThreadPage {
+        let top = "v3:20:0000000000000000"
+        switch request.kind {
+        case .before:
+            return ThreadPage(items: earlier, hasEarlier: false, epoch: "fixture")
+        case .after:
+            return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
+        case .newest, .anchor:
+            return ThreadPage(items: latest, nextAfter: top, prevBefore: "v3:10:0000000000000000",
+                              hasEarlier: true, epoch: "fixture")
+        }
     }
 }
 
