@@ -29,6 +29,10 @@ class DefaultConfigTest(unittest.TestCase):
                 "/bin/bash", "run.sh", "--config=/x/path=with-equals.json",
             ]}))
             self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/path=with-equals.json"))
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config=", "--config", "/x/later.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/later.json"))
 
             # A malformed last occurrence must not silently keep an earlier path.
             for args in (
@@ -40,6 +44,8 @@ class DefaultConfigTest(unittest.TestCase):
 
             # A plist that parses but has the wrong shape is as unusable as a corrupt one.
             plist.write_bytes(plistlib.dumps({"ProgramArguments": "not-an-argument-list"}))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(plistlib.dumps(["not-a-dictionary"]))
             self.assertEqual(round_cli.default_config(plist, fallback), fallback)
 
             plist.write_bytes(b"<?xml version='1.0'?><plist><dict><key>broken")
@@ -274,10 +280,11 @@ class RoundTest(unittest.TestCase):
         with sqlite3.connect(state / "receipts.sqlite3") as db:
             db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
             db.execute("INSERT INTO target VALUES ('base/project', 12, 9e12)")
-        with patch.object(round_cli.subprocess, "run") as run:
-            with self.assertRaises(SystemExit):
+        with patch.object(round_cli, "default_config", return_value=self.config), \
+                patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaisesRegex(SystemExit, "needs an explicit --config"):
                 round_cli.main(["retry-now", "--repo", "base/project", "--pr", "12",
-                                "--name", "pr-owner-nudger-agy"])
+                                "--name", "pr-owner-nudger-agy", "--kick"])
         run.assert_not_called()
         with sqlite3.connect(state / "receipts.sqlite3") as db:
             self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)

@@ -65,8 +65,6 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
                 index += 1
             elif arg.startswith("--config="):
                 config = arg.partition("=")[2]
-                if not config:
-                    return fallback
             index += 1
         return Path(config) if config else fallback
     except (OSError, ValueError, TypeError, AttributeError, ExpatError,
