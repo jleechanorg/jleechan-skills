@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -412,7 +413,7 @@ def pair(
             copy_to(device, staged, runner)
             staged.unlink()
             launch(device, runner)
-        except PairingError:
+        except (OSError, PairingError):
             _clear_staged_pair(device, temporary, copy_to, runner)
             raise PairingError("the iPhone could not receive or launch Mairon setup")
         result_path = Path(temporary) / "mairon-pair-result.json"
@@ -441,9 +442,11 @@ def _clear_staged_pair(device, temporary, copy_to, runner):
         clear_file.write_text("{}")
         os.chmod(clear_file, 0o600)
         copy_to(device, clear_file, runner)
-    except (OSError, PairingError):
-        # The staged file expires after five minutes and the app rejects expired data.
-        pass
+    except (OSError, PairingError) as exc:
+        raise PairingError(
+            "could not clear staged data. Reconnect the phone and retry pairing. "
+            "Rotate the gateway credential if the device is no longer trusted."
+        ) from exc
 
 
 def main(argv=None) -> int:
@@ -459,7 +462,16 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        jobs = pair(args.device, args.host, args.contact_file)
+        # A single paired installer owns the phone cache and receipt slot.
+        # The OS releases this advisory lock on exit, including interruption.
+        cache = Path.home() / "Library/Caches/Mairon"
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (cache / "pair.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise PairingError("another pairing is running on this Mac") from exc
+            jobs = pair(args.device, args.host, args.contact_file)
     except (OSError, ValueError):
         print(
             "Pairing failed. Check the private configuration and device connection.",

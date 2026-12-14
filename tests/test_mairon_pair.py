@@ -4,12 +4,14 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.mairon_pair import (
     PairingError,
     device_is_ready,
     device_is_unlocked,
     find_supervisor_endpoint,
+    main,
     make_pairing_payload,
     pair,
     parse_instinct_contact,
@@ -18,6 +20,25 @@ from scripts.mairon_pair import (
 
 
 class MaironPairTests(unittest.TestCase):
+    def test_overlapping_installer_cannot_start_another_transfer(self):
+        argv = ["--device", "phone", "--host", "queue", "--contact-file", "local.json"]
+        calls = []
+
+        def transfer(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                self.assertEqual(main(argv), 1)
+            return 0
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("pathlib.Path.home", return_value=Path(tmp)),
+            patch("scripts.mairon_pair.pair", side_effect=transfer),
+        ):
+            self.assertEqual(main(argv), 0)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(main(argv), 0)
+
     def test_contact_accepts_one_phone_or_email(self):
         self.assertEqual(parse_instinct_contact(" +15551234567 "), "+15551234567")
         self.assertEqual(parse_instinct_contact("peer@example.org"), "peer@example.org")

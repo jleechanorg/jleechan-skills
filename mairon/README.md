@@ -104,7 +104,13 @@ and stores the credential in origin-specific Keychain storage. A matching
 receipt reports the live job count. An offline result means the connection
 has not been verified. Reconnect Tailscale and refresh Supervisor. Settings
 remains available for manual recovery. Pairing sends no messages and makes
-no new task requests.
+no new task requests. Use one trusted Mac for setup. The installer serializes
+attempts for that Mac account and releases its lock when it exits. If a
+transfer is interrupted, retry from the same Mac. If cleanup fails, expiry
+prevents import but the underlying bearer remains valid. Rotate it if the
+phone is no longer trusted. The app uses standard HTTPS certificate checks,
+blocks redirects and sends the bearer only in the Authorization header.
+The Keychain entry is device-local and unavailable while locked.
 
 ## Local authority and recovery
 
