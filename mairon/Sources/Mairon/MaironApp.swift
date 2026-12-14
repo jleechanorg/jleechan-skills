@@ -265,6 +265,9 @@ private struct ConversationWorkspace: View {
                 .tabItem { Label("Queue", systemImage: "tray.full") }
                 NavigationStack {
                     List {
+                        #if DEBUG
+                        if Self.uiFixtureState == "decision-queue" { DecisionQueueFixtureSection() }
+                        #endif
                         Section("Pull requests") {
                             if let status = reviewStateMessage(empty: cards.isEmpty, surface: "review cards") {
                                 Text(status).accessibilityIdentifier("cards-load-status")
@@ -1151,3 +1154,21 @@ private struct ConversationWorkspace: View {
         }
     }
 }
+
+#if DEBUG
+private struct DecisionQueueFixtureSection: View {
+    var body: some View {
+        Section("Needs decision") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Confirm fallback checkout").font(.headline)
+                Text("Use the spare checkout or wait?")
+                Text("Example assistant").foregroundStyle(.secondary)
+                Text("Wait (recommended): No files change")
+                Text("Use the spare checkout: Check the isolated checkout")
+                Text("If unanswered: Wait without changing files.").foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("decision-queue-fixture-card")
+        }
+    }
+}
+#endif
