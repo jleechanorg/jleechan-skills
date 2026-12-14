@@ -390,3 +390,13 @@ Inspect `selected`, `excluded` and `dispatch`. With the example data, Muse on
 cmux wins because the preferred assistant has a hosting charge. Change that
 charge to zero and Instinct wins. Advance the scenario clock to 121 and
 neither receipt qualifies. The example makes no claims about real accounts.
+
+### Offline Linux Slack fallback fixture
+
+Run `python3 -m unittest discover -s tests -p test_mairon_transport_fallback.py -v`
+from the repository root. This suite models Mac Messages availability independently
+of host health, verifies one synthetic Slack bot/channel, and tests durable one-time
+claims using a temporary directory and stub transports. It never opens Slack,
+Messages, a live credential store, or a host connection. Advisory route loss cannot
+send, and an uncertain claim remains pinned across restart. This is not a real
+fallback route or proof that a Slack identity, channel or live relay is enabled.
