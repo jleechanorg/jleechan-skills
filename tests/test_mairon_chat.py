@@ -406,7 +406,7 @@ class BridgeTests(unittest.TestCase):
         db = Path(self.tmp.name) / "messages.sqlite"
         with closing(sqlite3.connect(db)) as conn:
             conn.executescript("""
-                CREATE TABLE message(text, is_from_me, service, cache_has_attachments, handle_id, date);
+                CREATE TABLE message(text, is_from_me, service, cache_has_attachments, handle_id, date, attributedBody);
                 CREATE TABLE handle(id);
                 CREATE TABLE chat(chat_identifier);
                 CREATE TABLE chat_message_join(message_id,chat_id);
@@ -423,7 +423,8 @@ class BridgeTests(unittest.TestCase):
                 1,
             ):
                 conn.execute(
-                    "INSERT INTO message VALUES (?,?, 'iMessage',?,?,?)",
+                    "INSERT INTO message (text, is_from_me, service, cache_has_attachments,"
+                    " handle_id, date) VALUES (?,?, 'iMessage',?,?,?)",
                     (f"MAIRON {MESSAGE_ID} | {answer}", mine, media, sender, n),
                 )
                 conn.execute("INSERT INTO chat_message_join VALUES (?,1)", (n,))
@@ -433,6 +434,19 @@ class BridgeTests(unittest.TestCase):
             "matched",
         )
         self.assertEqual(Imessage("another").indexed_replies(db, {MESSAGE_ID}), {})
+        # A reply whose text lives only in attributedBody, earlier than the plain one, wins.
+        body = f"MAIRON {MESSAGE_ID} | typed".encode()
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute(
+                "INSERT INTO message (text, is_from_me, service, cache_has_attachments, handle_id,"
+                " date, attributedBody) VALUES (NULL, 0, 'iMessage', 0, 1, 0, ?)",
+                (b"\x01NSString\x01\x94\x84\x01+" + bytes([len(body)]) + body,),
+            )
+            conn.execute("INSERT INTO chat_message_join VALUES (5, 1)")
+            conn.commit()
+        self.assertEqual(
+            Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]["reply"], "typed"
+        )
 
     def test_attachment_only_private_delivery_and_retry(self):
         upload_paths = []

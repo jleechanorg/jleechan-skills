@@ -34,6 +34,7 @@ try:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        decode_attributed_body,
         decode_cursor,
     )
     from .mairon_upload import (
@@ -51,6 +52,7 @@ except ImportError:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        decode_attributed_body,
         decode_cursor,
     )
     from mairon_upload import (
@@ -546,18 +548,26 @@ class Imessage:
             ) as db:
                 for identifier in identifiers:
                     rows = db.execute(
-                        """SELECT m.text FROM message m
+                        """SELECT m.text, m.attributedBody FROM message m
                            JOIN chat_message_join j ON j.message_id = m.rowid
                            JOIN chat c ON c.rowid = j.chat_id
                            JOIN handle h ON h.rowid = m.handle_id
                            WHERE c.chat_identifier = ? AND h.id = ?
                              AND m.is_from_me = 0 AND m.service = 'iMessage'
                              AND m.cache_has_attachments = 0
-                             AND m.text LIKE ? ORDER BY m.date DESC LIMIT 4""",
-                        (self.peer, self.peer, "MAIRON " + identifier + " |%"),
+                             AND (m.text LIKE ?
+                                  OR instr(m.attributedBody, CAST(? AS BLOB)) > 0)
+                           ORDER BY m.date ASC, m.rowid ASC LIMIT 4""",
+                        (
+                            self.peer,
+                            self.peer,
+                            "MAIRON " + identifier + " |%",
+                            "MAIRON " + identifier,
+                        ),
                     )
-                    for (text,) in rows:
-                        match = REPLY.match(text.strip())
+                    for text, body in rows:
+                        text = text or decode_attributed_body(body)
+                        match = REPLY.match(text.strip()) if text else None
                         if (
                             match
                             and match.group(1).lower() == identifier
