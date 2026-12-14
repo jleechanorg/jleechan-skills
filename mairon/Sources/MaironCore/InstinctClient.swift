@@ -173,7 +173,10 @@ public enum InstinctMessageHandoff {
                            id: String = UUID().uuidString.lowercased()) -> URL? {
         guard !id.isEmpty,
               !id.contains("|"),
-              id.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+              id.unicodeScalars.allSatisfy({
+                  !CharacterSet.controlCharacters.contains($0)
+                      && !CharacterSet.newlines.contains($0)
+              })
         else { return nil }
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)

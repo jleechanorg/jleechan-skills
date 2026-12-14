@@ -131,7 +131,8 @@ final class ConversationTests: XCTestCase {
             XCTAssertEqual(body.components(separatedBy: "\n").first, "MAIRON \(id)")
             XCTAssertTrue(body.contains("MAIRON \(id) | <your reply>"))
         }
-        for id in ["id\nother", "id\rother", "id|other", "id\u{0001}other"] {
+        for id in ["id\nother", "id\rother", "id\u{0085}other", "id\u{2028}other",
+                   "id\u{2029}other", "id|other", "id\u{0001}other"] {
             XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: id))
         }
         for invalid in ["+15551234567,+15550000000", "peer@example.org;other@example.org", "//other", "peer?body=override"] {
