@@ -36,18 +36,29 @@ Use [.claude/skills/pr-workflow-manager/SKILL.md](.claude/skills/pr-workflow-man
 
 ## Standing merge and rebuild authority
 
-The repository owner grants a standing approval, dated 2026-12-14: a coding agent may merge its own pull request in this repository once it judges the PR ready. No separate live merge approval is needed, whatever the PR's size. Ready means:
+This rule is specific to this repository; never copy it into exported skills.
 
+The repository owner grants a standing approval, dated 2026-12-14: a coding agent may merge its own pull request here once it judges the PR ready. No separate live merge approval is needed, whatever the PR's size. Ready means:
+
+- the review rules in this file are met, including `/ponytail` and `/cs` for PRs over 50 changed lines;
 - applicable CI passes at the exact head;
-- there are no merge conflicts;
+- there are no merge conflicts and no unresolved changes-requested reviews;
 - one independent review (a different model or reviewer than the author) passed at that head;
 - the merge uses `--match-head-commit <head>`.
 
-After merging a change to the Mairon app (`mairon/`), rebuild and reinstall it without asking:
+After a merge that changes the Mairon app, rebuild and reinstall it on a macOS host with Xcode, without asking:
 
-- the macOS desktop app, with `mairon/desktop/mac/build.sh`;
-- the iOS app, as a signed device build installed with `xcrun devicectl`.
+- the desktop app with `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it.
+- the iOS app as a signed device build installed with `xcrun devicectl` on the owner's already-paired device. Do not drive the phone UI, launch the app or take screenshots on the phone.
 
-Do not quit an app that is in use; stage the new bundle instead. Do not drive the phone UI, take screenshots on the phone, or launch the app on it.
+When no such host or device is available, report the rebuild as pending instead of substituting another route.
 
-This grant does not cover force-pushes, history rewrites, creating or rotating credentials, production deploys, or sending messages to people. Those still need the owner.
+This grant does not cover:
+
+- force-pushes, history rewrites or direct pushes to protected branches;
+- destructive data or service resets;
+- creating or rotating credentials;
+- production deploys and App Store or TestFlight distribution;
+- sending messages to people.
+
+Those still need the owner.
