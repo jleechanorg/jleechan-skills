@@ -1,31 +1,111 @@
 # Mairon
 
-Mairon lets you submit a job from an iPhone or Mac, choose a Mac or Linux
-worker, inspect its result and request a stop. The Linux host keeps the
-queue. A worker can run the bundled recovery exercise, run the installed
-Rust tests or use a one-call grant for read-only analysis or a local patch
-proposal.
+Mairon opens on **Queue**. See work in progress, decisions and queued requests.
+Use Catch up to see changes since your last review. Run a task explicitly
+to ask a worker for a check, recovery exercise or bounded agent proposal.
 
-**Developer preview.** The queue and worker commands are real. Review cards
-and example conversations use fixtures. The assistant catalog ranks simulated
-placements without dispatching them. Instinct receives a draft through
-Messages after you send it. The app does not merge PRs, deploy code or
-automatically apply a proposal.
+**Chat** contains a Lanes picker. Each recipient has its own draft and
+conversation. A message stays with its selected destination. Send another
+while waiting, cancel an offline message before dispatch, or check an
+uncertain delivery without resending it. Instinct uses Mac Messages.
+The separate Open in Messages option creates an iPhone draft for review.
+Replies to that draft stay in Messages.
+
+**Cards** lists work and open pull requests with links, commit-specific
+evidence, repository workflow and recorded decisions. **History** contains
+past work and decisions. Decisions are records on the paired Mac. They
+do not post a GitHub review, merge or deploy. A changed head needs a
+new decision. Example scenarios and registry rankings are still fixtures.
 
 ```mermaid
 flowchart LR
-    App[iPhone or Mac] -->|private HTTPS| Queue[Linux queue]
+    App[iPhone] <-->|Work| Queue[Linux queue]
     Linux[Linux worker] <-->|local| Queue
     Mac[Mac worker] <-->|SSH| Queue
-    App -->|user sends draft| Instinct
-    Instinct -->|verified reply via coordinator| Queue
+    App <-->|Private HTTPS| Bridge[Paired Mac]
+    Bridge <-->|iMessage| Instinct
+    Bridge <-->|Authenticated HTTPS per destination| Hosts[Orchestrators and workspaces]
+    Bridge <-->|Account-bound browser session| Dot
+    Bridge -->|Read PRs and checks| GitHub
+    Bridge -->|Local decisions by revision| History
 ```
 
-See [the system diagram and acceptance criteria](REPAIR-AND-CHAT.md).
-The app opens on Instinct. Use paired setup or add a recipient in Settings and review each
-draft in Messages. Switch to Supervisor to choose a worker, submit work
-or refresh results. The destinations keep separate drafts. The review
-fixtures are available only in fixture scenarios.
+## Configure direct destinations and reviews
+
+Keep configuration in the private chat state directory on the Mac. Keep
+stable IDs assigned to the same recipient. Do not reuse an ID when
+replacing a destination. An endpoint must implement the authenticated
+`/v1/chat` protocol with `ping`, `send` and `status`. Use a different
+owner-only bearer file per endpoint. Each HTTPS origin is private and
+uses a certificate valid for its hostname. Example `destinations.json`:
+
+```json
+{
+  "build-host": {"name":"Build workspace","kind":"https","endpoint":"https://build.example.invalid:10002","credential":"build.bearer"},
+  "review-dot": {"name":"Review Dot","kind":"dot","account":"review"}
+}
+```
+
+For a Codex-backed orchestrator, run the following on its host. Expose
+only the loopback service on a private HTTPS origin. The lane name matches
+its destination key. The configured Codex account runs in the given
+checkout with its existing permissions. Use a dedicated workspace.
+
+```sh
+python3 scripts/mairon_orchestrator.py --state "$bearer_file" \
+  --lane build-host --repo "$checkout" --port 18798
+```
+
+After a failed attempt, check the account and service before restarting
+with `--clear-unavailable`. This checks login, which cannot confirm
+remaining usage. An interrupted send is uncertain. Dot requires a matching
+account and an available composer. A flattened browser read lacks sender
+identity, so it cannot establish a verified Dot reply.
+
+Two conditions show a destination as Offline. An orchestrator that reports a
+usage limit stays unavailable after the limit lifts until it is restarted with
+`--clear-unavailable`. A Dot destination needs an installed `dot.sh` that
+provides `read-structured <nonce>`; an older copy leaves it Offline. After
+changing `scripts/mairon_chat.py`, reinstall the relay so the running copy
+matches the repository.
+
+Configure each repository in `repositories.json` on the paired Mac.
+For example, `{"owner/repo":{"workflow":"Review checks and evidence","decisions":true}}`
+sets the displayed workflow and permits local decisions for that repository.
+The Mac reads up to 100 open pull requests per configured repository using
+the signed-in GitHub CLI. A decision rechecks the open PR and full head.
+This configuration does not alter repository merge policies.
+
+Queue decision tasks come only from the private `decision-requests.json` file
+beside the chat `bearer` file. Add an explicit request with the repository, PR
+number, full current head SHA, human owner, and unresolved state. For example:
+
+```json
+[
+  {
+    "repository": "owner/repo",
+    "number": 42,
+    "head": "0123456789abcdef0123456789abcdef01234567",
+    "ownerType": "human",
+    "owner": "alice",
+    "state": "unresolved"
+  }
+]
+```
+
+GitHub reviewer requests, drafts, routine review activity, and the repository
+`decisions` setting alone do not create a Queue task. The record is matched to
+the live open PR's exact head. A stale head is not counted. Recording a local
+decision marks the matching request resolved. Keep this file private with the
+other chat state.
+
+To show private media on a card, use `review-media.json`, keyed by
+`owner/repo#number@fullsha`. Each value is an array of objects containing
+`lane`, `turnID` and `attachments`. Each attachment has the opaque `id`,
+`kind` (image or video) and `label` (before, after or null) from the
+matching reply. The bridge checks thread membership before returning
+bytes. The app displays before and after together and provides a retry
+on failure. Links in untrusted PR text cannot supply private media paths.
 
 ## Try it without installing a service
 
@@ -78,12 +158,45 @@ Run `swift test` on Mac. Open Mairon.xcodeproj and choose an iOS destination.
 The bundled gateway user service expects a separately provisioned private
 bearer file at ~/.config/mairon/bearer. Expose its loopback port 18794 only
 through an authenticated private HTTPS route. The API is POST /v1/work with
-JSON submit, list or stop and Authorization Bearer. Enter the HTTPS origin
-and credential in the app. Keychain entries are scoped to that origin.
+JSON submit, list or stop and Authorization Bearer. The paired installer supplies the origin
+and credential. Keychain entries are scoped to that origin.
 The bearer authorizes the whole single-user queue. No merge or deployment
 operation is exposed.
 
-### Set up a development phone from the Mac
+### Pair chat from the Mac
+
+Use the Mac account that already has the one-to-one Instinct iMessage thread.
+The account needs Messages access in the launching terminal, an existing
+`~/.config/instinct/config.json` with one `imsg_contact`, and `imsg` on PATH.
+The following first-run commands create private state and start the bridge
+in that terminal. Keep the Mac awake and the process running. After restart,
+run the last command again with the same state. Never reuse the queue credential.
+
+```sh
+state="$HOME/.local/share/mairon/chat"
+umask 077
+mkdir -p "$state"
+if test ! -e "$state/bearer"; then openssl rand -hex 32 > "$state/bearer"; fi
+if test ! -e "$state/peer"; then jq -er .imsg_contact "$HOME/.config/instinct/config.json" > "$state/peer"; fi
+python3 scripts/mairon_chat.py --state "$state"
+```
+
+In a second terminal, use a dedicated private Serve port. Check that 10000
+is unused before first setup. Keep Funnel disabled for this port. Install the
+signed development app, unlock the paired phone and run the installer.
+
+```sh
+tailscale serve --bg --https=10000 http://127.0.0.1:18796
+python3 scripts/mairon_pair_chat.py --device "$device"
+```
+
+A successful receipt verifies the phone can reach the Mac and read the
+configured thread metadata. It sends no test message. The chat token permits
+sending to configured destinations and reading the authorized workspace. Protect the Mac ledger and phone history, which
+contain message text. The installed imsg client passes outgoing text in process
+arguments. To revoke access, stop the bridge, rotate the token, and pair again.
+
+### Pair work from the Mac
 
 Install the signed app on an already paired development iPhone. Unlock the
 phone and connect it to the private network. From the repository root on

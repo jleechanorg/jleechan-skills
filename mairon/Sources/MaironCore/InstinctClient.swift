@@ -252,7 +252,7 @@ public enum EvidenceValue: Codable, Equatable, Sendable {
 }
 
 public enum InstinctClientError: Error, Equatable {
-    case invalidEndpoint, missingCredential, unauthorized, server(Int), invalidResponse
+    case invalidEndpoint, missingCredential, unauthorized, server(Int), notSent, invalidResponse
 }
 
 /// Authenticated supervisor API. Instinct conversation remains a separate Messages handoff.
@@ -318,7 +318,7 @@ public protocol CredentialStore: Sendable {
     func save(_ value: String) throws
 }
 
-private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,

@@ -131,6 +131,23 @@ private struct ReviewWorkspace: View {
 }
 
 private struct ConversationWorkspace: View {
+    private enum SupervisorQueueState: Equatable {
+        case loading
+        case refreshing
+        case stale
+        case offline
+        case verifiedEmpty
+        case loaded
+    }
+
+    private enum ReviewSnapshotState: Equatable {
+        case loading
+        case refreshing
+        case stale
+        case offline
+        case loaded
+    }
+
     @State private var conversation: Conversation
     @State private var client = InstinctClient()
     @Environment(\.scenePhase) private var scenePhase
@@ -138,7 +155,6 @@ private struct ConversationWorkspace: View {
     @State private var connected: Bool
     @AppStorage("supervisorEndpoint") private var supervisorEndpoint = ""
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
-    @AppStorage("mairon.instinctMessageDraft") private var instinctMessageDraft = ""
     @AppStorage("mairon.pendingWorkSubmission") private var pendingSubmissionData = ""
     @State private var bearerDraft = ""
     @State private var supervisorJobs: [WorkItem] = []
@@ -148,7 +164,15 @@ private struct ConversationWorkspace: View {
     @State private var liveKind = "check"
     @State private var pendingLiveSubmission: PendingWorkSubmission?
     @State private var liveSubmitting = false
-
+    @State private var taskFormOpen = false
+    @State private var queueState: SupervisorQueueState = .loading
+    @State private var reviewsFresh = false
+    @State private var reviewSnapshotState: ReviewSnapshotState = .loading
+    @State private var hasReviewSnapshot = false
+    @State private var workReloadID = UUID()
+    @State private var startedWork = false
+    /// UI-test only: loads fixed Queue, Cards and History data instead of the paired services.
+    private static let uiFixtureState = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_STATE"]
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
         var fixture = Conversation()
@@ -171,80 +195,631 @@ private struct ConversationWorkspace: View {
 
     @State private var loadedOrigin = ""
     @State private var settingsOpen = false
-    @State private var talkingToInstinct = true
 
     var body: some View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
             fixtureChat
         } else {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    Picker("Destination", selection: $talkingToInstinct) {
-                        Text("Instinct").tag(true)
-                        Text("Supervisor").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
-
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            if talkingToInstinct {
-                                introduction("Instinct", "What would you like me to work on?",
-                                             "Review and send in Messages. Replies arrive there.")
-                                if instinctContact.isEmpty {
-                                    Button("Add Instinct contact") { settingsOpen = true }
-                                        .buttonStyle(.bordered)
-                                } else if !instinctMessageDraft.isEmpty && messagesURL == nil {
-                                    Text("Enter one Instinct address in Settings.").foregroundStyle(.secondary)
+            TabView {
+                NavigationStack {
+                    List {
+                        Section {
+                            HStack(spacing: 16) {
+                                metric(confirmedWorkCount(active.count), "Running", "waveform.path.ecg")
+                                Divider()
+                                metric(confirmedWorkCount(queued.count), "Queued", "clock")
+                                Divider()
+                                NavigationLink {
+                                    trackedWorkList
+                                } label: {
+                                    metric(confirmedWorkCount(ordered.count), "Tracked", "tray.full", showsDisclosure: true)
                                 }
-                            } else {
-                                if supervisorJobs.isEmpty {
-                                    introduction("Mairon", "What should I run?",
-                                                 "Choose a worker and a task below. Agent analysis needs a separate grant.")
-                                }
-                                Text(liveStatus).foregroundStyle(.secondary).font(.footnote)
-                                    .accessibilityIdentifier("live-status")
-                                ForEach(supervisorJobs.sorted { $0.updatedAt > $1.updatedAt }) { job in
-                                    workExchange(job)
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("tracked-work-tile")
+                                .accessibilityLabel(trackedWorkTileLabel)
+                                .accessibilityHint("Opens the supervisor-tracked records returned by the configured supervisor.")
+                            }.padding(.vertical, 6)
+                        }
+                        Section("Supervisor-tracked work") {
+                            if let queueMessage = queueStateMessage {
+                                Text(queueMessage)
+                                    .foregroundStyle(queueState == .offline ? .secondary : .primary)
+                                    .accessibilityIdentifier("supervisor-queue-state")
+                            }
+                            if !ordered.isEmpty { workRows(ordered) }
+                        }
+                        if !awaiting.isEmpty {
+                            Section("Needs your decision (\(awaiting.count))") {
+                                cardRows(Array(awaiting.prefix(3)))
+                                if awaiting.count > 3 {
+                                    NavigationLink("All \(awaiting.count) decisions") {
+                                        List { cardRows(awaiting) }.navigationTitle("Decisions")
+                                    }
                                 }
                             }
                         }
-                        .frame(maxWidth: 680, alignment: .leading)
-                        .padding()
+                        Section {
+                            NavigationLink { catchUp } label: { Label("Catch up", systemImage: "text.badge.star") }
+                                .accessibilityIdentifier("catch-up")
+                        }
+                        Section { connectionFooter.font(.footnote).foregroundStyle(.secondary) }
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    composer
-                }
-                .navigationTitle("Mairon")
-                .toolbar {
-                    if !talkingToInstinct {
-                        Button("Refresh work", systemImage: "arrow.clockwise", action: refreshLiveWork)
+                    .navigationTitle("Queue")
+                    .toolbar {
+                        Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }.disabled(!startedWork)
+                        Button("Settings", systemImage: "gearshape") { settingsOpen = true }
+                            .accessibilityIdentifier("connection-settings")
                     }
-                    Button("Settings", systemImage: "gearshape") { settingsOpen = true }
-                        .accessibilityIdentifier("connection-settings")
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
-                .sheet(isPresented: $settingsOpen) { settings }
-                .task {
-                    if await importPairing() { return }
-                    if pendingLiveSubmission != nil { talkingToInstinct = false }
-                    else if !supervisorEndpoint.isEmpty { liveStatus = "Ready to refresh work." }
+                .tabItem { Label("Queue", systemImage: "tray.full") }
+                LaneThreads()
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Button { taskFormOpen = true } label: {
+                                Label("Start tracked task", systemImage: "plus.circle.fill")
+                            }
+                            .accessibilityIdentifier("start-tracked-task")
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 7)
+                        .background(.bar)
+                    }
+                    .sheet(isPresented: $taskFormOpen) {
+                        NavigationStack {
+                            workForm
+                                .toolbar { Button("Done") { taskFormOpen = false } }
+                        }
+                    }
+                    .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                NavigationStack {
+                    List {
+                        Section("Pull requests") {
+                            if let status = reviewStateMessage(empty: cards.isEmpty, surface: "review cards") {
+                                Text(status).accessibilityIdentifier("cards-load-status")
+                            }
+                            cardRows(cards)
+                        }
+                    }
+                    .navigationTitle("Cards")
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
-                .onChange(of: supervisorEndpoint) { _, newValue in
-                    if loadedOrigin != newValue {
-                        supervisorJobs = []
-                        loadedOrigin = ""
-                        liveStatus = "Refresh work to check this connection."
+                .tabItem { Label("Cards", systemImage: "rectangle.stack") }
+                NavigationStack {
+                    List {
+                        Section("Review decisions") {
+                            if let status = reviewStateMessage(empty: records.isEmpty, surface: "recorded review decisions") {
+                                Text(status).accessibilityIdentifier("review-history-status")
+                            }
+                            ForEach(Array(records.enumerated()), id: \.offset) { _, record in
+                                NavigationLink {
+                                    recordedReviewDetail(record)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("\(record.repository) #\(record.number)").font(.headline)
+                                        Text(record.action == "approve" ? "Approved" : "Changes requested")
+                                        Text(record.head).font(.caption.monospaced()).textSelection(.enabled)
+                                        Text(Date(timeIntervalSince1970: Double(record.at)), style: .date)
+                                            .foregroundStyle(.secondary).font(.caption)
+                                    }
+                                }
+                                .accessibilityIdentifier("review-history-row-\(record.repository)#\(record.number)@\(record.head)")
+                            }
+                        }
+                        Section("Past supervisor-tracked work") {
+                            if let status = pastWorkStateMessage { Text(status).accessibilityIdentifier("work-history-status") }
+                            workRows(ordered.filter { !isActive($0) && $0.status != "queued" })
+                        }
+                    }
+                    .navigationTitle("History")
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
+                }
+                .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+            }
+            .tint(Color(red: 0.015, green: 0.50, blue: 0.48))
+            .sheet(isPresented: $settingsOpen) { settings }
+            .task {
+                if let state = Self.uiFixtureState {
+                    applyUIFixture(state)
+                    startedWork = true
+                    return
+                }
+                if !(await importPairing()) { resumeLiveWork() }
+                startedWork = true
+                if let bridge = InstinctChatClient.paired() { Task { try? await bridge.ping() } }
+                await loadReviews()
+            }
+            .onChange(of: supervisorEndpoint) { _, value in
+                if loadedOrigin != value {
+                    supervisorJobs = []
+                    loadedOrigin = ""
+                    workReloadID = UUID()
+                    queueState = .loading
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && startedWork { refreshAll() }
+            }
+        }
+    }
+
+    private var catchUp: some View {
+        let brief = MorningBrief.build(
+            jobs: supervisorJobs,
+            cards: cards,
+            history: records,
+            workState: morningBriefWorkState,
+            reviewState: morningBriefReviewState,
+            workSince: Int64(lastSeenWork),
+            decisionsSince: Int64(lastSeenReviews)
+        )
+        return List {
+            Section("Needs you") {
+                Text(morningBriefNotice(brief.needsYou, source: "review", empty: "No explicit human decisions were waiting on the last successful refresh."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(brief.needsYou.rows) { row in
+                    if let card = cards.first(where: { $0.id == row.id }) {
+                        NavigationLink { reviewDetail(card) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(row.title).font(.headline)
+                                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(row.evidenceNote ?? "").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-                .onChange(of: talkingToInstinct) { _, instinct in
-                    if !instinct { resumeLiveWork() }
+                if brief.needsYou.additionalCount > 0 {
+                    Text("And \(brief.needsYou.additionalCount) more explicit decision requests in Cards.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active && !talkingToInstinct { resumeLiveWork() }
+            }
+            Section("Work completed") {
+                Text(morningBriefNotice(brief.completedWork, source: "supervisor", empty: "No completed supervisor work was reported since your last review."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(brief.completedWork.rows) { row in
+                    if let job = supervisorJobs.first(where: { $0.id == row.id }) {
+                        NavigationLink { workExchange(job) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(row.title).font(.headline).lineLimit(3)
+                                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(row.evidenceNote ?? "").font(.caption2).foregroundStyle(.secondary)
+                                Text(Date(timeIntervalSince1970: Double(row.timestamp)).formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+                if brief.completedWork.additionalCount > 0 {
+                    Text("And \(brief.completedWork.additionalCount) more completed supervisor records in History.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if queueState == .loaded, !brief.completedWork.rows.isEmpty {
+                    Button("Mark completed work as read") {
+                        let completed = supervisorJobs.filter { $0.status == "complete" }
+                        if let newest = completed.map(\.updatedAt).max() { lastSeenWork = Int(newest) }
+                    }
+                }
+            }
+            Section("Decisions made") {
+                Text(morningBriefNotice(brief.decisionsMade, source: "review", empty: "No locally recorded review decisions were made since your last review."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(brief.decisionsMade.rows) { row in
+                    if let record = records.first(where: { "\($0.repository)#\($0.number)@\($0.head)#\($0.at)" == row.id }) {
+                        NavigationLink { recordedReviewDetail(record) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(row.title).font(.headline)
+                                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(row.evidenceNote ?? "").font(.caption2).foregroundStyle(.secondary)
+                                Text(Date(timeIntervalSince1970: Double(row.timestamp)).formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+                if brief.decisionsMade.additionalCount > 0 {
+                    Text("And \(brief.decisionsMade.additionalCount) more locally recorded decisions in History.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if reviewSnapshotState == .loaded, !brief.decisionsMade.rows.isEmpty {
+                    Button("Mark recorded decisions as read") {
+                        if let newest = records.map(\.at).max() { lastSeenReviews = newest }
+                    }
                 }
             }
         }
+        .navigationTitle("Catch up")
+        .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
+    }
+
+    private var morningBriefWorkState: MorningBriefSourceState {
+        switch queueState {
+        case .loading: .loading
+        case .refreshing: .refreshing
+        case .stale: .stale
+        case .offline: .unavailable
+        case .verifiedEmpty, .loaded: .current
+        }
+    }
+
+    private var morningBriefReviewState: MorningBriefSourceState {
+        switch reviewSnapshotState {
+        case .loading: .loading
+        case .refreshing: .refreshing
+        case .stale: .stale
+        case .offline: .unavailable
+        case .loaded: .current
+        }
+    }
+
+    private func morningBriefNotice(_ section: MorningBriefSection, source: String, empty: String) -> String {
+        switch section.state {
+        case .loading: "Loading \(source) information. No empty result is confirmed yet."
+        case .refreshing: "Refreshing \(source) information. Showing the last confirmed records."
+        case .stale: "\(source.capitalized) information is stale. Showing only the last confirmed records."
+        case .unavailable: "\(source.capitalized) information is unavailable. No current result can be confirmed."
+        case .empty: empty
+        case .current: "\(section.rows.count + section.additionalCount) item(s) in the latest confirmed \(source) snapshot."
+        }
+    }
+
+    @State private var cards: [LiveCard] = []
+    @State private var records: [RecordedReview] = []
+    @State private var reviewNotice: String? = "Checking for decisions…"
+    @State private var reviewOrigin = ""
+    @State private var reloadID = UUID()
+    @State private var deciding = false
+    @State private var decidingID = ""
+    @State private var decisionNotice = ""
+    @AppStorage("mairon.lastSeenCompletedByOrigin") private var seenData = Data()
+    private var lastSeenWork: Int {
+        get { (try? JSONDecoder().decode([String:Int].self, from: seenData))?[supervisorEndpoint] ?? 0 }
+        nonmutating set {
+            var seen = (try? JSONDecoder().decode([String:Int].self, from: seenData)) ?? [:]
+            seen[supervisorEndpoint] = newValue
+            if let bytes = try? JSONEncoder().encode(seen) { seenData = bytes }
+        }
+    }
+    @AppStorage("mairon.lastSeenReviewsByOrigin") private var reviewSeenData = Data()
+    private var lastSeenReviews: Int {
+        get { (try? JSONDecoder().decode([String:Int].self, from: reviewSeenData))?[reviewOrigin] ?? 0 }
+        nonmutating set {
+            var seen = (try? JSONDecoder().decode([String:Int].self, from: reviewSeenData)) ?? [:]
+            seen[reviewOrigin] = newValue
+            if let bytes = try? JSONEncoder().encode(seen) { reviewSeenData = bytes }
+        }
+    }
+    private var ordered: [WorkItem] { supervisorJobs.sorted { $0.updatedAt > $1.updatedAt } }
+    private func isActive(_ job: WorkItem) -> Bool { ["claimed", "running", "stop_requested"].contains(job.status) }
+    private var active: [WorkItem] { ordered.filter(isActive) }
+    private var queued: [WorkItem] { ordered.filter { $0.status == "queued" } }
+    private var awaiting: [LiveCard] {
+        guard reviewsFresh else { return [] }
+        return cards.filter { $0.needsDecision && $0.decisions && $0.decision == nil }
+    }
+
+    private var queueStateMessage: String? {
+        switch queueState {
+        case .loading: return "Loading supervisor-tracked work…"
+        case .refreshing: return "Refreshing supervisor-tracked work…"
+        case .stale: return "Refresh failed. Showing the last confirmed supervisor-tracked work."
+        case .offline: return "Supervisor is offline. Tracked work cannot be refreshed."
+        case .verifiedEmpty: return "No supervisor-tracked work was returned by the last successful refresh."
+        case .loaded: return nil
+        }
+    }
+
+    private var trackedWorkTileLabel: String {
+        switch queueState {
+        case .loading: return "Tracked work. Loading supervisor records."
+        case .refreshing: return "Tracked work. Refreshing supervisor records; last confirmed count is \(ordered.count)."
+        case .stale: return "Tracked work. Showing \(ordered.count) last confirmed supervisor records; refresh failed."
+        case .offline: return "Tracked work. Supervisor record count unavailable offline."
+        case .verifiedEmpty: return "Tracked work. No records returned by the last successful supervisor refresh."
+        case .loaded: return "Tracked work. \(ordered.count) records returned by the supervisor."
+        }
+    }
+
+    private var trackedWorkList: some View {
+        List {
+            Section {
+                Text(trackedWorkListStatus)
+                    .accessibilityIdentifier("tracked-work-status")
+                Button("Refresh tracked work", systemImage: "arrow.clockwise") {
+                    refreshLiveWork()
+                }
+                .accessibilityIdentifier("refresh-tracked-work")
+                .disabled(!startedWork || queueState == .loading || queueState == .refreshing)
+            } header: {
+                Text("Supervisor-tracked records")
+            } footer: {
+                Text("These records were returned by the configured Supervisor. This list does not represent other work.")
+            }
+            Section("Supervisor-tracked work") {
+                workRows(ordered)
+            }
+        }
+        .accessibilityIdentifier("tracked-work-list")
+        .navigationTitle("Tracked work")
+        .refreshable { if startedWork { refreshLiveWork() } }
+    }
+
+    private var trackedWorkListStatus: String {
+        switch queueState {
+        case .loading: return "Loading supervisor-tracked records…"
+        case .refreshing: return "Refreshing supervisor-tracked records. Showing the last confirmed list with \(ordered.count) records."
+        case .stale: return "Refresh failed. Showing the last confirmed supervisor-tracked list with \(ordered.count) records."
+        case .offline: return "Supervisor is offline. Tracked records are unavailable."
+        case .verifiedEmpty: return "No supervisor-tracked records were returned by the last successful refresh."
+        case .loaded:
+            let noun = ordered.count == 1 ? "record" : "records"
+            return "Showing \(ordered.count) supervisor-tracked \(noun) from the last successful refresh."
+        }
+    }
+
+    private var pastWorkStateMessage: String? {
+        let past = ordered.filter { !isActive($0) && $0.status != "queued" }
+        switch queueState {
+        case .loading: return "Loading supervisor-tracked history…"
+        case .refreshing: return "Refreshing supervisor-tracked history. Showing the last confirmed records."
+        case .stale: return "Refresh failed. Showing last confirmed supervisor-tracked history."
+        case .offline: return "Supervisor is offline. Tracked work history is unavailable."
+        case .verifiedEmpty: return "No supervisor-tracked records were returned by the last successful refresh."
+        case .loaded:
+            return past.isEmpty ? "No completed supervisor-tracked work in the last successful refresh." : "Showing completed supervisor-tracked work from the last successful refresh."
+        }
+    }
+
+    private func reviewStateMessage(empty: Bool, surface: String) -> String? {
+        switch reviewSnapshotState {
+        case .loading: return "Loading \(surface)…"
+        case .refreshing: return "Refreshing \(surface)…"
+        case .stale: return "Refresh incomplete. Showing the last complete \(surface) snapshot. Decisions are unavailable until refresh succeeds."
+        case .offline: return "Current \(surface) are unavailable. " + (reviewNotice ?? "Check the review service.")
+        case .loaded:
+            return empty
+                ? "No \(surface) were returned by the last successful refresh."
+                : "Showing \(surface) from the last successful refresh."
+        }
+    }
+
+    private func recordedReviewDetail(_ record: RecordedReview) -> some View {
+        List {
+            Section("Recorded decision") {
+                Text(record.action == "approve" ? "Approved" : "Changes requested")
+                    .font(.headline)
+                Text("\(record.repository) #\(record.number)")
+                Text(record.head)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("review-history-revision")
+                Text(Date(timeIntervalSince1970: Double(record.at)), style: .date)
+                    .foregroundStyle(.secondary)
+                if let url = recordedPullRequestURL(record) {
+                    Link("Open pull request", destination: url)
+                }
+            }
+            Section {
+                Text("This record describes a decision for this exact revision. It does not imply that the pull request was merged.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Review history")
+    }
+
+    private func recordedPullRequestURL(_ record: RecordedReview) -> URL? {
+        guard record.number > 0,
+              record.repository.range(of: #"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"#, options: .regularExpression) != nil
+        else { return nil }
+        return URL(string: "https://github.com/\(record.repository)/pull/\(record.number)")
+    }
+
+    private func confirmedWorkCount(_ count: Int) -> Int? {
+        switch queueState {
+        case .refreshing, .stale, .loaded, .verifiedEmpty: return count
+        case .loading, .offline: return nil
+        }
+    }
+
+    private func metric(_ count: Int?, _ title: String, _ icon: String, showsDisclosure: Bool = false) -> some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).foregroundStyle(.teal)
+                if showsDisclosure { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+            }
+            if let count { Text(count, format: .number).font(.title.bold()).monospacedDigit() }
+            else { Text("—").font(.title.bold()).monospacedDigit() }
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var connectionFooter: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(liveStatus)
+            if let reviewNotice { Text(reviewNotice) }
+        }
+    }
+
+    private func applyUIFixture(_ state: String) {
+        let now = Int64(Date().timeIntervalSince1970)
+        let first = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
+        let second = "b81e47d0c2a95f3e6d1a7c40e9b5f2380d6c1a74"
+        let populated = state == "populated" || state == "stale"
+        if populated {
+            let work = #"[{"id":"job-running","kind":"check","host":"linux","payload":"Run the review checks","status":"running","updated_at":\#(now)},{"id":"job-queued","kind":"agent","host":"mac","payload":"Analyze the failing build","status":"queued","updated_at":\#(now - 60)},{"id":"job-done","kind":"recovery","host":"linux","payload":"Recover the stalled worker","status":"complete","updated_at":\#(now - 600)}]"#
+            supervisorJobs = (try? JSONDecoder().decode([WorkItem].self, from: Data(work.utf8))) ?? []
+            let review = #"[{"repository":"example/review","title":"Add the review card","head":"\#(first)","url":"https://github.com/example/review/pull/42","workflow":"Review the exact revision","number":42,"decisions":true,"needsDecision":true,"evidence":["Unit tests passed at this revision"]},{"repository":"example/review","title":"Read only change","head":"\#(second)","url":"https://github.com/example/review/pull/43","workflow":"Informational","number":43,"decisions":false,"needsDecision":false,"evidence":[]}]"#
+            cards = (try? JSONDecoder().decode([LiveCard].self, from: Data(review.utf8))) ?? []
+            let history = #"[{"repository":"example/review","head":"\#(second)","action":"approve","number":41,"at":\#(now - 3600)}]"#
+            records = (try? JSONDecoder().decode([RecordedReview].self, from: Data(history.utf8))) ?? []
+            hasReviewSnapshot = true
+        }
+        let isStale = state == "stale"
+        let isOffline = state == "offline"
+        queueState = isOffline ? .offline : isStale ? .stale : populated ? .loaded : .verifiedEmpty
+        reviewSnapshotState = isOffline ? .offline : isStale ? .stale : .loaded
+        reviewsFresh = !isOffline && !isStale
+        reviewNotice = isOffline ? "Waiting for the paired Mac." : isStale ? "Couldn’t update reviews. Pull down to retry." : nil
+        hasReviewSnapshot = populated || state == "empty"
+        liveStatus = "Fixture data · local only"
+    }
+
+    private func refreshAll() {
+        guard Self.uiFixtureState == nil else { return }
+        refreshLiveWork()
+        Task { await loadReviews() }
+    }
+
+    private func loadReviews() async {
+        guard Self.uiFixtureState == nil else { return }
+        let current = UUID()
+        reloadID = current
+        reviewSnapshotState = hasReviewSnapshot ? .refreshing : .loading
+        reviewsFresh = false
+        guard let bridge = InstinctChatClient.paired() else {
+            reviewNotice = "Waiting for the paired Mac."
+            reviewSnapshotState = hasReviewSnapshot ? .stale : .offline
+            if !hasReviewSnapshot {
+                cards = []
+                records = []
+                reviewOrigin = ""
+            }
+            return
+        }
+        if bridge.origin != reviewOrigin {
+            cards = []
+            records = []
+            hasReviewSnapshot = false
+            reviewSnapshotState = .loading
+            reviewOrigin = bridge.origin
+        }
+        do {
+            let snapshot = try await bridge.reviews()
+            guard current == reloadID else { return }
+            guard snapshot.errors.isEmpty else {
+                reviewNotice = snapshot.errors.joined(separator: "\n")
+                reviewSnapshotState = hasReviewSnapshot ? .stale : .offline
+                return
+            }
+            cards = snapshot.cards
+            records = snapshot.history
+            reviewNotice = nil
+            hasReviewSnapshot = true
+            reviewSnapshotState = .loaded
+            reviewsFresh = true
+        } catch {
+            guard current == reloadID else { return }
+            reviewNotice = "Couldn’t update reviews. Pull down to retry."
+            reviewSnapshotState = hasReviewSnapshot ? .stale : .offline
+        }
+    }
+
+    private func cardRows(_ items: [LiveCard]) -> some View {
+        ForEach(items) { card in
+            NavigationLink {
+                reviewDetail(card)
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(card.repository)  #\(card.number)").font(.caption).foregroundStyle(.secondary)
+                    Text(card.title).font(.headline).lineLimit(3)
+                    Text(card.decision ?? (card.needsDecision ? "Decision requested" : "Read only"))
+                        .font(.caption.weight(.medium)).foregroundStyle(.teal)
+                }.padding(.vertical, 5)
+            }
+            .accessibilityIdentifier("review-card-row-\(card.id)")
+        }
+    }
+
+    private func reviewDetail(_ card: LiveCard) -> some View {
+        List {
+            Section {
+                Text(card.title).font(.title3.bold())
+                if let url = card.pullRequest { Link("\(card.repository) #\(card.number)", destination: url) }
+                Text(card.head).font(.caption.monospaced()).textSelection(.enabled)
+                    .accessibilityIdentifier("review-card-revision")
+                Label(card.workflow, systemImage: "list.bullet.clipboard")
+            }
+            Section("Evidence") {
+                if card.evidence.isEmpty && (card.media ?? []).isEmpty {
+                    Text("No evidence was supplied for this revision.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(card.evidence.enumerated()), id: \.offset) { _, item in
+                    Text(item).font(.callout).textSelection(.enabled)
+                }
+                ForEach(Array((card.media ?? []).enumerated()), id: \.offset) { _, group in
+                    ThreadMedia(lane: group.lane, turnID: group.turnID, attachments: group.attachments)
+                }
+            }
+            Section {
+                if let current = cards.first(where: { $0.id == card.id }),
+                   reviewsFresh, current.needsDecision, current.decisions, current.decision == nil {
+                    Button("Approve this revision") { decide(.approve, card) }.disabled(deciding)
+                    Button("Request changes") { decide(.requestChanges, card) }.disabled(deciding)
+                } else { Text("No decision available for this revision.") }
+                if decidingID == card.id && !decisionNotice.isEmpty { Text(decisionNotice).foregroundStyle(.secondary) }
+            } header: { Text("Decision") }
+              footer: { Text("Recorded on the paired Mac for this commit only. This does not merge or post to GitHub.") }
+        }.navigationTitle("Review").onAppear { decisionNotice = "" }
+    }
+
+    private func decide(_ action: DecisionAction, _ card: LiveCard) {
+        guard reviewsFresh, card.needsDecision, card.decisions, card.decision == nil,
+              !deciding, let bridge = InstinctChatClient.paired(), bridge.origin == reviewOrigin else { return }
+        deciding = true
+        decidingID = card.id
+        Task {
+            defer { deciding = false }
+            do {
+                if let previous = try await bridge.decide(action, card: card) {
+                    let result = previous == .approve ? "Approved" : "Changes requested"
+                    decisionNotice = "\(result) previously for \(card.head.prefix(12)). No new decision was recorded."
+                } else {
+                    decisionNotice = "Recorded for \(card.head.prefix(12))."
+                }
+            } catch InstinctClientError.server(409) {
+                decisionNotice = "Revision changed. Review the updated card."
+            } catch { decisionNotice = "Couldn’t confirm this decision. Check History before retrying." }
+            await loadReviews()
+        }
+    }
+
+    private func workRows(_ jobs: [WorkItem]) -> some View {
+        ForEach(jobs) { job in
+            NavigationLink { List { workExchange(job) }.navigationTitle("Work details") } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(job.host.capitalized) · \(job.kind.capitalized)").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(job.payload).lineLimit(2)
+                    Text(job.displayStatus.capitalized).font(.caption).foregroundStyle(.teal)
+                }.padding(.vertical, 4)
+            }
+            .accessibilityIdentifier("tracked-work-row-\(job.id)")
+        }
+    }
+
+    private var workForm: some View {
+        Form {
+            Section("New task") {
+                Picker("Worker", selection: $liveHost) {
+                    Text("Linux").tag("linux")
+                    Text("Mac").tag("mac")
+                }
+                .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                Picker("Action", selection: $liveKind) {
+                    Text("Check").tag("check")
+                    Text("Recovery").tag("recovery")
+                    Text("Agent analysis").tag("agent")
+                }
+                .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                TextField("Describe the work", text: $livePayload, axis: .vertical)
+                    .accessibilityIdentifier("supervisor-goal")
+                    .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                Button(pendingLiveSubmission == nil ? "Start task" : "Retry saved task", action: submitLiveWork)
+                    .accessibilityIdentifier("supervisor-submit")
+                    .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(liveStatus).font(.footnote).accessibilityIdentifier("supervisor-submit-status")
+        }.navigationTitle("Start tracked task")
     }
 
     private func importPairing() async -> Bool {
@@ -258,7 +833,7 @@ private struct ConversationWorkspace: View {
             }
             let origin = pair.endpoint.absoluteString
             supervisorJobs = []
-            loadedOrigin = origin
+            loadedOrigin = ""
             supervisorEndpoint = origin
             instinctContact = pair.contact
             liveStatus = "Checking the private supervisor…"
@@ -266,12 +841,16 @@ private struct ConversationWorkspace: View {
                                         result: directory.appendingPathComponent("mairon-pair-result.json"))
             guard supervisorEndpoint == origin else { return true }
             if let jobs {
+                loadedOrigin = origin
                 supervisorJobs = jobs
+                queueState = jobs.isEmpty ? .verifiedEmpty : .loaded
                 liveStatus = "Connected · " + workSummary(jobs)
             } else {
+                queueState = .offline
                 liveStatus = "Paired. Check Tailscale, then refresh work."
             }
         } catch {
+            queueState = .offline
             liveStatus = "Setup could not finish. Retry pairing from the Mac."
         }
         return true
@@ -286,74 +865,11 @@ private struct ConversationWorkspace: View {
         return "\(active) in progress · \(queued) queued · \(jobs.count) total"
     }
 
-    private func introduction(_ name: String, _ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(name, systemImage: "bubble.left.fill").font(.headline).foregroundStyle(.teal)
-            Text(title).font(.title2.weight(.semibold))
-            Text(subtitle).foregroundStyle(.secondary)
-        }
-        .padding(.top, 20)
-    }
-
-    private var composer: some View {
-        VStack(spacing: 10) {
-            Divider()
-            if !talkingToInstinct {
-                HStack {
-                    Picker("Host", selection: $liveHost) {
-                        Text("Linux").tag("linux")
-                        Text("Mac").tag("mac")
-                    }
-                    Picker("Work type", selection: $liveKind) {
-                        Text("Check").tag("check")
-                        Text("Recovery").tag("recovery")
-                        Text("Agent analysis").tag("agent")
-                    }
-                }
-                .disabled(liveSubmitting || pendingLiveSubmission != nil)
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                if talkingToInstinct {
-                    TextField("Message Instinct", text: $instinctMessageDraft, axis: .vertical)
-                        .accessibilityIdentifier("instinct-message")
-                    if let url = messagesURL {
-                        Link(destination: url) {
-                            Image(systemName: "arrow.up.circle.fill").font(.title)
-                        }
-                        .accessibilityLabel("Review in Messages")
-                    } else {
-                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(.tertiary)
-                    }
-                } else {
-                    TextField("Describe the task", text: $livePayload, axis: .vertical)
-                        .accessibilityIdentifier("supervisor-goal")
-                        .disabled(liveSubmitting || pendingLiveSubmission != nil)
-                    Button(action: submitLiveWork) {
-                        Image(systemName: pendingLiveSubmission == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
-                            .font(.title)
-                    }
-                    .accessibilityLabel(pendingLiveSubmission == nil ? "Submit to supervisor" : "Retry saved request")
-                    .accessibilityIdentifier("supervisor-submit")
-                    .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .lineLimit(1...6)
-            .textFieldStyle(.plain)
-            .padding(12)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 22))
-            .padding(.horizontal)
-            .padding(.bottom, 10)
-        }
-        .frame(maxWidth: 720)
-    }
-
     private func workExchange(_ job: WorkItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(job.payload).textSelection(.enabled).padding(12)
-                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            Label("Mairon · \(job.host) · \(job.kind)", systemImage: "bubble.left.fill")
+            Label("\(job.host.capitalized) · \(job.kind.capitalized)", systemImage: "terminal")
                 .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+            Text(job.payload).textSelection(.enabled)
             Text(job.displayStatus).font(.headline)
             if let note = job.instinctNote { Text("Instinct · \(note)").textSelection(.enabled) }
             if let last = job.evidence?.last, case .object(let fields) = last.value,
@@ -361,6 +877,7 @@ private struct ConversationWorkspace: View {
                 Text(output).lineLimit(6).textSelection(.enabled)
             }
             Text(job.id).font(.caption.monospaced()).textSelection(.enabled)
+                .accessibilityIdentifier("tracked-work-detail-id-\(job.id)")
             DisclosureGroup("Evidence") {
                 ForEach(Array((job.evidence ?? []).enumerated()), id: \.offset) { _, item in
                     Text("\(item.sha256) · \(item.value.displayText)")
@@ -483,10 +1000,6 @@ private struct ConversationWorkspace: View {
         }
     }
 
-    private var messagesURL: URL? {
-        InstinctMessageHandoff.url(contact: instinctContact, message: instinctMessageDraft)
-    }
-
     private func saveCredential() {
         do {
             guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
@@ -506,7 +1019,7 @@ private struct ConversationWorkspace: View {
     private func configuredClient() -> InstinctClient? {
         guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
               let url = URL(string: address) else {
-            liveStatus = "Enter the HTTPS supervisor address provided by your administrator."
+            liveStatus = "Waiting for the paired supervisor."
             return nil
         }
         return InstinctClient(endpoint: url)
@@ -567,9 +1080,12 @@ private struct ConversationWorkspace: View {
                 pendingLiveSubmission = nil
                 pendingSubmissionData = ""
                 if livePayload == submission.payload { livePayload = "" }
+                queueState = .loaded
                 liveStatus = "Supervisor accepted the request."
+                taskFormOpen = false
             } catch {
                 if pendingLiveSubmission?.id == submission.id {
+                    queueState = loadedOrigin == submission.endpoint ? .stale : .offline
                     liveStatus = "Request remains saved for retry. \(errorMessage(error))"
                 }
             }
@@ -577,14 +1093,23 @@ private struct ConversationWorkspace: View {
     }
 
     private func refreshLiveWork() {
+        guard Self.uiFixtureState == nil else { return }
         let origin = supervisorEndpoint
-        guard let client = configuredClient() else { return }
+        guard let client = configuredClient() else {
+            workReloadID = UUID()
+            queueState = .offline
+            return
+        }
+        let current = UUID()
+        workReloadID = current
+        queueState = loadedOrigin == origin ? .refreshing : .loading
         Task {
             do {
                 guard let jobs = try await client.send(.list()).jobs else { throw InstinctClientError.invalidResponse }
-                guard origin == supervisorEndpoint else { return }
+                guard current == workReloadID, origin == supervisorEndpoint else { return }
                 loadedOrigin = origin
                 supervisorJobs = jobs
+                queueState = jobs.isEmpty ? .verifiedEmpty : .loaded
                 if let pending = pendingLiveSubmission,
                    let job = supervisorJobs.first(where: { pending.matches($0, at: origin) }) {
                     pendingLiveSubmission = nil
@@ -594,7 +1119,11 @@ private struct ConversationWorkspace: View {
                     return
                 }
                 liveStatus = "Work list refreshed. " + workSummary(jobs)
-            } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
+            } catch {
+                guard current == workReloadID, origin == supervisorEndpoint else { return }
+                queueState = loadedOrigin == origin ? .stale : .offline
+                liveStatus = errorMessage(error)
+            }
         }
     }
 
@@ -605,6 +1134,7 @@ private struct ConversationWorkspace: View {
             do {
                 _ = try await client.send(.stop(id: id))
                 guard origin == supervisorEndpoint else { return }
+                queueState = .stale
                 liveStatus = "Stop requested. Refresh to check its status."
             } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
         }

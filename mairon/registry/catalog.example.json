@@ -20,6 +20,8 @@
     {"id":"dot","account":"dot-a","adapter":"browser","preferred":true,"machines":["dot-cloud","personal-mac","cmux"],"tools":["repo.git","repo.github","custom.story","evidence.media"]},
     {"id":"muse","account":"muse-a","adapter":"review","preferred":false,"machines":["cmux"],"tools":["repo.git","custom.story"]},
     {"id":"grokbot","account":"grokbot-a","adapter":"chat","preferred":false,"machines":["personal-linux"],"tools":["repo.github"]},
+    {"id":"orchestrator-mac","account":"orchestrator-mac-a","adapter":"orchestrator","preferred":false,"machines":["personal-mac"],"tools":["repo.git","repo.github","evidence.media"]},
+    {"id":"orchestrator-linux","account":"orchestrator-linux-a","adapter":"orchestrator","preferred":false,"machines":["personal-linux"],"tools":["repo.git","repo.github","cloud.workspace"]},
     {"id":"duet","account":"duet-a","adapter":"cli","preferred":false,"machines":["personal-mac"],"tools":["evidence.media"]}
   ]
 }
