@@ -42,6 +42,9 @@ class DefaultConfigTest(unittest.TestCase):
             plist.write_bytes(plistlib.dumps({"ProgramArguments": "not-an-argument-list"}))
             self.assertEqual(round_cli.default_config(plist, fallback), fallback)
 
+            plist.write_bytes(b"<?xml version='1.0'?><plist><dict><key>broken")
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
     def test_explicit_cli_config_takes_precedence(self):
         explicit = Path("/x/operator.json")
         with patch.object(round_cli, "default_config", side_effect=AssertionError), \
@@ -263,6 +266,21 @@ class RoundTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick", "--name", bad)
                 bad_run.assert_not_called()
+
+    def test_retry_now_named_lane_requires_its_config_when_not_explicit(self):
+        state = self.root / "default-state"
+        state.mkdir()
+        self.config.write_text(json.dumps({"state_dir": str(state), "targets": []}))
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
+            db.execute("INSERT INTO target VALUES ('base/project', 12, 9e12)")
+        with patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaises(SystemExit):
+                round_cli.main(["retry-now", "--repo", "base/project", "--pr", "12",
+                                "--name", "pr-owner-nudger-agy"])
+        run.assert_not_called()
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)
 
     def test_enroll_supports_agy_cli_without_codex_auth_or_codex_policy(self):
         scope = self.root / "scope.md"

@@ -17,6 +17,7 @@ import time
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_nudger_intake import Intake  # noqa: E402
@@ -67,7 +68,8 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
                     return fallback
             index += 1
         return Path(config) if config else fallback
-    except (OSError, ValueError, TypeError, AttributeError, plistlib.InvalidFileException):
+    except (OSError, ValueError, TypeError, AttributeError, ExpatError,
+            plistlib.InvalidFileException):
         return fallback
 
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
@@ -288,6 +290,8 @@ def retire(args):
 
 
 def retry_now(args):
+    if args.name != DEFAULT_NAME and not args.config_explicit:
+        sys.exit(f"retry-now with --name {args.name!r} needs an explicit --config")
     state_dir = load(args.config).get("state_dir")
     state = Path(state_dir).expanduser() / "receipts.sqlite3" if state_dir else None
     if state and state.is_file():
@@ -541,6 +545,7 @@ def main(argv=None):
     prune_cmd.add_argument("--prune-closed-after-hours", type=float,
                            help="hours after close/merge before pruning (default: config or 0)")
     args = parser.parse_args(argv)
+    args.config_explicit = args.config is not None
     if args.config is None:
         args.config = default_config()
     if args.command == "retry-now":
