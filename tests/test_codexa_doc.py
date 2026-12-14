@@ -44,18 +44,31 @@ class CodexaDocTests(unittest.TestCase):
             original_agents = fake_home / ".codex" / "AGENTS.md"
             original_agents.write_text("# user instructions\n", encoding="utf-8")
 
-            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
+            # Pre-existing symlink at ~/.codex/codexa pointing to ~/.codex must be rejected without touching ~/.codex
             codexa_home = fake_home / ".codex" / "codexa"
+            codexa_home.symlink_to(fake_home / ".codex")
+            bad_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup_block],
+                env=dict(os.environ, HOME=str(fake_home)),
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_setup.returncode, 0)
+            self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
+            self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
+            codexa_home.unlink()
+
+            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
             codexa_home.mkdir(parents=True)
             (codexa_home / "AGENTS.md").symlink_to(original_agents)
 
-            # Create skills in project (-C target), symlinked dir, and user ~/.agents/skills (incl. non-BMP UTF-8)
+            # Create skills in project (-C target), symlinked dir, and user ~/.agents/skills (incl. DEL + non-BMP UTF-8)
             project = tmp_path / "repo" / "subdir"
             proj_skill_a = tmp_path / "repo" / ".agents" / "skills" / "alpha"
             proj_skill_b = project / ".codex" / "skills" / "beta"
             linked_target = tmp_path / "external_skill_target"
             linked_skill_link = project / ".agents" / "skills" / "linked"
-            user_skill = fake_home / ".agents" / "skills" / "gamma-\U0001f680"
+            user_skill = fake_home / ".agents" / "skills" / "gamma-\x7f-\U0001f680"
             for d in (proj_skill_a, proj_skill_b, linked_target, user_skill):
                 d.mkdir(parents=True)
                 (d / "SKILL.md").write_text("---\nname: test\n---\n", encoding="utf-8")

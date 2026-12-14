@@ -15,7 +15,8 @@ It is the Codex counterpart to [`claudea`](../.claude/scripts/claudea.sh) and pa
 Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks your regular account/config/history files from `~/.codex` and places an empty `AGENTS.md` in its place (re-running replaces existing entries inside `~/.codex/codexa/`):
 
 ```bash
-mkdir -p "$HOME/.codex/codexa" \
+[ ! -L "$HOME/.codex/codexa" ] \
+  && mkdir -p "$HOME/.codex/codexa" \
   && rm -f "$HOME/.codex/codexa/AGENTS.md" \
   && : > "$HOME/.codex/codexa/AGENTS.md" \
   && for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
@@ -34,7 +35,7 @@ codexa() {
   local -x CODEX_HOME="$HOME/.codex/codexa"
   local -x CODEX_SQLITE_HOME="$HOME/.codex"
   local disabled_skills
-  disabled_skills=$(python3 - "$@" <<'PY'
+  disabled_skills=$(python3 -I - "$@" <<'PY'
 import json
 import os
 import sys
@@ -101,7 +102,7 @@ codexa exec --ephemeral -C "$PWD" "Reply with OK."
 You can override the default model or reasoning effort per invocation by passing trailing flags:
 
 ```sh
-codexa -m <model> -c model_reasoning_effort=high exec --ephemeral -C "$PWD" "Reply with OK."
+codexa -m gpt-6.3-astra -c model_reasoning_effort=high exec --ephemeral -C "$PWD" "Reply with OK."
 ```
 
 To compare `codexa` against normal `codex` on real tasks, use the [`/codexa-bench`](../.claude/skills/codexa-bench/SKILL.md) skill.
