@@ -171,8 +171,10 @@ public enum InstinctMessageHandoff {
 
     public static func url(contact: String, message: String,
                            id: String = UUID().uuidString.lowercased()) -> URL? {
-        guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
-            || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { return nil }
+        guard !id.isEmpty,
+              !id.contains("|"),
+              id.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard validRecipient(recipient), !text.isEmpty else { return nil }
