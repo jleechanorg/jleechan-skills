@@ -1,0 +1,24 @@
+{
+  "now":100,
+  "resource":"example-project",
+  "required_operations":["repo.git.read"],
+  "budget_micros":25,
+  "capability_receipts":[
+    {
+      "assistant":"instinct","account":"instinct-a","machine":"instinct-cloud","route":"managed",
+      "tool":"repo.git","tool_version":"1","operation":"read","resource":"example-project",
+      "catalog_sha":"PIN","observed_at":80,"expires_at":120,"outcome":"pass",
+      "receipt_verified":true,"identity_verified":true,"authorization_verified":true,
+      "available":true,"independent":true,"evidence_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cost":{"assistant_micros":0,"tool_micros":0,"host_micros":5}
+    },
+    {
+      "assistant":"muse","account":"muse-a","machine":"cmux","route":"cmux",
+      "tool":"repo.git","tool_version":"1","operation":"read","resource":"example-project",
+      "catalog_sha":"PIN","observed_at":80,"expires_at":120,"outcome":"pass",
+      "receipt_verified":true,"identity_verified":true,"authorization_verified":true,
+      "available":true,"independent":true,"evidence_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "cost":{"assistant_micros":0,"tool_micros":0,"host_micros":0}
+    }
+  ]
+}

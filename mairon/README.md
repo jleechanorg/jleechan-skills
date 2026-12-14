@@ -1,0 +1,205 @@
+# Mairon
+
+Mairon lets you submit a job from an iPhone or Mac, choose a Mac or Linux
+worker, inspect its result and request a stop. The Linux host keeps the
+queue. A worker can run the bundled recovery exercise, run the installed
+Rust tests or use a one-call grant for read-only analysis or a local patch
+proposal.
+
+**Developer preview.** The queue and worker commands are real. Review cards
+and example conversations use fixtures. The assistant catalog ranks simulated
+placements without dispatching them. Instinct receives a draft through
+Messages after you send it. The app does not merge PRs, deploy code or
+automatically apply a proposal.
+
+```mermaid
+flowchart LR
+    App[iPhone or Mac] -->|private HTTPS| Queue[Linux queue]
+    Linux[Linux worker] <-->|local| Queue
+    Mac[Mac worker] <-->|SSH| Queue
+    App -->|user sends draft| Instinct
+    Instinct -->|verified reply via coordinator| Queue
+```
+
+## Try it without installing a service
+
+From the repository root, use Rust 1.89 or later. The first build may need
+to download dependencies. The following commands create a private temporary
+queue and list one job. They do not contact an assistant or start a worker.
+
+```sh
+state=$(mktemp -d)
+printf '%s\n' '{"op":"submit","id":"demo-1","host":"linux","kind":"recovery","payload":"Run the recovery exercise"}' |
+  cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- queue "$state"
+printf '%s\n' '{"op":"list"}' |
+  cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- queue "$state"
+```
+
+Look for `demo-1` with status `queued`. Run the Swift tests on a Mac with
+`swift test --package-path mairon`. See the [design and scope](DESIGN-HANDOFF.md)
+and [registry specification](registry/SPEC.md).
+
+## Run the Rust workers
+
+From the `mairon/` directory use Rust 1.89+ and Cargo. Run `cargo test --locked
+--manifest-path runtime/Cargo.toml` and `cargo build --release --locked
+--manifest-path runtime/Cargo.toml`. For a detached restart exercise, run
+`deploy/run-acceptance.sh "$output"` with a private, existing output directory
+on Linux with a systemd user manager. Inspect the printed unit with journalctl
+and the three receipts in supervisor-state.json. This packaged workload
+intentionally fails once, restarts, diagnoses a randomized mismatch and checks
+the correction.
+
+Run `deploy/install-worker.sh` on Linux, then `deploy/install-worker.sh HOST`
+on macOS with the Linux SSH alias. The Mac needs noninteractive SSH access.
+The installer expects a first installation and leaves existing services alone.
+Linux owns the queue under ~/.local/state/mairon. Each worker runs from
+~/.local/share/mairon and claims only its host's jobs. Inspect mairon.service
+in the systemd user manager or org.mairon.worker in launchd. On Linux, run
+
+    echo '{"op":"list"}' | ~/.local/share/mairon/bin/mairon queue ~/.local/state/mairon
+
+Submit with op submit plus a unique id, host (linux or mac), kind and payload.
+Reuse the same id and body for retries. Stop takes op stop and id. Jobs are
+check (offline Rust tests), recovery (the bundled exercise), or agent (read-only
+Codex analysis of the installed runtime, requiring a signed-in CLI). A stop
+request is asynchronous. Reconcile means the worker lost certainty about
+an active job. Inspect the recorded output before deciding whether to retry.
+
+## iOS
+
+Run `swift test` on Mac. Open Mairon.xcodeproj and choose an iOS destination.
+The bundled gateway user service expects a separately provisioned private
+bearer file at ~/.config/mairon/bearer. Expose its loopback port 18794 only
+through an authenticated private HTTPS route. The API is POST /v1/work with
+JSON submit, list or stop and Authorization Bearer. Enter the HTTPS origin
+and credential in the app. Keychain entries are scoped to that origin.
+The bearer authorizes the whole single-user queue. No merge or deployment
+operation is exposed.
+
+## Local authority and recovery
+
+Only the trusted queue CLI can grant agent work or transfer it. An agent job
+waits until the queue owner sends an operation with op grant, the submitted
+id, host, generation (initially zero), exact payload, calls set to 1, and
+expires set to the last permissible dispatch boundary in Unix seconds.
+The queue consumes one invocation when it records the transition to running.
+This counts CLI launches. Provider cost and token usage need independent
+metering. A new grant cannot replace a consumed grant.
+
+For a queued job with no prior evidence, send op handoff with id, host,
+generation and target. Transfer increments generation and clears the old
+grant. Claimed or started work cannot be transferred. Stop requests take
+precedence over startup recovery.
+
+At startup the owning worker publishes any saved terminal report first.
+An interrupted recovery exercise can resume at a verified stage boundary.
+The worker waits up to two seconds for the previous checkpoint lock. A
+missing proof, unresolved intent or still-busy runner leaves the job in
+reconciliation. Inspect the job directory and queue evidence before issuing
+any replacement. Locks release on process exit. Use the installed worker
+manager to inspect the existing owner before restarting.
+
+Run the local regression suite from runtime with
+`cargo test --locked --offline`. The worker_loss test starts isolated workers
+and exercises two restarts, malformed checkpoints and pending report delivery.
+
+For a zero-provider-spend proposal, a trusted local grant can include
+`local_patch` with the exact `source` excerpt, numeric loopback `port` and
+an installed local Ollama `model`. Use a cloud-disabled local server. The
+worker checks local model metadata, sends the authorized excerpt and goal
+to loopback, and saves the proposed replacement in the job directory.
+Completion means the proposal is available for review. Inspect the edit,
+apply it in an isolated checkout, and run the same failing test before
+accepting a fix. The worker never executes generated code.
+
+## Instinct status receipts
+
+On a job card, choose Ask Instinct about this job and review the composed
+message in Messages. A reply begins with `MAIRON work-id | status text`.
+The coordinator can import a verified reply from the configured peer by
+sending one JSON request to the local queue CLI on the queue host, with
+op `instinct-note` and line set to that first line. Check the sender and
+work ID before importing. Refresh the app to see the latest note.
+
+Both free-form and job-specific Messages drafts start with the action and
+verification guidance from the skills repository. The original request follows
+on its own, with any work ID intact. Each draft includes a link to the Dot
+handbook and ask Instinct to check Tailscale from its current worker. Report
+the time, origin, peer and ping result, then the separate HTTPS result.
+A gateway success does not establish direct peer access. If the ping fails,
+follow the handbook recovery steps and retry once. Keep credentials and
+approval links out of replies. The app asks for proof and does not validate
+a peer's network status itself.
+
+This is a coordinator-assisted handoff. The public API cannot write notes.
+The note preserves the worker status, timestamp and evidence, and replaying
+the same line has no effect. It carries no authority to dispatch work.
+
+## Set up your assistant and tool selection
+
+Run `./mairon/install.sh` from the project root with Bash, Git and Rust
+1.89+ (Cargo). Supply a local checkout of your own Git repository with a
+committed `mairon/catalog.json` following [the example](registry/catalog.example.json).
+The script builds the CLI and asks which assistants and tools you want.
+Leave either answer blank to browse first. Review the discovered IDs, keep
+your picks with Enter, replace them with a list, or type `*` for all current
+entries. Confirm the displayed selection to save or replace it.
+
+Run `./mairon/install.sh --check` to reopen the saved selection, or append
+a scenario file to preview placement. The registration lives under
+`${XDG_CONFIG_HOME:-$HOME/.config}/mairon/registration.json`. It references
+the local checkout and exact Git commit. Run setup again to adopt changes.
+Only selected assistants, their machines and the selected tools appear in
+this preview. Setup verifies catalog bindings offline. It does not install
+a service, connect accounts, verify live capabilities or authorize jobs.
+
+## Preview assistant placement
+
+The offline registry answers which assistant and machine would qualify for a
+step under a simulated set of conditions. It never contacts an assistant,
+runs a plugin, installs software or grants permission. The supplied receipts,
+costs, clock and verification flags are test inputs. Do not trust this output
+as proof of identity or as authorization for live work.
+
+Use a local checkout of your own trusted Git repository. Commit a regular file
+at `mairon/catalog.json` following [the example](registry/catalog.example.json).
+Use opaque references for accounts and routes. Never put credentials in this
+file. Give each assistant account its own ID and list its eligible machines
+and tools. A tool such as `custom.story` can expose independent operations
+such as `inspect` and `verify`. An adapter ID is a label in this preview.
+
+Read the [offline specification](registry/SPEC.md). From the project root with Git, Cargo and jq installed, enter
+the path of the catalog checkout when prompted. To reproduce the example, commit the example
+catalog unchanged in that checkout first.
+
+```sh
+(
+set -eu
+mairon_cli() { cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- "$@"; }
+printf "Catalog checkout path? "
+IFS= read -r catalog
+test -n "$catalog" || exit 1
+pin=$(git -C "$catalog" rev-parse HEAD)
+mairon_cli registry "$catalog" "$pin"
+scenario=$(mktemp)
+jq --arg pin "$pin" '.capability_receipts[].catalog_sha=$pin' \
+  mairon/registry/preview.example.json > "$scenario"
+result=$(mairon_cli registry "$catalog" "$pin" "$scenario")
+printf "%s\n" "$result" | jq .placement
+)
+```
+
+The [scenario](registry/preview.example.json) uses integers for timestamps
+in seconds and costs in millionths of one shared currency. Include setup and
+downstream costs in the estimates. A missing price cannot qualify a route as
+free. No budget permits only zero-cost choices. Each distinct operation must
+have current proof on the same assistant, account, machine, route, tool
+version, resource and catalog pin. A newer verified denial supersedes a pass.
+For review requests, set `requester.distinct_from` to the writer's assistant
+ID to exclude that account and require an independent receipt.
+
+Inspect `selected`, `excluded` and `dispatch`. With the example data, Muse on
+cmux wins because the preferred assistant has a hosting charge. Change that
+charge to zero and Instinct wins. Advance the scenario clock to 121 and
+neither receipt qualifies. The example makes no claims about real accounts.

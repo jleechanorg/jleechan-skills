@@ -1,0 +1,10 @@
+[Unit]
+Description=Mairon authenticated loopback gateway
+[Service]
+Type=exec
+ExecStart=%h/.local/share/mairon/bin/mairon serve %h/.local/state/mairon 18794 %h/.config/mairon/bearer
+Restart=on-failure
+RestartSec=10
+UMask=0077
+[Install]
+WantedBy=default.target

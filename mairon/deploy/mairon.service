@@ -1,0 +1,12 @@
+[Unit]
+Description=Mairon Linux worker
+[Service]
+Type=exec
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mairon/bin/mairon worker %h/.local/state/mairon linux %h/.local/share/mairon/runtime
+Restart=on-failure
+RestartSec=10
+UMask=0077
+KillMode=control-group
+[Install]
+WantedBy=default.target
