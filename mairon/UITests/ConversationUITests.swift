@@ -118,11 +118,12 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, thread: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
+        if thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "1" }
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -250,6 +251,32 @@ final class ConversationUITests: XCTestCase {
         snap("tracked-task-form")
         submit.tap()
         XCTAssertTrue(label(app, "supervisor-submit-status").contains("HTTPS origin"))
+    }
+
+    func testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        func text(_ value: String) -> XCUIElement { app.staticTexts[value].firstMatch }
+        XCTAssertTrue(text("Typed directly in Messages").waitForExistence(timeout: 10))
+        XCTAssertTrue(text("Sent from another device").exists)
+        XCTAssertTrue(text("Question sent by Mairon").exists)
+        XCTAssertTrue(text("Answer from Instinct").exists)
+        XCTAssertTrue(text("Message unsent").exists)
+        XCTAssertTrue(text("Edited").exists)
+        let chips = app.descendants(matching: .any)["thread-reactions-fx-external"].firstMatch
+        XCTAssertTrue(chips.exists)
+        XCTAssertTrue(chips.label.contains("2"), chips.label)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Typed directly in Messages")).count, 1)
+        XCTAssertFalse(text("Earlier note typed on my phone").exists)
+        snap("thread-newest")
+        let earlier = app.buttons["thread-load-earlier"]
+        XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+        earlier.tap()
+        XCTAssertTrue(text("Earlier note typed on my phone").waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Earlier message from my watch").exists)
+        XCTAssertFalse(app.buttons["thread-load-earlier"].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Typed directly in Messages")).count, 1)
+        snap("thread-earlier")
     }
 
     private func openPlus(_ app: XCUIApplication) {
