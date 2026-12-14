@@ -111,6 +111,14 @@ Work this list in order; stop at the first tier that lands.
 5. **Everything down.** Fall through to Tier 3 of cross-machine-ssh-tier
    (messaging gateway on the peer).
 
+## Quick proof for a peer
+
+Before claiming a peer works, run from the checking machine
+`tailscale status && tailscale ping --c 1 --timeout 5s <peer>`, then
+`tailscale ssh <peer> hostname` and an HTTPS request to the peer's door.
+Report each result or exact error; an `offline` peer is reported as
+unreachable. See `docs/tailscale-with-instinct-and-dot.md`.
+
 ## Evidence contract
 
 When reporting tailnet work, include: the peer and its live-resolved IP, the
