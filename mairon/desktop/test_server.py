@@ -354,6 +354,21 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertNotIn("Location", headers)
         self.assertNotIn("Set-Cookie", headers)
 
+    def test_chat_media_relays_every_attachment_the_send_path_accepts(self):
+        request = {
+            "op": "media",
+            "id": "12345678-1234-4234-8234-123456789abc",
+            "attachment": "asset-1",
+        }
+        FakeChat.media_content = b"\x00" * MAX_MEDIA_UPLOAD
+        status, _, body = self.request("POST", "/v1/chat", json.dumps(request).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), MAX_MEDIA_UPLOAD)
+        FakeChat.media_content = b"\x00" * (MAX_MEDIA_UPLOAD + 1)
+        status, _, body = self.request("POST", "/v1/chat", json.dumps(request).encode())
+        self.assertEqual(status, 413)
+        self.assertEqual(json.loads(body), {"error": "media response too large"})
+
     def test_chat_media_relays_octet_stream_for_inert_file_previews(self):
         FakeChat.media_content = b"plain text <script>never execute</script>"
         FakeChat.media_type = "application/octet-stream"
