@@ -377,3 +377,26 @@ class T(unittest.TestCase):
         ):
             verify(args)
         self.assertEqual([call["op"] for call in calls], ["list"])
+
+    def test_failing_subtest_must_run_on_candidate(self):
+        temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
+        self.addCleanup(temp.cleanup)
+        tests.write_text("""import unittest
+import subject
+class T(unittest.TestCase):
+    def test_value(self):
+        for value in range(subject.value, 1):
+            with self.subTest(value=value):
+                self.assertGreater(value, 0)
+""")
+        calls = []
+        with (
+            contextlib.chdir(root),
+            patch(
+                "subprocess.check_output",
+                side_effect=self.queue_mock(args, "value = 0", "value = 1", calls),
+            ),
+            self.assertRaisesRegex(RuntimeError, "subtest"),
+        ):
+            verify(args)
+        self.assertEqual([call["op"] for call in calls], ["list"])

@@ -39,6 +39,7 @@ class TestRun(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.identities = []
+        self.subtests = []
 
     def startTest(self, test):
         code = getattr(test, test._testMethodName).__code__
@@ -58,6 +59,7 @@ class TestRun(unittest.TextTestResult):
             self.addError(test, err)
 
     def addSubTest(self, test, subtest, err):
+        self.subtests.append(subtest.id())
         if err is not None and not self.in_test(test, err):
             self.addError(test, err)
         else:
@@ -66,6 +68,7 @@ class TestRun(unittest.TextTestResult):
 result = unittest.TextTestRunner(resultclass=TestRun).run(suite)
 Path(output).write_text(json.dumps({
     "ids": result.identities,
+    "subtests": result.subtests,
     "failures": [test.id() for test, _ in result.failures],
     "errors": [test.id() for test, _ in result.errors] + [test.id() for test in result.unexpectedSuccesses],
     "skipped": [test.id() for test, _ in result.skipped],
@@ -148,7 +151,7 @@ def run_tests(root, test_file, case, private_root):
         result = json.loads(result_file.read_bytes())
     except (OSError, ValueError) as error:
         raise RuntimeError(f"test runner result is unavailable: {error}") from error
-    expected = {"ids", "failures", "errors", "skipped", "expected_failures"}
+    expected = {"ids", "subtests", "failures", "errors", "skipped", "expected_failures"}
     if (
         set(result) != expected
         or any(not isinstance(result[key], list) for key in expected)
@@ -304,6 +307,8 @@ def verify(args):
                 )
             if regression["ids"] != [test_id]:
                 raise RuntimeError("candidate regression test identity changed")
+            if sorted(regression["subtests"]) != sorted(focused["subtests"]):
+                raise RuntimeError("candidate regression subtest coverage changed")
             if regression["failures"]:
                 summary = "candidate failed the focused regression"
             else:
@@ -312,6 +317,8 @@ def verify(args):
                 if (
                     baseline["errors"]
                     or sorted(baseline["ids"]) != sorted(suite["ids"])
+                    or sorted(baseline["subtests"]) != sorted(suite["subtests"])
+                    or not set(focused["subtests"]).issubset(suite["subtests"])
                     or suite["ids"].count(test_id) != 1
                     or suite["errors"]
                     or suite["skipped"]

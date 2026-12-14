@@ -57,6 +57,10 @@ class StalePairingReceipt(PairingError):
     """A receipt from an earlier pairing attempt, safe to poll past."""
 
 
+class ConnectionUnconfirmed(PairingError):
+    """A matching receipt proves consumption, even when the list was unavailable."""
+
+
 def parse_instinct_contact(value: str) -> str:
     value = value.strip()
     if re.fullmatch(r"\+[1-9][0-9]{7,14}", value):
@@ -166,7 +170,7 @@ def parse_phone_receipt(raw: str, expected_nonce: str) -> int:
     if receipt.get("nonce") != expected_nonce:
         raise StalePairingReceipt("the phone returned an earlier pairing receipt")
     if status != "connected":
-        raise PairingError("the phone could not connect to the supervisor")
+        raise ConnectionUnconfirmed("the phone could not connect to the supervisor")
     return jobs
 
 
@@ -429,7 +433,9 @@ def pair(
                     return jobs
                 except StalePairingReceipt:
                     pass
-                except (OSError, PairingError):
+                except ConnectionUnconfirmed:
+                    raise
+                except (OSError, UnicodeError, PairingError):
                     _clear_staged_pair(device, temporary, copy_to, runner)
                     raise
             sleeper(1)
