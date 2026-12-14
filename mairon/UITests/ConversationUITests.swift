@@ -11,7 +11,7 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(tabs.buttons["Queue"].isSelected)
         XCTAssertFalse(app.buttons["supervisor-submit"].exists)
         XCTAssertTrue(app.staticTexts["supervisor-queue-state"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["new-work"].exists)
+        XCTAssertTrue(app.buttons["new-work"].exists)
         XCTAssertEqual(tabs.buttons.count, 4)
         let trackedTile = app.buttons["tracked-work-tile"]
         XCTAssertTrue(trackedTile.waitForExistence(timeout: 5))
@@ -64,7 +64,10 @@ final class ConversationUITests: XCTestCase {
             add(shot)
         }
         tabs.buttons["Chat"].tap()
-        let taskEntry = app.buttons["start-tracked-task"]
+        XCTAssertFalse(app.buttons["start-tracked-task"].exists)
+        XCTAssertFalse(app.buttons["Check"].exists)
+        tabs.buttons["Queue"].tap()
+        let taskEntry = app.buttons["new-work"]
         XCTAssertTrue(taskEntry.waitForExistence(timeout: 5))
         taskEntry.tap()
         let goal = app.descendants(matching: .any)["supervisor-goal"]
@@ -76,7 +79,7 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(submit.isEnabled)
         XCTAssertTrue(app.staticTexts["supervisor-submit-status"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
-        XCTAssertTrue(tabs.buttons["Chat"].isSelected)
+        XCTAssertTrue(tabs.buttons["Queue"].isSelected)
     }
 
     private func launch(_ scenario: String) -> XCUIApplication {
@@ -233,7 +236,10 @@ final class ConversationUITests: XCTestCase {
     func testStartTrackedTaskWorkerSelectionAndStatus() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
-        app.buttons["start-tracked-task"].tap()
+        XCTAssertFalse(app.buttons["start-tracked-task"].exists)
+        XCTAssertFalse(app.buttons["Check"].exists)
+        openTab(app, "Queue")
+        app.buttons["new-work"].tap()
         let worker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worker")).firstMatch
         XCTAssertTrue(worker.waitForExistence(timeout: 5))
         snap("tracked-task-form-initial")
