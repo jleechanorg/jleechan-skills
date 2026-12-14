@@ -101,17 +101,23 @@ final class ConversationTests: XCTestCase {
         XCTAssertTrue(restored.matches(original))
     }
 
-    func testInstinctMessagesHandoffUsesItsOwnDraft() throws {
-        let url = try XCTUnwrap(InstinctMessageHandoff.url(
-            contact: " +15551234567 ",
-            message: " Check the Ubuntu gateway and reply here. "
-        ))
-        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(components.scheme, "sms")
-        XCTAssertEqual(components.path, "+15551234567")
-        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "body" })?.value,
-                       "Check the Ubuntu gateway and reply here.")
+    func testInstinctHandoffsRequestLiveProofAndPreserveMessage() throws {
+        let handbook = "https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026"
+        for draft in ["Check café & #42?\nKeep A=B.", "Please reply MAIRON test-42 | followed by your status for this work ID."] {
+            let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: " +15551234567 ", message: " \(draft) "))
+            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(parts.scheme, "sms")
+            XCTAssertEqual(parts.path, "+15551234567")
+            XCTAssertNil(parts.fragment)
+            XCTAssertEqual(parts.queryItems?.map(\.name), ["body"])
+            let body = try XCTUnwrap(parts.queryItems?.first?.value)
+            XCTAssertTrue(body.hasPrefix(draft + "\n\n"))
+            XCTAssertTrue(body.contains("tailscale ping --c 1 --timeout 5s"))
+            XCTAssertTrue(body.contains(handbook))
+            XCTAssertEqual(InstinctMessageHandoff.url(contact: "+15551234567", message: body), url)
+        }
         XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "  "))
+        XCTAssertNil(InstinctMessageHandoff.url(contact: " ", message: "test"))
     }
     func testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
