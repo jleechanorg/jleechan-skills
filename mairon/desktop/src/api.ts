@@ -3,9 +3,12 @@ export type CmuxWorkspace = {
   id: string;
   label: string;
   status: string | null;
+  attention?: "needs_attention" | "clear";
+  branch?: string | null;
+  latest_activity_at?: number | null;
   status_state: "fresh" | "stale" | "unavailable";
   status_observed_at: number | null;
-  reason: "cmux_unavailable" | "timeout" | "unsupported_response" | "busy" | "status_source_not_read_only" | null;
+  reason: "cmux_unavailable" | "timeout" | "unsupported_response" | "busy" | null;
 };
 export type CmuxWorkspaceSnapshot = {
   config_state: "unconfigured" | "ready" | "error";

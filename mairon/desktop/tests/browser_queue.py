@@ -81,8 +81,9 @@ async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=
             cmux["config_revision"] += 1
             cmux["config_state"] = "ready"
             cmux["workspaces"] = [
-                {**item, "status": None, "status_state": "unavailable",
-                 "status_observed_at": None, "reason": "status_source_not_read_only"}
+                {**item, "status": "No unread alerts", "attention": "clear", "branch": None,
+                 "latest_activity_at": None, "status_state": "fresh",
+                 "status_observed_at": int(time.time()), "reason": None}
                 for item in body["workspaces"]
             ]
             await request.fulfill(
@@ -166,16 +167,19 @@ async def main():
         assert "Chat conversations and work outside this supervisor are not counted here." in await page.locator(".content").inner_text()
         await context.close()
 
-        # Explicit cmux authorization stays separate; the installed status API
-        # is not called because it can persist expired workspace state.
+        # Explicit cmux authorization stays separate; rows are a read-only
+        # activity feed (branch, latest activity, attention) with no terminal text.
         context, page = await new_page(browser)
         authorized_workspace = {
             "id": "00000000-0000-4000-8000-000000000001",
             "label": "Build machine",
-            "status": None,
-            "status_state": "unavailable",
-            "status_observed_at": None,
-            "reason": "status_source_not_read_only",
+            "status": "Needs attention",
+            "attention": "needs_attention",
+            "branch": "feature/synthetic",
+            "latest_activity_at": int(time.time()) - 120,
+            "status_state": "fresh",
+            "status_observed_at": int(time.time()),
+            "reason": None,
         }
         await install_routes(
             page,
@@ -185,10 +189,11 @@ async def main():
         )
         await page.goto(BASE)
         await page.get_by_text("Build machine", exact=True).wait_for()
-        assert await page.get_by_text("Status unavailable · installed cmux status API can change workspace state", exact=True).count() == 1
+        assert await page.get_by_text("CMUX status · Needs attention", exact=True).count() == 1
+        assert await page.get_by_text("Branch feature/synthetic", exact=False).count() == 1
         assert await page.locator(".stat").filter(has_text="Decisions").count() == 1
-        assert "status stays unavailable because the installed cmux status api can change expired workspace state" in (await page.locator(".content").inner_text()).lower()
-        status_name = re.compile(r"CMUX workspace Build machine.*Status unavailable · installed cmux status API can change workspace state")
+        assert "no terminal text or commands" in (await page.locator(".content").inner_text()).lower()
+        status_name = re.compile(r"CMUX workspace Build machine.*CMUX status · Needs attention")
         await page.get_by_role("status", name=status_name).wait_for()
         await context.close()
 
@@ -202,7 +207,7 @@ async def main():
         await page.get_by_label("Workspace label").fill("Linux tools")
         await page.get_by_role("button", name="Authorize workspace").click()
         await page.get_by_text("Linux tools", exact=True).wait_for()
-        assert await page.get_by_text("Status unavailable · installed cmux status API can change workspace state", exact=True).count() == 1
+        assert await page.get_by_text("CMUX status · No unread alerts", exact=True).count() == 1
         assert len(state["cmux_saves"]) == 1
         assert state["cmux_saves"][0]["expected_revision"] == 0
         assert state["cmux_saves"][0]["workspaces"] == [

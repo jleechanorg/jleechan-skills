@@ -12,16 +12,20 @@ from unittest.mock import patch
 
 from mairon.desktop.server import (
     MAX_CHAT_REQUEST,
+    CmuxReadError,
     CmuxWorkspaceStore,
     MAX_MEDIA_UPLOAD,
     ServerConfigurationError,
     create_handler,
+    cmux_read_argv,
+    read_cmux_activity,
     read_private_value,
 )
 
 CHAT_BEARER = "c" * 40
 WORK_BEARER = "w" * 40
 WORK_ORIGIN = "https://work.example.test:8443"
+OTHER_WORKSPACE = "00000000-0000-4000-8000-0000000000ff"
 
 
 class FakeChat:
@@ -451,7 +455,18 @@ class MaironDesktopServerTests(unittest.TestCase):
 
 
 class MaironCmuxWorkspaceTests(unittest.TestCase):
+    cmux_error = None
+
+    def cmux_activity(self, ids):
+        if self.cmux_error:
+            raise CmuxReadError(self.cmux_error)
+        return {
+            item: {"branch": "feature/x", "latest_activity_at": 1700000000, "attention": "needs_attention"}
+            for item in ids
+        } | {OTHER_WORKSPACE: {"branch": "other", "latest_activity_at": 1, "attention": "clear"}}
+
     def setUp(self):
+        self.cmux_error = None
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
@@ -467,6 +482,7 @@ class MaironCmuxWorkspaceTests(unittest.TestCase):
                 WORK_ORIGIN,
                 WORK_BEARER,
                 cmux_config_path=self.config,
+                cmux_reader=lambda ids: self.cmux_activity(ids),
             ),
         )
         self.server.daemon_threads = True
@@ -552,16 +568,73 @@ class MaironCmuxWorkspaceTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         result = json.loads(body)
-        self.assertEqual(result["state"], "partial")
+        self.assertEqual(result["state"], "ready")
         self.assertEqual(len(result["workspaces"]), 1)
         row = result["workspaces"][0]
-        self.assertEqual((row["id"], row["label"], row["status"]), (authorized["id"], "Build", None))
-        self.assertEqual(row["status_state"], "unavailable")
-        self.assertEqual(row["reason"], "status_source_not_read_only")
+        self.assertEqual((row["id"], row["label"]), (authorized["id"], "Build"))
+        self.assertEqual(row["status_state"], "fresh")
+        self.assertEqual((row["branch"], row["attention"]), ("feature/x", "needs_attention"))
+        self.assertEqual(row["latest_activity_at"], 1700000000)
+        self.assertIsNone(row["reason"])
         self.assertIsInstance(result["observed_at"], int)
-        self.assertIsNone(row["status_observed_at"])
+        self.assertEqual(row["status_observed_at"], result["observed_at"])
+        self.assertNotIn(OTHER_WORKSPACE, body.decode())
         self.assertNotIn(str(self.config), body.decode())
         self.assertNotIn("terminal", body.decode().lower())
+
+    def test_cmux_read_failure_marks_rows_unavailable_without_losing_authorization(self):
+        authorized = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([authorized])
+        self.cmux_error = "timeout"
+        result = json.loads(self.read_status()[2])
+        self.assertEqual(result["state"], "partial")
+        row = result["workspaces"][0]
+        self.assertEqual((row["label"], row["status_state"], row["reason"]), ("Build", "unavailable", "timeout"))
+        self.assertIsNone(row["branch"])
+
+    def test_cmux_feed_runs_only_allowlisted_read_commands_and_returns_only_activity_fields(self):
+        wanted = "00000000-0000-4000-8000-000000000001"
+        calls = []
+
+        def spy(argv):
+            calls.append(list(argv))
+            if argv == cmux_read_argv("workspace-list"):
+                return json.dumps({"workspaces": [
+                    {"id": wanted.upper(), "title": "TITLE-LEAK", "latest_conversation_message": "TEXT-LEAK",
+                     "latest_submitted_message": "TEXT-LEAK", "latest_submitted_at": "2026-12-14T18:32:03.756Z"},
+                    {"id": OTHER_WORKSPACE, "title": "other", "latest_submitted_at": "2026-12-14T18:32:03Z"},
+                ]})
+            if argv == cmux_read_argv("list-notifications"):
+                return json.dumps([
+                    {"workspace_id": wanted.upper(), "is_read": True, "body": "BODY-LEAK"},
+                    {"workspace_id": OTHER_WORKSPACE, "is_read": False, "body": "BODY-LEAK"},
+                ])
+            return "tab=x\ngit_branch=main\nstatus_count=1\n  claude_code=TEXT-LEAK\nlog_count=0\n"
+
+        result = read_cmux_activity([wanted], spy)
+        self.assertEqual(list(result), [wanted])
+        self.assertEqual(result[wanted]["attention"], "clear")
+        self.assertEqual(result[wanted]["branch"], "main")
+        self.assertNotIn("LEAK", json.dumps(result))
+        allowed = {
+            ("--json", "workspace", "list"),
+            ("--json", "list-notifications"),
+            ("sidebar-state", "--workspace", wanted),
+        }
+        self.assertEqual({tuple(call) for call in calls}, allowed)
+        mutating = {"set-status", "clear-status", "status", "notify", "rpc", "workspace.status.get", "send", "close"}
+        self.assertFalse(mutating & {token for call in calls for token in call})
+
+    def test_cmux_read_argv_refuses_anything_outside_the_allowlist(self):
+        for command, identifier in (("set-status", ""), ("rpc", ""), ("sidebar-state", "not-a-uuid"), ("sidebar-state", "--x")):
+            with self.assertRaises(CmuxReadError):
+                cmux_read_argv(command, identifier)
+
+    def test_cmux_feed_rejects_unexpected_shapes(self):
+        with self.assertRaises(CmuxReadError):
+            read_cmux_activity(["00000000-0000-4000-8000-000000000001"], lambda _argv: "[]")
+        with self.assertRaises(CmuxReadError):
+            read_cmux_activity(["00000000-0000-4000-8000-000000000001"], lambda _argv: "not json")
 
     def test_cmux_status_read_rejects_cross_site_or_unmarked_gets(self):
         self.assertEqual(

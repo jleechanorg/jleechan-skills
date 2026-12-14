@@ -6,6 +6,7 @@ import argparse
 import base64
 import binascii
 from contextlib import contextmanager
+from datetime import datetime
 import fcntl
 import hmac
 import http.client
@@ -14,8 +15,10 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import ssl
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -45,9 +48,106 @@ _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{32,512}\Z")
 _CMUX_LABEL = re.compile(r"[^\x00-\x1f\x7f]{1,80}\Z")
 MAX_CMUX_CONFIG_BYTES = 8192
 MAX_CMUX_WORKSPACES = 16
-# cmux 0.65.2's workspace.status.get can clear and persist expired overrides.
-# Keep the route disabled until a side-effect-free status API is verified.
-CMUX_STATUS_DISABLED_REASON = "status_source_not_read_only"
+CMUX_READ_TIMEOUT = 5
+MAX_CMUX_OUTPUT = 4 * 1024 * 1024
+# cmux 0.65.2's workspace.status.get can clear and persist expired overrides, so
+# it is never called. The feed uses only these list and dump commands; any other
+# argument vector is refused before a process starts.
+_UUID = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
+)
+_GIT_BRANCH = re.compile(r"[A-Za-z0-9._/@+-]{1,200}\Z")
+
+
+class CmuxReadError(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def cmux_read_argv(command: str, workspace_id: str = "") -> list[str]:
+    if command == "workspace-list":
+        return ["--json", "workspace", "list"]
+    if command == "list-notifications":
+        return ["--json", "list-notifications"]
+    if command == "sidebar-state" and _UUID.fullmatch(workspace_id):
+        return ["sidebar-state", "--workspace", workspace_id]
+    raise CmuxReadError("unsupported_response")
+
+
+def run_cmux_read(argv: list[str]) -> str:
+    """Run one allowlisted read-only cmux command and return its stdout."""
+    binary = shutil.which("cmux")
+    if binary is None:
+        raise CmuxReadError("cmux_unavailable")
+    try:
+        done = subprocess.run(
+            [binary, *argv],
+            capture_output=True,
+            timeout=CMUX_READ_TIMEOUT,
+            env={**os.environ, "CMUX_QUIET": "1"},
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CmuxReadError("timeout") from exc
+    except OSError as exc:
+        raise CmuxReadError("cmux_unavailable") from exc
+    if done.returncode != 0:
+        raise CmuxReadError("cmux_unavailable")
+    if len(done.stdout) > MAX_CMUX_OUTPUT:
+        raise CmuxReadError("unsupported_response")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def _epoch(value) -> Optional[int]:  # noqa: UP045 -- Python 3.9 support
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return None
+    return int(stamp.timestamp())
+
+
+def read_cmux_activity(ids, runner=run_cmux_read) -> dict:
+    """Return branch, latest activity and attention for the given UUIDs only.
+
+    Titles, messages, notification bodies and terminal text are never copied.
+    """
+    wanted = {item.lower() for item in ids}
+    try:
+        listing = json.loads(runner(cmux_read_argv("workspace-list")))
+        notifications = json.loads(runner(cmux_read_argv("list-notifications")))
+    except json.JSONDecodeError as exc:
+        raise CmuxReadError("unsupported_response") from exc
+    if not isinstance(listing, dict) or not isinstance(listing.get("workspaces"), list):
+        raise CmuxReadError("unsupported_response")
+    if not isinstance(notifications, list):
+        raise CmuxReadError("unsupported_response")
+    unread = {
+        str(item.get("workspace_id", "")).lower()
+        for item in notifications
+        if isinstance(item, dict) and item.get("is_read") is False
+    }
+    rows = {}
+    for item in listing["workspaces"]:
+        identifier = str(item.get("id", "")).lower() if isinstance(item, dict) else ""
+        if identifier not in wanted:
+            continue
+        branch = None
+        for line in runner(cmux_read_argv("sidebar-state", identifier)).splitlines():
+            key, _, value = line.partition("=")
+            if key == "git_branch" and value != "none" and _GIT_BRANCH.fullmatch(value):
+                branch = value
+        rows[identifier] = {
+            "branch": branch,
+            "latest_activity_at": _epoch(item.get("latest_submitted_at")),
+            "attention": "needs_attention" if identifier in unread else "clear",
+        }
+    return rows
 
 
 class CmuxConfigError(ValueError):
@@ -61,9 +161,10 @@ class CmuxRevisionConflict(ValueError):
 class CmuxWorkspaceStore:
     """Show explicitly authorized cmux workspaces without mutating them."""
 
-    def __init__(self, path: Path, now=time.time):
+    def __init__(self, path: Path, now=time.time, reader=read_cmux_activity):
         self.path = path
         self.now = now
+        self.reader = reader
         self.lock = threading.RLock()
         self.revision = 0
         self.authorized: dict[str, str] = {}
@@ -275,22 +376,41 @@ class CmuxWorkspaceStore:
                     return {"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": now, "workspaces": []}
                 if not rows:
                     return {"config_state": "ready", "state": "empty", "config_revision": revision, "observed_at": now, "workspaces": []}
-                unavailable_rows = [
-                    {
+                try:
+                    activity = self.reader([item["id"] for item in rows])
+                    failure = None
+                except CmuxReadError as exc:
+                    activity, failure = {}, exc.reason
+                result_rows = []
+                for item in rows:
+                    seen = activity.get(item["id"])
+                    if seen is None:
+                        result_rows.append({
+                            **item,
+                            "status": None,
+                            "branch": None,
+                            "latest_activity_at": None,
+                            "status_state": "unavailable",
+                            "status_observed_at": None,
+                            "reason": failure or "unsupported_response",
+                        })
+                        continue
+                    result_rows.append({
                         **item,
-                        "status": None,
-                        "status_state": "unavailable",
-                        "status_observed_at": None,
-                        "reason": CMUX_STATUS_DISABLED_REASON,
-                    }
-                    for item in rows
-                ]
+                        "status": "Needs attention" if seen["attention"] == "needs_attention" else "No unread alerts",
+                        "attention": seen["attention"],
+                        "branch": seen["branch"],
+                        "latest_activity_at": seen["latest_activity_at"],
+                        "status_state": "fresh",
+                        "status_observed_at": now,
+                        "reason": None,
+                    })
                 return {
                     "config_state": "ready",
-                    "state": "partial",
+                    "state": "ready" if all(r["status_state"] == "fresh" for r in result_rows) else "partial",
                     "config_revision": revision,
                     "observed_at": now,
-                    "workspaces": unavailable_rows,
+                    "workspaces": result_rows,
                 }
 
 
@@ -512,6 +632,7 @@ def create_handler(
     chat_port: int = CHAT_PORT,
     cmux_config_path: Path = CMUX_WORKSPACES_PATH,
     cmux_now=time.time,
+    cmux_reader=read_cmux_activity,
 ):
     dist = dist.resolve(strict=True)
     if not dist.is_dir():
@@ -521,7 +642,7 @@ def create_handler(
     work_host = parsed_work_origin.hostname
     if not work_host or parsed_work_origin.scheme != "https":
         raise ServerConfigurationError("private work origin is invalid")
-    cmux_store = CmuxWorkspaceStore(cmux_config_path, now=cmux_now)
+    cmux_store = CmuxWorkspaceStore(cmux_config_path, now=cmux_now, reader=cmux_reader)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironLocal/1"

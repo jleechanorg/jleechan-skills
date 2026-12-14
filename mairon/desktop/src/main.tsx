@@ -71,9 +71,7 @@ const unavailableStatus = (reason: CmuxWorkspace["reason"]) =>
       ? "Status unavailable · cmux returned an unsupported status"
       : reason === "busy"
         ? "Status unavailable · too many cmux refreshes are running"
-        : reason === "status_source_not_read_only"
-          ? "Status unavailable · installed cmux status API can change workspace state"
-          : "Status unavailable · cmux is unreachable";
+        : "Status unavailable · cmux is unreachable";
 
 function CmuxWorkspaceSection({
   snapshot,
@@ -158,7 +156,7 @@ function CmuxWorkspaceSection({
       <div className="cmux-heading">
         <div>
           <h2 id="cmux-workspaces-heading">cmux workspaces</h2>
-          <p className="muted">Workspace names are stored locally for work you explicitly authorize. Status stays unavailable because the installed cmux status API can change expired workspace state. This is separate from supervisor jobs and human decisions.</p>
+          <p className="muted">Workspace names are stored locally for work you explicitly authorize. Read-only activity only: branch, latest activity and whether it needs attention. No terminal text or commands. This is separate from supervisor jobs and human decisions.</p>
         </div>
         <button
           className="link"
@@ -203,6 +201,12 @@ function CmuxWorkspaceSection({
                   <span role="status" aria-label={`CMUX workspace ${row.label}. ${stateText}.${checkedAt}`}>
                     {stateText}
                   </span>
+                  {row.status_state !== "unavailable" && (
+                    <small>
+                      Branch {row.branch ?? "unknown"} · Latest activity{" "}
+                      {row.latest_activity_at ? when(row.latest_activity_at) : "unknown"}
+                    </small>
+                  )}
                   {row.status_observed_at !== null && (
                     <small>Last successful status check {when(row.status_observed_at)}</small>
                   )}
