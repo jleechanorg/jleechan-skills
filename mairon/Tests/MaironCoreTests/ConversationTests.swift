@@ -142,6 +142,8 @@ final class ConversationTests: XCTestCase {
             let body = try XCTUnwrap(parts.queryItems?.first(where: { $0.name == "body" })?.value)
             XCTAssertEqual(body.components(separatedBy: "\n").first, "MAIRON \(id)")
             XCTAssertTrue(body.contains("MAIRON \(id) | <your reply>"))
+            XCTAssertEqual(body.components(separatedBy: "\n").count, 7, "five-line header, blank line, then the message")
+            XCTAssertTrue(body.hasSuffix("\n\nStatus?"))
         }
         for id in ["id\nother", "id\rother", "id\u{0085}other", "id\u{2028}other",
                    "id\u{2029}other", "id|other", "id\u{0001}other"] {
