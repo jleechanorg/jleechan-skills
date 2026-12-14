@@ -302,8 +302,7 @@ def retry_now(args):
     elif not args.kick:
         sys.exit("retry-now needs the config's state_dir with a receipts.sqlite3 from an earlier tick")
     if not updated and not args.kick:
-        print(f"{args.repo}#{args.pr} is not in the receipts database; no retry was scheduled")
-        return
+        sys.exit(f"{args.repo}#{args.pr} is not in the receipts database; no retry was scheduled")
     if args.kick:
         label, service = lane_targets(args.name)
         uid = os.getuid()

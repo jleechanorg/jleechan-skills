@@ -261,12 +261,13 @@ class RoundTest(unittest.TestCase):
             db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
             db.execute("INSERT INTO target VALUES ('base/project', 99, 9e12)")
 
-        output = io.StringIO()
-        with patch.object(round_cli.subprocess, "run") as run, redirect_stdout(output):
-            self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
+        with patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaises(SystemExit) as exc:
+                self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
         run.assert_not_called()
-        self.assertIn("not in the receipts database", output.getvalue())
-        self.assertIn("no retry was scheduled", output.getvalue())
+        self.assertIn("not in the receipts database", str(exc.exception))
+        self.assertIn("no retry was scheduled", str(exc.exception))
+        self.assertEqual(exc.exception.code, "base/project#12 is not in the receipts database; no retry was scheduled")
         with sqlite3.connect(state / "receipts.sqlite3") as db:
             self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)
 
