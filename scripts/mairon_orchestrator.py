@@ -16,17 +16,111 @@ import re
 import shutil
 import stat
 import subprocess
+import shlex
 import tempfile
 import threading
+import time
 import uuid
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover - Python < 3.9
+    ZoneInfo = None
+
+ENGINES = ("codex", "claude")
+USAGE_LIMIT = re.compile(
+    r"usage[ _]limit|(?:weekly|daily|hourly|session|5-hour) limit", re.IGNORECASE
+)
+USAGE_LIMIT_REASON = "usage limit reported"
+_CLOCK = r"(\d{1,2})(?::(\d\d))?\s*([AaPp][Mm])"
+_RESET_EPOCH = re.compile(r"\|(\d{10})\b")
+_RESET_DATE = re.compile(
+    r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?"
+    + _CLOCK
+    + r"(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+-]+)+)\))?"
+)
+_RESET_TIME = re.compile(
+    r"(?:resets?|again|until)\s+(?:at\s+)?" + _CLOCK + r"(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+-]+)+)\))?",
+    re.IGNORECASE,
+)
+MAX_TASK_ATTEMPTS = 5
+TASK_ID_STATES = ("accepted", "running", "succeeded", "failed", "interrupted", "unavailable")
+OUTPUT_TAIL = 4000
 
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
 MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
+
+
+def _zone(name):
+    if name and ZoneInfo is not None:
+        try:
+            return ZoneInfo(name)
+        except Exception:  # noqa: BLE001 - unknown zone name; treat as unparseable
+            return None
+    return datetime.now().astimezone().tzinfo
+
+
+def _clock_hour(hour, minute, meridiem):
+    hour = int(hour)
+    if not 1 <= hour <= 12:
+        return None
+    return hour % 12 + (12 if meridiem.lower() == "pm" else 0), int(minute or 0)
+
+
+def parse_usage_limit_reset(text, now=None):
+    """Return the epoch second at which a usage-limit message says the lane resets.
+
+    Returns None when the message carries no parseable future time, so the caller
+    keeps the latch until an operator clears it.
+    """
+    now = time.time() if now is None else now
+    epoch = _RESET_EPOCH.search(text)
+    if epoch and int(epoch.group(1)) > now:
+        return int(epoch.group(1))
+    zone_now = datetime.fromtimestamp(now).astimezone()
+    match = _RESET_DATE.search(text)
+    if match:
+        month = match.group(1)[:3].title()
+        try:
+            number = datetime.strptime(month, "%b").month
+        except ValueError:
+            number = None
+        clock = _clock_hour(match.group(4), match.group(5), match.group(6))
+        zone = _zone(match.group(7))
+        if number and clock and zone:
+            year = int(match.group(3)) if match.group(3) else zone_now.year
+            try:
+                moment = datetime(year, number, int(match.group(2)), *clock, tzinfo=zone)
+                if not match.group(3) and moment.timestamp() <= now:
+                    moment = moment.replace(year=year + 1)
+            except ValueError:
+                moment = None
+            if moment and moment.timestamp() > now:
+                return int(moment.timestamp())
+    match = _RESET_TIME.search(text)
+    if match:
+        clock = _clock_hour(match.group(1), match.group(2), match.group(3))
+        zone = _zone(match.group(4))
+        if clock and zone:
+            local = datetime.fromtimestamp(now, zone)
+            moment = local.replace(hour=clock[0], minute=clock[1], second=0, microsecond=0)
+            if moment.timestamp() <= now:
+                moment += timedelta(days=1)
+            return int(moment.timestamp())
+    return None
+
+
+def usage_limit_in(text, now=None):
+    """None when text is not a usage-limit message, else (reason, reset epoch or None)."""
+    if not USAGE_LIMIT.search(text):
+        return None
+    return USAGE_LIMIT_REASON, parse_usage_limit_reset(text, now)
 
 
 class AdapterError(Exception):
@@ -90,7 +184,8 @@ def repository_identity(repo):
 class Ledger:
     """Owner-only turn and per-lane recent-thread storage."""
 
-    def __init__(self, state_dir: Path, scope):
+    def __init__(self, state_dir: Path, scope, clock=time.time):
+        self.clock = clock
         self.directory = state_dir
         self.path = state_dir / "turns.json"
         self.lock = threading.RLock()
@@ -118,6 +213,10 @@ class Ledger:
             raise AdapterError("orchestrator state contains work for another lane")
         if any(lane != scope["lane"] for lane in self.data["threads"]):
             raise AdapterError("orchestrator state contains context for another lane")
+        if any(lane != scope["lane"] for lane in self.data["unavailable_until"]):
+            raise AdapterError(
+                "orchestrator state contains availability for another lane"
+            )
         if any(lane != scope["lane"] for lane in self.data["unavailable"]):
             raise AdapterError(
                 "orchestrator state contains availability for another lane"
@@ -150,7 +249,10 @@ class Ledger:
         ):
             raise AdapterError("orchestrator state is invalid")
         data.setdefault("unavailable", {})
-        if not isinstance(data["unavailable"], dict):
+        data.setdefault("unavailable_until", {})
+        if not isinstance(data["unavailable"], dict) or not isinstance(
+            data["unavailable_until"], dict
+        ):
             raise AdapterError("orchestrator availability state is invalid")
         return data
 
@@ -183,6 +285,25 @@ class Ledger:
     def unavailable(self, lane):
         with self.lock:
             return lane in self.data["unavailable"]
+
+    def latch_expired(self, lane):
+        """True when the lane's latch carries a reset time that has passed."""
+        with self.lock:
+            until = self.data["unavailable_until"].get(lane)
+            return (
+                lane in self.data["unavailable"]
+                and isinstance(until, (int, float))
+                and until <= self.clock()
+            )
+
+    def mark_unavailable(self, lane, reason, until=None):
+        with self.lock:
+            self.data["unavailable"][lane] = reason
+            if until:
+                self.data["unavailable_until"][lane] = until
+            else:
+                self.data["unavailable_until"].pop(lane, None)
+            self._save()
 
     def create(self, identifier, lane, text, attachments):
         with self.lock:
@@ -221,7 +342,13 @@ class Ledger:
             self._save()
 
     def finish(
-        self, identifier, state, reply=None, thread_id=None, unavailable_reason=None
+        self,
+        identifier,
+        state,
+        reply=None,
+        thread_id=None,
+        unavailable_reason=None,
+        unavailable_until=None,
     ):
         with self.lock:
             item = self.data["turns"][identifier]
@@ -231,13 +358,29 @@ class Ledger:
                 self.data["threads"][item["lane"]] = thread_id
             if unavailable_reason:
                 self.data["unavailable"][item["lane"]] = unavailable_reason
+                if unavailable_until:
+                    self.data["unavailable_until"][item["lane"]] = unavailable_until
+                else:
+                    self.data["unavailable_until"].pop(item["lane"], None)
             self._save()
 
 
 class Orchestrator:
     def __init__(
-        self, state_file, lane, repo, codex="codex", run=subprocess.run, dispatch=True
+        self,
+        state_file,
+        lane,
+        repo,
+        codex="codex",
+        run=subprocess.run,
+        dispatch=True,
+        engine="codex",
+        clock=time.time,
     ):
+        if engine not in ENGINES:
+            raise AdapterError("engine is invalid")
+        self.engine = engine
+        self.clock = clock
         self.state_file = Path(state_file)
         self.lane = lane
         self.repo = Path(repo).resolve(strict=True)
@@ -271,18 +414,21 @@ class Orchestrator:
             or not os.path.isfile(resolved)
             or not os.access(resolved, os.X_OK)
         ):
-            raise AdapterError("configured Codex executable is unavailable")
+            raise AdapterError("configured engine executable is unavailable")
         self.codex = resolved
         self.image_supported = False
         state_dir = self.state_file.parent / (
             "." + self.state_file.name + ".orchestrator"
         )
-        self.ledger = Ledger(state_dir, scope)
+        self.ledger = Ledger(state_dir, scope, clock)
         self.jobs = queue.Queue()
         self.dispatch = dispatch
         self.worker = None
+        self.tasks = None
+        self.decision_transports = {}
         if not dispatch:
             return
+        self.recheck_expired_latch()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
         with self.ledger.lock:
@@ -300,11 +446,26 @@ class Orchestrator:
     def response(self, item):
         return {key: item[key] for key in ("id", "text", "state", "reply", "lane")}
 
+    def recheck_expired_latch(self):
+        """Clear a usage-limit latch whose reset time has passed, after a login recheck."""
+        if self.ledger.latch_expired(self.lane):
+            return self.clear_unavailable(requeue=self.dispatch)
+        return False
+
     def ping(self):
+        self.recheck_expired_latch()
         if self.ledger.unavailable(self.lane):
             return False
         if not self.login_status():
             return False
+        if self.engine == "claude":
+            self.image_supported = False
+            return {
+                "ok": True,
+                "attachments": False,
+                "multiple_attachments": False,
+                "attachment_kinds": [],
+            }
         try:
             help_result = self.run(
                 [self.codex, "exec", "--help"],
@@ -331,7 +492,7 @@ class Orchestrator:
     def login_status(self):
         try:
             result = self.run(
-                [self.codex, "login", "status"],
+                [self.codex, "auth" if self.engine == "claude" else "login", "status"],
                 cwd=self.repo,
                 capture_output=True,
                 text=True,
@@ -435,6 +596,7 @@ class Orchestrator:
             raise AdapterError("orchestrator dispatch is disabled")
         if attachments and not self.image_supported:
             raise UnsupportedAttachment("Codex image input is unavailable")
+        self.recheck_expired_latch()
         with self.ledger.lock:
             prepared, staging = self._prepare_attachments(identifier, attachments)
             old = self.ledger.data["turns"].get(identifier)
@@ -474,6 +636,7 @@ class Orchestrator:
             return False
         with self.ledger.lock:
             self.ledger.data["unavailable"].pop(self.lane, None)
+            self.ledger.data["unavailable_until"].pop(self.lane, None)
             self.ledger._save()
             resumable = [
                 identifier
@@ -512,28 +675,74 @@ class Orchestrator:
             finally:
                 self.jobs.task_done()
 
+    def _command(self, output, thread_id):
+        if self.engine == "claude":
+            command = [
+                self.codex,
+                "-p",
+                "--output-format",
+                "json",
+                "--permission-mode",
+                "acceptEdits",
+            ]
+            if thread_id:
+                command.extend(["--resume", thread_id])
+            return command
+        if thread_id:
+            return [self.codex, "exec", "resume", "--json", "-o", str(output), thread_id, "-"]
+        return [self.codex, "exec", "--json", "-o", str(output), "-"]
+
+    def _interpret(self, result, output):
+        """Return (reply, observed thread id, usage-limit (reason, reset) or None)."""
+        observed_thread, reply = None, ""
+        if self.engine == "claude":
+            for line in reversed((result.stdout or "").splitlines()):
+                try:
+                    frame = json.loads(line)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if isinstance(frame, dict) and frame.get("type") == "result":
+                    if isinstance(frame.get("result"), str) and not frame.get("is_error"):
+                        reply = frame["result"].strip()
+                    value = frame.get("session_id")
+                    try:
+                        if str(uuid.UUID(value)) == value:
+                            observed_thread = value
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                    break
+        else:
+            for line in result.stdout.splitlines():
+                try:
+                    frame = json.loads(line)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if isinstance(frame, dict) and frame.get("type") == "thread.started":
+                    value = frame.get("thread_id")
+                    try:
+                        if str(uuid.UUID(value)) == value:
+                            observed_thread = value
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+            reply = output.read_text(encoding="utf-8").strip() if output.is_file() else ""
+        limit = None
+        if not reply or result.returncode:
+            limit = usage_limit_in(
+                f"{result.stdout or ''}\n{result.stderr or ''}", self.clock()
+            )
+        return reply, observed_thread, limit
+
     def _execute(self, identifier):
         item = self.ledger.get(identifier)
         if not item or item["state"] != "pending" or item["attempted"]:
             return
+        self.recheck_expired_latch()
         if self.ledger.unavailable(item["lane"]):
             return
         self.ledger.begin(identifier)
         thread_id = self.ledger.thread(item["lane"])
         output = self.ledger.directory / (identifier + ".reply")
-        if thread_id:
-            command = [
-                self.codex,
-                "exec",
-                "resume",
-                "--json",
-                "-o",
-                str(output),
-                thread_id,
-                "-",
-            ]
-        else:
-            command = [self.codex, "exec", "--json", "-o", str(output), "-"]
+        command = self._command(output, thread_id)
         attachments = item.get("attachments", [])
         attachment_root = self.ledger.directory / "attachments" / identifier
         for index, attachment in enumerate(attachments):
@@ -553,7 +762,6 @@ class Orchestrator:
                 self._remove_attachments(identifier)
                 return
             command.extend(["--image", str(path)])
-        observed_thread = None
         try:
             result = self.run(
                 command,
@@ -569,24 +777,14 @@ class Orchestrator:
                 timeout=None,
                 check=False,
             )
-            for line in result.stdout.splitlines():
-                try:
-                    frame = json.loads(line)
-                except (TypeError, json.JSONDecodeError):
-                    continue
-                if isinstance(frame, dict) and frame.get("type") == "thread.started":
-                    value = frame.get("thread_id")
-                    try:
-                        if str(uuid.UUID(value)) == value:
-                            observed_thread = value
-                    except (ValueError, TypeError, AttributeError):
-                        pass
-            reply = (
-                output.read_text(encoding="utf-8").strip() if output.is_file() else ""
-            )
+            reply, observed_thread, limit = self._interpret(result, output)
             current_thread = observed_thread or thread_id
             if result.returncode == 0 and reply and current_thread:
                 self.ledger.finish(identifier, "replied", reply, current_thread)
+            elif limit:
+                self.ledger.finish(
+                    identifier, "uncertain", None, current_thread, *limit
+                )
             elif result.returncode:
                 self.ledger.finish(
                     identifier,
@@ -602,7 +800,7 @@ class Orchestrator:
                 identifier,
                 "uncertain",
                 None,
-                observed_thread or thread_id,
+                thread_id,
                 "Codex exec failed; operator recheck required",
             )
         finally:
@@ -719,7 +917,17 @@ def main(argv=None):
         "--repo", required=True, type=Path, help="repository used as Codex cwd"
     )
     parser.add_argument("--port", type=int, default=18798)
-    parser.add_argument("--codex", default="codex", help="configured Codex executable")
+    parser.add_argument(
+        "--engine",
+        choices=ENGINES,
+        default="codex",
+        help="agent CLI this lane runs: codex exec or claude -p",
+    )
+    parser.add_argument(
+        "--codex",
+        default=None,
+        help="configured engine executable (default: the engine name)",
+    )
     parser.add_argument(
         "--clear-unavailable",
         action="store_true",
@@ -733,8 +941,9 @@ def main(argv=None):
             args.state,
             args.lane,
             args.repo,
-            args.codex,
+            args.codex or args.engine,
             dispatch=not args.clear_unavailable,
+            engine=args.engine,
         )
         if args.clear_unavailable:
             if not orchestrator.clear_unavailable(requeue=False):

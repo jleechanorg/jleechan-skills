@@ -10,7 +10,12 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from scripts.mairon_orchestrator import AdapterError, Orchestrator, create_handler
+from scripts.mairon_orchestrator import (
+    AdapterError,
+    Orchestrator,
+    create_handler,
+    parse_usage_limit_reset,
+)
 
 TOKEN = "a" * 48
 ID1 = "11111111-1111-4111-8111-111111111111"
@@ -515,6 +520,111 @@ class OrchestratorTests(unittest.TestCase):
         directory = self.service.ledger.directory
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.service.ledger.path.stat().st_mode & 0o777, 0o600)
+
+
+CLAUDE_SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+
+class LatchAndEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.state = self.root / "bearer"
+        self.state.write_text(TOKEN)
+        self.state.chmod(0o600)
+        self.exe = self.root / "agent"
+        self.exe.write_text("#!/bin/sh\nexit 0\n")
+        self.exe.chmod(0o700)
+        self.now = 1_800_000_000.0
+        self.calls = []
+        self.limit_text = None
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_fake(self, command, **kwargs):
+        self.calls.append(list(command))
+        if command[1:3] == ["auth", "status"] or command[1:3] == ["login", "status"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.limit_text:
+            body = json.dumps({"type": "result", "is_error": True, "result": self.limit_text})
+            return subprocess.CompletedProcess(command, 1, body, "")
+        body = json.dumps(
+            {"type": "result", "is_error": False, "result": "claude says hi", "session_id": CLAUDE_SESSION}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def service(self, engine="claude", dispatch=True):
+        return Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.run_fake,
+            dispatch=dispatch, engine=engine, clock=lambda: self.now,
+        )
+
+    def wait(self, service, state):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            item = service.status(ID1)
+            if item and item["state"] == state:
+                return item
+            time.sleep(0.01)
+        self.fail("turn did not reach " + state)
+
+    def test_claude_engine_runs_print_mode_and_resumes_its_session(self):
+        service = self.service()
+        self.assertTrue(service.ping()["ok"])
+        service.submit(ID1, "linux", "hello")
+        self.assertEqual(self.wait(service, "replied")["reply"], "claude says hi")
+        run = [c for c in self.calls if "-p" in c][0]
+        self.assertEqual(run[1:3], ["-p", "--output-format"])
+        self.assertNotIn("exec", run)
+        self.assertEqual(service.ledger.thread("linux"), CLAUDE_SESSION)
+        service.submit(ID2, "linux", "again")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any("--resume" in c for c in self.calls):
+            time.sleep(0.01)
+        self.assertIn(CLAUDE_SESSION, [c for c in self.calls if "--resume" in c][0])
+
+    def test_parseable_usage_limit_latch_expires_and_unparseable_persists(self):
+        self.limit_text = "You've hit your weekly limit · resets 7pm (America/Los_Angeles)"
+        service = self.service()
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        until = service.ledger.data["unavailable_until"]["linux"]
+        self.assertGreater(until, self.now)
+        self.assertEqual(service.ledger.data["unavailable"]["linux"], "usage limit reported")
+        self.assertFalse(service.ping())
+        self.now = until + 1
+        self.limit_text = None
+        self.assertTrue(service.ping()["ok"])
+        self.assertFalse(service.ledger.unavailable("linux"))
+        self.assertNotIn("linux", service.ledger.data["unavailable_until"])
+
+    def test_fresh_latch_without_reset_time_persists_until_operator_clears(self):
+        self.limit_text = "You've hit your usage limit. Try again later."
+        service = self.service()
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        self.assertNotIn("linux", service.ledger.data["unavailable_until"])
+        self.now += 10 * 86400
+        self.limit_text = None
+        self.assertFalse(service.ping())
+        self.assertTrue(service.clear_unavailable(requeue=False))
+        self.assertTrue(service.ping()["ok"])
+
+    def test_reset_time_formats(self):
+        now = 1_800_000_000.0
+        self.assertEqual(parse_usage_limit_reset("usage limit reached|1800003600", now), 1_800_003_600)
+        self.assertIsNone(parse_usage_limit_reset("usage limit reached|1700000000", now))
+        self.assertIsNone(parse_usage_limit_reset("You've hit your usage limit.", now))
+        stamp = parse_usage_limit_reset(
+            "You've hit your usage limit. Try again at Dec 18th, 2030 8:37 PM.", now
+        )
+        self.assertGreater(stamp, now)
+        self.assertEqual(
+            parse_usage_limit_reset("resets 7pm (America/Los_Angeles)", 1_800_000_000.0) % 3600, 0
+        )
 
 
 if __name__ == "__main__":
