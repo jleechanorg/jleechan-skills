@@ -280,6 +280,22 @@ class MaironDesktopServerTests(unittest.TestCase):
                 self.assertEqual(status, 400)
             self.assertEqual(len(FakeChat.requests), before)
 
+    def test_chat_proxy_outwaits_the_slowest_lane_operation(self):
+        # The bridge gives a Dot send up to 120 s (scripts/mairon_chat.py DotLane);
+        # a shorter proxy timeout turns a slow but healthy lane into a 502.
+        real, timeouts = http.client.HTTPConnection, []
+
+        def connection(host, port, timeout=None, **kwargs):
+            if port == self.chat.server_port:
+                timeouts.append(timeout)
+            return real(host, port, timeout=timeout, **kwargs)
+
+        with patch("mairon.desktop.server.http.client.HTTPConnection", connection):
+            status, _, _ = self.request("POST", "/v1/chat", b'{"op":"ping"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreater(timeouts[0], 120)
+
     def test_thread_and_guid_media_operations_are_validated_before_proxying(self):
         cursor = "v3:41:0a1b"
         valid = (
