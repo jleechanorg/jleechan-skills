@@ -88,23 +88,32 @@ class CodexaDocTests(unittest.TestCase):
             env.pop("CODEX_HOME", None)
             env.pop("CODEX_SQLITE_HOME", None)
 
-            # 1. Run setup block
-            setup_run = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", setup_block],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(setup_run.returncode, 0, setup_run.stderr)
+            # 1. Run setup block in bash (and zsh if available)
+            shells = [["bash", "--noprofile", "--norc", "-c"]]
+            if shutil.which("zsh"):
+                shells.append(["zsh", "--no-rcs", "-c"])
 
-            agents_md = codexa_home / "AGENTS.md"
-            self.assertTrue(agents_md.is_file())
-            self.assertFalse(agents_md.is_symlink())
-            self.assertEqual(agents_md.read_text(encoding="utf-8"), "")
-            self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
-            self.assertTrue((codexa_home / "auth.json").is_symlink())
-            self.assertEqual((codexa_home / "auth.json").resolve(), (fake_home / ".codex" / "auth.json").resolve())
-            self.assertTrue((codexa_home / "config.toml").is_symlink())
+            for shell_cmd in shells:
+                # Re-seed symlink before each shell's setup run
+                agents_md = codexa_home / "AGENTS.md"
+                if agents_md.exists() or agents_md.is_symlink():
+                    agents_md.unlink()
+                agents_md.symlink_to(original_agents)
+
+                setup_run = subprocess.run(
+                    shell_cmd + [setup_block],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(setup_run.returncode, 0, f"{shell_cmd[0]} setup stderr: {setup_run.stderr}")
+                self.assertTrue(agents_md.is_file())
+                self.assertFalse(agents_md.is_symlink())
+                self.assertEqual(agents_md.read_text(encoding="utf-8"), "")
+                self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
+                self.assertTrue((codexa_home / "auth.json").is_symlink())
+                self.assertEqual((codexa_home / "auth.json").resolve(), (fake_home / ".codex" / "auth.json").resolve())
+                self.assertTrue((codexa_home / "config.toml").is_symlink())
 
             expected_skills = {
                 str((proj_skill_a / "SKILL.md").resolve()),
@@ -113,21 +122,18 @@ class CodexaDocTests(unittest.TestCase):
                 str((user_skill / "SKILL.md").resolve()),
             }
 
-            # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd= variants
-            shells = [["bash", "--noprofile", "--norc", "-c"]]
-            if shutil.which("zsh"):
-                shells.append(["zsh", "--no-rcs", "-c"])
-
+            # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd / --cd= variants
             for shell_cmd in shells:
-                for cd_args in (
-                    f'-C "{project}"',
-                    f'"-C{project}"',
-                    f'"--cd={project}"',
+                for cd_args, override_args, expected_tail in (
+                    (f'-C "{project}"', '-m override-model "two words"', ["-m", "override-model", "two words"]),
+                    (f'"-C{project}"', '-c model=override-model "two words"', ["-c", "model=override-model", "two words"]),
+                    (f'--cd "{project}"', '-m override-model "two words"', ["-m", "override-model", "two words"]),
+                    (f'"--cd={project}"', '-c model=override-model "two words"', ["-c", "model=override-model", "two words"]),
                 ):
                     script = (
                         f"{func_block}\n"
                         "codex() { return 99; }\n"
-                        f'codexa {cd_args} -m override-model "two words"\n'
+                        f'codexa {cd_args} {override_args}\n'
                     )
                     run = subprocess.run(
                         shell_cmd + [script],
@@ -146,7 +152,7 @@ class CodexaDocTests(unittest.TestCase):
                     self.assertIn("project_doc_max_bytes=0", argv)
                     self.assertIn("skills.bundled.enabled=false", argv)
                     self.assertIn("skip_host_skill_discovery", argv)
-                    self.assertEqual(argv[-3:], ["-m", "override-model", "two words"])
+                    self.assertEqual(argv[-len(expected_tail):], expected_tail)
 
                     skills_cfg = next(a for a in argv if a.startswith("skills.config="))
                     parsed = tomllib.loads(f"items = {skills_cfg.split('=', 1)[1]}\n")["items"]

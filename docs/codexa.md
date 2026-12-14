@@ -1,6 +1,6 @@
 # `codexa` — Clean Codex CLI Launcher
 
-`codexa` launches Codex CLI with user and project customizations stripped out — empty `AGENTS.md`, no discovered or bundled skills, no plugins, no memories, no hooks, and no apps — while reusing your existing `~/.codex` account authentication, configuration, and session history.
+`codexa` launches Codex CLI with project/user `AGENTS.md`, discovered/bundled skills, plugins, memories, hooks, and apps stripped out, while reusing your existing `~/.codex` account authentication, `config.toml`, and session history (any custom `developer_instructions` or model settings in `config.toml` remain inherited unless cleared).
 
 It is the Codex counterpart to [`claudea`](../.claude/scripts/claudea.sh) and pairs with the [`/codexa-bench`](../.claude/skills/codexa-bench/SKILL.md) skill for comparing clean vs. customized runs.
 
@@ -12,15 +12,15 @@ It is the Codex counterpart to [`claudea`](../.claude/scripts/claudea.sh) and pa
 
 ## 1. One-time `~/.codex/codexa` setup
 
-Create an isolated `CODEX_HOME` directory that symlinks your regular account/config/history files from `~/.codex` and places an empty `AGENTS.md` in its place:
+Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks your regular account/config/history files from `~/.codex` and places an empty `AGENTS.md` in its place (re-running replaces existing entries inside `~/.codex/codexa/`):
 
 ```bash
-mkdir -p "$HOME/.codex/codexa"
-rm -f "$HOME/.codex/codexa/AGENTS.md"
-: > "$HOME/.codex/codexa/AGENTS.md"
-for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
-  ln -sfn "../$item" "$HOME/.codex/codexa/$item"
-done
+mkdir -p "$HOME/.codex/codexa" \
+  && rm -f "$HOME/.codex/codexa/AGENTS.md" \
+  && : > "$HOME/.codex/codexa/AGENTS.md" \
+  && for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
+    ln -sfn "../$item" "$HOME/.codex/codexa/$item"
+  done
 ```
 
 ## 2. Add `codexa`, `codexr`, `codex_raw`, and `codexac` to your shell rc
@@ -73,7 +73,7 @@ for root in roots:
         if "SKILL.md" in files:
             paths.add(str((directory / "SKILL.md").resolve()))
             children.clear()
-print("[" + ",".join("{path=" + json.dumps(path, ensure_ascii=False) + ",enabled=false}" for path in sorted(paths)) + "]")
+print("[" + ",".join("{path=" + json.dumps(path, ensure_ascii=False).replace("\x7f", "\\u007f") + ",enabled=false}" for path in sorted(paths)) + "]")
 PY
   ) || return 1
   command codex --no-daemon --yolo -c model=gpt-6.3-astra -c model_reasoning_effort=medium \
@@ -109,6 +109,6 @@ To compare `codexa` against normal `codex` on real tasks, use the [`/codexa-benc
 ## Notes and caveats
 
 - **Permission bypass:** `codexa` passes `--yolo`. Run it only within authorized workspaces and task scope.
-- **Shared profile history:** `codexa` links your normal `~/.codex` auth, config, and session history. `codexac` resumes your most recent session, which may be from a non-clean `codex` run — use fresh sessions or `codexa exec --ephemeral` when benchmarking isolation.
+- **Shared profile config and history:** `codexa` links your normal `~/.codex` auth, `config.toml`, and session history. Any custom `developer_instructions` or model settings in `config.toml` remain inherited unless overridden or cleared. `codexac` resumes your most recent session, which may be from a non-clean `codex` run — use fresh sessions or `codexa exec --ephemeral` when benchmarking isolation.
 - **CLI version compatibility:** Flags such as `--no-daemon`, `skip_host_skill_discovery`, `skills.config`, and `--disable` features depend on your installed `codex` CLI version. Run `codex --help` if an older CLI rejects a flag.
 - **Bypasses shell wrappers:** `command codex` calls the external `codex` executable directly rather than any custom `codex` shell function or alias.
