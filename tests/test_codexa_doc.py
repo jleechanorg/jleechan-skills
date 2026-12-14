@@ -144,9 +144,11 @@ class CodexaDocTests(unittest.TestCase):
 
             for shell_cmd in shells:
                 agents_md = codexa_home / "AGENTS.md"
-                if agents_md.exists() or agents_md.is_symlink():
-                    agents_md.unlink()
-                agents_md.symlink_to(original_agents)
+                override_md = codexa_home / "AGENTS.override.md"
+                for p in (agents_md, override_md):
+                    if p.exists() or p.is_symlink():
+                        p.unlink()
+                    p.symlink_to(original_agents)
 
                 setup_run = subprocess.run(
                     shell_cmd + [setup_block],
@@ -157,6 +159,7 @@ class CodexaDocTests(unittest.TestCase):
                 self.assertEqual(setup_run.returncode, 0, f"{shell_cmd[0]} setup stderr: {setup_run.stderr}")
                 self.assertTrue(agents_md.is_file())
                 self.assertFalse(agents_md.is_symlink())
+                self.assertFalse(override_md.exists() or override_md.is_symlink())
                 self.assertEqual(agents_md.read_text(encoding="utf-8"), "")
                 self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
                 self.assertTrue((codexa_home / "auth.json").is_symlink())
