@@ -4,10 +4,11 @@ All chat and work API calls are intercepted. No task reaches a real host.
 """
 import asyncio
 import json
+import os
 import re
 from playwright.async_api import async_playwright
 
-BASE = "http://127.0.0.1:18799/"
+BASE = os.environ.get("MAIRON_TEST_BASE", "http://127.0.0.1:18799/")
 HEAD = "a" * 40
 
 
@@ -34,14 +35,46 @@ async def new_page(browser):
     return context, page
 
 
-async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=None):
-    state = {"list_calls": 0, "submissions": []}
+async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=None, cmux=None):
+    state = {"list_calls": 0, "submissions": [], "cmux_saves": []}
     jobs = jobs or []
     cards = cards or []
+    cmux = cmux or {"config_state": "unconfigured", "config_revision": 0, "workspaces": []}
 
     async def route(request):
-        body = request.request.post_data_json
         path = request.request.url.split("?", 1)[0]
+        if path.endswith("/v1/cmux") and request.request.method == "GET":
+            await request.fulfill(
+                json={
+                    "config_state": cmux["config_state"],
+                    "state": "unconfigured" if cmux["config_state"] == "unconfigured" else ("ready" if cmux["workspaces"] else "empty"),
+                    "config_revision": cmux["config_revision"],
+                    "observed_at": 100,
+                    "workspaces": cmux["workspaces"],
+                }
+            )
+            return
+        body = request.request.post_data_json or {}
+        if path.endswith("/v1/cmux") and body.get("op") == "authorize":
+            state["cmux_saves"].append(dict(body))
+            if body.get("expected_revision") != cmux["config_revision"]:
+                await request.fulfill(status=409, json={"error": "configuration_changed"})
+                return
+            cmux["config_revision"] += 1
+            cmux["config_state"] = "ready"
+            cmux["workspaces"] = [
+                {**item, "status": None, "status_state": "unavailable",
+                 "status_observed_at": None, "reason": "cmux_unavailable"}
+                for item in body["workspaces"]
+            ]
+            await request.fulfill(
+                json={
+                    "config_state": "ready",
+                    "config_revision": cmux["config_revision"],
+                    "workspaces": body["workspaces"],
+                }
+            )
+            return
         op = body.get("op")
         if path.endswith("/v1/work"):
             if op == "list":
@@ -113,6 +146,54 @@ async def main():
         assert await page.locator(".stat").filter(has_text="Decisions").count() == 1
         assert "Supervisor-tracked jobs only" in await page.locator(".content").inner_text()
         assert "Chat conversations and work outside this supervisor are not counted here." in await page.locator(".content").inner_text()
+        await context.close()
+
+        # cmux status is visible only for its explicit authorization list and is
+        # separate from supervisor and human-decision counts.
+        context, page = await new_page(browser)
+        authorized_workspace = {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "label": "Build machine",
+            "status": "todo",
+            "status_state": "fresh",
+            "status_observed_at": 99,
+            "reason": None,
+        }
+        await install_routes(
+            page,
+            jobs=[],
+            cards=[current],
+            cmux={"config_state": "ready", "config_revision": 4, "workspaces": [authorized_workspace]},
+        )
+        await page.goto(BASE)
+        await page.get_by_text("Build machine", exact=True).wait_for()
+        assert await page.get_by_text("CMUX status · todo", exact=True).count() == 1
+        assert await page.locator(".stat").filter(has_text="Decisions").count() == 1
+        assert "read-only status for workspaces you authorize here" in (await page.locator(".content").inner_text()).lower()
+        assert await page.get_by_role("status", name="CMUX status for Build machine: fresh").count() == 1
+        await context.close()
+
+        # Explicit local authorization writes only the chosen UUID, removes it
+        # with a revision check, and never treats status failure as a new count.
+        context, page = await new_page(browser)
+        state = await install_routes(page, jobs=[], cards=[])
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Manage cmux workspace access").click()
+        await page.get_by_label("cmux workspace ID").fill("00000000-0000-4000-8000-000000000002")
+        await page.get_by_label("Workspace label").fill("Linux tools")
+        await page.get_by_role("button", name="Authorize workspace").click()
+        await page.get_by_text("Linux tools", exact=True).wait_for()
+        assert await page.get_by_text("Status unavailable · cmux is unreachable", exact=True).count() == 1
+        assert len(state["cmux_saves"]) == 1
+        assert state["cmux_saves"][0]["expected_revision"] == 0
+        assert state["cmux_saves"][0]["workspaces"] == [
+            {"id": "00000000-0000-4000-8000-000000000002", "label": "Linux tools"}
+        ]
+        await page.get_by_role("button", name="Remove Linux tools").click()
+        await page.get_by_text("No cmux workspaces are authorized.", exact=True).wait_for()
+        assert len(state["cmux_saves"]) == 2
+        assert state["cmux_saves"][1]["expected_revision"] == 1
+        assert state["cmux_saves"][1]["workspaces"] == []
         await context.close()
 
         # Initial supervisor read remains visibly loading until the response arrives.

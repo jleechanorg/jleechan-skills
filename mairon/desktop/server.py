@@ -12,19 +12,26 @@ import json
 import mimetypes
 import os
 import re
+import selectors
+import shutil
 import ssl
 import stat
+import subprocess
+import tempfile
+import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 CHAT_HOST = "127.0.0.1"
 CHAT_PORT = 18796
 CHAT_BEARER_PATH = Path.home() / ".local/share/mairon/chat/bearer"
 WORK_ORIGIN_PATH = Path.home() / ".local/share/mairon/desktop/work-origin"
 WORK_BEARER_PATH = Path.home() / ".local/share/mairon/desktop/work-bearer"
+CMUX_WORKSPACES_PATH = Path.home() / ".local/share/mairon/cmux/workspaces.json"
 MAX_CHAT_REQUEST = 46 * 1024 * 1024
 MAX_WORK_REQUEST = 64 * 1024
 MAX_MEDIA_UPLOAD = 32 * 1024 * 1024
@@ -36,6 +43,378 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 _FILENAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,255}\Z")
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{32,512}\Z")
+_CMUX_LABEL = re.compile(r"[^\x00-\x1f\x7f]{1,80}\Z")
+_CMUX_STATUS = re.compile(r"[A-Za-z0-9_. -]{1,64}\Z")
+# cmux's documented todo lifecycle lanes, limited to the public vocabulary.
+_CMUX_STATUS_VALUES = frozenset({"todo", "working", "needs-attention", "review", "done"})
+MAX_CMUX_CONFIG_BYTES = 8192
+MAX_CMUX_WORKSPACES = 16
+MAX_CMUX_OUTPUT_BYTES = 4096
+CMUX_PROCESS_TIMEOUT = 2.0
+CMUX_STATUS_TTL = 30.0
+
+
+class CmuxConfigError(ValueError):
+    pass
+
+
+class CmuxRevisionConflict(ValueError):
+    pass
+
+
+class CmuxAuthorizationChanged(ValueError):
+    pass
+
+
+class CmuxWorkspaceStore:
+    """Read only status for user-authorized cmux workspace UUIDs."""
+
+    def __init__(self, path: Path, executable: Optional[str] = None, popen=subprocess.Popen,
+                 now=time.time, monotonic=time.monotonic):
+        self.path = path
+        self.executable = executable
+        self.popen = popen
+        self.now = now
+        self.monotonic = monotonic
+        self.lock = threading.RLock()
+        self.revision = 0
+        self.generation = 0
+        self.authorized: dict[str, str] = {}
+        self.config_state = "unconfigured"
+        self.cache = {}
+        self.active = {}
+
+    def _clear_authorization_locked(self, state: str):
+        self.generation += 1
+        self.authorized = {}
+        self.cache.clear()
+        self.config_state = state
+        for processes in self.active.values():
+            for process in list(processes):
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _directory_is_private(directory: Path) -> bool:
+        try:
+            info = directory.lstat()
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.getuid()
+            and info.st_mode & 0o077 == 0
+        )
+
+    @staticmethod
+    def validate_workspaces(value):
+        if not isinstance(value, list) or len(value) > MAX_CMUX_WORKSPACES:
+            raise ValueError
+        rows = []
+        seen = set()
+        for item in value:
+            if not isinstance(item, dict) or set(item) != {"id", "label"}:
+                raise ValueError
+            workspace_id = item["id"]
+            label = item["label"]
+            if not isinstance(workspace_id, str) or not isinstance(label, str):
+                raise ValueError
+            try:
+                canonical_id = str(uuid.UUID(workspace_id))
+            except (ValueError, AttributeError):
+                raise ValueError from None
+            if workspace_id.lower() != canonical_id or canonical_id in seen:
+                raise ValueError
+            if not _CMUX_LABEL.fullmatch(label) or label != label.strip():
+                raise ValueError
+            rows.append({"id": canonical_id, "label": label})
+            seen.add(canonical_id)
+        return rows
+
+    def _read_config_locked(self):
+        if not self.path.parent.exists():
+            if self.authorized or self.config_state != "unconfigured":
+                self.generation += 1
+            self.revision = 0
+            self._clear_authorization_locked("unconfigured")
+            return {"config_state": "unconfigured", "revision": 0, "workspaces": []}
+        if not self._directory_is_private(self.path.parent):
+            self._clear_authorization_locked("error")
+            raise CmuxConfigError("configuration directory is invalid")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(self.path, flags)
+        except FileNotFoundError:
+            if self.authorized or self.config_state != "unconfigured":
+                self.generation += 1
+            self.revision = 0
+            self._clear_authorization_locked("unconfigured")
+            return {"config_state": "unconfigured", "revision": 0, "workspaces": []}
+        except OSError as exc:
+            self._clear_authorization_locked("error")
+            raise CmuxConfigError("configuration file is unavailable") from exc
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+                or info.st_size > MAX_CMUX_CONFIG_BYTES
+            ):
+                self._clear_authorization_locked("error")
+                raise CmuxConfigError("configuration file is invalid")
+            chunks = bytearray()
+            while len(chunks) <= MAX_CMUX_CONFIG_BYTES:
+                block = os.read(descriptor, min(1024, MAX_CMUX_CONFIG_BYTES + 1 - len(chunks)))
+                if not block:
+                    break
+                chunks.extend(block)
+            if len(chunks) > MAX_CMUX_CONFIG_BYTES:
+                self._clear_authorization_locked("error")
+                raise CmuxConfigError("configuration file is too large")
+        except OSError as exc:
+            self._clear_authorization_locked("error")
+            raise CmuxConfigError("configuration file is unavailable") from exc
+        finally:
+            os.close(descriptor)
+        try:
+            value = json.loads(chunks)
+            if not isinstance(value, dict) or set(value) != {"revision", "workspaces"}:
+                raise ValueError
+            revision = value["revision"]
+            if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+                raise ValueError
+            rows = self.validate_workspaces(value["workspaces"])
+        except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+            with self.lock:
+                self._clear_authorization_locked("error")
+            raise CmuxConfigError("configuration file is invalid") from None
+        authorized = {row["id"]: row["label"] for row in rows}
+        if revision != self.revision or authorized != self.authorized:
+            self.generation += 1
+        self.revision = revision
+        removed = set(self.authorized) - {row["id"] for row in rows}
+        for workspace_id in removed:
+            self.cache.pop(workspace_id, None)
+            for process in list(self.active.get(workspace_id, ())):
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+        self.authorized = authorized
+        self.config_state = "ready"
+        return {"config_state": "ready", "revision": revision, "workspaces": rows}
+
+    def configuration(self):
+        with self.lock:
+            try:
+                return self._read_config_locked()
+            except CmuxConfigError:
+                self.config_state = "error"
+                return {"config_state": "error", "revision": None, "workspaces": []}
+
+    def _write_config_locked(self, revision: int, rows):
+        parent = self.path.parent
+        try:
+            parent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            parent.mkdir(mode=0o700, exist_ok=True)
+        except OSError as exc:
+            raise CmuxConfigError("configuration directory is unavailable") from exc
+        if not self._directory_is_private(parent) or not self._directory_is_private(parent.parent):
+            raise CmuxConfigError("configuration directory is invalid")
+        payload = json.dumps(
+            {"revision": revision, "workspaces": rows},
+            separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("ascii")
+        if len(payload) > MAX_CMUX_CONFIG_BYTES:
+            raise CmuxConfigError("configuration file is too large")
+        descriptor, temporary = tempfile.mkstemp(prefix=".workspaces-", dir=parent)
+        try:
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(payload)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path)
+            directory_fd = os.open(parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError as exc:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise CmuxConfigError("configuration could not be saved") from exc
+
+    def replace(self, expected_revision: int, rows):
+        normalized = self.validate_workspaces(rows)
+        with self.lock:
+            config = self._read_config_locked()
+            if config["revision"] != expected_revision:
+                raise CmuxRevisionConflict
+            new_revision = expected_revision + 1
+            self._write_config_locked(new_revision, normalized)
+            new_ids = {item["id"] for item in normalized}
+            revoked = set(self.authorized) - new_ids
+            for workspace_id in revoked:
+                self.cache.pop(workspace_id, None)
+                for process in list(self.active.get(workspace_id, ())):
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+            self.revision = new_revision
+            self.generation += 1
+            self.authorized = {item["id"]: item["label"] for item in normalized}
+            self.config_state = "ready"
+            return {"config_state": "ready", "config_revision": new_revision, "workspaces": normalized}
+
+    def _current(self, workspace_id: str, revision: int, generation: int) -> bool:
+        with self.lock:
+            return self.revision == revision and self.generation == generation and workspace_id in self.authorized
+
+    def _stop_process(self, process):
+        if process.poll() is None:
+            try:
+                process.terminate()
+                process.wait(timeout=0.1)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+        try:
+            process.wait(timeout=0.2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if process.stdout:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
+
+    def _status_from_output(self, data):
+        try:
+            value = json.loads(data)
+            if isinstance(value, dict) and isinstance(value.get("result"), dict):
+                value = value["result"]
+            status = value.get("status") if isinstance(value, dict) else None
+        except (ValueError, TypeError, json.JSONDecodeError):
+            status = None
+        if (
+            not isinstance(status, str)
+            or not _CMUX_STATUS.fullmatch(status)
+            or status not in _CMUX_STATUS_VALUES
+        ):
+            raise CmuxConfigError("unsupported cmux status response")
+        return status
+
+    def _run_status(self, workspace_id: str, revision: int, generation: int):
+        executable = self.executable or shutil.which("cmux")
+        if not executable:
+            return None, "cmux_unavailable"
+        params = json.dumps({"workspace_id": workspace_id}, separators=(",", ":"))
+        with self.lock:
+            if self.revision != revision or self.generation != generation or workspace_id not in self.authorized:
+                raise CmuxAuthorizationChanged
+            process = self.popen(
+                [executable, "rpc", "workspace.status.get", params],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                shell=False,
+            )
+            self.active.setdefault(workspace_id, set()).add(process)
+        deadline = self.monotonic() + CMUX_PROCESS_TIMEOUT
+        output = bytearray()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    if not self._current(workspace_id, revision, generation):
+                        raise CmuxAuthorizationChanged
+                    remaining = deadline - self.monotonic()
+                    if remaining <= 0:
+                        return None, "timeout"
+                    events = selector.select(min(remaining, 0.05))
+                    for key, _ in events:
+                        chunk = os.read(key.fd, min(1024, MAX_CMUX_OUTPUT_BYTES + 1 - len(output)))
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            try:
+                                process.wait(timeout=max(0.01, deadline - self.monotonic()))
+                            except subprocess.TimeoutExpired:
+                                return None, "timeout"
+                            if process.returncode != 0:
+                                return None, "cmux_unavailable"
+                            return self._status_from_output(output), None
+                        output.extend(chunk)
+                        if len(output) > MAX_CMUX_OUTPUT_BYTES:
+                            return None, "unsupported_response"
+                    if process.poll() is not None and not events and not selector.get_map():
+                        if process.returncode != 0:
+                            return None, "cmux_unavailable"
+                        return self._status_from_output(output), None
+        except CmuxAuthorizationChanged:
+            raise
+        except (OSError, ValueError, CmuxConfigError):
+            return None, "unsupported_response"
+        finally:
+            self._stop_process(process)
+            with self.lock:
+                current = self.active.get(workspace_id)
+                if current is not None:
+                    current.discard(process)
+                    if not current:
+                        self.active.pop(workspace_id, None)
+
+    def snapshot(self, *, force: bool = False):
+        now = int(self.now())
+        with self.lock:
+            config = self._read_config_locked()
+            revision = config["revision"]
+            generation = self.generation
+            rows = config["workspaces"]
+            if config["config_state"] == "unconfigured":
+                return {"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": now, "workspaces": []}
+            if not rows:
+                return {"config_state": "ready", "state": "empty", "config_revision": revision, "observed_at": now, "workspaces": []}
+        results = []
+        try:
+            for item in rows:
+                workspace_id = item["id"]
+                with self.lock:
+                    if self.revision != revision or self.generation != generation or workspace_id not in self.authorized:
+                        raise CmuxAuthorizationChanged
+                    cached = self.cache.get(workspace_id)
+                age = self.now() - cached["status_observed_at"] if cached else None
+                if cached and not force and age <= CMUX_STATUS_TTL:
+                    results.append({**item, "status": cached["status"], "status_state": "fresh", "status_observed_at": cached["status_observed_at"], "reason": None})
+                    continue
+                status, reason = self._run_status(workspace_id, revision, generation)
+                if reason is None:
+                    observed = int(self.now())
+                    with self.lock:
+                        if self.revision != revision or self.generation != generation or workspace_id not in self.authorized:
+                            raise CmuxAuthorizationChanged
+                        self.cache[workspace_id] = {"status": status, "status_observed_at": observed}
+                    results.append({**item, "status": status, "status_state": "fresh", "status_observed_at": observed, "reason": None})
+                elif cached:
+                    results.append({**item, "status": cached["status"], "status_state": "stale", "status_observed_at": cached["status_observed_at"], "reason": reason})
+                else:
+                    results.append({**item, "status": None, "status_state": "unavailable", "status_observed_at": None, "reason": reason})
+        except CmuxAuthorizationChanged:
+            raise
+        with self.lock:
+            if self.revision != revision or self.generation != generation or any(row["id"] not in self.authorized for row in results):
+                raise CmuxAuthorizationChanged
+        state = "ready" if all(row["status_state"] == "fresh" for row in results) else "partial"
+        return {"config_state": "ready", "state": state, "config_revision": revision, "observed_at": int(self.now()), "workspaces": results}
 
 
 class ServerConfigurationError(ValueError):
@@ -254,6 +633,11 @@ def create_handler(
     work_bearer: str,
     *,
     chat_port: int = CHAT_PORT,
+    cmux_config_path: Path = CMUX_WORKSPACES_PATH,
+    cmux_executable: Optional[str] = None,
+    cmux_popen=subprocess.Popen,
+    cmux_now=time.time,
+    cmux_monotonic=time.monotonic,
 ):
     dist = dist.resolve(strict=True)
     if not dist.is_dir():
@@ -263,6 +647,13 @@ def create_handler(
     work_host = parsed_work_origin.hostname
     if not work_host or parsed_work_origin.scheme != "https":
         raise ServerConfigurationError("private work origin is invalid")
+    cmux_store = CmuxWorkspaceStore(
+        cmux_config_path,
+        executable=cmux_executable,
+        popen=cmux_popen,
+        now=cmux_now,
+        monotonic=cmux_monotonic,
+    )
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironLocal/1"
@@ -334,6 +725,40 @@ def create_handler(
         def do_GET(self):
             if not self.validate_local_request():
                 return self.respond_json(403, {"error": "forbidden"})
+            parsed = urlsplit(self.path)
+            if parsed.path == "/v1/cmux":
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                if set(query) - {"refresh"} or query.get("refresh", ["0"])[0] not in ("0", "1"):
+                    return self.respond_json(400, {"error": "invalid request"})
+                try:
+                    return self.respond_json(
+                        200,
+                        cmux_store.snapshot(force=query.get("refresh", ["0"])[0] == "1"),
+                    )
+                except CmuxConfigError:
+                    config = cmux_store.configuration()
+                    return self.respond_json(
+                        200,
+                        {
+                            "config_state": "error",
+                            "state": "config_error",
+                            "config_revision": config["revision"],
+                            "observed_at": int(cmux_store.now()),
+                            "workspaces": [],
+                        },
+                    )
+                except CmuxAuthorizationChanged:
+                    config = cmux_store.configuration()
+                    return self.respond_json(
+                        409,
+                        {
+                            "config_state": config["config_state"],
+                            "state": "authorization_changed",
+                            "config_revision": config["revision"],
+                            "observed_at": int(cmux_store.now()),
+                            "workspaces": [],
+                        },
+                    )
             if self.path == "/health":
                 payload = {"service": "mairon-web", "port": self.server.server_port}
                 challenge = self.headers.get("X-Mairon-Challenge")
@@ -422,6 +847,36 @@ def create_handler(
         def do_POST(self):
             if not self.validate_local_request(post=True):
                 return self.respond_json(403, {"error": "forbidden"})
+            if self.path == "/v1/cmux":
+                if self.headers.get("X-Mairon-Client") != "desktop":
+                    return self.respond_json(403, {"error": "forbidden"})
+                try:
+                    body = self.read_json_body(MAX_CMUX_CONFIG_BYTES)
+                    if (
+                        set(body) != {"op", "expected_revision", "workspaces"}
+                        or body["op"] != "authorize"
+                        or isinstance(body["expected_revision"], bool)
+                        or not isinstance(body["expected_revision"], int)
+                        or body["expected_revision"] < 0
+                    ):
+                        raise ValueError
+                    rows = CmuxWorkspaceStore.validate_workspaces(body["workspaces"])
+                    result = cmux_store.replace(body["expected_revision"], rows)
+                    return self.respond_json(200, result)
+                except CmuxRevisionConflict:
+                    config = cmux_store.configuration()
+                    return self.respond_json(
+                        409,
+                        {
+                            "error": "configuration_changed",
+                            "config_state": config["config_state"],
+                            "config_revision": config["revision"],
+                        },
+                    )
+                except CmuxConfigError:
+                    return self.respond_json(409, {"error": "configuration_unavailable"})
+                except (ValueError, TypeError, KeyError):
+                    return self.respond_json(400, {"error": "invalid request"})
             if self.path not in ("/v1/chat", "/v1/work"):
                 return self.respond_json(404, {"error": "not found"})
             is_chat = self.path == "/v1/chat"

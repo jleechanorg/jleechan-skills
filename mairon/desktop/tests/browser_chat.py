@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import os
 import re
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from playwright.async_api import async_playwright
 
 
 ROOT = Path(__file__).parent
+BASE = os.environ.get("MAIRON_TEST_BASE", "http://127.0.0.1:18799/")
 IMAGE = (ROOT / "fixtures/tiny.png").read_bytes()
 VIDEO = (ROOT / "fixtures/tiny.webm").read_bytes()
 TEXT_REPLY = "<script>window.__maironInjected = true</script>\nLiteral reply text"
@@ -58,8 +60,19 @@ async def run():
         page.on("pageerror", lambda error: page_errors.append(str(error)))
 
         async def route(request):
-            body = request.request.post_data_json
             path = request.request.url.split("?", 1)[0]
+            if path.endswith("/v1/cmux") and request.request.method == "GET":
+                await request.fulfill(
+                    json={
+                        "config_state": "unconfigured",
+                        "state": "unconfigured",
+                        "config_revision": 0,
+                        "observed_at": 100,
+                        "workspaces": [],
+                    }
+                )
+                return
+            body = request.request.post_data_json or {}
             op = body.get("op")
             lane = body.get("lane", "instinct")
 
@@ -200,7 +213,7 @@ async def run():
             await request.fulfill(status=400, json={"error": "unexpected"})
 
         await page.route("**/v1/**", route)
-        await page.goto("http://127.0.0.1:18799/")
+        await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
         await page.get_by_role("tab", name=re.compile("^Instinct")).wait_for()
 

@@ -1,8 +1,11 @@
 import hmac
 import http.client
 import json
+import os
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -240,6 +243,8 @@ class MaironDesktopServerTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(raw), {"ok": True, "echo": "[redacted]"})
         self.assertNotIn("Set-Cookie", headers)
+
+
         self.assertNotIn("Cookie", headers)
         self.assertNotIn("Access-Control-Allow-Origin", headers)
 
@@ -448,3 +453,292 @@ class MaironDesktopServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class MaironCmuxWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.dist = root / "dist"
+        self.dist.mkdir()
+        (self.dist / "index.html").write_text("Mairon")
+        self.config = root / "private" / "workspaces.json"
+        self.mode = root / "mode"
+        self.mode.write_text("ok")
+        self.calls = root / "calls.jsonl"
+        self.started = root / "started"
+        self.release = root / "release"
+        self.executable = root / "cmux"
+        self.executable.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, pathlib, sys, time\n"
+            f"mode_path = pathlib.Path({str(self.mode)!r})\n"
+            f"calls_path = pathlib.Path({str(self.calls)!r})\n"
+            f"started_path = pathlib.Path({str(self.started)!r})\n"
+            f"release_path = pathlib.Path({str(self.release)!r})\n"
+            "assert sys.argv[1:3] == ['rpc', 'workspace.status.get']\n"
+            "request = json.loads(sys.argv[3])\n"
+            "workspace_id = request['workspace_id']\n"
+            "with calls_path.open('a') as f: f.write(workspace_id + '\\n')\n"
+            "mode = mode_path.read_text()\n"
+            "if mode == 'block' and workspace_id.endswith('0001'):\n"
+            " started_path.write_text('started')\n"
+            " while not release_path.exists(): time.sleep(0.01)\n"
+            "if mode == 'offline': sys.exit(2)\n"
+            "if mode == 'invalid': print(json.dumps({'status':'private terminal text'})); sys.exit(0)\n"
+            "if mode == 'oversized': sys.stdout.write('x' * 8192); sys.stdout.flush(); time.sleep(2); sys.exit(0)\n"
+            "if mode == 'limit':\n"
+            " payload = json.dumps({'status':'todo'})\n"
+            " sys.stdout.write(payload + ' ' * (4096 - len(payload))); sys.exit(0)\n"
+            "print(json.dumps({'status':'todo'}))\n"
+        )
+        self.executable.chmod(0o700)
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(
+                self.dist,
+                CHAT_BEARER,
+                WORK_ORIGIN,
+                WORK_BEARER,
+                cmux_config_path=self.config,
+                cmux_executable=str(self.executable),
+            ),
+        )
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    @property
+    def port(self):
+        return self.server.server_port
+
+    def request(self, method, path, body=None, *, origin=True):
+        connection = http.client.HTTPConnection("localhost", self.port, timeout=4)
+        headers = {"Host": f"localhost:{self.port}"}
+        if origin:
+            headers["Origin"] = f"http://localhost:{self.port}"
+        if method == "POST":
+            headers.update(
+                {
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(body or b"{}")),
+                    "X-Mairon-Client": "desktop",
+                    "Sec-Fetch-Site": "same-origin",
+                }
+            )
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        value = response.read()
+        headers = dict(response.getheaders())
+        status = response.status
+        connection.close()
+        return status, headers, value
+
+    def authorize(self, entries, expected_revision=0, *, origin=True):
+        body = json.dumps(
+            {
+                "op": "authorize",
+                "expected_revision": expected_revision,
+                "workspaces": entries,
+            }
+        ).encode()
+        return self.request("POST", "/v1/cmux", body, origin=origin)
+
+    def read_status(self, *, force=True):
+        suffix = "?refresh=1" if force else ""
+        return self.request("GET", "/v1/cmux" + suffix)
+
+    def test_unconfigured_and_valid_empty_are_distinct_and_no_cmux_call_occurs(self):
+        status, headers, body = self.read_status()
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "unconfigured")
+        self.assertEqual(result["state"], "unconfigured")
+        self.assertEqual(result["workspaces"], [])
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertFalse(self.calls.exists())
+
+        status, _, body = self.authorize([])
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_revision"], 1)
+        status, _, body = self.read_status()
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "ready")
+        self.assertEqual(result["state"], "empty")
+        self.assertEqual(result["workspaces"], [])
+
+    def test_config_authorization_and_status_are_scoped_and_no_store(self):
+        authorized = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        status, _, body = self.authorize([authorized])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["config_revision"], 1)
+        status, headers, body = self.read_status()
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        result = json.loads(body)
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(len(result["workspaces"]), 1)
+        row = result["workspaces"][0]
+        self.assertEqual((row["id"], row["label"], row["status"]), (authorized["id"], "Build", "todo"))
+        self.assertEqual(row["status_state"], "fresh")
+        self.assertIsInstance(result["observed_at"], int)
+        self.assertIsInstance(row["status_observed_at"], int)
+        self.assertEqual(self.calls.read_text().splitlines(), [authorized["id"]])
+        self.assertNotIn(str(self.config), body.decode())
+        self.assertNotIn("terminal", body.decode().lower())
+
+    def test_stale_status_is_preserved_with_original_timestamp_on_refresh_error(self):
+        authorized = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([authorized])
+        status, _, body = self.read_status()
+        initial = json.loads(body)["workspaces"][0]
+        self.mode.write_text("offline")
+        status, _, body = self.read_status()
+        result = json.loads(body)
+        self.assertEqual(status, 200)
+        row = result["workspaces"][0]
+        self.assertEqual(row["status"], "todo")
+        self.assertEqual(row["status_state"], "stale")
+        self.assertEqual(row["status_observed_at"], initial["status_observed_at"])
+        self.assertEqual(row["reason"], "cmux_unavailable")
+
+    def test_config_revision_prevents_stale_settings_write_and_bad_origin(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        status, _, _ = self.authorize([entry])
+        self.assertEqual(status, 200)
+        status, _, _ = self.authorize([], expected_revision=0)
+        self.assertEqual(status, 409)
+        status, _, _ = self.authorize([], expected_revision=1, origin=False)
+        self.assertEqual(status, 403)
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["workspaces"][0]["id"], entry["id"])
+
+    def test_configuration_error_cannot_be_replaced_from_partial_state(self):
+        self.config.parent.mkdir(mode=0o700)
+        self.config.write_text("not json")
+        self.config.chmod(0o600)
+        status, _, body = self.read_status()
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "error")
+        self.assertEqual(result["state"], "config_error")
+        status, _, _ = self.authorize([], expected_revision=0)
+        self.assertEqual(status, 409)
+
+    def test_symlink_allowlist_fails_closed(self):
+        self.config.parent.mkdir(mode=0o700)
+        target = self.config.parent / "target.json"
+        target.write_text('{"revision":1,"workspaces":[]}')
+        target.chmod(0o600)
+        self.config.symlink_to(target)
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["config_state"], "error")
+        self.assertEqual(status, 200)
+
+    def test_oversized_cmux_output_is_bounded_and_workspace_is_unavailable(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([entry])
+        self.mode.write_text("oversized")
+        started = time.monotonic()
+        status, _, body = self.read_status()
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["workspaces"][0]["status_state"], "unavailable")
+        self.assertEqual(result["workspaces"][0]["reason"], "unsupported_response")
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_exact_output_limit_is_accepted(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([entry])
+        self.mode.write_text("limit")
+        status, _, body = self.read_status()
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["workspaces"][0]["status"], "todo")
+
+    def test_unknown_cmux_status_text_is_never_returned(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([entry])
+        self.mode.write_text("invalid")
+        status, _, body = self.read_status()
+        result = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["workspaces"][0]["status_state"], "unavailable")
+        self.assertEqual(result["workspaces"][0]["reason"], "unsupported_response")
+        self.assertIsNone(result["workspaces"][0]["status"])
+        self.assertNotIn("private terminal text", body.decode())
+
+    def test_invalid_config_clears_cached_status_and_authorization(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([entry])
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["workspaces"][0]["status"], "todo")
+        self.config.write_text("invalid")
+        self.config.chmod(0o600)
+        status, _, body = self.read_status()
+        result = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["config_state"], "error")
+        self.assertEqual(result["workspaces"], [])
+        calls = self.calls.read_text().splitlines()
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["workspaces"], [])
+        self.assertEqual(self.calls.read_text().splitlines(), calls)
+        self.assertEqual(self.authorize([], expected_revision=1)[0], 409)
+
+    def test_removal_during_refresh_cancels_and_never_dispatches_later_rpc(self):
+        first = {"id": "00000000-0000-4000-8000-000000000001", "label": "First"}
+        second = {"id": "00000000-0000-4000-8000-000000000002", "label": "Second"}
+        self.authorize([first, second])
+        self.mode.write_text("block")
+        result_box = {}
+        get_thread = threading.Thread(target=lambda: result_box.setdefault("result", self.read_status()))
+        get_thread.start()
+        deadline = time.monotonic() + 2
+        while not self.started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(self.started.exists(), "first targeted RPC did not start")
+        status, _, _ = self.authorize([first], expected_revision=1)
+        self.assertEqual(status, 200)
+        get_thread.join(timeout=3)
+        self.assertFalse(get_thread.is_alive())
+        self.assertEqual(self.calls.read_text().splitlines(), [first["id"]])
+        status, _, body = result_box["result"]
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body)["state"], "authorization_changed")
+        status, _, body = self.read_status(force=False)
+        result = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual([row["id"] for row in result["workspaces"]], [first["id"]])
+        self.assertNotIn(second["id"], self.calls.read_text())
+
+    def test_removing_inflight_workspace_cancels_process_and_hides_cached_status(self):
+        first = {"id": "00000000-0000-4000-8000-000000000001", "label": "First"}
+        self.authorize([first])
+        self.mode.write_text("block")
+        result_box = {}
+        get_thread = threading.Thread(target=lambda: result_box.setdefault("result", self.read_status()))
+        get_thread.start()
+        deadline = time.monotonic() + 2
+        while not self.started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(self.started.exists())
+        status, _, _ = self.authorize([], expected_revision=1)
+        self.assertEqual(status, 200)
+        get_thread.join(timeout=3)
+        self.assertFalse(get_thread.is_alive())
+        status, _, body = result_box["result"]
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body)["state"], "authorization_changed")
+        status, _, body = self.read_status(force=False)
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["state"], "empty")
+        self.assertEqual(result["workspaces"], [])
+        self.assertEqual(self.calls.read_text().splitlines(), [first["id"]])
