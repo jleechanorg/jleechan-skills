@@ -443,6 +443,13 @@ there to a pointer 2026-09-06; this section is the full policy).
   bead, marking a task complete, or building on a lane's "fixed" all carry the
   claim forward as if it were checked. This is artifact-checking on results you
   carry forward, not a standing verification pass over every lane.
+- **Verify delivery before accepting a delegated fix.** A lane can report a fix
+  that never reached the checkout you assigned (wrong worktree, unpushed branch,
+  a copy edited elsewhere). In the assigned checkout, confirm `git branch
+  --show-current`, `git rev-parse HEAD` against the SHA the lane reported, and
+  that `git diff <base>` actually contains the change, before you build on it.
+  Adapted from pstack poteto-mode's "verify on the same surface" step
+  (`playbooks/bug-fix.md` step 4).
 - Do not spawn a subagent to check work **you** did yourself — that is
   self-verification you already perform. This does not touch the coder/verifier
   pair above: a verifier reviewing a *different* agent's revision is an

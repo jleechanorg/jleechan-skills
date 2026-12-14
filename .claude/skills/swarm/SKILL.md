@@ -43,6 +43,7 @@ Engines mix. A common split is a Workflow for the bounded review fan-out, Agent 
 ## Verification
 
 - **Check real outputs.** A lane's "done" is a claim. The verifier opens the diff, runs the test or command, reads the rendered artifact, or fetches the PR head. It does not grade the lane's summary of itself.
+- **Verify delivery, not only the report.** Before accepting a lane's fix, confirm it reached the checkout you assigned: the branch, `HEAD` SHA and a non-empty diff there match what the lane reported. A correct fix sitting in another worktree or an unpushed branch has not been delivered.
 - **Refute by default.** A finding that drives a decision faces three independent lenses (for example evidence, design, severity), each prompted to refute it, and survives on two of three. A cheap, reversible claim gets one check.
 - **A dead verifier is not a refutation.** `agent()` returns `null` when a subagent dies; re-run those. A stage that returns zero findings while most agents fail did not run. Read the run journal before recording an empty result.
 - **Merge-readiness and bug-fixed claims on code** need one reviewer from a different model family that executes the code (`/advice`, or an installed second CLI). Reproduce its most concrete finding yourself before accepting the rest.

@@ -39,6 +39,9 @@ commands and evidence as you go.
    behavior. Keep unrelated cleanup and refactoring out of this cycle.
 2. Keep the test and expected values honest. Do not add a fallback, provider
    workaround, network retry, or extra model call to force GREEN.
+3. After two failed fixes for the same symptom, name and test the premise they
+   share before a third attempt; see the guardrail in
+   [root-cause-first](../root-cause-first/SKILL.md#guardrails).
 
 ## GREEN — same test and relevant regressions
 

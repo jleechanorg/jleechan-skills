@@ -49,6 +49,15 @@ Skip any step = lying, not verifying
 | Agent completed | VCS diff shows changes | Agent reports "success" |
 | Requirements met | Line-by-line checklist | Tests passing |
 
+**Skill claims have three levels, and each needs its own evidence.** *Available*:
+the skill is installed or loaded. *Executed*: its steps visibly ran (the commands,
+outputs, or artifacts it prescribes exist for this task). *Succeeded*: the outcome
+it targets was checked, for example the original repro now passes. Report the
+highest level you have evidence for, and never say "I used skill X" or "X passed"
+from availability alone. Adapted from the
+[pstack trial findings](https://github.com/jleechanorg/roadmap/blob/07c9bfeed85f13da59f4914624acbad2a215a0df/pstack-bug-trial-results-2026-12-13.md),
+where loaded pstack skills were not always executed as written.
+
 ## Red Flags - STOP
 
 - Using "should", "probably", "seems to"

@@ -127,6 +127,14 @@ Keep deterministic replay in the project's existing relevant CI test selection.
 No new live capture or provider call is implied by a missing fixture or platform
 receipt; use existing authorized evidence or report the exact gap and owner.
 
+When the feature retries, resumes, or cleans up, test recovery as well as the
+clean rerun: interrupt after partial completion (some side effects written,
+others not) and rerun; fail the cleanup step and rerun; then assert no
+duplicated writes, no orphaned state, and the same final result as an
+uninterrupted run. Adapted from pstack poteto-mode `playbooks/pause-safely.md`
+and `playbooks/session-pickup.md` (resume from the recorded state, do not redo
+completed work).
+
 ## Claim boundaries
 
 | Fixture | What it can prove | What it cannot prove |

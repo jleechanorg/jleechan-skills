@@ -161,4 +161,9 @@ policy.
   or hidden model-decision fallbacks.
 - Synthetic fixtures prove deterministic behavior only.
 - One real response proves capability, not statistical reliability.
+- After two failed fixes for the same symptom, stop fixing. Write down the
+  premise both fixes share (for example "the request reaches this handler" or
+  "this value is set before that read"), test that premise directly with
+  runtime evidence, and only then attempt a third fix. Adapted from pstack
+  poteto-mode "Attack the Premise" (`SKILL.md` principles).
 
