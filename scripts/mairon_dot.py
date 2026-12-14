@@ -220,20 +220,27 @@ def _matching_reply(
 ) -> str | None:
     marker = f"MAIRON-REPLY {re.escape(record['id'])}"
     header = re.compile(rf"(?m)^{marker}(?:\s|$)")
+    # Page timestamps are often absent, so bind to conversation order: only
+    # assistant messages after our own sent MAIRON-DIRECT message qualify.
+    sent = re.compile(rf"(?m)^MAIRON-DIRECT lane=\S+ id={re.escape(record['id'])}$")
+    anchor = None
+    for index, message in enumerate(messages):
+        text = message.get("text")
+        if message.get("role") == "user" and isinstance(text, str) and sent.search(text):
+            anchor = index
+    if anchor is None:
+        return None
     matches: list[str] = []
-    for message in messages:
+    for message in messages[anchor + 1 :]:
         if message.get("sender") != "assistant" or message.get("role") != "assistant":
             continue
         message_id = message.get("message_id")
-        timestamp = message.get("timestamp")
         text = message.get("text")
         if (
             not isinstance(message_id, str)
             or not message_id
             or message_id == record.get("message_id")
         ):
-            continue
-        if not isinstance(timestamp, (int, float)) or timestamp < record["sent_at"]:
             continue
         if not isinstance(text, str):
             continue
