@@ -13,10 +13,10 @@ import logging
 import os
 import queue
 import re
+import shlex
 import shutil
 import stat
 import subprocess
-import shlex
 import tempfile
 import threading
 import time
@@ -86,11 +86,9 @@ def parse_usage_limit_reset(text, now=None):
     zone_now = datetime.fromtimestamp(now).astimezone()
     match = _RESET_DATE.search(text)
     if match:
-        month = match.group(1)[:3].title()
-        try:
-            number = datetime.strptime(month, "%b").month
-        except ValueError:
-            number = None
+        months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        name = match.group(1)[:3].lower()
+        number = months.index(name) + 1 if name in months else None
         clock = _clock_hour(match.group(4), match.group(5), match.group(6))
         zone = _zone(match.group(7))
         if number and clock and zone:
@@ -429,6 +427,7 @@ class Orchestrator:
         if not dispatch:
             return
         self.recheck_expired_latch()
+        self.tasks = TaskRunner(self)
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
         with self.ledger.lock:
@@ -650,6 +649,24 @@ class Orchestrator:
                 self.jobs.put(identifier)
         return True
 
+    def decisions(self, requests):
+        """Persist decisions and attempt delivery over only the configured transports.
+
+        Channels with no transport are reported as "unconfigured"; nothing is sent
+        through a channel nobody configured.
+        """
+        try:
+            from .mairon_decision_delivery import channel_status, synchronize
+        except ImportError:
+            from mairon_decision_delivery import channel_status, synchronize
+        pending = synchronize(
+            self.ledger.directory / "decisions", requests, self.decision_transports
+        )
+        return {
+            "pending": pending,
+            "delivery": channel_status(self.decision_transports),
+        }
+
     def status(self, identifier):
         item = self.ledger.get(identifier)
         return self.response(item) if item else None
@@ -812,6 +829,254 @@ class Orchestrator:
                 self._remove_attachments(identifier)
 
 
+class TaskRunner:
+    """Agent loop: engine turn, verify command, bounded retry, one worktree per task.
+
+    A task reports success only when its verify command exits 0 in the task's own
+    git worktree. Progress is an ordered, durable event list that clients read by
+    cursor, so a dropped connection or restarted worker resumes without loss.
+    """
+
+    def __init__(self, orchestrator, verify_run=subprocess.run):
+        self.owner = orchestrator
+        self.verify_run = verify_run
+        self.directory = orchestrator.ledger.directory / "tasks"
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(self.directory, 0o700)
+        self.lock = threading.RLock()
+        self.queue = queue.Queue()
+        for path in self.directory.glob("*.json"):
+            record = self._load(path.stem)
+            if record and record["state"] in ("accepted", "running"):
+                self._event(record, "interrupted", "interrupted", note="worker stopped mid-task")
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _path(self, identifier):
+        return self.directory / (identifier + ".json")
+
+    def _load(self, identifier):
+        try:
+            return json.loads(self._path(identifier).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def _save(self, record):
+        fd, temporary = tempfile.mkstemp(prefix=".task-", dir=self.directory)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(record, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self._path(record["id"]))
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+    def _event(self, record, kind, state=None, **fields):
+        with self.lock:
+            if state:
+                record["state"] = state
+            record["events"].append(
+                {"seq": len(record["events"]) + 1, "ts": self.owner.clock(), "type": kind, **fields}
+            )
+            self._save(record)
+
+    def view(self, record, since=0):
+        events = [e for e in record["events"] if e["seq"] > since]
+        value = {
+            key: record[key]
+            for key in ("id", "lane", "state", "attempts", "max_attempts", "result")
+        }
+        value["events"] = events
+        value["next"] = events[-1]["seq"] if events else since
+        return value
+
+    def submit(self, identifier, lane, spec):
+        acceptance, verify = spec.get("acceptance"), spec.get("verify")
+        attempts = spec.get("max_attempts", 3)
+        if (
+            not isinstance(acceptance, str)
+            or not acceptance.strip()
+            or len(acceptance) > MAX_TEXT
+            or not isinstance(verify, str)
+            or not shlex.split(verify)
+            or isinstance(attempts, bool)
+            or not isinstance(attempts, int)
+            or not 1 <= attempts <= MAX_TASK_ATTEMPTS
+        ):
+            raise ValueError("task is invalid")
+        identity = {"acceptance": acceptance, "verify": verify, "max_attempts": attempts}
+        with self.lock:
+            record = self._load(identifier)
+            if record:
+                if record["spec"] != identity:
+                    raise ValueError("id already belongs to a different task")
+                if record["state"] == "interrupted":
+                    self._event(record, "resumed", "accepted", attempts_done=record["attempts"])
+                    self.queue.put(identifier)
+                return self.view(record)
+            if self.owner.ledger.unavailable(lane):
+                raise LaneUnavailable(
+                    "configured Codex lane is unavailable; operator recheck required"
+                )
+            record = {
+                "id": identifier, "lane": lane, "spec": identity, "state": "accepted",
+                "attempts": 0, "max_attempts": attempts, "result": None,
+                "thread": None, "events": [],
+            }
+            self._event(record, "accepted", verify=verify)
+            self.queue.put(identifier)
+            return self.view(record)
+
+    def status(self, identifier, since=0):
+        record = self._load(identifier)
+        return self.view(record, since) if record else None
+
+    def _work(self):
+        while True:
+            identifier = self.queue.get()
+            try:
+                self._run(identifier)
+            except Exception as exc:  # noqa: BLE001 - keep the worker alive
+                record = self._load(identifier)
+                if record and record["state"] == "running":
+                    record["result"] = {"passed": False, "error": type(exc).__name__}
+                    self._event(record, "failed", "failed", error=type(exc).__name__)
+
+    def _git(self, *args, cwd):
+        return subprocess.run(
+            ["git", "-c", "user.name=mairon", "-c", "user.email=mairon@localhost", *args],
+            cwd=cwd, capture_output=True, text=True, timeout=120, check=False,
+        )
+
+    def _worktree(self, record):
+        path = self.owner.ledger.directory / "worktrees" / record["id"]
+        if path.is_dir():
+            return path
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        made = self._git("worktree", "add", "--detach", str(path), "HEAD", cwd=self.owner.repo)
+        if made.returncode:
+            return None
+        return path
+
+    def _run(self, identifier):
+        record = self._load(identifier)
+        if not record or record["state"] != "accepted":
+            return
+        owner, spec = self.owner, record["spec"]
+        record["state"] = "running"
+        self._save(record)
+        tree = self._worktree(record)
+        if tree is None:
+            record["result"] = {"passed": False, "error": "worktree unavailable"}
+            self._event(record, "failed", "failed", error="worktree unavailable")
+            return
+        self._event(record, "worktree_ready")
+        last_output = ""
+        command = shlex.split(spec["verify"])
+        while record["attempts"] < spec["max_attempts"]:
+            owner.recheck_expired_latch()
+            if owner.ledger.unavailable(record["lane"]):
+                self._event(record, "unavailable", "unavailable", note="lane unavailable")
+                return
+            record["attempts"] += 1
+            number = record["attempts"]
+            self._event(record, "attempt_started", attempt=number)
+            prompt = (
+                "Make the change below in this repository checkout. Do not commit.\n"
+                f"Acceptance criteria:\n{spec['acceptance']}\n"
+                f"The change is accepted only when this command exits 0: {spec['verify']}\n"
+            )
+            if last_output:
+                prompt += f"The last verify run failed with:\n{last_output}\n"
+            output = owner.ledger.directory / (identifier + ".task-reply")
+            try:
+                result = owner.run(
+                    owner._command(output, record["thread"]), cwd=tree, input=prompt,
+                    capture_output=True, text=True, timeout=None, check=False,
+                )
+                reply, thread, limit = owner._interpret(result, output)
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                result, reply, thread, limit = None, "", None, None
+            finally:
+                try:
+                    output.unlink()
+                except FileNotFoundError:
+                    pass
+            record["thread"] = thread or record["thread"]
+            if limit:
+                owner.ledger.mark_unavailable(record["lane"], *limit)
+                self._event(record, "unavailable", "unavailable", reason=limit[0], until=limit[1])
+                return
+            self._event(
+                record, "engine_finished", attempt=number,
+                ok=bool(result and result.returncode == 0 and reply),
+            )
+            self._event(record, "verify_started", attempt=number)
+            try:
+                check = self.verify_run(
+                    command, cwd=tree, capture_output=True, text=True,
+                    timeout=600, check=False,
+                )
+                passed, code = check.returncode == 0, check.returncode
+                last_output = ((check.stdout or "") + (check.stderr or ""))[-OUTPUT_TAIL:]
+            except (OSError, subprocess.SubprocessError) as exc:
+                passed, code, last_output = False, None, type(exc).__name__
+            if passed:
+                self._finish_success(record, tree, last_output)
+                return
+            self._event(record, "verify_failed", attempt=number, exit=code, output=last_output)
+            if record["attempts"] < spec["max_attempts"]:
+                self._event(record, "retrying", next_attempt=number + 1)
+        record["result"] = {"passed": False, "attempts": record["attempts"], "output": last_output}
+        self._event(record, "failed", "failed", attempts=record["attempts"])
+
+    def _finish_success(self, record, tree, output):
+        commit = None
+        self._git("add", "-A", cwd=tree)
+        if self._git("diff", "--cached", "--quiet", cwd=tree).returncode:
+            self._git("commit", "-q", "-m", "mairon task " + record["id"], cwd=tree)
+        head = self._git("rev-parse", "HEAD", cwd=tree).stdout.strip()
+        if head:
+            commit = head
+            self._git("update-ref", "refs/mairon/tasks/" + record["id"], head, cwd=self.owner.repo)
+        record["result"] = {"passed": True, "attempts": record["attempts"], "commit": commit, "output": output}
+        self._event(record, "verify_passed", attempt=record["attempts"], output=output)
+        self._event(record, "succeeded", "succeeded", commit=commit)
+
+
+def verify_pinned(repo, commit, verify, run=subprocess.run, timeout=600):
+    """Re-run verify in a fresh detached checkout of one exact commit."""
+    repo = Path(repo)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        raise ValueError("commit must be a full object id")
+    scratch = Path(tempfile.mkdtemp(prefix="mairon-pinned-"))
+    tree = scratch / "tree"
+    try:
+        made = subprocess.run(
+            ["git", "worktree", "add", "--detach", str(tree), commit],
+            cwd=repo, capture_output=True, text=True, timeout=120, check=False,
+        )
+        if made.returncode:
+            return {"passed": False, "commit": commit, "error": "checkout failed"}
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True, check=False
+        ).stdout.strip()
+        check = run(shlex.split(verify), cwd=tree, capture_output=True, text=True, timeout=timeout, check=False)
+        return {
+            "passed": check.returncode == 0 and head == commit,
+            "commit": head,
+            "exit": check.returncode,
+            "output": ((check.stdout or "") + (check.stderr or ""))[-OUTPUT_TAIL:],
+        }
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo, capture_output=True, check=False)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def create_handler(orchestrator):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironOrchestrator/1"
@@ -856,6 +1121,10 @@ def create_handler(orchestrator):
                 lane = body.get("lane")
                 if lane != orchestrator.lane:
                     return self.respond(409, {"error": "lane mismatch"})
+                if op == "decisions":
+                    if not isinstance(body.get("requests"), list):
+                        raise TypeError
+                    return self.respond(200, orchestrator.decisions(body["requests"]))
                 if not isinstance(body.get("id"), str):
                     raise TypeError
                 identifier = str(uuid.UUID(body["id"]))
@@ -887,6 +1156,22 @@ def create_handler(orchestrator):
                             },
                         )
                     return self.respond(200, result)
+                if op in ("task", "task_status"):
+                    if orchestrator.tasks is None:
+                        raise AdapterError("orchestrator dispatch is disabled")
+                    if op == "task":
+                        return self.respond(
+                            200, orchestrator.tasks.submit(identifier, lane, body)
+                        )
+                    since = body.get("since", 0)
+                    if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+                        raise ValueError
+                    result = orchestrator.tasks.status(identifier, since)
+                    return (
+                        self.respond(200, result)
+                        if result
+                        else self.respond(404, {"error": "task not found"})
+                    )
                 if op == "status":
                     result = orchestrator.status(identifier)
                     return (

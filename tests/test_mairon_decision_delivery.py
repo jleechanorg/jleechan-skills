@@ -13,6 +13,7 @@ from unittest.mock import patch
 from scripts.mairon_decision_delivery import (
     CHANNELS,
     DecisionDeliveryError,
+    channel_status,
     decision_id,
     pending_decisions,
     resolve,
@@ -456,6 +457,17 @@ class DecisionDeliveryTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
         self.assertEqual(
             len(json.loads((self.state / "reviews/history.json").read_text())), 1
+        )
+
+
+class ChannelStatusTests(unittest.TestCase):
+    def test_unset_transports_are_reported_unconfigured(self):
+        self.assertEqual(
+            channel_status(), {channel: "unconfigured" for channel in CHANNELS}
+        )
+        self.assertEqual(
+            channel_status({"ios_push": lambda alert: True}),
+            {"ios_push": "configured", "instinct_imessage": "unconfigured"},
         )
 
 

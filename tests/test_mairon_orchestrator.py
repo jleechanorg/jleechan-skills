@@ -1,6 +1,7 @@
 import base64
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,6 +16,7 @@ from scripts.mairon_orchestrator import (
     Orchestrator,
     create_handler,
     parse_usage_limit_reset,
+    verify_pinned,
 )
 
 TOKEN = "a" * 48
@@ -576,7 +578,7 @@ class LatchAndEngineTests(unittest.TestCase):
         self.assertTrue(service.ping()["ok"])
         service.submit(ID1, "linux", "hello")
         self.assertEqual(self.wait(service, "replied")["reply"], "claude says hi")
-        run = [c for c in self.calls if "-p" in c][0]
+        run = next(c for c in self.calls if "-p" in c)
         self.assertEqual(run[1:3], ["-p", "--output-format"])
         self.assertNotIn("exec", run)
         self.assertEqual(service.ledger.thread("linux"), CLAUDE_SESSION)
@@ -584,7 +586,7 @@ class LatchAndEngineTests(unittest.TestCase):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline and not any("--resume" in c for c in self.calls):
             time.sleep(0.01)
-        self.assertIn(CLAUDE_SESSION, [c for c in self.calls if "--resume" in c][0])
+        self.assertIn(CLAUDE_SESSION, next(c for c in self.calls if "--resume" in c))
 
     def test_parseable_usage_limit_latch_expires_and_unparseable_persists(self):
         self.limit_text = "You've hit your weekly limit · resets 7pm (America/Los_Angeles)"
@@ -625,6 +627,162 @@ class LatchAndEngineTests(unittest.TestCase):
         self.assertEqual(
             parse_usage_limit_reset("resets 7pm (America/Los_Angeles)", 1_800_000_000.0) % 3600, 0
         )
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=cwd, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+class AgentLoopTests(unittest.TestCase):
+    """Real git worktrees and a real verify command; only the model engine is faked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q")
+        (self.repo / "value.txt").write_text("bad\n")
+        (self.repo / "check.py").write_text(
+            "import sys\nsys.exit(0 if open('value.txt').read().strip() == 'good' else 1)\n"
+        )
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "seed failing regression")
+        self.base = git(self.repo, "rev-parse", "HEAD")
+        self.state = self.root / "bearer"
+        self.state.write_text(TOKEN)
+        self.state.chmod(0o600)
+        self.exe = self.root / "agent"
+        self.exe.write_text("#!/bin/sh\nexit 0\n")
+        self.exe.chmod(0o700)
+        self.fix_on_attempt = 2
+        self.turns = []
+        self.die = False
+        self.verify = f"{sys.executable} check.py"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def engine(self, command, **kwargs):
+        if command[1:3] == ["auth", "status"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.die:
+            raise SystemExit
+        self.turns.append(Path(kwargs["cwd"]))
+        if len(self.turns) >= self.fix_on_attempt:
+            (Path(kwargs["cwd"]) / "value.txt").write_text("good\n")
+        body = json.dumps(
+            {"type": "result", "is_error": False, "result": "done", "session_id": CLAUDE_SESSION}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def service(self):
+        return Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.engine, engine="claude"
+        )
+
+    def finish(self, service, state):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            value = service.tasks.status(ID1)
+            if value and value["state"] == state:
+                return value
+            time.sleep(0.02)
+        self.fail(f"task did not reach {state}: {service.tasks.status(ID1)}")
+
+    def spec(self, attempts=3):
+        return {"acceptance": "value.txt must say good", "verify": self.verify, "max_attempts": attempts}
+
+    def kinds(self, value):
+        return [event["type"] for event in value["events"]]
+
+    def test_failing_verify_retries_then_passes_in_a_separate_worktree(self):
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        value = self.finish(service, "succeeded")
+        self.assertEqual(
+            self.kinds(value),
+            ["accepted", "worktree_ready",
+             "attempt_started", "engine_finished", "verify_started", "verify_failed", "retrying",
+             "attempt_started", "engine_finished", "verify_started", "verify_passed", "succeeded"],
+        )
+        self.assertEqual([e["seq"] for e in value["events"]], list(range(1, 13)))
+        self.assertTrue(value["result"]["passed"])
+        self.assertIn("attempts", value["result"])
+        self.assertEqual(value["attempts"], 2)
+        self.assertTrue(all(turn != self.repo.resolve() for turn in self.turns))
+        self.assertEqual((self.repo / "value.txt").read_text(), "bad\n")
+        pinned = verify_pinned(self.repo, value["result"]["commit"], self.verify)
+        self.assertTrue(pinned["passed"])
+        self.assertEqual(pinned["commit"], value["result"]["commit"])
+        self.assertFalse(verify_pinned(self.repo, self.base, self.verify)["passed"])
+        self.assertEqual(service.tasks.status(ID1, since=10)["events"][0]["seq"], 11)
+
+    def test_task_that_never_passes_verify_is_never_reported_as_success(self):
+        self.fix_on_attempt = 99
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec(attempts=2))
+        value = self.finish(service, "failed")
+        self.assertEqual(value["attempts"], 2)
+        self.assertFalse(value["result"]["passed"])
+        self.assertNotIn("succeeded", self.kinds(value))
+
+    def test_interrupted_worker_reconnects_and_resumes_without_losing_events(self):
+        self.die = True
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            e["type"] == "attempt_started" for e in service.tasks.status(ID1)["events"]
+        ):
+            time.sleep(0.02)
+        time.sleep(0.2)
+        self.die = False
+        restarted = self.service()
+        seen = restarted.tasks.status(ID1)
+        self.assertEqual(seen["state"], "interrupted")
+        cursor = seen["next"]
+        with self.assertRaises(ValueError):
+            restarted.tasks.submit(ID1, "linux", self.spec(attempts=4))
+        restarted.tasks.submit(ID1, "linux", self.spec())
+        self.finish(restarted, "succeeded")
+        later = [e["type"] for e in restarted.tasks.status(ID1, since=cursor)["events"]]
+        self.assertEqual(later[0], "resumed")
+        self.assertEqual(later[-1], "succeeded")
+
+    def test_http_task_ops_and_unconfigured_decision_delivery(self):
+        service = self.service()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(service))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(body):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/v1/chat",
+                data=json.dumps(body).encode(),
+                headers={"Authorization": "Bearer " + TOKEN},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        accepted = post({"op": "task", "lane": "linux", "id": ID1, **self.spec()})
+        self.assertEqual(accepted["state"], "accepted")
+        self.finish(service, "succeeded")
+        self.assertEqual(post({"op": "task_status", "lane": "linux", "id": ID1})["state"], "succeeded")
+        head = "a" * 40
+        result = post(
+            {"op": "decisions", "lane": "linux",
+             "requests": [{"repository": "o/r", "number": 1, "head": head}]}
+        )
+        self.assertEqual(
+            result["delivery"], {"ios_push": "unconfigured", "instinct_imessage": "unconfigured"}
+        )
+        self.assertEqual(len(result["pending"]), 1)
 
 
 if __name__ == "__main__":
