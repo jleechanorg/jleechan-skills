@@ -82,26 +82,6 @@ joining the tailnet.
    means revoke and re-mint on that host only.
 5. To remove access later, delete the agent's token on each host.
 
-## Quick proof from the checking worker
-
-Run these on the machine that is making the claim; a reply from a different
-machine proves nothing about this path. Replace `<peer>` with each verified peer.
-
-```bash
-tailscale status && tailscale ping --c 1 --timeout 5s <peer>   # tailnet path
-tailscale ssh <peer> hostname                                   # SSH over the tailnet
-curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://<peer>.<tailnet>.ts.net/   # HTTPS door reachable
-```
-
-Record the local time, origin, each pong latency or exact error, and each HTTP
-code. If any step fails, get Tailscale working (daemon, socket, sign-in) and
-follow the handbook's reconnect steps, then repeat. Keep the HTTPS check
-running even when SSH fails. An offline peer (`tailscale status` shows
-`offline`) is reported as unreachable with that error, not retried
-indefinitely. A scheduled hourly checker should run the same proof and log the
-result of each step; edit the existing job in place and trigger it once to
-confirm the execution record.
-
 ## Security rules (all agents)
 
 - Tokens and keys are secrets. Keep them in a vault or an owner-only file, never

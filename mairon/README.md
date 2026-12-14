@@ -311,11 +311,11 @@ op `instinct-note` and line set to that first line. Check the sender and
 work ID before importing. Refresh the app to see the latest note.
 
 Both draft types include the correlation ID and the user's original message.
-The header requests authenticated Tailscale HTTPS with host-specific credentials
-for host work, follows repository guidance and asks the recipient to report
-unreachable destinations without silently substituting another. A greeting
-does not request diagnostics. Explicit user requests take priority over
-the routing boilerplate.
+The header is the `MAIRON <id>` line, links to the Dot `AGENTS.md`
+`#act-dont-ask` section, the Dot handbook and [SOUL.md](SOUL.md), and the
+reply-format line. It carries no diagnostics, so a greeting is just a greeting;
+the behaviour it asks for (act on the outcome, report unreachable destinations
+instead of rerouting, explicit requests first) lives in SOUL.md.
 
 This is a coordinator-assisted handoff. The public API cannot write notes.
 The note preserves the worker status, timestamp and evidence, and replaying

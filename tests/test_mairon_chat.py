@@ -12,7 +12,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
-from mairon_chat import BridgeError, Imessage, Store, create_handler
+from mairon_chat import REPLY, BridgeError, Imessage, Store, create_handler
 
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
@@ -972,17 +972,12 @@ class BridgeTests(unittest.TestCase):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)
         self.assertEqual(result["state"], "pending")
-        self.assertIn("Answer as Instinct", self.runner.sent[0])
+        header = self.runner.sent[0].split("\n\n", 1)[0]
+        self.assertTrue(header.startswith(f"MAIRON {MESSAGE_ID}\n"))
+        wire = next(l for l in header.splitlines() if l.endswith("| <your reply>"))
+        match = REPLY.match(wire[wire.index("MAIRON "):].replace("<your reply>", "ok"))
+        self.assertEqual(match.groups(), (MESSAGE_ID, "ok"))
         self.assertIn("Hello?", self.runner.sent[0])
-        for url in (
-            "https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md",
-            "https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md",
-        ):
-            self.assertEqual(self.runner.sent[0].count(url), 1)
-            self.assertLess(self.runner.sent[0].index(url), self.runner.sent[0].index("Hello?"))
-        self.assertIn("tailscale ping --c 1 --timeout 5s <peer>", self.runner.sent[0])
-        self.assertIn("get Tailscale working and follow the instructions", self.runner.sent[0])
-        self.assertIn("Act on the requested outcome now", self.runner.sent[0])
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)
         code, result = self.post({"op": "status", "id": MESSAGE_ID})

@@ -292,13 +292,6 @@ just produces a broken session.
 ### Explicit /instinct requests take priority
 When the user asks for Instinct by name, send it — even if the task looks small.
 
-### Tailscale proof in Instinct handoffs
-Mairon's iMessage handoff header (`scripts/mairon_routing.py`) links the Dot
-handbook, gives the quick proof command (`tailscale status && tailscale ping
---c 1 --timeout 5s <peer>`) and tells Instinct to get Tailscale working and
-follow the handbook if it fails. Keep a manual /instinct message consistent
-with that header when it asks for host work.
-
 ### Send with a file, never an inline argument
 `send` requires `--file`. Write the message to a path first, then pass it:
 

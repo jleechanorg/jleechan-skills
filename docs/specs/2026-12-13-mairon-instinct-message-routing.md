@@ -16,20 +16,16 @@ authorized host work.
 
 ## Acceptance
 
-- Every outgoing header links to the [Dot handbook](https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md) and the
-  [Dot AGENTS.md in Git](https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md).
-
-- Every outgoing header gives a quick Tailscale proof command (`tailscale status && tailscale ping --c 1 --timeout 5s <peer>`) and tells the recipient to get Tailscale working and follow the handbook if it fails.
-- The boilerplate tells the recipient to act on the requested outcome now and ask only for a decision or action only the user can take (the autonomy line).
 - A free-form draft includes a generated correlation ID and the complete
   operator message.
 - A job-status draft uses that job's stable ID in both the request and reply
   marker.
 - The first line is `MAIRON <id>` and the reply marker is
   `MAIRON <id> | <your reply>`.
-- The boilerplate asks for authenticated, host-specific Tailscale HTTPS and the
-  applicable `AGENTS.md` only for host work, and gives explicit user requests
-  precedence.
+- The header is minimal: the `MAIRON <id>` line, links to the Dot `AGENTS.md`
+  `#act-dont-ask` section, the Dot handbook and `mairon/SOUL.md`, and the single
+  reply-format line. Guidance lives in those documents, not inline, and the
+  header carries no host diagnostics.
 - IDs containing a line break, control character, or `|` are rejected.
 - Existing recipient validation and URL encoding remain covered by the Swift
   tests.
