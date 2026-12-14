@@ -1,0 +1,545 @@
+"""Serve the Mairon web client on loopback and proxy its fixed local APIs."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import hmac
+import http.client
+import ipaddress
+import json
+import mimetypes
+import os
+import re
+import ssl
+import stat
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Optional
+from urllib.parse import unquote, urlsplit
+
+CHAT_HOST = "127.0.0.1"
+CHAT_PORT = 18796
+CHAT_BEARER_PATH = Path.home() / ".local/share/mairon/chat/bearer"
+WORK_ORIGIN_PATH = Path.home() / ".local/share/mairon/desktop/work-origin"
+WORK_BEARER_PATH = Path.home() / ".local/share/mairon/desktop/work-bearer"
+MAX_CHAT_REQUEST = 46 * 1024 * 1024
+MAX_WORK_REQUEST = 64 * 1024
+MAX_MEDIA_UPLOAD = 32 * 1024 * 1024
+MAX_JSON_RESPONSE = 4 * 1024 * 1024
+MAX_MEDIA_RESPONSE = 24 * 1024 * 1024
+MAX_STATIC_ASSET = 32 * 1024 * 1024
+_LANE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+_REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
+_FILENAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,255}\Z")
+_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{32,512}\Z")
+
+
+class ServerConfigurationError(ValueError):
+    pass
+
+
+def read_private_value(path: Path, *, kind: str) -> str:
+    try:
+        info = path.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+            or info.st_size > 4096
+        ):
+            raise ServerConfigurationError(
+                "private configuration file permissions are invalid"
+            )
+        value = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        raise ServerConfigurationError("private configuration is unavailable") from exc
+    if kind == "token":
+        if not _TOKEN.fullmatch(value):
+            raise ServerConfigurationError("private credential is invalid")
+        return value
+    if kind == "origin":
+        try:
+            parsed = urlsplit(value)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ServerConfigurationError("private work origin is invalid") from exc
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port == 0
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+            or "?" in value
+            or "#" in value
+            or "\r" in value
+            or "\n" in value
+        ):
+            raise ServerConfigurationError("private work origin is invalid")
+        return f"https://{parsed.netloc}"
+    raise ServerConfigurationError("unknown private value type")
+
+
+def _response_headers(handler: BaseHTTPRequestHandler, content_type: str, length: int):
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(length))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
+
+
+def _safe_json(value, secrets: tuple[str, ...]):
+    if isinstance(value, str):
+        for secret in secrets:
+            if secret:
+                value = value.replace("Bearer " + secret, "[redacted]")
+                value = value.replace(secret, "[redacted]")
+        return value
+    if isinstance(value, list):
+        return [_safe_json(item, secrets) for item in value]
+    if isinstance(value, dict):
+        return {
+            _safe_json(key, secrets): _safe_json(item, secrets)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _validate_chat(body: dict) -> tuple[str, int]:
+    op = body.get("op")
+    if op == "lanes" or op == "reviews":
+        if set(body) != {"op"}:
+            raise ValueError
+        return op, 200
+    if op == "decide":
+        if set(body) != {"op", "repository", "number", "head", "action"}:
+            raise ValueError
+        if (
+            not isinstance(body["repository"], str)
+            or not _REPOSITORY.fullmatch(body["repository"])
+            or isinstance(body["number"], bool)
+            or not isinstance(body["number"], int)
+            or body["number"] < 1
+            or not isinstance(body["head"], str)
+            or not _SHA.fullmatch(body["head"])
+            or body["action"] not in ("approve", "request changes")
+        ):
+            raise ValueError
+        return op, 200
+    lane = body.get("lane", "instinct")
+    if not isinstance(lane, str) or not _LANE.fullmatch(lane):
+        raise ValueError
+    if op == "ping":
+        if set(body) - {"op", "lane"}:
+            raise ValueError
+    elif op in ("send", "status", "media"):
+        allowed = {"op", "id", "lane"}
+        if op == "send":
+            allowed.update(("text", "attachment"))
+        elif op == "media":
+            allowed.add("attachment")
+        if op == "status":
+            allowed.add("wait_ms")
+        if set(body) - allowed or not {"op", "id"}.issubset(body):
+            raise ValueError
+        if not isinstance(body["id"], str) or str(uuid.UUID(body["id"])) != body["id"]:
+            raise ValueError
+        if op == "send":
+            text = body.get("text", "")
+            if not isinstance(text, str) or len(text) > 12_000:
+                raise ValueError
+            attachment = body.get("attachment")
+            if attachment is None:
+                if not text.strip():
+                    raise ValueError
+            else:
+                if (
+                    not isinstance(attachment, dict)
+                    or set(attachment) != {"name", "kind", "data"}
+                    or not isinstance(attachment.get("name"), str)
+                    or not _FILENAME.fullmatch(attachment["name"])
+                    or attachment["name"] in (".", "..")
+                    or attachment["name"].endswith((" ", "."))
+                    or attachment.get("kind") not in ("image", "video", "file")
+                    or not isinstance(attachment.get("data"), str)
+                    or len(attachment["data"]) > 4 * ((MAX_MEDIA_UPLOAD + 2) // 3)
+                ):
+                    raise ValueError
+                try:
+                    decoded = base64.b64decode(attachment["data"], validate=True)
+                except (ValueError, binascii.Error) as exc:
+                    raise ValueError from exc
+                if not decoded or len(decoded) > MAX_MEDIA_UPLOAD:
+                    raise ValueError
+                mime = (
+                    mimetypes.guess_type(attachment["name"])[0]
+                    or "application/octet-stream"
+                )
+                if attachment["kind"] == "image" and not mime.startswith("image/"):
+                    raise ValueError
+                if attachment["kind"] == "video" and not mime.startswith("video/"):
+                    raise ValueError
+        if op == "status" and "wait_ms" in body:
+            wait_ms = body["wait_ms"]
+            if (
+                isinstance(wait_ms, bool)
+                or not isinstance(wait_ms, int)
+                or not 0 <= wait_ms <= 10_000
+            ):
+                raise ValueError
+        if op == "media":
+            attachment = body.get("attachment")
+            if (
+                not isinstance(attachment, str)
+                or not attachment
+                or len(attachment) > 256
+            ):
+                raise ValueError
+    else:
+        raise ValueError
+    return op, 200
+
+
+def _validate_work(body: dict) -> tuple[str, int]:
+    op = body.get("op")
+    if op == "list":
+        if set(body) != {"op"}:
+            raise ValueError
+    elif op == "submit":
+        if set(body) != {"op", "id", "kind", "host", "payload"}:
+            raise ValueError
+        if (
+            not isinstance(body["id"], str)
+            or str(uuid.UUID(body["id"])) != body["id"]
+            or body["kind"] not in ("check", "recovery", "agent")
+            or body["host"] not in ("mac", "linux")
+            or not isinstance(body["payload"], str)
+            or not body["payload"].strip()
+            or len(body["payload"]) > 48_000
+        ):
+            raise ValueError
+    elif op == "stop":
+        if set(body) != {"op", "id"}:
+            raise ValueError
+        identifier = body["id"]
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or len(identifier) > 128
+            or any(ord(char) < 33 or ord(char) > 126 for char in identifier)
+        ):
+            raise ValueError
+    else:
+        raise ValueError
+    return op, 200
+
+
+def create_handler(
+    dist: Path,
+    chat_bearer: str,
+    work_origin: str,
+    work_bearer: str,
+    *,
+    chat_port: int = CHAT_PORT,
+):
+    dist = dist.resolve(strict=True)
+    if not dist.is_dir():
+        raise ServerConfigurationError("web distribution directory is unavailable")
+    parsed_work_origin = urlsplit(work_origin)
+    work_port = parsed_work_origin.port or 443
+    work_host = parsed_work_origin.hostname
+    if not work_host or parsed_work_origin.scheme != "https":
+        raise ServerConfigurationError("private work origin is invalid")
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MaironLocal/1"
+        sys_version = ""
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(60)
+
+        def log_message(self, _format, *_args):
+            pass
+
+        def respond_json(self, status: int, value):
+            payload = json.dumps(
+                value, ensure_ascii=False, separators=(",", ":")
+            ).encode()
+            self.send_response(status)
+            _response_headers(self, "application/json; charset=utf-8", len(payload))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def respond_bytes(
+            self, status: int, payload: bytes, content_type: str, *, head=False
+        ):
+            self.send_response(status)
+            _response_headers(self, content_type, len(payload))
+            self.end_headers()
+            if not head:
+                self.wfile.write(payload)
+
+        def local_host(self) -> Optional[str]:  # noqa: UP045 -- Python 3.9 support
+            hosts = self.headers.get_all("Host", [])
+            if len(hosts) != 1:
+                return None
+            allowed = {
+                f"localhost:{self.server.server_port}": "localhost",
+                f"127.0.0.1:{self.server.server_port}": "127.0.0.1",
+            }
+            return allowed.get(hosts[0])
+
+        def validate_local_request(self, *, post=False) -> bool:
+            try:
+                peer = ipaddress.ip_address(self.client_address[0])
+            except ValueError:
+                return False
+            if not peer.is_loopback:
+                return False
+            host_name = self.local_host()
+            if not host_name:
+                return False
+            origins = self.headers.get_all("Origin", [])
+            if post:
+                if (
+                    len(origins) != 1
+                    or origins[0] != f"http://{host_name}:{self.server.server_port}"
+                ):
+                    return False
+                if self.headers.get("Cookie") is not None:
+                    return False
+                if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                    return False
+            elif origins and (
+                len(origins) != 1
+                or origins[0] != f"http://{host_name}:{self.server.server_port}"
+            ):
+                return False
+            return True
+
+        def do_GET(self):
+            if not self.validate_local_request():
+                return self.respond_json(403, {"error": "forbidden"})
+            if self.path == "/health":
+                payload = {"service": "mairon-web", "port": self.server.server_port}
+                challenge = self.headers.get("X-Mairon-Challenge")
+                if challenge is not None:
+                    try:
+                        nonce = uuid.UUID(challenge)
+                    except ValueError:
+                        return self.respond_json(400, {"error": "invalid challenge"})
+                    if str(nonce) != challenge.lower():
+                        return self.respond_json(400, {"error": "invalid challenge"})
+                    message = (
+                        f"mairon-web:{self.server.server_port}:{challenge}".encode()
+                    )
+                    payload["proof"] = hmac.digest(
+                        chat_bearer.encode(), message, "sha256"
+                    ).hex()
+                return self.respond_json(200, payload)
+            return self.serve_static(head=False)
+
+        def do_HEAD(self):
+            if not self.validate_local_request():
+                return self.respond_json(403, {"error": "forbidden"})
+            self.serve_static(head=True)
+
+        def serve_static(self, *, head: bool):
+            try:
+                parsed = urlsplit(self.path)
+                if (
+                    parsed.scheme
+                    or parsed.netloc
+                    or parsed.query
+                    and self.path.startswith("http")
+                ):
+                    return self.respond_json(400, {"error": "invalid path"})
+                decoded = unquote(parsed.path, errors="strict")
+                if not decoded.startswith("/") or "\\" in decoded or "\x00" in decoded:
+                    return self.respond_json(400, {"error": "invalid path"})
+                if decoded == "/":
+                    relative = Path("index.html")
+                else:
+                    relative = Path(decoded.lstrip("/"))
+                if any(part in (".", "..") for part in relative.parts):
+                    return self.respond_json(404, {"error": "not found"})
+                target = (dist / relative).resolve(strict=True)
+                if not target.is_relative_to(dist) or not target.is_file():
+                    return self.respond_json(404, {"error": "not found"})
+                if target.stat().st_size > MAX_STATIC_ASSET:
+                    return self.respond_json(413, {"error": "asset too large"})
+                payload = target.read_bytes()
+                content_type = (
+                    mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                )
+                return self.respond_bytes(200, payload, content_type, head=head)
+            except FileNotFoundError:
+                return self.respond_json(404, {"error": "not found"})
+            except (OSError, UnicodeError, ValueError):
+                return self.respond_json(400, {"error": "invalid path"})
+
+        def read_json_body(self, limit: int):
+            if self.headers.get("Transfer-Encoding") is not None:
+                raise OverflowError("transfer encoding is unsupported")
+            if self.headers.get("Content-Encoding") is not None:
+                raise ValueError
+            content_types = self.headers.get_all("Content-Type", [])
+            if (
+                len(content_types) != 1
+                or self.headers.get_content_type() != "application/json"
+            ):
+                raise ValueError
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0]):
+                raise ValueError
+            length = int(lengths[0])
+            if length < 2:
+                raise ValueError
+            if length > limit:
+                raise OverflowError("request body too large")
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise TypeError
+            return value
+
+        def do_POST(self):
+            if not self.validate_local_request(post=True):
+                return self.respond_json(403, {"error": "forbidden"})
+            if self.path not in ("/v1/chat", "/v1/work"):
+                return self.respond_json(404, {"error": "not found"})
+            is_chat = self.path == "/v1/chat"
+            limit = MAX_CHAT_REQUEST if is_chat else MAX_WORK_REQUEST
+            try:
+                body = self.read_json_body(limit)
+                if is_chat:
+                    op, _ = _validate_chat(body)
+                    if op == "send":
+                        body.setdefault("text", "")
+                    upstream_host = CHAT_HOST
+                    upstream_port = chat_port
+                    token = chat_bearer
+                    endpoint_path = "/v1/chat"
+                    is_https = False
+                else:
+                    op, _ = _validate_work(body)
+                    upstream_host = work_host
+                    upstream_port = work_port
+                    token = work_bearer
+                    endpoint_path = "/v1/work"
+                    is_https = True
+                request_bytes = json.dumps(
+                    body, ensure_ascii=False, separators=(",", ":")
+                ).encode()
+                connection = (
+                    http.client.HTTPSConnection(
+                        upstream_host,
+                        upstream_port,
+                        timeout=12,
+                        context=ssl.create_default_context(),
+                    )
+                    if is_https
+                    else http.client.HTTPConnection(
+                        upstream_host, upstream_port, timeout=12
+                    )
+                )
+                try:
+                    connection.request(
+                        "POST",
+                        endpoint_path,
+                        body=request_bytes,
+                        headers={
+                            "Authorization": "Bearer " + token,
+                            "Content-Type": "application/json",
+                            "Accept": "application/json, image/*, video/*",
+                        },
+                    )
+                    response = connection.getresponse()
+                    if 300 <= response.status < 400:
+                        return self.respond_json(
+                            502, {"error": "upstream redirect refused"}
+                        )
+                    content_type = (
+                        response.getheader("Content-Type", "").split(";", 1)[0].lower()
+                    )
+                    if is_chat and op == "media" and response.status == 200:
+                        if not content_type.startswith(("image/", "video/")):
+                            return self.respond_json(
+                                502, {"error": "upstream media type refused"}
+                            )
+                        max_bytes = MAX_MEDIA_RESPONSE
+                        payload = response.read(max_bytes + 1)
+                        if len(payload) > max_bytes:
+                            return self.respond_json(
+                                413, {"error": "media response too large"}
+                            )
+                        return self.respond_bytes(200, payload, content_type)
+                    if content_type != "application/json":
+                        return self.respond_json(
+                            502, {"error": "upstream response refused"}
+                        )
+                    payload = response.read(MAX_JSON_RESPONSE + 1)
+                    if len(payload) > MAX_JSON_RESPONSE:
+                        return self.respond_json(
+                            502, {"error": "upstream response too large"}
+                        )
+                    result = json.loads(payload)
+                    if not isinstance(result, dict):
+                        return self.respond_json(
+                            502, {"error": "upstream response refused"}
+                        )
+                    result = _safe_json(result, (chat_bearer, work_bearer, work_origin))
+                    return self.respond_json(response.status, result)
+                finally:
+                    connection.close()
+            except OverflowError as exc:
+                return self.respond_json(413, {"error": str(exc)})
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                json.JSONDecodeError,
+                UnicodeError,
+            ):
+                return self.respond_json(400, {"error": "invalid request"})
+            except (OSError, http.client.HTTPException, ssl.SSLError):
+                return self.respond_json(502, {"error": "upstream unavailable"})
+
+        def do_OPTIONS(self):
+            return self.respond_json(405, {"error": "method not allowed"})
+
+    return Handler
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=18799)
+    parser.add_argument("--dist", type=Path, default=Path(__file__).with_name("dist"))
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    try:
+        chat_bearer = read_private_value(CHAT_BEARER_PATH, kind="token")
+        work_bearer = read_private_value(WORK_BEARER_PATH, kind="token")
+        work_origin = read_private_value(WORK_ORIGIN_PATH, kind="origin")
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", args.port),
+            create_handler(args.dist, chat_bearer, work_origin, work_bearer),
+        )
+        server.daemon_threads = True
+        server.serve_forever()
+    except (OSError, ServerConfigurationError, ValueError) as exc:
+        parser.exit(1, f"mairon-web: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

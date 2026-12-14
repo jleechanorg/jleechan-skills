@@ -1,0 +1,406 @@
+import hmac
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import ClassVar
+from unittest.mock import patch
+
+from mairon.desktop.server import (
+    MAX_CHAT_REQUEST,
+    MAX_MEDIA_UPLOAD,
+    ServerConfigurationError,
+    create_handler,
+    read_private_value,
+)
+
+CHAT_BEARER = "c" * 40
+WORK_BEARER = "w" * 40
+WORK_ORIGIN = "https://work.example.test:8443"
+
+
+class FakeChat:
+    requests: ClassVar[list] = []
+    redirect = False
+
+    @classmethod
+    def handler(cls):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                body = json.loads(raw)
+                FakeChat.requests.append(
+                    (self.path, self.headers.get("Authorization"), body)
+                )
+                if body.get("op") == "send" and body.get("text") == "offline":
+                    result = {
+                        "error": "destination is offline",
+                        "not_sent": True,
+                        "id": body["id"],
+                        "state": "pending",
+                        "lane": body.get("lane", "instinct"),
+                    }
+                    data = json.dumps(result).encode()
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if FakeChat.redirect:
+                    self.send_response(302)
+                    self.send_header("Location", "http://evil.test/steal")
+                    self.send_header("Set-Cookie", "upstream=secret")
+                    self.end_headers()
+                    return
+                if body.get("op") == "media":
+                    data = b"fake-image-bytes"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Set-Cookie", "upstream=secret")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                result = {"ok": True, "echo": self.headers.get("Authorization")}
+                data = json.dumps(result).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Set-Cookie", "upstream=secret")
+                self.end_headers()
+                self.wfile.write(data)
+
+        return Handler
+
+
+class FakeHTTPSResponse:
+    def __init__(
+        self, status=200, value=None, content_type="application/json", headers=None
+    ):
+        self.status = status
+        self._body = json.dumps(value or {"ok": True, "echo": WORK_BEARER}).encode()
+        self._headers = {"Content-Type": content_type, **(headers or {})}
+
+    def getheader(self, name, default=None):
+        return self._headers.get(name, default)
+
+    def read(self, size=-1):
+        if size < 0:
+            return self._body
+        data, self._body = self._body[:size], self._body[size:]
+        return data
+
+
+class MaironDesktopServerTests(unittest.TestCase):
+    def setUp(self):
+        FakeChat.requests = []
+        FakeChat.redirect = False
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.dist = root / "dist"
+        (self.dist / "assets").mkdir(parents=True)
+        (self.dist / "index.html").write_text("<h1>Mairon</h1>")
+        (self.dist / "assets/app.js").write_text("console.log('ready')")
+        self.chat = ThreadingHTTPServer(("127.0.0.1", 0), FakeChat.handler())
+        self.chat.daemon_threads = True
+        self.chat_thread = threading.Thread(target=self.chat.serve_forever, daemon=True)
+        self.chat_thread.start()
+        self.addCleanup(self.stop_chat)
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(
+                self.dist,
+                CHAT_BEARER,
+                WORK_ORIGIN,
+                WORK_BEARER,
+                chat_port=self.chat.server_port,
+            ),
+        )
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+
+    def stop_chat(self):
+        self.chat.shutdown()
+        self.chat.server_close()
+        self.chat_thread.join(timeout=2)
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    @property
+    def port(self):
+        return self.server.server_port
+
+    def request(self, method, path, body=None, *, host=None, origin=None, headers=None):
+        connection = http.client.HTTPConnection("localhost", self.port, timeout=3)
+        request_headers = {"Host": host or f"localhost:{self.port}"}
+        if origin is not False:
+            request_headers["Origin"] = origin or f"http://localhost:{self.port}"
+        if body is not None:
+            request_headers["Content-Type"] = "application/json"
+            request_headers["Content-Length"] = str(len(body))
+        request_headers.update(headers or {})
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        result = response.read()
+        headers = dict(response.getheaders())
+        status = response.status
+        connection.close()
+        return status, headers, result
+
+    def test_fresh_health_challenge_is_bound_to_the_server_and_port(self):
+        for nonce in [
+            "4FDBE4C3-E2AE-43D6-9749-EBE37E56CB1D",
+            "01234567-1234-4123-8123-0123456789ab",
+        ]:
+            code, _, body = self.request(
+                "GET", "/health", headers={"X-Mairon-Challenge": nonce}
+            )
+            self.assertEqual(code, 200)
+            expected = hmac.digest(
+                CHAT_BEARER.encode(),
+                f"mairon-web:{self.port}:{nonce}".encode(),
+                "sha256",
+            )
+            self.assertEqual(json.loads(body)["proof"], expected.hex())
+            self.assertNotIn(CHAT_BEARER.encode(), body)
+        self.assertEqual(
+            self.request("GET", "/health", headers={"X-Mairon-Challenge": "garbage"})[
+                0
+            ],
+            400,
+        )
+
+    def test_loopback_static_health_and_no_directory_listing(self):
+        status, headers, body = self.request("GET", "/health", origin=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"service": "mairon-web", "port": self.port})
+        status, headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("Mairon", body.decode())
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        self.assertEqual(self.request("GET", "/assets/")[0], 404)
+        self.assertEqual(self.request("GET", "/%2e%2e/server.py")[0], 404)
+
+    def test_host_origin_cookie_and_fetch_site_block_cross_site_requests(self):
+        body = json.dumps({"op": "ping"}).encode()
+        for host, origin, extra in (
+            ("attacker.test", f"http://localhost:{self.port}", {}),
+            (f"localhost:{self.port}", "http://attacker.test", {}),
+            (f"localhost:{self.port}", False, {}),
+            (
+                f"localhost:{self.port}",
+                f"http://localhost:{self.port}",
+                {"Cookie": "x=y"},
+            ),
+            (
+                f"localhost:{self.port}",
+                f"http://localhost:{self.port}",
+                {"Sec-Fetch-Site": "cross-site"},
+            ),
+        ):
+            with self.subTest(host=host, origin=origin, extra=extra):
+                status, _, _ = self.request(
+                    "POST", "/v1/chat", body, host=host, origin=origin, headers=extra
+                )
+                self.assertEqual(status, 403)
+        self.assertEqual(FakeChat.requests, [])
+
+    def test_chat_and_work_proxy_allow_only_known_operations_and_fixed_paths(self):
+        status, headers, raw = self.request(
+            "POST", "/v1/chat", json.dumps({"op": "ping"}).encode()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            FakeChat.requests[-1][:2], ("/v1/chat", f"Bearer {CHAT_BEARER}")
+        )
+        self.assertEqual(json.loads(raw), {"ok": True, "echo": "[redacted]"})
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertNotIn("Cookie", headers)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+        work_calls = []
+
+        class Connection:
+            def __init__(self, host, port, **kwargs):
+                work_calls.append(("connect", host, port, kwargs))
+
+            def request(self, method, path, body=None, headers=None):
+                work_calls.append(("request", method, path, json.loads(body), headers))
+
+            def getresponse(self):
+                return FakeHTTPSResponse()
+
+            def close(self):
+                pass
+
+        with patch("mairon.desktop.server.http.client.HTTPSConnection", Connection):
+            status, headers, raw = self.request("POST", "/v1/work", b'{"op":"list"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(work_calls[1][1:4], ("POST", "/v1/work", {"op": "list"}))
+        self.assertEqual(work_calls[1][4]["Authorization"], f"Bearer {WORK_BEARER}")
+        self.assertEqual(json.loads(raw)["echo"], "[redacted]")
+        self.assertNotIn("Set-Cookie", headers)
+
+        for endpoint, payload in (
+            ("/v1/chat", {"op": "grant"}),
+            ("/v1/chat", {"op": "ping", "url": "http://attacker.test"}),
+            ("/v1/work", {"op": "claim"}),
+            ("/v1/work", {"op": "list", "url": "http://attacker.test"}),
+        ):
+            before = len(FakeChat.requests)
+            with self.subTest(endpoint=endpoint, payload=payload):
+                status, _, _ = self.request(
+                    "POST", endpoint, json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 400)
+            self.assertEqual(len(FakeChat.requests), before)
+
+    def test_chat_media_is_binary_bounded_and_redirects_are_not_followed_or_relayed(
+        self,
+    ):
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        request = {"op": "media", "id": identifier, "attachment": "asset-1"}
+        status, headers, body = self.request(
+            "POST", "/v1/chat", json.dumps(request).encode()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"fake-image-bytes")
+        self.assertEqual(headers["Content-Type"], "image/png")
+        self.assertNotIn("Set-Cookie", headers)
+
+        FakeChat.redirect = True
+        status, headers, body = self.request(
+            "POST", "/v1/chat", json.dumps({"op": "ping"}).encode()
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(body), {"error": "upstream redirect refused"})
+        self.assertNotIn("Location", headers)
+        self.assertNotIn("Set-Cookie", headers)
+
+    def test_request_uploads_are_bounded_before_upstream_dispatch(self):
+        status, _, _ = self.request(
+            "POST",
+            "/v1/chat",
+            b"{}",
+            headers={"Content-Length": str(MAX_CHAT_REQUEST + 1)},
+        )
+        self.assertEqual(status, 413)
+        self.assertEqual(FakeChat.requests, [])
+
+    def test_chat_send_accepts_bounded_attachment_and_empty_text(self):
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        body = {
+            "op": "send",
+            "id": identifier,
+            "attachment": {
+                "name": "photo.png",
+                "kind": "image",
+                "data": "ZmFrZS1pbWFnZQ==",
+            },
+        }
+        self.assertGreater(MAX_CHAT_REQUEST, 4 * ((MAX_MEDIA_UPLOAD + 2) // 3))
+        status, _, raw = self.request("POST", "/v1/chat", json.dumps(body).encode())
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(raw)["ok"])
+        self.assertEqual(FakeChat.requests[-1][2], dict(body, text=""))
+
+        body["attachment"]["name"] = "../photo.png"
+        self.assertEqual(
+            self.request("POST", "/v1/chat", json.dumps(body).encode())[0], 400
+        )
+
+    def test_attachment_size_ceiling_accepts_configured_boundary_and_rejects_overflow(
+        self,
+    ):
+        from mairon.desktop.server import _validate_chat
+
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        with patch("mairon.desktop.server.MAX_MEDIA_UPLOAD", 8):
+            _validate_chat(
+                {
+                    "op": "send",
+                    "id": identifier,
+                    "text": "",
+                    "attachment": {
+                        "name": "document.bin",
+                        "kind": "file",
+                        "data": "MTIzNDU2Nzg=",
+                    },
+                }
+            )
+            with self.assertRaises(ValueError):
+                _validate_chat(
+                    {
+                        "op": "send",
+                        "id": identifier,
+                        "text": "",
+                        "attachment": {
+                            "name": "document.bin",
+                            "kind": "file",
+                            "data": "MTIzNDU2Nzg5",
+                        },
+                    }
+                )
+
+    def test_chat_status_wait_and_not_sent_503_receipt_are_preserved(self):
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        status_body = {"op": "status", "id": identifier, "wait_ms": 10_000}
+        self.assertEqual(
+            self.request("POST", "/v1/chat", json.dumps(status_body).encode())[0],
+            200,
+        )
+        self.assertEqual(FakeChat.requests[-1][2], status_body)
+        for invalid in (-1, 10_001, True, "10"):
+            status_body["wait_ms"] = invalid
+            self.assertEqual(
+                self.request("POST", "/v1/chat", json.dumps(status_body).encode())[0],
+                400,
+            )
+
+        send = {"op": "send", "id": identifier, "text": "offline"}
+        status, _, raw = self.request("POST", "/v1/chat", json.dumps(send).encode())
+        self.assertEqual(status, 503)
+        self.assertEqual(
+            json.loads(raw),
+            {
+                "error": "destination is offline",
+                "not_sent": True,
+                "id": identifier,
+                "state": "pending",
+                "lane": "instinct",
+            },
+        )
+
+    def test_private_configuration_is_owner_only_and_rejects_non_origin_urls(self):
+        root = Path(self.temporary.name)
+        token = root / "token"
+        token.write_text(CHAT_BEARER)
+        token.chmod(0o600)
+        self.assertEqual(read_private_value(token, kind="token"), CHAT_BEARER)
+        token.chmod(0o644)
+        with self.assertRaises(ServerConfigurationError):
+            read_private_value(token, kind="token")
+        origin = root / "origin"
+        origin.write_text("https://work.example.test:8443/private/path")
+        origin.chmod(0o600)
+        with self.assertRaises(ServerConfigurationError):
+            read_private_value(origin, kind="origin")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,493 @@
+import AppKit
+import CryptoKit
+import Darwin
+import UniformTypeIdentifiers
+import WebKit
+
+private let servicePort = 18799
+private let serviceOrigin = URL(string: "http://127.0.0.1:18799")!
+
+private enum HealthResult {
+    case matching
+    case unavailable
+    case conflict(String)
+}
+
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+@main
+final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
+    WKNavigationDelegate, WKUIDelegate
+{
+    private let redirectDelegate = NoRedirectDelegate()
+    private lazy var healthSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration, delegate: redirectDelegate, delegateQueue: nil)
+    }()
+
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var loadingOverlay: NSVisualEffectView!
+    private var ownedServer: Process?
+    private var networkRulesReady = false
+    private var serviceReady = false
+    private var websiteLoaded = false
+    private var showingError = false
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = MaironAppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        buildWindow()
+        checkOrStartService()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Only stop the process this app started. A pre-existing server is never terminated.
+        if let process = ownedServer, process.isRunning {
+            process.terminate()
+        }
+    }
+
+    @objc private func reloadPage(_ sender: Any?) {
+        guard websiteLoaded else { return }
+        webView.reload()
+    }
+
+    @objc private func goBack(_ sender: Any?) {
+        guard webView.canGoBack else { return }
+        webView.goBack()
+    }
+
+    @objc private func goForward(_ sender: Any?) {
+        guard webView.canGoForward else { return }
+        webView.goForward()
+    }
+
+    private func buildWindow() {
+        let frame = NSRect(x: 0, y: 0, width: 1180, height: 820)
+        window = NSWindow(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Mairon"
+        window.minSize = NSSize(width: 760, height: 560)
+        window.center()
+        window.delegate = self
+
+        let preferences = WKWebpagePreferences()
+        preferences.allowsContentJavaScript = true
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences = preferences
+        webView = WKWebView(frame: frame, configuration: configuration)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.autoresizingMask = [.width, .height]
+        let content = NSView(frame: frame)
+        webView.frame = content.bounds
+        content.addSubview(webView)
+
+        loadingOverlay = NSVisualEffectView()
+        loadingOverlay.material = .underWindowBackground
+        loadingOverlay.blendingMode = .withinWindow
+        loadingOverlay.state = .active
+        loadingOverlay.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(loadingOverlay)
+        NSLayoutConstraint.activate([
+            loadingOverlay.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            loadingOverlay.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            loadingOverlay.topAnchor.constraint(equalTo: content.topAnchor),
+            loadingOverlay.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.startAnimation(nil)
+        let label = NSTextField(labelWithString: "Connecting to Mairon…")
+        label.font = .systemFont(ofSize: 15, weight: .medium)
+        let stack = NSStackView(views: [spinner, label])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        loadingOverlay.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: loadingOverlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: loadingOverlay.centerYAnchor),
+        ])
+
+        window.contentView = content
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        installLoopbackRules()
+    }
+
+    private func buildMenu() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(
+            withTitle: "About Mairon",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Quit Mairon",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appItem.submenu = appMenu
+
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        for (title, action, key) in [
+            ("Undo", #selector(UndoManager.undo), "z"),
+            ("Redo", #selector(UndoManager.redo), "Z"),
+            ("Cut", #selector(NSText.cut(_:)), "x"),
+            ("Copy", #selector(NSText.copy(_:)), "c"),
+            ("Paste", #selector(NSText.paste(_:)), "v"),
+            ("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ] {
+            editMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        }
+        editItem.submenu = editMenu
+
+        let viewItem = NSMenuItem()
+        mainMenu.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        let back = viewMenu.addItem(
+            withTitle: "Back",
+            action: #selector(goBack(_:)),
+            keyEquivalent: "["
+        )
+        back.keyEquivalentModifierMask = [.command]
+        let forward = viewMenu.addItem(
+            withTitle: "Forward",
+            action: #selector(goForward(_:)),
+            keyEquivalent: "]"
+        )
+        forward.keyEquivalentModifierMask = [.command]
+        viewMenu.addItem(
+            withTitle: "Reload",
+            action: #selector(reloadPage(_:)),
+            keyEquivalent: "r"
+        )
+        viewItem.submenu = viewMenu
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func checkOrStartService() {
+        probeHealth { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .matching:
+                self.loadWebsite()
+            case .unavailable:
+                self.startBundledService()
+            case let .conflict(message):
+                self.showServiceError(message)
+            }
+        }
+    }
+
+    private func probeHealth(completion: @escaping (HealthResult) -> Void) {
+        let key: Data
+        do {
+            key = try healthKey()
+        } catch {
+            completion(.conflict("Mairon’s private health credential is unavailable or unsafe."))
+            return
+        }
+        let url = URL(string: "/health", relativeTo: serviceOrigin)!.absoluteURL
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+        let challenge = UUID().uuidString.lowercased()
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(challenge, forHTTPHeaderField: "X-Mairon-Challenge")
+        healthSession.dataTask(with: request) { data, response, error in
+            if let error = error as? URLError, error.code == .cannotConnectToHost {
+                completion(.unavailable)
+                return
+            }
+            guard error == nil, let response = response as? HTTPURLResponse,
+                  let responseURL = response.url, self.isLocalOrigin(responseURL),
+                  response.statusCode == 200, let data,
+                  let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else {
+                completion(.conflict("A service already responds on the Mairon port, but it could not be verified."))
+                return
+            }
+            let service = value["service"] as? String
+            let port = (value["port"] as? NSNumber)?.intValue
+            let proof = value["proof"] as? String
+            if service == "mairon-web", port == servicePort,
+               let proof, Self.validHealthProof(proof, challenge: challenge, key: key)
+            {
+                completion(.matching)
+            } else {
+                completion(.conflict("Port 18799 is in use by a service that could not prove it is Mairon. Mairon left it untouched."))
+            }
+        }.resume()
+    }
+
+    private func healthKey() throws -> Data {
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/share/mairon/chat/bearer")
+        let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
+        guard let owner = attributes[.ownerAccountID] as? NSNumber,
+              owner.uint32Value == getuid(),
+              let permissions = attributes[.posixPermissions] as? NSNumber,
+              permissions.intValue & 0o077 == 0
+        else {
+            throw NSError(domain: "MaironHealth", code: 1)
+        }
+        let bytes = try Data(contentsOf: path)
+        guard let text = String(data: bytes, encoding: .utf8) else {
+            throw NSError(domain: "MaironHealth", code: 2)
+        }
+        let key = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        guard !key.isEmpty else {
+            throw NSError(domain: "MaironHealth", code: 3)
+        }
+        return key
+    }
+
+    private static func validHealthProof(_ proof: String, challenge: String, key: Data) -> Bool {
+        guard proof.utf8.count == 64, proof == proof.lowercased() else { return false }
+        let message = Data("mairon-web:\(servicePort):\(challenge)".utf8)
+        let signature = HMAC<SHA256>.authenticationCode(
+            for: message,
+            using: SymmetricKey(data: key)
+        )
+        let expected = signature.map { String(format: "%02x", $0) }.joined()
+        var difference: UInt8 = 0
+        for (expectedByte, actualByte) in zip(expected.utf8, proof.utf8) {
+            difference |= expectedByte ^ actualByte
+        }
+        return difference == 0
+    }
+
+    private func startBundledService() {
+        guard let resources = Bundle.main.resourceURL else {
+            showServiceError("The Mairon application resources are missing.")
+            return
+        }
+        let server = resources.appendingPathComponent("server.py")
+        let dist = resources.appendingPathComponent("dist", isDirectory: true)
+        guard FileManager.default.isReadableFile(atPath: server.path),
+              FileManager.default.fileExists(atPath: dist.path)
+        else {
+            showServiceError("The bundled Mairon web server or web assets are missing.")
+            return
+        }
+        do {
+            let python = try pythonExecutable()
+            let process = Process()
+            process.executableURL = python
+            process.arguments = [server.path, "--port", String(servicePort), "--dist", dist.path]
+            process.currentDirectoryURL = resources
+            var environment = ProcessInfo.processInfo.environment
+            environment.removeValue(forKey: "PYTHONHOME")
+            environment.removeValue(forKey: "PYTHONPATH")
+            environment["PYTHONNOUSERSITE"] = "1"
+            process.environment = environment
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            ownedServer = process
+            pollForStartedService(attempt: 0)
+        } catch {
+            showServiceError("Mairon could not start its bundled Python server: \(error.localizedDescription)")
+        }
+    }
+
+    private func pythonExecutable() throws -> URL {
+        let defaults = UserDefaults.standard
+        let configuredPath = defaults.string(forKey: "pythonExecutablePath") ?? "/usr/bin/python3"
+        guard configuredPath.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: configuredPath) else {
+            throw NSError(domain: "MaironPython", code: 1, userInfo: [NSLocalizedDescriptionKey: "Set pythonExecutablePath to an absolute executable path."])
+        }
+        let executable = URL(fileURLWithPath: configuredPath).standardizedFileURL
+        let check = Process()
+        check.executableURL = executable
+        check.arguments = ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)"]
+        check.standardInput = FileHandle.nullDevice
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = FileHandle.nullDevice
+        try check.run()
+        check.waitUntilExit()
+        guard check.terminationStatus == 0 else {
+            throw NSError(domain: "MaironPython", code: 2, userInfo: [NSLocalizedDescriptionKey: "Python 3.9 or newer is required. Set pythonExecutablePath to a compatible absolute path."])
+        }
+        return executable
+    }
+
+    private func pollForStartedService(attempt: Int) {
+        probeHealth { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .matching:
+                self.loadWebsite()
+            case .unavailable:
+                guard let process = self.ownedServer, process.isRunning, attempt < 79 else {
+                    self.showServiceError("The bundled Mairon server did not become ready.")
+                    return
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) {
+                    self.pollForStartedService(attempt: attempt + 1)
+                }
+            case let .conflict(message):
+                if let process = self.ownedServer, process.isRunning {
+                    process.terminate()
+                    self.ownedServer = nil
+                }
+                self.showServiceError(message)
+            }
+        }
+    }
+
+    private func loadWebsite() {
+        DispatchQueue.main.async {
+            self.serviceReady = true
+            self.loadWhenReady()
+        }
+    }
+
+    private func installLoopbackRules() {
+        let rules = """
+        [
+          {"trigger":{"url-filter":".*","resource-type":["image","style-sheet","script","font","raw"],"unless-domain":["127.0.0.1"]},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^http://127\\\\.0\\\\.0\\\\.1(:[0-9]+)?/","resource-type":["image","style-sheet","script","font","raw"]},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^https://127\\\\.0\\\\.0\\\\.1(:[0-9]+)?/","resource-type":["image","style-sheet","script","font","raw"]},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^http://127\\\\.0\\\\.0\\\\.1:18799/","resource-type":["image","style-sheet","script","font","raw"]},"action":{"type":"ignore-previous-rules"}}
+        ]
+        """
+        WKContentRuleListStore.default()?.compileContentRuleList(
+            forIdentifier: "mairon-loopback-only",
+            encodedContentRuleList: rules
+        ) { [weak self] ruleList, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let ruleList, error == nil else {
+                    let detail = error?.localizedDescription ?? "unknown content rule error"
+                    self.showServiceError(
+                        "Mairon could not enforce its loopback network policy: \(detail)"
+                    )
+                    return
+                }
+                self.webView.configuration.userContentController.add(ruleList)
+                self.networkRulesReady = true
+                self.loadWhenReady()
+            }
+        }
+    }
+
+    private func loadWhenReady() {
+        guard serviceReady, networkRulesReady, !websiteLoaded else { return }
+        websiteLoaded = true
+        webView.load(URLRequest(url: serviceOrigin))
+    }
+
+    private func showServiceError(_ message: String) {
+        DispatchQueue.main.async {
+            guard !self.showingError else { return }
+            self.showingError = true
+            let alert = NSAlert()
+            alert.messageText = "Mairon could not open"
+            alert.informativeText = message
+            alert.alertStyle = .critical
+            alert.addButton(withTitle: "Quit")
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func isLocalOrigin(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "http"
+            && url.host?.lowercased() == "127.0.0.1"
+            && url.port == servicePort
+            && url.user == nil
+            && url.password == nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if isLocalOrigin(url) {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated,
+           url.scheme?.lowercased() == "https",
+           url.host != nil
+        {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadingOverlay.isHidden = true
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        guard (error as? URLError)?.code != .cancelled else { return }
+        showServiceError(
+            "The Mairon web application could not be loaded: \(error.localizedDescription)"
+        )
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.allowedContentTypes = [.item]
+        panel.begin { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+}
