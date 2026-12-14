@@ -159,7 +159,15 @@ public struct DevicePairing: Sendable {
     }
 }
 
+public enum InstinctSendRoute: Equatable, Sendable { case relay, messagesHandoff }
+
 public enum InstinctMessageHandoff {
+    /// The relay records a turn and can collect its reply, so it carries every send it can reach.
+    /// The Messages handoff is only for a draft the relay cannot take right now (no reply target, no attachments).
+    public static func route(relayOnline: Bool, hasReply: Bool, hasAttachments: Bool) -> InstinctSendRoute {
+        relayOnline || hasReply || hasAttachments ? .relay : .messagesHandoff
+    }
+
     static func validRecipient(_ value: String) -> Bool {
         if value.contains("@") {
             return value.range(of: #"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil

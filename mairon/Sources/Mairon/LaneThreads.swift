@@ -9,6 +9,7 @@ private enum LaneDelivery: String, Codable {
     case replied
     case uncertain
     case failed
+    case handedOff
 }
 
 private enum LaneStatusCheck {
@@ -54,6 +55,7 @@ private struct LaneMessage: Codable, Identifiable {
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
@@ -136,8 +138,24 @@ struct LaneThreads: View {
         })
     }
     private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct", replyDraft == nil, draftAttachments.isEmpty else { return nil }
+        guard selectedLane?.id == "instinct",
+              InstinctMessageHandoff.route(relayOnline: selectedLane?.online == true,
+                                           hasReply: replyDraft != nil,
+                                           hasAttachments: !draftAttachments.isEmpty) == .messagesHandoff
+        else { return nil }
         return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
+    }
+
+    private func handOffToMessages(_ url: URL) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        UserDefaults.standard.set("", forKey: draftKey)
+        mutateMessages(laneID: "instinct") {
+            $0.append(LaneMessage(id: UUID(), laneID: "instinct", text: text, createdAt: Date(),
+                                  delivery: .handedOff, reply: nil, replyMedia: [],
+                                  statusNote: "Sent with Messages; replies appear here when Mairon reconnects"))
+        }
+        openURL(url)
     }
 
     var body: some View {
@@ -519,6 +537,7 @@ struct LaneThreads: View {
         case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
         case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        case .handedOff: Text(message.statusNote ?? "Sent with Messages").font(.caption).foregroundStyle(.secondary)
         case .failed:
             HStack(spacing: 8) {
                 Text(message.statusNote ?? "This assistant couldn’t accept the attachment.")
@@ -589,7 +608,7 @@ struct LaneThreads: View {
                     .padding(.horizontal, 20)
             }
             if let messagesURL {
-                Link(destination: messagesURL) {
+                Button { handOffToMessages(messagesURL) } label: {
                     Label("Open in Messages", systemImage: "arrow.up.right.message")
                         .font(.caption)
                 }
