@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,13 +30,18 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.9
     ZoneInfo = None
 
-ENGINES = ("codex", "claude")
+ENGINES = ("codex", "claude", "agy")
+# User policy: agy always runs an explicit Gemini 4 Hydrogen model, never a Pro model.
+AGY_MODEL = "gemini-4-hydrogen-high"
 USAGE_LIMIT = re.compile(
-    r"usage[ _]limit|(?:weekly|daily|hourly|session|5-hour) limit", re.IGNORECASE
+    r"usage[ _]limit|(?:weekly|daily|hourly|session|5-hour|five[ -]hour) limit"
+    r"|quota (?:exceeded|exhausted|reached)|RESOURCE_EXHAUSTED",
+    re.IGNORECASE,
 )
 USAGE_LIMIT_REASON = "usage limit reported"
 _CLOCK = r"(\d{1,2})(?::(\d\d))?\s*([AaPp][Mm])"
 _RESET_EPOCH = re.compile(r"\|(\d{10})\b")
+_RESET_ISO = re.compile(r"\b(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z\b")
 _RESET_DATE = re.compile(
     r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?"
     + _CLOCK
@@ -83,6 +88,11 @@ def parse_usage_limit_reset(text, now=None):
     epoch = _RESET_EPOCH.search(text)
     if epoch and int(epoch.group(1)) > now:
         return int(epoch.group(1))
+    iso = _RESET_ISO.search(text)
+    if iso:
+        moment = datetime.fromisoformat(iso.group(1)).replace(tzinfo=timezone.utc)
+        if moment.timestamp() > now:
+            return int(moment.timestamp())
     zone_now = datetime.fromtimestamp(now).astimezone()
     match = _RESET_DATE.search(text)
     if match:
@@ -457,7 +467,7 @@ class Orchestrator:
             return False
         if not self.login_status():
             return False
-        if self.engine == "claude":
+        if self.engine in ("claude", "agy"):
             self.image_supported = False
             return {
                 "ok": True,
@@ -491,7 +501,7 @@ class Orchestrator:
     def login_status(self):
         try:
             result = self.run(
-                [self.codex, "auth" if self.engine == "claude" else "login", "status"],
+                [self.codex, *self._login_command()],
                 cwd=self.repo,
                 capture_output=True,
                 text=True,
@@ -692,7 +702,28 @@ class Orchestrator:
             finally:
                 self.jobs.task_done()
 
-    def _command(self, output, thread_id):
+    def _login_command(self):
+        return {
+            "claude": ["auth", "status"],
+            "agy": ["usage"],
+        }.get(self.engine, ["login", "status"])
+
+    def _command(self, output, thread_id, prompt=None):
+        if self.engine == "agy":
+            # agy takes the prompt as the value of --print, not on stdin.
+            command = [
+                self.codex,
+                "--model",
+                AGY_MODEL,
+                "--output-format",
+                "json",
+                "--mode",
+                "accept-edits",
+            ]
+            if thread_id:
+                command.extend(["--conversation", thread_id])
+            command.append("--print=" + (prompt or ""))
+            return command
         if self.engine == "claude":
             command = [
                 self.codex,
@@ -712,7 +743,27 @@ class Orchestrator:
     def _interpret(self, result, output):
         """Return (reply, observed thread id, usage-limit (reason, reset) or None)."""
         observed_thread, reply = None, ""
-        if self.engine == "claude":
+        if self.engine == "agy":
+            frame = None
+            stdout = result.stdout or ""
+            for text in (stdout, *reversed(stdout.splitlines())):
+                try:
+                    frame = json.loads(text)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if isinstance(frame, dict):
+                    break
+                frame = None
+            if frame:
+                if isinstance(frame.get("response"), str) and frame.get("status") == "SUCCESS":
+                    reply = frame["response"].strip()
+                value = frame.get("conversation_id")
+                try:
+                    if str(uuid.UUID(value)) == value:
+                        observed_thread = value
+                except (ValueError, TypeError, AttributeError):
+                    pass
+        elif self.engine == "claude":
             for line in reversed((result.stdout or "").splitlines()):
                 try:
                     frame = json.loads(line)
@@ -759,7 +810,7 @@ class Orchestrator:
         self.ledger.begin(identifier)
         thread_id = self.ledger.thread(item["lane"])
         output = self.ledger.directory / (identifier + ".reply")
-        command = self._command(output, thread_id)
+        command = self._command(output, thread_id, item["text"])
         attachments = item.get("attachments", [])
         attachment_root = self.ledger.directory / "attachments" / identifier
         for index, attachment in enumerate(attachments):
@@ -995,7 +1046,7 @@ class TaskRunner:
             output = owner.ledger.directory / (identifier + ".task-reply")
             try:
                 result = owner.run(
-                    owner._command(output, record["thread"]), cwd=tree, input=prompt,
+                    owner._command(output, record["thread"], prompt), cwd=tree, input=prompt,
                     capture_output=True, text=True, timeout=None, check=False,
                 )
                 reply, thread, limit = owner._interpret(result, output)
@@ -1206,7 +1257,7 @@ def main(argv=None):
         "--engine",
         choices=ENGINES,
         default="codex",
-        help="agent CLI this lane runs: codex exec or claude -p",
+        help="agent CLI this lane runs: codex exec, claude -p or agy --print",
     )
     parser.add_argument(
         "--codex",
