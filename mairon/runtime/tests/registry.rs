@@ -461,3 +461,108 @@ fn explicit_repository_wins_over_callers_git_directory() {
         .unwrap();
     assert!(output.status.success());
 }
+
+#[test]
+fn handbook_is_loaded_from_the_pinned_commit_and_validated() {
+    let repo = Repo::new();
+    repo.catalog(&catalog());
+    let handbook = repo.0.join("mairon/handbook.json");
+    fs::write(
+        &handbook,
+        json!({"version":1,
+            "tools":[{"tool":"example.reader","guidance":"Read only."}],
+            "repos":[{"repo":"example/project","rules":["Open draft PRs first."]}]})
+        .to_string(),
+    )
+    .unwrap();
+    run_git(&repo.0, &["add", "mairon/handbook.json"]);
+    let pinned = repo.commit();
+    fs::write(&handbook, "not json").unwrap();
+
+    let output = invoke(&repo.0, &pinned, None);
+    assert!(output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["handbook"]["tools"][0]["tool"], "example.reader");
+    assert_eq!(
+        result["handbook"]["repos"][0]["rules"][0],
+        "Open draft PRs first."
+    );
+
+    fs::write(
+        &handbook,
+        json!({"version":1,"tools":[{"tool":"unknown.tool","guidance":"x"}]}).to_string(),
+    )
+    .unwrap();
+    run_git(&repo.0, &["add", "mairon/handbook.json"]);
+    let bad = repo.commit();
+    assert!(!invoke(&repo.0, &bad, None).status.success());
+}
+
+#[test]
+fn dispatch_command_enqueues_one_job_and_retry_adds_none() {
+    let repo = Repo::new();
+    repo.catalog(&catalog());
+    let pinned = repo.commit();
+    let scenario_path = repo.0.join("scenario.json");
+    fs::write(
+        &scenario_path,
+        json!({
+            "now": 100,
+            "resource": "repo:example/project",
+            "required_operations": ["example.reader.read"],
+            "dispatch": {"request_id": "r1", "host": "linux", "payload": "inspect the project"},
+            "capability_receipts": [{
+                "assistant": "example.agent", "account": "account-1",
+                "machine": "example.machine", "tool": "example.reader",
+                "operation": "read", "resource": "repo:example/project",
+                "route": "local", "tool_version": "v1", "catalog_sha": pinned,
+                "outcome": "pass", "receipt_verified": true, "identity_verified": true,
+                "authorization_verified": true, "independent": true,
+                "evidence_sha256": "a".repeat(64), "observed_at": 50, "expires_at": 150,
+                "available": true,
+                "cost": {"assistant_micros": 0, "tool_micros": 0, "host_micros": 0}
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let queue = repo.0.join("queue");
+    let run = || {
+        Command::new(BIN)
+            .arg("dispatch")
+            .arg(&repo.0)
+            .arg(&pinned)
+            .arg(&scenario_path)
+            .arg(&queue)
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first["dispatch"], true);
+    assert_eq!(first["selected"]["assistant"], "example.agent");
+
+    let retry: Value = serde_json::from_slice(&run().stdout).unwrap();
+    assert_eq!(retry["already_enqueued"], true);
+    let listed = Command::new(BIN)
+        .arg("queue")
+        .arg(&queue)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    listed
+        .stdin
+        .as_ref()
+        .unwrap()
+        .write_all(br#"{"op":"list"}"#)
+        .unwrap();
+    let listed = listed.wait_with_output().unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["jobs"].as_array().unwrap().len(), 1);
+}

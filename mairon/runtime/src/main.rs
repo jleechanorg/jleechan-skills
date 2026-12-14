@@ -32,6 +32,10 @@ fn cli() -> Result<i32, String> {
             registry::run(Path::new(arg(1)?), arg(2)?, args.get(3).map(Path::new))?;
             Ok(0)
         }
+        "dispatch" if args.len() == 5 => {
+            registry::dispatch(Path::new(arg(1)?), arg(2)?, Path::new(arg(3)?), Path::new(arg(4)?))?;
+            Ok(0)
+        }
         "acceptance" => recovery::run(state),
         "exercise" => recovery::exercise::run(state, arg(2)?),
         "queue" => {
@@ -46,7 +50,7 @@ fn cli() -> Result<i32, String> {
             Path::new(arg(3)?),
             args.get(4).map(String::as_str),
         ),
-        _ => Err("expected acceptance, exercise, queue, registry, setup REPOSITORY CONFIG_JSON, registered CONFIG_JSON [SCENARIO_JSON], worker or serve".into()),
+        _ => Err("expected acceptance, exercise, queue, registry, dispatch REPOSITORY FULL_COMMIT_SHA SCENARIO_JSON QUEUE_DIR, setup REPOSITORY CONFIG_JSON, registered CONFIG_JSON [SCENARIO_JSON], worker or serve".into()),
     }
 }
 fn main() {

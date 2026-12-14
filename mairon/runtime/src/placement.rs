@@ -1,8 +1,12 @@
-//! Read-only capability placement preview. This module never dispatches work.
+//! Capability placement. `preview` is read-only and contacts nothing;
+//! `dispatch` places the same scenario and enqueues one worker job.
 use crate::registry::Catalog;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +21,17 @@ pub(crate) struct Scenario {
     capability_receipts: Vec<Receipt>,
     #[serde(default)]
     busy_machines: Vec<String>,
+    /// Only read by `dispatch`; `preview` ignores it.
+    #[serde(default)]
+    dispatch: Option<DispatchRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DispatchRequest {
+    request_id: String,
+    host: String,
+    payload: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -133,6 +148,8 @@ fn machine_rank(class: &str) -> u8 {
 
 /// Select a capability-qualified route for inspection. The result is advisory
 /// only: `dispatch` is always false and no machine or assistant is contacted.
+/// Candidates need an exact passing capability proof, then rank by complete
+/// verified cost so a zero-cost route precedes any paid one within budget.
 pub(crate) fn preview(
     catalog: &Catalog,
     input: Scenario,
@@ -367,6 +384,70 @@ pub(crate) fn preview(
         "considered_candidates":candidates.len(),
         "excluded":excluded,
     }))
+}
+
+/// Place the scenario and enqueue exactly one `agent` job on the worker queue.
+/// The job id derives from the caller's `request_id`, so a retry returns the
+/// already queued job instead of placing or enqueuing again. When no route
+/// qualifies (no proof, unavailable, or over budget) nothing is enqueued and the
+/// error lists every exclusion reason. The worker still needs a local grant
+/// before it runs an agent job; dispatch never grants.
+pub(crate) fn dispatch(
+    catalog: &Catalog,
+    input: Scenario,
+    catalog_sha: &str,
+    queue_dir: &Path,
+) -> Result<Value, String> {
+    let request = input
+        .dispatch
+        .clone()
+        .ok_or_else(|| "scenario needs a dispatch request".to_owned())?;
+    if request.request_id.is_empty()
+        || request.request_id.len() > 64
+        || !request
+            .request_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("request_id must be 1-64 letters, digits, - or _".into());
+    }
+    let job_id = format!("place-{}", request.request_id);
+    let submit = json!({"op":"submit","id":job_id,"kind":"agent","host":request.host,"payload":request.payload});
+
+    let queued = crate::queue::request(queue_dir, json!({"op":"list"}))?;
+    if queued["jobs"]
+        .as_array()
+        .is_some_and(|jobs| jobs.iter().any(|job| job["id"] == job_id))
+    {
+        let existing = crate::queue::request(queue_dir, submit)?;
+        return Ok(
+            json!({"mode":"dispatch","dispatch":true,"already_enqueued":true,"job":existing["job"]}),
+        );
+    }
+
+    let mut placed = preview(catalog, input, catalog_sha)?;
+    if placed["selected"].is_null() {
+        let reasons: Vec<&str> = placed["excluded"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["reason"].as_str())
+            .collect();
+        return Err(format!(
+            "placement refused, nothing enqueued: {}",
+            if reasons.is_empty() {
+                "no assistant is registered".to_owned()
+            } else {
+                reasons.join("; ")
+            }
+        ));
+    }
+    let queued = crate::queue::request(queue_dir, submit)?;
+    placed["mode"] = json!("dispatch");
+    placed["dispatch"] = json!(true);
+    placed["already_enqueued"] = json!(false);
+    placed["job"] = queued["job"].clone();
+    Ok(placed)
 }
 
 #[cfg(test)]
@@ -689,5 +770,129 @@ mod tests {
 
         input["capability_receipts"][1]["cost"]["host_micros"] = Value::Null;
         assert!(selected(&preview(&catalog(), &input, SHA).unwrap()).is_null());
+    }
+
+    fn queue_dir() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        std::env::temp_dir().join(format!(
+            "mairon-placement-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+
+    fn dispatch_input(receipts: Vec<Value>) -> Value {
+        let mut input = scenario(receipts);
+        input["dispatch"] =
+            json!({"request_id":"req-1","host":"linux","payload":"review the repo"});
+        input
+    }
+
+    fn run_dispatch(input: &Value, dir: &Path) -> Result<Value, String> {
+        super::dispatch(
+            &catalog(),
+            serde_json::from_value(input.clone()).map_err(|e| e.to_string())?,
+            SHA,
+            dir,
+        )
+    }
+
+    fn queued_jobs(dir: &Path) -> Vec<Value> {
+        let listed = crate::queue::request(dir, json!({"op":"list"})).unwrap();
+        listed["jobs"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn dispatch_picks_zero_cost_assistant_and_enqueues_one_job() {
+        let dir = queue_dir();
+        let mut options = catalog();
+        options.assistants[1].preferred = false;
+        let mut input = dispatch_input(vec![
+            receipt("assistant.dot", "dot-account", "machine.dot-cloud", 8),
+            receipt(
+                "assistant.instinct",
+                "instinct-account",
+                "machine.instinct-cloud",
+                0,
+            ),
+        ]);
+        input["budget_micros"] = json!(10);
+        let result =
+            super::dispatch(&options, serde_json::from_value(input).unwrap(), SHA, &dir).unwrap();
+        assert_eq!(result["selected"]["assistant"], "assistant.instinct");
+        assert_eq!(result["dispatch"], true);
+        let jobs = queued_jobs(&dir);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["id"], "place-req-1");
+        assert_eq!(jobs[0]["host"], "linux");
+        assert_eq!(jobs[0]["status"], "queued");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dispatch_never_places_an_assistant_without_capability_proof() {
+        let dir = queue_dir();
+        let err = run_dispatch(&dispatch_input(vec![]), &dir).unwrap_err();
+        assert!(err.contains("no exact capability proof"), "{err}");
+
+        let mut unverified = receipt("assistant.dot", "dot-account", "machine.dot-cloud", 0);
+        unverified["identity_verified"] = json!(false);
+        assert!(run_dispatch(&dispatch_input(vec![unverified]), &dir).is_err());
+
+        // Only the proven assistant is placed even though a free unproven one exists.
+        let proven = receipt("assistant.dot", "dot-account", "machine.dot-cloud", 3);
+        let mut input = dispatch_input(vec![proven]);
+        input["budget_micros"] = json!(3);
+        let result = run_dispatch(&input, &dir).unwrap();
+        assert_eq!(result["selected"]["assistant"], "assistant.dot");
+        assert_eq!(queued_jobs(&dir).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dispatch_retry_is_idempotent_and_conflicting_reuse_is_rejected() {
+        let dir = queue_dir();
+        let input = dispatch_input(vec![receipt(
+            "assistant.dot",
+            "dot-account",
+            "machine.dot-cloud",
+            0,
+        )]);
+        let first = run_dispatch(&input, &dir).unwrap();
+        assert_eq!(first["already_enqueued"], false);
+
+        // The retry succeeds even after the proof has expired and enqueues nothing new.
+        let mut later = input.clone();
+        later["now"] = json!(500);
+        let retry = run_dispatch(&later, &dir).unwrap();
+        assert_eq!(retry["already_enqueued"], true);
+        assert_eq!(retry["job"]["id"], first["job"]["id"]);
+        assert_eq!(queued_jobs(&dir).len(), 1);
+
+        later["dispatch"]["payload"] = json!("different goal");
+        assert!(run_dispatch(&later, &dir).is_err());
+        assert_eq!(queued_jobs(&dir).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dispatch_refuses_over_budget_placement_with_reason() {
+        let dir = queue_dir();
+        let mut input = dispatch_input(vec![receipt(
+            "assistant.dot",
+            "dot-account",
+            "machine.dot-cloud",
+            7,
+        )]);
+        input["budget_micros"] = json!(6);
+        let err = run_dispatch(&input, &dir).unwrap_err();
+        assert!(err.contains("route exceeds budget"), "{err}");
+        assert!(queued_jobs(&dir).is_empty());
+
+        input["budget_micros"] = Value::Null;
+        let err = run_dispatch(&input, &dir).unwrap_err();
+        assert!(err.contains("explicit budget required"), "{err}");
+        assert!(queued_jobs(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
