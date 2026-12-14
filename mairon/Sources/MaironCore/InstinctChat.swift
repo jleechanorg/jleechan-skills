@@ -159,6 +159,13 @@ public struct InstinctChatClient: Sendable {
     static let maxUploadCount = 10
     static let maxThreadIDBytes = 256
     static let maxTurnMediaCount = 32
+    static let maxThreadItems = 200
+    static let maxThreadWaitMs = 10_000
+    static let maxThreadGUIDBytes = 128
+    static let maxItemAttachments = 32
+    static let maxItemReactions = 64
+    static let maxExcerptBytes = 1024
+    static let latestThreadTimestamp = 4_102_444_800_000
 
     public static func paired() -> Self? {
         let defaults = UserDefaults.standard
@@ -201,6 +208,23 @@ public struct InstinctChatClient: Sendable {
 
     public func status(id: UUID, lane: String = "instinct") async throws -> ChatTurn {
         try await perform(id: id, text: nil, lane: lane)
+    }
+
+    /// One page of the whole Instinct conversation, including messages sent outside Mairon.
+    public func thread(_ request: ThreadRequest) async throws -> ThreadPage {
+        try await thread(after: request.after, before: request.before, limit: request.limit, waitMs: request.waitMs)
+    }
+
+    public func thread(after: String? = nil, before: String? = nil, limit: Int = 100, waitMs: Int = 0) async throws -> ThreadPage {
+        let request = try threadRequest(after: after, before: before, limit: limit, waitMs: waitMs)
+        let (data, response) = try await fetchResponse(request)
+        try Self.validateThreadStatus(response.statusCode, data: data)
+        return try Self.decodeThread(data)
+    }
+
+    public func threadMedia(guid: String, attachment: ThreadItemAttachment) async throws -> Data {
+        let request = try threadMediaRequest(guid: guid, attachment: attachment)
+        return try await fetchMedia(request, kind: attachment.kind)
     }
 
     public func media(lane: String, id: UUID, attachment: ChatMedia) async throws -> Data {
@@ -283,6 +307,31 @@ public struct InstinctChatClient: Sendable {
         try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: ["op": "lanes"])
     }
 
+    func threadRequest(after: String?, before: String?, limit: Int, waitMs: Int) throws -> URLRequest {
+        guard after == nil || before == nil else { throw InstinctClientError.invalidResponse }
+        var body: [String: Any] = ["op": "thread", "lane": "instinct", "limit": min(max(limit, 1), Self.maxThreadItems)]
+        if let after {
+            try Self.validateCursor(after)
+            body["after"] = after
+            // The relay only holds a request open when there is a cursor to compare against.
+            if waitMs > 0 { body["wait_ms"] = min(waitMs, Self.maxThreadWaitMs) }
+        }
+        if let before {
+            try Self.validateCursor(before)
+            body["before"] = before
+        }
+        return try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: body)
+    }
+
+    func threadMediaRequest(guid: String, attachment: ThreadItemAttachment) throws -> URLRequest {
+        try Self.validateThreadID(guid)
+        guard !attachment.id.isEmpty, attachment.id.utf8.count <= Self.maxAttachmentIDBytes,
+              ["image", "video", "file"].contains(attachment.kind)
+        else { throw InstinctClientError.invalidResponse }
+        let body = ["op": "media", "lane": "instinct", "guid": guid, "attachment": attachment.id]
+        return try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: body)
+    }
+
     func mediaRequest(lane: String, id: UUID, attachment: ChatMedia) throws -> URLRequest {
         try Self.validateLane(lane)
         try Self.validate(attachment)
@@ -321,6 +370,58 @@ public struct InstinctChatClient: Sendable {
               turn.media?.allSatisfy({ (try? Self.validate($0)) != nil }) ?? true
         else { throw InstinctClientError.invalidResponse }
         return turn
+    }
+
+    static func validateThreadStatus(_ status: Int, data: Data) throws {
+        guard status == 400 else { return try validateStatus(status) }
+        struct Failure: Decodable { let error: String?; let code: String? }
+        let failure = try? JSONDecoder().decode(Failure.self, from: data)
+        if failure?.code == "thread_invalid" { throw InstinctClientError.threadInvalid }
+        if failure?.error == "invalid operation" { throw InstinctClientError.threadUnsupported }
+        throw InstinctClientError.server(400)
+    }
+
+    static func decodeThread(_ data: Data) throws -> ThreadPage {
+        let page = try JSONDecoder().decode(ThreadPage.self, from: data)
+        guard page.items.count <= maxThreadItems,
+              Set(page.items.map(\.guid)).count == page.items.count,
+              !page.epoch.isEmpty, page.epoch.utf8.count <= maxThreadGUIDBytes,
+              (page.nextAfter.map { (try? validateCursor($0)) != nil } ?? true),
+              (page.prevBefore.map { (try? validateCursor($0)) != nil } ?? true),
+              !page.hasMore || page.nextAfter != nil,
+              page.items.allSatisfy(isValid)
+        else { throw InstinctClientError.invalidResponse }
+        return page
+    }
+
+    private static func isValid(_ item: ThreadItem) -> Bool {
+        (try? validateThreadID(item.guid)) != nil
+            && item.ts > 0 && item.ts < latestThreadTimestamp
+            && (item.text?.utf8.count ?? 0) <= maxTextBytes
+            && item.attachments.count <= maxItemAttachments
+            && item.reactions.count <= maxItemReactions
+            && item.attachments.allSatisfy { !$0.id.isEmpty && $0.id.utf8.count <= maxAttachmentIDBytes
+                && !hasControl($0.id) && ["image", "video", "file"].contains($0.kind) }
+            && (item.replyTo.map { (try? validateThreadID($0.guid)) != nil
+                && ($0.excerpt?.utf8.count ?? 0) <= maxExcerptBytes } ?? true)
+            && ((item.turn?.id).map { !$0.isEmpty && $0.utf8.count <= maxThreadIDBytes && !hasControl($0) } ?? true)
+    }
+
+    private static func hasControl(_ value: String) -> Bool {
+        value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+
+    private static func validateThreadID(_ value: String) throws {
+        guard !value.isEmpty, value.utf8.count <= maxThreadGUIDBytes, !hasControl(value)
+        else { throw InstinctClientError.invalidResponse }
+    }
+
+    private static func validateCursor(_ value: String) throws {
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "v3",
+              (1...15).contains(parts[1].count), parts[1].allSatisfy(\.isASCII), parts[1].allSatisfy(\.isNumber),
+              parts[2].count == 16, parts[2].allSatisfy({ $0.isASCII && ($0.isNumber || ("a"..."f").contains($0)) })
+        else { throw InstinctClientError.invalidResponse }
     }
 
     static func decodeLanes(_ data: Data) throws -> [ChatLane] {
