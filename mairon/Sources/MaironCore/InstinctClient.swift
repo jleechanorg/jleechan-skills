@@ -88,6 +88,10 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
 }
 
 public enum InstinctMessageHandoff {
+    private static let autonomy = """
+    Act on the requested outcome now. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
+    """
+
     private static let accessCheck = """
     Mairon: get Tailscale working. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
     1. On your checking worker run tailscale status, then tailscale ping --c 1 --timeout 5s <peer> for Mac and Ubuntu separately.
@@ -102,7 +106,9 @@ public enum InstinctMessageHandoff {
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
-        let body = text.hasSuffix(accessCheck) ? text : text + "\n\n" + accessCheck
+        var body = text
+        if !body.hasPrefix(autonomy + "\n\n") { body = autonomy + "\n\n" + body }
+        if !body.hasSuffix(accessCheck) { body += "\n\n" + accessCheck }
         components.queryItems = [URLQueryItem(name: "body", value: body)]
         return components.url
     }
