@@ -27,7 +27,7 @@ pub fn request(dir: &Path, job: &Value) -> Result<Command, String> {
         return Err("local inference required".into());
     }
     let prompt = format!("Propose a minimal source edit for the following task. Return only the replacement for the supplied excerpt, no markdown. Preserve all unaffected code.\nTask: {}\nSource:\n{}",job["payload"].as_str().ok_or("missing task")?,source);
-    let body = json!({"model":model,"stream":false,"think":true,"options":{"temperature":0,"num_predict":2048},"prompt":prompt});
+    let body = json!({"model":model,"stream":false,"options":{"temperature":0,"num_predict":2048},"prompt":prompt});
     let path = dir.join("request.json");
     storage::write(&path, body.to_string().as_bytes())?;
     let mut cmd = Command::new("curl");
