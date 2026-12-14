@@ -5,7 +5,7 @@ export type CmuxWorkspace = {
   status: string | null;
   status_state: "fresh" | "stale" | "unavailable";
   status_observed_at: number | null;
-  reason: "cmux_unavailable" | "timeout" | "unsupported_response" | null;
+  reason: "cmux_unavailable" | "timeout" | "unsupported_response" | "busy" | "status_source_not_read_only" | null;
 };
 export type CmuxWorkspaceSnapshot = {
   config_state: "unconfigured" | "ready" | "error";

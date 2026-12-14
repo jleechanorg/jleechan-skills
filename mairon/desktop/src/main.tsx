@@ -69,7 +69,11 @@ const unavailableStatus = (reason: CmuxWorkspace["reason"]) =>
     ? "Status unavailable · cmux did not respond"
     : reason === "unsupported_response"
       ? "Status unavailable · cmux returned an unsupported status"
-      : "Status unavailable · cmux is unreachable";
+      : reason === "busy"
+        ? "Status unavailable · too many cmux refreshes are running"
+        : reason === "status_source_not_read_only"
+          ? "Status unavailable · installed cmux status API can change workspace state"
+          : "Status unavailable · cmux is unreachable";
 
 function CmuxWorkspaceSection({
   snapshot,
@@ -83,12 +87,26 @@ function CmuxWorkspaceSection({
   const [label, setLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const configurationError =
-    snapshot.config_state === "error" || snapshot.state === "config_error";
+  const [clockNow, setClockNow] = useState(Date.now());
+  const settingsBlocked = snapshot.config_state === "error" ||
+    snapshot.state === "config_error" || snapshot.state === "authorization_changed";
   const rows = snapshot.workspaces ?? [];
+  const nextFreshExpiry = rows.reduce((earliest, row) => {
+    if (row.status_state !== "fresh" || row.status_observed_at === null) return earliest;
+    const expiresAt = (row.status_observed_at + 30) * 1000;
+    return expiresAt > clockNow ? Math.min(earliest, expiresAt) : earliest;
+  }, Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    if (!Number.isFinite(nextFreshExpiry)) return;
+    const timer = window.setTimeout(
+      () => setClockNow(Date.now()),
+      Math.max(0, nextFreshExpiry - Date.now() + 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextFreshExpiry]);
 
   async function replace(items: Array<{ id: string; label: string }>) {
-    if (configurationError || snapshot.config_revision === null || saving) return false;
+    if (settingsBlocked || snapshot.config_revision === null || saving) return false;
     setSaving(true);
     setSaveError("");
     try {
@@ -98,7 +116,10 @@ function CmuxWorkspaceSection({
         return false;
       }
       if (result.config_state !== "ready") throw new Error("Configuration could not be saved.");
-      return await onSave(items, result.config_revision ?? (snapshot.config_revision ?? 0) + 1);
+      return await onSave(
+        result.workspaces ?? items,
+        result.config_revision ?? (snapshot.config_revision ?? 0) + 1,
+      );
     } catch (error) {
       setSaveError((error as Error).message || "Configuration could not be saved.");
       return false;
@@ -137,14 +158,14 @@ function CmuxWorkspaceSection({
       <div className="cmux-heading">
         <div>
           <h2 id="cmux-workspaces-heading">cmux workspaces</h2>
-          <p className="muted">Read-only status for workspaces you authorize here. This is separate from supervisor jobs and human decisions. Chat, Dots, and GitHub activity are not counted.</p>
+          <p className="muted">Workspace names are stored locally for work you explicitly authorize. Status stays unavailable because the installed cmux status API can change expired workspace state. This is separate from supervisor jobs and human decisions.</p>
         </div>
         <button
           className="link"
           aria-label="Manage cmux workspace access"
           aria-expanded={managing}
           aria-controls="cmux-workspace-settings"
-          disabled={configurationError}
+          disabled={settingsBlocked}
           onClick={() => { setManaging(!managing); setSaveError(""); }}
         >
           {managing ? "Done" : "Manage access"}
@@ -154,32 +175,39 @@ function CmuxWorkspaceSection({
       {snapshot.state === "loading" && <p role="status">Loading cmux workspace status…</p>}
       {snapshot.state === "offline" && <p role="status" className="alert">cmux status could not be refreshed. Previously verified rows are marked stale.</p>}
       {snapshot.state === "authorization_changed" && <p role="status" className="alert">Workspace authorization changed during refresh. Refresh status before continuing.</p>}
-      {configurationError && <p role="status" className="alert">Local cmux authorization settings could not be read. Reload Mairon before editing this list.</p>}
-      {!configurationError && (snapshot.state === "unconfigured" || (snapshot.state === "empty" && rows.length === 0)) && (
+      {(snapshot.config_state === "error" || snapshot.state === "config_error") && <p role="status" className="alert">Local cmux authorization settings could not be read. Reload Mairon before editing this list.</p>}
+      {!settingsBlocked && (snapshot.state === "unconfigured" || (snapshot.state === "empty" && rows.length === 0)) && (
         <p className="empty">No cmux workspaces are authorized.</p>
       )}
 
       {rows.length > 0 && (
         <div className="cmux-workspace-list">
           {rows.map((row) => {
-            const stateText = row.status_state === "fresh"
+            const expired = row.status_state === "fresh" && row.status_observed_at !== null &&
+              clockNow / 1000 - row.status_observed_at > 30;
+            const stateText = row.status_state === "fresh" && !expired
               ? `CMUX status · ${row.status ?? "unavailable"}`
               : row.status_state === "stale" && row.status
-                ? `Stale · last status ${row.status} at ${when(row.status_observed_at ?? snapshot.observed_at)} · refresh failed`
-                : unavailableStatus(row.reason);
+                ? `Stale · last status ${row.status} · refresh failed`
+                : expired && row.status
+                  ? `Stale · last status ${row.status} · refresh required`
+                  : unavailableStatus(row.reason);
+            const checkedAt = row.status_observed_at === null
+              ? ""
+              : ` Last successful status check ${when(row.status_observed_at)}.`;
             return (
               <article className="cmux-workspace" key={row.id} aria-label={`CMUX workspace ${row.label}`}>
                 <div className="cmux-workspace__main">
                   <strong>{row.label}</strong>
                   <small>{row.id}</small>
-                  <span role="status" aria-label={`CMUX status for ${row.label}: ${row.status_state}`}>
+                  <span role="status" aria-label={`CMUX workspace ${row.label}. ${stateText}.${checkedAt}`}>
                     {stateText}
                   </span>
-                  {row.status_state === "stale" && row.status_observed_at !== null && (
+                  {row.status_observed_at !== null && (
                     <small>Last successful status check {when(row.status_observed_at)}</small>
                   )}
                 </div>
-                {managing && !configurationError && (
+                {managing && !settingsBlocked && (
                   <button className="link" aria-label={`Remove ${row.label}`} disabled={saving} onClick={() => void removeWorkspace(row.id)}>
                     Remove
                   </button>
@@ -190,7 +218,7 @@ function CmuxWorkspaceSection({
         </div>
       )}
 
-      {managing && !configurationError && (
+      {managing && !settingsBlocked && (
         <div id="cmux-workspace-settings" className="cmux-settings">
           <label>
             Workspace ID
@@ -460,13 +488,23 @@ function App() {
   }
   async function reloadCmuxAfterAuthorization(items: Array<{ id: string; label: string }>, revision: number) {
     const request = ++cmuxClock.current;
-    const allowed = new Set(items.map((item) => item.id));
+    const previousRows = new Map(cmuxSnapshot.workspaces.map((row) => [row.id, row]));
+    const savedRows = items.map((item) => {
+      const previous = previousRows.get(item.id);
+      return previous ? { ...previous, label: item.label } : {
+        ...item,
+        status: null,
+        status_state: "unavailable" as const,
+        status_observed_at: null,
+        reason: "cmux_unavailable" as const,
+      };
+    });
     setCmuxSnapshot((previous) => ({
       ...previous,
       config_state: "ready",
       state: "loading",
       config_revision: revision,
-      workspaces: previous.workspaces.filter((row) => allowed.has(row.id)),
+      workspaces: savedRows,
     }));
     try {
       const snapshot = await cmuxWorkspaces(true);
@@ -475,7 +513,15 @@ function App() {
       return snapshot.config_state === "ready" && snapshot.state !== "authorization_changed";
     } catch {
       if (request === cmuxClock.current) {
-        setCmuxSnapshot((previous) => ({ ...previous, state: "offline" }));
+        setCmuxSnapshot((previous) => ({
+          ...previous,
+          state: "offline",
+          workspaces: previous.workspaces.map((row) => ({
+            ...row,
+            status_state: row.status === null ? "unavailable" : "stale",
+            reason: "cmux_unavailable",
+          })),
+        }));
       }
       return false;
     }

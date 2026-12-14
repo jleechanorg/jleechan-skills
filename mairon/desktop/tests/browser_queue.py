@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from playwright.async_api import async_playwright
 
 BASE = os.environ.get("MAIRON_TEST_BASE", "http://127.0.0.1:18799/")
@@ -36,7 +37,7 @@ async def new_page(browser):
 
 
 async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=None, cmux=None):
-    state = {"list_calls": 0, "submissions": [], "cmux_saves": []}
+    state = {"list_calls": 0, "submissions": [], "cmux_saves": [], "cmux_get_calls": 0}
     jobs = jobs or []
     cards = cards or []
     cmux = cmux or {"config_state": "unconfigured", "config_revision": 0, "workspaces": []}
@@ -44,12 +45,29 @@ async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=
     async def route(request):
         path = request.request.url.split("?", 1)[0]
         if path.endswith("/v1/cmux") and request.request.method == "GET":
+            state["cmux_get_calls"] += 1
+            call = state["cmux_get_calls"]
+            if call in cmux.get("fail_get_calls", []):
+                await request.fulfill(status=503, json={"error": "synthetic cmux unavailable"})
+                return
+            if call in cmux.get("conflict_get_calls", []):
+                await request.fulfill(json={
+                    "config_state": "ready", "state": "authorization_changed",
+                    "config_revision": cmux["config_revision"] + 1,
+                    "observed_at": int(time.time()), "workspaces": [],
+                })
+                return
+            if cmux.get("refresh_status_on_second_get") and call > 1:
+                for row in cmux["workspaces"]:
+                    if row.get("status") is not None:
+                        row["status_state"] = "fresh"
+                        row["status_observed_at"] = int(time.time())
             await request.fulfill(
                 json={
                     "config_state": cmux["config_state"],
-                    "state": "unconfigured" if cmux["config_state"] == "unconfigured" else ("ready" if cmux["workspaces"] else "empty"),
+                    "state": "unconfigured" if cmux["config_state"] == "unconfigured" else ("partial" if cmux["workspaces"] else "empty"),
                     "config_revision": cmux["config_revision"],
-                    "observed_at": 100,
+                    "observed_at": int(time.time()),
                     "workspaces": cmux["workspaces"],
                 }
             )
@@ -64,7 +82,7 @@ async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=
             cmux["config_state"] = "ready"
             cmux["workspaces"] = [
                 {**item, "status": None, "status_state": "unavailable",
-                 "status_observed_at": None, "reason": "cmux_unavailable"}
+                 "status_observed_at": None, "reason": "status_source_not_read_only"}
                 for item in body["workspaces"]
             ]
             await request.fulfill(
@@ -148,16 +166,16 @@ async def main():
         assert "Chat conversations and work outside this supervisor are not counted here." in await page.locator(".content").inner_text()
         await context.close()
 
-        # cmux status is visible only for its explicit authorization list and is
-        # separate from supervisor and human-decision counts.
+        # Explicit cmux authorization stays separate; the installed status API
+        # is not called because it can persist expired workspace state.
         context, page = await new_page(browser)
         authorized_workspace = {
             "id": "00000000-0000-4000-8000-000000000001",
             "label": "Build machine",
-            "status": "todo",
-            "status_state": "fresh",
-            "status_observed_at": 99,
-            "reason": None,
+            "status": None,
+            "status_state": "unavailable",
+            "status_observed_at": None,
+            "reason": "status_source_not_read_only",
         }
         await install_routes(
             page,
@@ -167,10 +185,11 @@ async def main():
         )
         await page.goto(BASE)
         await page.get_by_text("Build machine", exact=True).wait_for()
-        assert await page.get_by_text("CMUX status · todo", exact=True).count() == 1
+        assert await page.get_by_text("Status unavailable · installed cmux status API can change workspace state", exact=True).count() == 1
         assert await page.locator(".stat").filter(has_text="Decisions").count() == 1
-        assert "read-only status for workspaces you authorize here" in (await page.locator(".content").inner_text()).lower()
-        assert await page.get_by_role("status", name="CMUX status for Build machine: fresh").count() == 1
+        assert "status stays unavailable because the installed cmux status api can change expired workspace state" in (await page.locator(".content").inner_text()).lower()
+        status_name = re.compile(r"CMUX workspace Build machine.*Status unavailable · installed cmux status API can change workspace state")
+        await page.get_by_role("status", name=status_name).wait_for()
         await context.close()
 
         # Explicit local authorization writes only the chosen UUID, removes it
@@ -183,7 +202,7 @@ async def main():
         await page.get_by_label("Workspace label").fill("Linux tools")
         await page.get_by_role("button", name="Authorize workspace").click()
         await page.get_by_text("Linux tools", exact=True).wait_for()
-        assert await page.get_by_text("Status unavailable · cmux is unreachable", exact=True).count() == 1
+        assert await page.get_by_text("Status unavailable · installed cmux status API can change workspace state", exact=True).count() == 1
         assert len(state["cmux_saves"]) == 1
         assert state["cmux_saves"][0]["expected_revision"] == 0
         assert state["cmux_saves"][0]["workspaces"] == [
@@ -194,6 +213,48 @@ async def main():
         assert len(state["cmux_saves"]) == 2
         assert state["cmux_saves"][1]["expected_revision"] == 1
         assert state["cmux_saves"][1]["workspaces"] == []
+        await context.close()
+
+        # A saved full list survives a failed status read and remains safe to edit.
+        context, page = await new_page(browser)
+        state = await install_routes(
+            page, jobs=[], cards=[],
+            cmux={"config_state": "unconfigured", "config_revision": 0, "workspaces": [],
+                  "fail_get_calls": [2]},
+        )
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Manage cmux workspace access").click()
+        first = {"id": "00000000-0000-4000-8000-000000000002", "label": "First"}
+        second = {"id": "00000000-0000-4000-8000-000000000003", "label": "Second"}
+        await page.get_by_label("cmux workspace ID").fill(first["id"])
+        await page.get_by_label("Workspace label").fill(first["label"])
+        await page.get_by_role("button", name="Authorize workspace").click()
+        await page.get_by_text("cmux status could not be refreshed", exact=False).wait_for()
+        await page.get_by_text("First", exact=True).wait_for()
+        await page.get_by_label("cmux workspace ID").fill(second["id"])
+        await page.get_by_label("Workspace label").fill(second["label"])
+        await page.get_by_role("button", name="Authorize workspace").click()
+        await page.get_by_text("Second", exact=True).wait_for()
+        assert len(state["cmux_saves"]) == 2
+        assert state["cmux_saves"][1]["expected_revision"] == 1
+        assert state["cmux_saves"][1]["workspaces"] == [first, second]
+        await context.close()
+
+        # A concurrent revision response disables full-list replacement until refreshed.
+        context, page = await new_page(browser)
+        state = await install_routes(
+            page, jobs=[], cards=[],
+            cmux={"config_state": "ready", "config_revision": 3, "workspaces": [authorized_workspace],
+                  "conflict_get_calls": [2]},
+        )
+        await page.goto(BASE)
+        await page.get_by_text("Build machine", exact=True).wait_for()
+        await page.get_by_role("button", name="Refresh").click()
+        await page.get_by_text("Workspace authorization changed during refresh", exact=False).wait_for()
+        manage = page.get_by_role("button", name="Manage cmux workspace access")
+        assert not await manage.is_enabled()
+        assert await page.get_by_label("cmux workspace ID").count() == 0
+        assert state["cmux_saves"] == []
         await context.close()
 
         # Initial supervisor read remains visibly loading until the response arrives.
