@@ -239,6 +239,12 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(sent.waitForExistence(timeout: 5))
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
         XCTAssertFalse(app.links["file:///tmp/demo"].exists)
+        let receipt = app.staticTexts["chat-link-open-receipt"]
+        XCTAssertEqual(receipt.label, "No link opened")
+        reply.tap()
+        let opened = NSPredicate(format: "label == %@", "https://example.invalid/reply")
+        expectation(for: opened, evaluatedWith: receipt)
+        waitForExpectations(timeout: 5)
         snap("chat-tappable-links")
     }
 
