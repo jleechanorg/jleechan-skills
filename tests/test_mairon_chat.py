@@ -17,6 +17,7 @@ from mairon_chat import BridgeError, Imessage, Store, create_handler
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 MESSAGE_ID = "f0a1640d-9c12-41ba-884c-2b3d591b0241"
+OTHER_MESSAGE_ID = "0b6c2a51-7d43-4e8f-9a12-3c5d7e9f1b24"
 UPLOAD_IDS = [
     "10000000-0000-4000-8000-000000000001",
     "10000000-0000-4000-8000-000000000002",
@@ -1104,6 +1105,15 @@ class BridgeTests(unittest.TestCase):
         url = self.start_additional(lambda endpoint, token: remote)
         code, result = self.post_at(
             url, {"op": "send", "lane": "offline", "id": MESSAGE_ID, "text": "Hello"}
+        )
+        self.assertEqual(code, 503)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+
+        # A destination another session holds (busy) is refused before dispatch too.
+        remote.online, remote.busy, remote.calls = True, True, []
+        code, result = self.post_at(
+            url, {"op": "send", "lane": "offline", "id": OTHER_MESSAGE_ID, "text": "Hello"}
         )
         self.assertEqual(code, 503)
         self.assertTrue(result["not_sent"])
