@@ -232,6 +232,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return byGUID.values.contains { $0.turn?.id?.lowercased() == key }
     }
 
+    /// True when a message typed outside Mairon matches a draft handed to Messages: outgoing, same trimmed text, within ten minutes.
+    public func covers(handedOff text: String, at date: Date) -> Bool {
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sent = Int(date.timeIntervalSince1970 * 1000)
+        return !wanted.isEmpty && byGUID.values.contains {
+            $0.fromMe && $0.origin == "external" && !$0.isPlaceholder
+                && $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) == wanted
+                && abs($0.ts - sent) <= 600_000
+        }
+    }
+
     /// True when the store holds the peer's answer to the Mairon turn.
     public func answered(turn id: UUID) -> Bool {
         let key = id.uuidString.lowercased()

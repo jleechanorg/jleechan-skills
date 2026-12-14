@@ -198,6 +198,23 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertTrue(store.answered(turn: id))
     }
 
+    func testHandedOffDraftIsCoveredByTheMatchingOutgoingExternalItem() {
+        let sent = Date(timeIntervalSince1970: 1_700_000_000)
+        let ms = 1_700_000_000_000
+        var store = ThreadStore()
+        store.apply(page([
+            ThreadItem(guid: "late", ts: ms + 601_000, fromMe: true, text: "later", origin: "external"),
+            ThreadItem(guid: "incoming", ts: ms, fromMe: false, text: "hello", origin: "external"),
+            ThreadItem(guid: "mairon", ts: ms, fromMe: true, text: "hello", origin: "mairon"),
+            ThreadItem(guid: "match", ts: ms + 5000, fromMe: true, text: "  hi there \n", origin: "external")
+        ]), kind: .newest)
+        XCTAssertTrue(store.covers(handedOff: "hi there", at: sent))
+        XCTAssertFalse(store.covers(handedOff: "hello", at: sent), "only an outgoing external row stands in for a handoff")
+        XCTAssertFalse(store.covers(handedOff: "later", at: sent), "more than ten minutes apart is a different message")
+        XCTAssertFalse(store.covers(handedOff: "  ", at: sent))
+        XCTAssertFalse(store.covers(handedOff: "hi there", at: sent.addingTimeInterval(700)))
+    }
+
     func testEpochChangeDropsTheCacheAndReloadsFromTheNewestPage() {
         var store = ThreadStore()
         store.apply(page([item("a", 100)], epoch: "old"), kind: .newest)
