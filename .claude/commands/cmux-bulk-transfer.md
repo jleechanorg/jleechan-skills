@@ -1,5 +1,5 @@
 ---
-description: Bulk-transfer active or quota-blocked cmux workspace/surface work between Mac and Linux (default above pinned P1 to Linux, or Linux back to Mac) with salvage pushes, single-writer ownership, verbatim receipts, /nextsteps, and optional /dot + /instinct overflow.
+description: Bulk-transfer active or quota-blocked cmux workspace/surface work between Mac and Linux (default above pinned P1 to Linux, or Linux back to Mac) with salvage pushes, single-writer ownership, verbatim receipts, /nextsteps, and optional /dot overflow and /instinct CC.
 type: skill
 execution_mode: immediate
 ---

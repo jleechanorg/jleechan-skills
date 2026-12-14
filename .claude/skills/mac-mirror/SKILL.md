@@ -72,7 +72,10 @@ If `$REMOTE_URL` is an HTTPS URL with an embedded credential (`https://<token>@h
 
 ### 2. Push the branch
 
+Set `target_model` and `target_effort` from the verified source session or operator selection. Use Pi’s provider-qualified ID and thinking level. Probe the Mac launcher with those settings before releasing the source or publishing. Include both settings in any standalone gateway handoff. Check the effective session settings again after launch or resume. Keep the source owner if the target cannot preserve them.
+
 ```bash
+[ -n "${target_model:-}" ] && [ -n "${target_effort:-}" ] || exit 75
 if [ -n "$CONTEXT" ]; then
   git -C "$REPO_ROOT" push -u origin "$BRANCH"
 else
@@ -96,9 +99,11 @@ BRANCH_B64=$(printf '%s' "$BRANCH" | base64 | tr -d '\n')
 REMOTE_URL_B64=$(printf '%s' "$REMOTE_URL" | base64 | tr -d '\n')
 CONTEXT_B64=$(printf 'x%s' "$CONTEXT" | base64 | tr -d '\n')
 AGENT_CLI_B64=$(printf '%s' "$AGENT_CLI" | base64 | tr -d '\n')
+MODEL_B64=$(printf 'x%s' "${target_model:-}" | base64 | tr -d '\n')
+EFFORT_B64=$(printf 'x%s' "${target_effort:-}" | base64 | tr -d '\n')
 INTENDED_SHA_B64=$(printf '%s' "$INTENDED_SHA" | base64 | tr -d '\n')
 
-ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$INTENDED_SHA_B64" << 'EOF'
+ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" << 'EOF'
 set -e
 REL_PATH=$(printf '%s' "$1" | base64 -d)
 BRANCH=$(printf '%s' "$2" | base64 -d)
@@ -111,6 +116,8 @@ case "$CONTEXT_PAYLOAD" in
 esac
 AGENT_CLI=$(printf '%s' "$5" | base64 -d)
 INTENDED_SHA=$(printf '%s' "$6" | base64 -d)
+MODEL_ARG=$(printf '%s' "$7" | base64 -d)
+EFFORT_ARG=$(printf '%s' "$8" | base64 -d)
 if [[ ! "$INTENDED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   echo "FAILED:$REL_PATH — invalid intended source SHA" >&2
   exit 75
@@ -223,9 +230,10 @@ HOST_BASH_ENV=${BASH_ENV:-}
 # login Bash reads ~/.bash_profile after/instead of BASH_ENV and resets output.
 LAUNCH_ENV=(env "DISKM_SCRATCH=$SCRATCH_ROOT" "CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT" "PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT" "BASH_ENV=$SCOPED_BASH_ENV")
 case "$AGENT_CLI" in
-  claude) LAUNCH=("${LAUNCH_ENV[@]}" claude --dangerously-skip-permissions -- "$CONTEXT") ;;
-  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi -- "Caller handoff context: $CONTEXT") ;;
-  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex
+  claude) LAUNCH=("${LAUNCH_ENV[@]}" claude --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
+  pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
+  codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
+            -c "model_reasoning_effort=${EFFORT_ARG#x}"
             -c "shell_environment_policy.set.DISKM_SCRATCH=$SCRATCH_ROOT"
             -c "shell_environment_policy.set.CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT"
@@ -233,7 +241,7 @@ case "$AGENT_CLI" in
             --dangerously-bypass-approvals-and-sandbox -C "$TARGET" -- "$CONTEXT
 
 Mirror shell contract: set login:false on every exec_command Bash call so BASH_ENV restores CLAUDE_CODE_TMPDIR and PYTEST_DEBUG_TEMPROOT to $OUTPUT_ROOT after host startup. Keep TMPDIR unchanged.") ;;
-  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --prompt-interactive="$CONTEXT") ;;
+  agy)    LAUNCH=("${LAUNCH_ENV[@]}" agy --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" --prompt-interactive="$CONTEXT") ;;
   *) echo "FAILED:$TARGET - unsupported AGENT_CLI '$AGENT_CLI' (claude|pi|codex|agy)" >&2; exit 1 ;;
 
 esac

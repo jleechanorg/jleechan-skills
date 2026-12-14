@@ -73,6 +73,26 @@ class RoundTest(unittest.TestCase):
             self.run_cli("retire", "--repo", "base/project", "--pr", "99")
         self.assertTrue(json.loads(self.config.read_text())["targets"][0]["observe_only"])
 
+    def test_enroll_defaults_to_eight_hours_and_preserves_explicit_shorter_window(self):
+        now = 1_700_000_000
+        common = ["--repo", "base/project", "--pr", "12", "--cwd", str(self.repo),
+                  "--cli", "codex", "--model", "fixture-model", "--policy", str(self.policy),
+                  "--profiles-dir", str(self.root / "profiles")]
+
+        with patch.object(round_cli.time, "time", return_value=now):
+            self.run_cli("enroll", *common)
+        enrollment = json.loads(self.config.read_text())["targets"][0]["enrollment"]
+        default_end = int(Path(enrollment["cli_bin"]).name.rsplit("-", 1)[1])
+        self.assertEqual(default_end, now + 8 * 3600)
+        self.assertIn(f"end={default_end}", Path(enrollment["cli_bin"]).read_text())
+
+        with patch.object(round_cli.time, "time", return_value=now):
+            self.run_cli("enroll", *common, "--hours", "1.5")
+        enrollment = json.loads(self.config.read_text())["targets"][0]["enrollment"]
+        explicit_end = int(Path(enrollment["cli_bin"]).name.rsplit("-", 1)[1])
+        self.assertEqual(explicit_end, now + 90 * 60)
+        self.assertIn(f"end={explicit_end}", Path(enrollment["cli_bin"]).read_text())
+
     def enroll_model(self, *extra, env=None):
         """Enroll and return the persisted model, with the calling agent's env cleared."""
         clean = {k: "" for k in round_cli.CALLER_MODEL_ENV}
