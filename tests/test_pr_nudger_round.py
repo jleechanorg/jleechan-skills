@@ -15,6 +15,40 @@ import pr_owner_nudger as nudger  # noqa: E402
 
 
 class DefaultConfigTest(unittest.TestCase):
+    def test_regression_949_last_config_flag_wins(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as tmp:
+            plist = Path(tmp) / "unit.plist"
+            fallback = Path(tmp) / "fallback.json"
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config", "/x/old.json",
+                "--config=/x/live.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/live.json"))
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config=/x/path=with-equals.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/path=with-equals.json"))
+
+            # A malformed last occurrence must not silently keep an earlier path.
+            for args in (
+                ["/bin/bash", "run.sh", "--config", "/x/old.json", "--config"],
+                ["/bin/bash", "run.sh", "--config", "/x/old.json", "--config", "--apply"],
+            ):
+                plist.write_bytes(plistlib.dumps({"ProgramArguments": args}))
+                self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+            # A plist that parses but has the wrong shape is as unusable as a corrupt one.
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": "not-an-argument-list"}))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+    def test_explicit_cli_config_takes_precedence(self):
+        explicit = Path("/x/operator.json")
+        with patch.object(round_cli, "default_config", side_effect=AssertionError), \
+                patch.object(round_cli, "prune") as prune:
+            round_cli.main(["--config", str(explicit), "prune", "--dry-run"])
+        self.assertEqual(prune.call_args.args[0].config, explicit)
+
     def test_follows_installed_launchd_config_else_fallback(self):
         import plistlib
         with tempfile.TemporaryDirectory() as tmp:

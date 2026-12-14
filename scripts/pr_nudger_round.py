@@ -48,9 +48,26 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
     """
     try:
         with open(plist, "rb") as handle:
-            args = plistlib.load(handle).get("ProgramArguments", [])
-        return Path(args[args.index("--config") + 1])
-    except (OSError, ValueError, IndexError, plistlib.InvalidFileException):
+            job = plistlib.load(handle)
+        args = job.get("ProgramArguments", [])
+        if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+            return fallback
+        config = None
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg == "--config":
+                if index + 1 >= len(args) or args[index + 1].startswith("-"):
+                    return fallback
+                config = args[index + 1]
+                index += 1
+            elif arg.startswith("--config="):
+                config = arg.partition("=")[2]
+                if not config:
+                    return fallback
+            index += 1
+        return Path(config) if config else fallback
+    except (OSError, ValueError, TypeError, AttributeError, plistlib.InvalidFileException):
         return fallback
 
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
