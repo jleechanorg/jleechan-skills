@@ -17,7 +17,6 @@ import time
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_nudger_intake import Intake  # noqa: E402
@@ -47,6 +46,8 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
 
     Enrolling into a different file than the scheduler's leaves the PR unnudged.
     """
+    from xml.parsers.expat import ExpatError
+
     try:
         with open(plist, "rb") as handle:
             job = plistlib.load(handle)
