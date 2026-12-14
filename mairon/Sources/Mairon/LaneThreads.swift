@@ -95,6 +95,18 @@ struct LaneThreads: View {
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
 
+    /// UI-test only: fixed destinations, with no network and no delivery.
+    private static var uiFixtureLanes: [ChatLane]? {
+        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
+        return [
+            ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
+                     multipleAttachments: true, attachmentKinds: ["image", "video", "file"]),
+            ChatLane(id: "mac", name: "Mac orchestrator", kind: "orchestrator", online: true, attachments: true,
+                     multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
+            ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
+        ]
+    }
+
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
     private var messages: [LaneMessage] { messagesByLane[selectedLaneID] ?? [] }
     private var selectedScope: AttachmentScope { AttachmentScope(origin: origin, laneID: selectedLaneID) }
@@ -456,6 +468,15 @@ struct LaneThreads: View {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
+        if let fixture = Self.uiFixtureLanes {
+            if origin.isEmpty {
+                origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
+                for lane in fixture { messagesByLane[lane.id] = [] }
+            }
+            lanes = fixture
+            connectionStatus = "Fixture destinations · local only"
+            return
+        }
         guard let next = InstinctChatClient.paired() else {
             client = nil
             lanes = []

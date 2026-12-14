@@ -171,6 +171,8 @@ private struct ConversationWorkspace: View {
     @State private var hasReviewSnapshot = false
     @State private var workReloadID = UUID()
     @State private var startedWork = false
+    /// UI-test only: loads fixed Queue, Cards and History data instead of the paired services.
+    private static let uiFixtureState = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_STATE"]
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
         var fixture = Conversation()
@@ -318,6 +320,11 @@ private struct ConversationWorkspace: View {
             .tint(Color(red: 0.015, green: 0.50, blue: 0.48))
             .sheet(isPresented: $settingsOpen) { settings }
             .task {
+                if let state = Self.uiFixtureState {
+                    applyUIFixture(state)
+                    startedWork = true
+                    return
+                }
                 if !(await importPairing()) { resumeLiveWork() }
                 startedWork = true
                 if let bridge = InstinctChatClient.paired() { Task { try? await bridge.ping() } }
@@ -634,12 +641,38 @@ private struct ConversationWorkspace: View {
         }
     }
 
+    private func applyUIFixture(_ state: String) {
+        let now = Int64(Date().timeIntervalSince1970)
+        let first = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
+        let second = "b81e47d0c2a95f3e6d1a7c40e9b5f2380d6c1a74"
+        let populated = state == "populated" || state == "stale"
+        if populated {
+            let work = #"[{"id":"job-running","kind":"check","host":"linux","payload":"Run the review checks","status":"running","updated_at":\#(now)},{"id":"job-queued","kind":"agent","host":"mac","payload":"Analyze the failing build","status":"queued","updated_at":\#(now - 60)},{"id":"job-done","kind":"recovery","host":"linux","payload":"Recover the stalled worker","status":"complete","updated_at":\#(now - 600)}]"#
+            supervisorJobs = (try? JSONDecoder().decode([WorkItem].self, from: Data(work.utf8))) ?? []
+            let review = #"[{"repository":"example/review","title":"Add the review card","head":"\#(first)","url":"https://github.com/example/review/pull/42","workflow":"Review the exact revision","number":42,"decisions":true,"needsDecision":true,"evidence":["Unit tests passed at this revision"]},{"repository":"example/review","title":"Read only change","head":"\#(second)","url":"https://github.com/example/review/pull/43","workflow":"Informational","number":43,"decisions":false,"needsDecision":false,"evidence":[]}]"#
+            cards = (try? JSONDecoder().decode([LiveCard].self, from: Data(review.utf8))) ?? []
+            let history = #"[{"repository":"example/review","head":"\#(second)","action":"approve","number":41,"at":\#(now - 3600)}]"#
+            records = (try? JSONDecoder().decode([RecordedReview].self, from: Data(history.utf8))) ?? []
+            hasReviewSnapshot = true
+        }
+        let isStale = state == "stale"
+        let isOffline = state == "offline"
+        queueState = isOffline ? .offline : isStale ? .stale : populated ? .loaded : .verifiedEmpty
+        reviewSnapshotState = isOffline ? .offline : isStale ? .stale : .loaded
+        reviewsFresh = !isOffline && !isStale
+        reviewNotice = isOffline ? "Waiting for the paired Mac." : isStale ? "Couldn’t update reviews. Pull down to retry." : nil
+        hasReviewSnapshot = populated || state == "empty"
+        liveStatus = "Fixture data · local only"
+    }
+
     private func refreshAll() {
+        guard Self.uiFixtureState == nil else { return }
         refreshLiveWork()
         Task { await loadReviews() }
     }
 
     private func loadReviews() async {
+        guard Self.uiFixtureState == nil else { return }
         let current = UUID()
         reloadID = current
         reviewSnapshotState = hasReviewSnapshot ? .refreshing : .loading
@@ -1060,6 +1093,7 @@ private struct ConversationWorkspace: View {
     }
 
     private func refreshLiveWork() {
+        guard Self.uiFixtureState == nil else { return }
         let origin = supervisorEndpoint
         guard let client = configuredClient() else {
             workReloadID = UUID()
