@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,15 +41,26 @@ class CodexaDocTests(unittest.TestCase):
             (fake_home / ".codex").mkdir(parents=True)
             (fake_home / ".codex" / "auth.json").write_text('{"ok": true}\n', encoding="utf-8")
             (fake_home / ".codex" / "config.toml").write_text("model = 'test'\n", encoding="utf-8")
+            original_agents = fake_home / ".codex" / "AGENTS.md"
+            original_agents.write_text("# user instructions\n", encoding="utf-8")
 
-            # Create skills in project (-C target) and user ~/.agents/skills
+            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
+            codexa_home = fake_home / ".codex" / "codexa"
+            codexa_home.mkdir(parents=True)
+            (codexa_home / "AGENTS.md").symlink_to(original_agents)
+
+            # Create skills in project (-C target), symlinked dir, and user ~/.agents/skills (incl. non-BMP UTF-8)
             project = tmp_path / "repo" / "subdir"
             proj_skill_a = tmp_path / "repo" / ".agents" / "skills" / "alpha"
             proj_skill_b = project / ".codex" / "skills" / "beta"
-            user_skill = fake_home / ".agents" / "skills" / "gamma"
-            for d in (proj_skill_a, proj_skill_b, user_skill):
+            linked_target = tmp_path / "external_skill_target"
+            linked_skill_link = project / ".agents" / "skills" / "linked"
+            user_skill = fake_home / ".agents" / "skills" / "gamma-\U0001f680"
+            for d in (proj_skill_a, proj_skill_b, linked_target, user_skill):
                 d.mkdir(parents=True)
                 (d / "SKILL.md").write_text("---\nname: test\n---\n", encoding="utf-8")
+            linked_skill_link.parent.mkdir(parents=True, exist_ok=True)
+            linked_skill_link.symlink_to(linked_target)
 
             # Stub codex executable that prints env + argv as JSON and exits 7
             bin_dir = tmp_path / "bin"
@@ -85,65 +97,91 @@ class CodexaDocTests(unittest.TestCase):
             )
             self.assertEqual(setup_run.returncode, 0, setup_run.stderr)
 
-            codexa_home = fake_home / ".codex" / "codexa"
             agents_md = codexa_home / "AGENTS.md"
             self.assertTrue(agents_md.is_file())
+            self.assertFalse(agents_md.is_symlink())
             self.assertEqual(agents_md.read_text(encoding="utf-8"), "")
+            self.assertEqual(original_agents.read_text(encoding="utf-8"), "# user instructions\n")
             self.assertTrue((codexa_home / "auth.json").is_symlink())
             self.assertEqual((codexa_home / "auth.json").resolve(), (fake_home / ".codex" / "auth.json").resolve())
             self.assertTrue((codexa_home / "config.toml").is_symlink())
 
-            # 2. Run codexa() in bash (and zsh if available), with a shadow codex() shell function
+            expected_skills = {
+                str((proj_skill_a / "SKILL.md").resolve()),
+                str((proj_skill_b / "SKILL.md").resolve()),
+                str((linked_target / "SKILL.md").resolve()),
+                str((user_skill / "SKILL.md").resolve()),
+            }
+
+            # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd= variants
             shells = [["bash", "--noprofile", "--norc", "-c"]]
             if shutil.which("zsh"):
                 shells.append(["zsh", "--no-rcs", "-c"])
 
             for shell_cmd in shells:
-                script = (
-                    f"{func_block}\n"
-                    "codex() { return 99; }\n"
-                    f'codexa -C "{project}" -m override-model "two words"\n'
-                )
-                run = subprocess.run(
-                    shell_cmd + [script],
-                    cwd=str(tmp_path),
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(run.returncode, 7, f"{shell_cmd[0]} stderr: {run.stderr}")
-                payload = json.loads(run.stdout)
-                self.assertEqual(payload["CODEX_HOME"], str(codexa_home))
-                self.assertEqual(payload["CODEX_SQLITE_HOME"], str(fake_home / ".codex"))
-
-                argv = payload["argv"]
-                self.assertEqual(argv[:4], ["--no-daemon", "--yolo", "-m", "gpt-6.3-astra"])
-                self.assertEqual(argv[-5:], ["-C", str(project), "-m", "override-model", "two words"])
-
-                skills_cfg = next(a for a in argv if a.startswith("skills.config="))
-                for expected_skill in (
-                    str((proj_skill_a / "SKILL.md").resolve()),
-                    str((proj_skill_b / "SKILL.md").resolve()),
-                    str((user_skill / "SKILL.md").resolve()),
+                for cd_args in (
+                    f'-C "{project}"',
+                    f'"-C{project}"',
+                    f'"--cd={project}"',
                 ):
-                    self.assertIn(json.dumps(expected_skill), skills_cfg)
+                    script = (
+                        f"{func_block}\n"
+                        "codex() { return 99; }\n"
+                        f'codexa {cd_args} -m override-model "two words"\n'
+                    )
+                    run = subprocess.run(
+                        shell_cmd + [script],
+                        cwd=str(tmp_path),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(run.returncode, 7, f"{shell_cmd[0]} stderr: {run.stderr}")
+                    payload = json.loads(run.stdout)
+                    self.assertEqual(payload["CODEX_HOME"], str(codexa_home))
+                    self.assertEqual(payload["CODEX_SQLITE_HOME"], str(fake_home / ".codex"))
 
-            # 3. Verify codexac alias forwards resume --last
-            alias_script = (
-                "shopt -s expand_aliases\n"
-                f"{func_block}\n"
-                'codexac "hello world"\n'
-            )
-            alias_run = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-c", alias_script],
-                cwd=str(tmp_path),
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(alias_run.returncode, 7, alias_run.stderr)
-            alias_payload = json.loads(alias_run.stdout)
-            self.assertEqual(alias_payload["argv"][-3:], ["resume", "--last", "hello world"])
+                    argv = payload["argv"]
+                    self.assertEqual(argv[:4], ["--no-daemon", "--yolo", "-c", "model=gpt-6.3-astra"])
+                    self.assertIn("project_doc_max_bytes=0", argv)
+                    self.assertIn("skills.bundled.enabled=false", argv)
+                    self.assertIn("skip_host_skill_discovery", argv)
+                    self.assertEqual(argv[-3:], ["-m", "override-model", "two words"])
+
+                    skills_cfg = next(a for a in argv if a.startswith("skills.config="))
+                    parsed = tomllib.loads(f"items = {skills_cfg.split('=', 1)[1]}\n")["items"]
+                    by_path = {entry["path"]: entry["enabled"] for entry in parsed}
+                    for expected_skill in expected_skills:
+                        self.assertIn(expected_skill, by_path)
+                        self.assertIs(by_path[expected_skill], False)
+
+            # 3. Verify codexr, codex_raw, and codexac aliases in bash (and zsh if available)
+            rc_file = tmp_path / "codexa_rc.sh"
+            rc_file.write_text(func_block + "\n", encoding="utf-8")
+            for shell_cmd in shells:
+                enable_aliases = "shopt -s expand_aliases\n" if shell_cmd[0] == "bash" else ""
+                for alias_name, expected_tail in (
+                    ("codexr", ["hello world"]),
+                    ("codex_raw", ["hello world"]),
+                    ("codexac", ["resume", "--last", "hello world"]),
+                ):
+                    alias_script = (
+                        f"{enable_aliases}"
+                        f'source "{rc_file}"\n'
+                        f'eval \'{alias_name} "hello world"\'\n'
+                    )
+                    alias_run = subprocess.run(
+                        shell_cmd + [alias_script],
+                        cwd=str(tmp_path),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(alias_run.returncode, 7, f"{shell_cmd[0]} {alias_name}: {alias_run.stderr}")
+                    alias_payload = json.loads(alias_run.stdout)
+                    self.assertEqual(alias_payload["CODEX_HOME"], str(codexa_home))
+                    self.assertEqual(alias_payload["argv"][:4], ["--no-daemon", "--yolo", "-c", "model=gpt-6.3-astra"])
+                    self.assertEqual(alias_payload["argv"][-len(expected_tail):], expected_tail)
 
 
 if __name__ == "__main__":

@@ -16,15 +16,16 @@ Create an isolated `CODEX_HOME` directory that symlinks your regular account/con
 
 ```bash
 mkdir -p "$HOME/.codex/codexa"
+rm -f "$HOME/.codex/codexa/AGENTS.md"
 : > "$HOME/.codex/codexa/AGENTS.md"
 for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
   ln -sfn "../$item" "$HOME/.codex/codexa/$item"
 done
 ```
 
-## 2. Add `codexa` and `codexac` to your shell rc
+## 2. Add `codexa`, `codexr`, `codex_raw`, and `codexac` to your shell rc
 
-Add the following to `~/.bashrc` or `~/.zshrc`, then reload your shell (`source ~/.bashrc` or `source ~/.zshrc`):
+Add the following to `~/.bashrc` or `~/.zshrc`, then reload your shell (`source ~/.bashrc` or `source ~/.zshrc`). `codexa`, `codexr`, and `codex_raw` all run the same clean launcher:
 
 ```bash
 # The codexa home links the regular account and config but has an empty AGENTS.md.
@@ -45,6 +46,9 @@ for index, arg in enumerate(sys.argv[1:], 1):
         break
     if arg in ("-C", "--cd") and index + 1 < len(sys.argv):
         cwd = Path(sys.argv[index + 1]).resolve()
+        break
+    if arg.startswith("-C") and len(arg) > 2:
+        cwd = Path(arg[2:]).resolve()
         break
     if arg.startswith("--cd="):
         cwd = Path(arg.split("=", 1)[1]).resolve()
@@ -69,10 +73,10 @@ for root in roots:
         if "SKILL.md" in files:
             paths.add(str((directory / "SKILL.md").resolve()))
             children.clear()
-print("[" + ",".join("{path=" + json.dumps(path) + ",enabled=false}" for path in sorted(paths)) + "]")
+print("[" + ",".join("{path=" + json.dumps(path, ensure_ascii=False) + ",enabled=false}" for path in sorted(paths)) + "]")
 PY
   ) || return 1
-  command codex --no-daemon --yolo -m gpt-6.3-astra -c model_reasoning_effort=medium \
+  command codex --no-daemon --yolo -c model=gpt-6.3-astra -c model_reasoning_effort=medium \
     -c project_doc_max_bytes=0 -c skills.bundled.enabled=false \
     -c skills.include_instructions=false -c 'skills.max_context_tokens=1' \
     -c "skills.config=$disabled_skills" \
@@ -80,6 +84,8 @@ PY
     --disable plugins --disable remote_plugin --disable memories \
     --disable external_agent_memory_import --disable chronicle --disable hooks --disable apps "$@"
 }
+alias codexr='codexa'
+alias codex_raw='codexa'
 alias codexac='codexa resume --last'
 ```
 
