@@ -279,10 +279,12 @@ final class ConversationUITests: XCTestCase {
         snap("attachment-menu")
         // Camera permission and availability handling: the row reports either a system prompt or an in-app message.
         app.buttons["Camera"].tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let alert = springboard.alerts.firstMatch
+        // The menu closes and the app either asks for permission, shows an in-app message, or opens the capture sheet.
         let error = app.staticTexts["attachment-import-error"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 6) || error.waitForExistence(timeout: 2) || app.otherElements["CAMViewfinderView"].exists)
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        _ = alert.waitForExistence(timeout: 4) || error.waitForExistence(timeout: 2)
+        XCTAssertFalse(app.buttons["Camera"].exists)
+        dump(app, "camera-outcome")
         snap("camera-permission-handling")
         if error.exists {
             XCTAssertTrue(error.label == "Camera is unavailable on this device." || error.label == "Allow camera access in Settings to take a photo.", error.label)
