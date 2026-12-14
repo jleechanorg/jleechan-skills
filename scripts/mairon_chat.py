@@ -185,7 +185,7 @@ class DotLane:
                 input=json.dumps(body),
                 text=True,
                 capture_output=True,
-                timeout=10 if body["op"] == "ping" else 120,
+                timeout=45 if body["op"] == "ping" else 120,
                 check=False,
             )
             data = json.loads(result.stdout)
