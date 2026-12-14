@@ -1,0 +1,9 @@
+# Clean Codex (`codexa`) Documentation
+
+- Outcome: publish the portable `codexa` shell launcher and one-time `~/.codex/codexa` setup instructions in `docs/codexa.md` so other developers can install, run, and test clean customization-isolated Codex sessions alongside `/codexa-bench`.
+- Non-goals: modifying installer behavior, changing `~/.codex` defaults automatically, bundling credentials, or altering the `/codexa-bench` skill.
+- Acceptance: `docs/codexa.md` contains runnable setup and `codexa()`/`codexac` shell snippets with no personal PII or machine-specific paths; `codexa` invokes the external `codex` CLI via `command codex` with `CODEX_HOME="$HOME/.codex/codexa"`, `CODEX_SQLITE_HOME="$HOME/.codex"`, skill-discovery disabling (including `-C`/`--cd` project skill trees), and full argument/exit-code forwarding.
+- User stories: a developer copies the setup and shell function from `docs/codexa.md` into their shell rc file, verifies isolation with a smoke run, and optionally compares `codexa` against normal `codex` via `/codexa-bench`.
+- Proof plan: `tests/test_codexa_doc.py` extracts and executes both bash snippets from `docs/codexa.md` in an isolated temporary `HOME` against a stub `codex` executable in Bash (and Zsh when installed), plus repo contract tests for portability and zero-PII invariants.
+- Mock exemption: no rendered UI changes. The stub `codex` binary proves shell setup, environment variables, skill-path discovery, and argument/exit-code forwarding; it does not prove live Codex API/account behavior or server-side model availability.
+- Risks: `--yolo` bypasses approval prompts and requires authorized task scope; shared `~/.codex` auth/history means `codexac` can resume non-clean sessions (use fresh or `--ephemeral` runs for benchmarks); CLI flags depend on the installed `codex` version.
