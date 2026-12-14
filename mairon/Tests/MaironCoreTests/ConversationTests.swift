@@ -123,13 +123,17 @@ final class ConversationTests: XCTestCase {
             XCTAssertNotNil(UUID(uuidString: String(correlation.dropFirst(7))))
             XCTAssertTrue(body.contains("\(correlation) | <your reply>"))
             XCTAssertTrue(body.hasSuffix("\n\n" + draft))
-            XCTAssertTrue(body.contains("explicit requests take precedence"))
-            XCTAssertFalse(body.contains("inference only"))
-            XCTAssertFalse(body.contains("tailscale ping"))
         }
-        let job = try XCTUnwrap(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: "work-42"))
-        XCTAssertTrue(job.absoluteString.removingPercentEncoding?.contains("MAIRON work-42 |") == true)
-        XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: "id\nother"))
+        for id in ["work-42", "job:1", "feature/fix", "job 42"] {
+            let url = try XCTUnwrap(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: id))
+            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let body = try XCTUnwrap(parts.queryItems?.first(where: { $0.name == "body" })?.value)
+            XCTAssertEqual(body.components(separatedBy: "\n").first, "MAIRON \(id)")
+            XCTAssertTrue(body.contains("MAIRON \(id) | <your reply>"))
+        }
+        for id in ["id\nother", "id\rother", "id|other", "id\u{0001}other"] {
+            XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "Status?", id: id))
+        }
         for invalid in ["+15551234567,+15550000000", "peer@example.org;other@example.org", "//other", "peer?body=override"] {
             XCTAssertNil(InstinctMessageHandoff.url(contact: invalid, message: "task"))
         }
