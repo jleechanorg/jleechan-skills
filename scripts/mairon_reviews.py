@@ -108,6 +108,64 @@ def _body_evidence(body: Any) -> list[str]:
     return [f"PR body claim (unverified): {safe}{suffix}"]
 
 
+def _decision_requests(
+    root: Path, repositories: dict[str, dict[str, Any]]
+) -> tuple[set[tuple[str, int, str]], list[str]]:
+    """Load explicit owner-managed requests. GitHub reviewer requests are routine reviews."""
+    path = root / "decision-requests.json"
+    if not path.exists():
+        return set(), []
+    if path.is_symlink():
+        return set(), ["Explicit decision request records are invalid"]
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return set(), ["Explicit decision request records are unavailable"]
+    if not isinstance(value, list) or len(value) > 5000:
+        return set(), ["Explicit decision request records are invalid"]
+    current = set()
+    seen = set()
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"repository", "number", "head", "ownerType", "owner", "state"}
+            or not isinstance(item["repository"], str)
+            or item["repository"] not in repositories
+            or isinstance(item["number"], bool)
+            or not isinstance(item["number"], int)
+            or item["number"] <= 0
+            or not isinstance(item["head"], str)
+            or not _FULL_SHA.fullmatch(item["head"])
+            or not isinstance(item["owner"], str)
+            or not item["owner"].strip()
+            or len(item["owner"].strip()) > 120
+            or item["ownerType"] != "human"
+            or item["state"] not in ("unresolved", "resolved", "cancelled")
+        ):
+            return set(), ["Explicit decision request records are invalid"]
+        key = (item["repository"], item["number"], item["head"].lower())
+        if key in seen:
+            return set(), ["Explicit decision request records are ambiguous"]
+        seen.add(key)
+        if item["state"] == "unresolved":
+            current.add(key)
+    return current, []
+
+
+def _write_json_array(path: Path, value: list[dict[str, Any]]) -> None:
+    fd, temporary = tempfile.mkstemp(prefix="requests-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(value, output, ensure_ascii=True, separators=(",", ":"))
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def _check_evidence(result: Any, head: str) -> tuple[list[str], str | None]:
     if not isinstance(result, list):
         return [
@@ -297,7 +355,10 @@ def _media_for_cards(
 
 
 def _list_cards(
-    repository: str, settings: dict[str, Any], media: dict[str, list[dict[str, Any]]]
+    repository: str,
+    settings: dict[str, Any],
+    media: dict[str, list[dict[str, Any]]],
+    decision_requests: set[tuple[str, int, str]],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         prs = _run_gh(
@@ -310,7 +371,7 @@ def _list_cards(
             "--limit",
             "100",
             "--json",
-            "number,title,headRefOid,url,body,statusCheckRollup",
+            "number,title,headRefOid,url,body,statusCheckRollup,isDraft",
         )
     except ReviewError as exc:
         return [], [f"{repository}: {exc}"]
@@ -352,6 +413,10 @@ def _list_cards(
                 "url": url,
                 "workflow": _safe_text(settings["workflow"], 120),
                 "decisions": settings["decisions"],
+                "needsDecision": (
+                    pr.get("isDraft") is False
+                    and (repository, number, head.lower()) in decision_requests
+                ),
                 "evidence": evidence,
             }
         )
@@ -368,8 +433,12 @@ def _reviews(
     errors: list[str] = []
     media, media_errors = _media_for_cards(root, repositories)
     errors.extend(media_errors)
+    decision_requests, decision_errors = _decision_requests(root, repositories)
+    errors.extend(decision_errors)
     for repository, settings in repositories.items():
-        repository_cards, repository_errors = _list_cards(repository, settings, media)
+        repository_cards, repository_errors = _list_cards(
+            repository, settings, media, decision_requests
+        )
         cards.extend(repository_cards)
         errors.extend(repository_errors)
     history = [
@@ -416,6 +485,12 @@ def _decide(
         repositories[repository]["workflow"], 120
     ):
         raise ReviewError(409, "Workflow changed. Refresh the review card.")
+    decision_requests, errors = _decision_requests(root, repositories)
+    request_key = (repository, number, head.lower())
+    if errors:
+        raise ReviewError(409, "Explicit decision request needs repair. Refresh the review card.")
+    if request_key not in decision_requests:
+        raise ReviewError(409, "No unresolved human decision request exists for this revision")
     try:
         pr = _run_gh("api", f"repos/{repository}/pulls/{number}")
     except ReviewError as exc:
@@ -423,6 +498,7 @@ def _decide(
     if (
         not isinstance(pr, dict)
         or pr.get("state") != "open"
+        or pr.get("draft") is not False
         or not isinstance(pr.get("head"), dict)
         or pr["head"].get("sha") != head
     ):
@@ -439,6 +515,22 @@ def _decide(
                 409, "Repository rules changed while checking the revision"
             )
         history = _read_history(history_path)
+        # The request may have been resolved or replaced while GitHub was checked.
+        fresh_requests, errors = _decision_requests(root, repositories)
+        if errors or request_key not in fresh_requests:
+            raise ReviewError(409, "Decision request changed. Refresh the review card.")
+        try:
+            current_pr = _run_gh("api", f"repos/{repository}/pulls/{number}")
+        except ReviewError as exc:
+            raise ReviewError(503, str(exc)) from exc
+        if (
+            not isinstance(current_pr, dict)
+            or current_pr.get("state") != "open"
+            or current_pr.get("draft") is not False
+            or not isinstance(current_pr.get("head"), dict)
+            or current_pr["head"].get("sha") != head
+        ):
+            raise ReviewError(409, "Pull request is closed, draft, or its head has changed")
         history.append(
             {
                 "repository": repository,
@@ -450,6 +542,13 @@ def _decide(
             }
         )
         _write_history(history_path, history)
+        request_path = root / "decision-requests.json"
+        request_rows = json.loads(request_path.read_text())
+        for item in request_rows:
+            if (item["repository"], item["number"], item["head"].lower()) == request_key:
+                item["state"] = "resolved"
+                break
+        _write_json_array(request_path, request_rows)
     return 200, {"ok": True}
 
 

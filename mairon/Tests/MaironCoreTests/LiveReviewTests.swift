@@ -22,4 +22,21 @@ final class LiveReviewTests: XCTestCase {
         XCTAssertThrowsError(try client.decisionRequest(.approve, card: card("abc123")))
         XCTAssertThrowsError(try client.decisionRequest(.approve, card: card(head, enabled:false)))
     }
+
+    func testNeedsDecisionIsExplicitAndLegacyCardsFailClosed() throws {
+        let base: [String: Any] = ["title":"Review", "repository":"owner/repo", "number":77,
+            "head":String(repeating: "a", count: 40), "url":"https://github.com/owner/repo/pull/77",
+            "workflow":"custom", "evidence":[], "decisions":true]
+        var requested = base
+        requested["needsDecision"] = true
+        let human = try JSONDecoder().decode(LiveCard.self, from: JSONSerialization.data(withJSONObject: requested))
+        XCTAssertTrue(human.needsDecision)
+
+        requested["needsDecision"] = false
+        let routine = try JSONDecoder().decode(LiveCard.self, from: JSONSerialization.data(withJSONObject: requested))
+        XCTAssertFalse(routine.needsDecision)
+
+        let legacy = try JSONDecoder().decode(LiveCard.self, from: JSONSerialization.data(withJSONObject: base))
+        XCTAssertFalse(legacy.needsDecision)
+    }
 }

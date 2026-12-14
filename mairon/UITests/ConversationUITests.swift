@@ -10,6 +10,8 @@ final class ConversationUITests: XCTestCase {
         if !tabs.buttons["Queue"].isSelected { tabs.buttons["Queue"].tap() }
         XCTAssertTrue(tabs.buttons["Queue"].isSelected)
         XCTAssertFalse(app.buttons["supervisor-submit"].exists)
+        XCTAssertTrue(app.staticTexts["supervisor-queue-state"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["new-work"].exists)
         XCTAssertEqual(tabs.buttons.count, 4)
         app.descendants(matching: .any)["catch-up"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Catch up"].waitForExistence(timeout: 5))
@@ -48,9 +50,20 @@ final class ConversationUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        app.descendants(matching: .any)["new-work"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["supervisor-submit"].waitForExistence(timeout: 5))
-        XCTAssertTrue(tabs.buttons["Chat"].exists)
+        tabs.buttons["Chat"].tap()
+        let taskEntry = app.buttons["start-tracked-task"]
+        XCTAssertTrue(taskEntry.waitForExistence(timeout: 5))
+        taskEntry.tap()
+        let goal = app.descendants(matching: .any)["supervisor-goal"]
+        XCTAssertTrue(goal.waitForExistence(timeout: 5))
+        goal.tap()
+        goal.typeText("Synthetic tracked request")
+        let submit = app.buttons["supervisor-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(app.staticTexts["supervisor-submit-status"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(tabs.buttons["Chat"].isSelected)
     }
 
     private func launch(_ scenario: String) -> XCUIApplication {

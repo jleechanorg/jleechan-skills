@@ -73,9 +73,16 @@ struct ThreadMedia: View {
                         .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, minHeight: 100)
+            case .file(let size, let preview):
+                Label(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file), systemImage: "doc")
+                if let preview {
+                    Text(verbatim: preview).font(.callout.monospaced()).lineLimit(8).textSelection(.enabled)
+                }
             case .loaded(let url):
                 if attachment.kind == "video", let player = players[attachment.id] {
                     VideoPlayer(player: player)
+                        .accessibilityLabel("Received video")
+                        .accessibilityIdentifier("thread-video-\(attachment.id)")
                         .frame(maxWidth: .infinity)
                         .frame(height: 260)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -83,6 +90,8 @@ struct ThreadMedia: View {
                     image
                         .resizable()
                         .scaledToFit()
+                        .accessibilityLabel("Received image attachment")
+                        .accessibilityIdentifier("thread-image-\(attachment.id)")
                         .frame(maxWidth: .infinity)
                         .frame(maxHeight: 300)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -136,13 +145,19 @@ struct ThreadMedia: View {
     private func load(_ attachment: ChatMedia, client: InstinctChatClient, expectedIdentity: String) async {
         var temporaryDirectory: URL?
         do {
-            guard attachment.kind == "image" || attachment.kind == "video" else {
+            guard ["image", "video", "file"].contains(attachment.kind) else {
                 throw MediaError.unsupportedType
             }
             let data = try await client.media(lane: lane, id: turnID, attachment: attachment)
             guard !Task.isCancelled, expectedIdentity == requestIdentity else { return }
             guard !data.isEmpty else { throw MediaError.empty }
 
+            if attachment.kind == "file" {
+                // Display bounded, inert text. Never open a received file automatically.
+                let preview = String(data: data.prefix(4096), encoding: .utf8)
+                states[attachment.id] = .file(data.count, preview?.contains("\0") == false ? preview : nil)
+                return
+            }
             let directory = FileManager.default.temporaryDirectory
                 .appending(path: "mairon-thread-\(UUID().uuidString)", directoryHint: .isDirectory)
             temporaryDirectory = directory
@@ -230,6 +245,7 @@ struct ThreadMedia: View {
 private enum LoadState {
     case loading
     case loaded(URL)
+    case file(Int, String?)
     case failed
 }
 

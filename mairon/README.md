@@ -69,6 +69,29 @@ The Mac reads up to 100 open pull requests per configured repository using
 the signed-in GitHub CLI. A decision rechecks the open PR and full head.
 This configuration does not alter repository merge policies.
 
+Queue decision tasks come only from the private `decision-requests.json` file
+beside the chat `bearer` file. Add an explicit request with the repository, PR
+number, full current head SHA, human owner, and unresolved state. For example:
+
+```json
+[
+  {
+    "repository": "owner/repo",
+    "number": 42,
+    "head": "0123456789abcdef0123456789abcdef01234567",
+    "ownerType": "human",
+    "owner": "jeffrey",
+    "state": "unresolved"
+  }
+]
+```
+
+GitHub reviewer requests, drafts, routine review activity, and the repository
+`decisions` setting alone do not create a Queue task. The record is matched to
+the live open PR's exact head. A stale head is not counted. Recording a local
+decision marks the matching request resolved. Keep this file private with the
+other chat state.
+
 To show private media on a card, use `review-media.json`, keyed by
 `owner/repo#number@fullsha`. Each value is an array of objects containing
 `lane`, `turnID` and `attachments`. Each attachment has the opaque `id`,

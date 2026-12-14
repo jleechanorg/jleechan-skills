@@ -51,8 +51,28 @@ enum ThreadAttachmentStore {
         excludeFromBackup(file)
     }
 
+    static func prepare(data: Data, name: String, kind: String, contentType: String?,
+                        scope: AttachmentScope) throws -> ThreadAttachment {
+        guard !data.isEmpty else { throw AttachmentImportError.invalidFile }
+        guard data.count <= maximumBytes else { throw AttachmentImportError.tooLarge }
+        guard name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name != ".", name != "..", name.utf8.count <= 255,
+              !name.contains("/"), !name.contains("\\"),
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              ["image", "video", "file"].contains(kind) else {
+            throw AttachmentImportError.unsupportedFile
+        }
+        let attachment = ThreadAttachment(name: name, kind: kind, contentType: contentType)
+        try write(data, attachment: attachment, scope: scope)
+        return attachment
+    }
+
+    static func fileURL(for attachment: ThreadAttachment, scope: AttachmentScope) throws -> URL {
+        try directory(for: scope).appending(path: attachment.id.uuidString.lowercased())
+    }
+
     static func read(_ attachment: ThreadAttachment, scope: AttachmentScope) throws -> Data {
-        let file = try directory(for: scope).appending(path: attachment.id.uuidString.lowercased())
+        let file = try fileURL(for: attachment, scope: scope)
         let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true,
               let size = values.fileSize, size >= 0, size <= maximumBytes else {
@@ -62,7 +82,7 @@ enum ThreadAttachmentStore {
     }
 
     static func contains(_ attachment: ThreadAttachment, scope: AttachmentScope) -> Bool {
-        guard let file = try? directory(for: scope).appending(path: attachment.id.uuidString.lowercased()),
+        guard let file = try? fileURL(for: attachment, scope: scope),
               let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]) else { return false }
         return values.isRegularFile == true && (values.fileSize ?? maximumBytes + 1) <= maximumBytes
     }
@@ -72,8 +92,8 @@ enum ThreadAttachmentStore {
     }
 
     static func remove(_ attachment: ThreadAttachment, scope: AttachmentScope) {
-        guard let directory = try? directory(for: scope) else { return }
-        try? FileManager.default.removeItem(at: directory.appending(path: attachment.id.uuidString.lowercased()))
+        guard let file = try? fileURL(for: attachment, scope: scope) else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
     private static func directory(for scope: AttachmentScope) throws -> URL {
@@ -146,8 +166,7 @@ struct AttachmentThumbnail: View {
         }
     }
 
-    private var image: Image? {
-        guard let data else { return nil }
+    static func renderedImage(from data: Data) -> Image? {
         #if os(iOS)
         guard let thumbnail = UIImage(data: data) else { return nil }
         return Image(uiImage: thumbnail)
@@ -159,13 +178,16 @@ struct AttachmentThumbnail: View {
         #endif
     }
 
-    private var icon: String {
-        switch attachment.kind {
+    static func symbol(for kind: String) -> String {
+        switch kind {
         case "image": "photo"
         case "video": "video"
         default: "doc"
         }
     }
+
+    private var image: Image? { data.flatMap(Self.renderedImage(from:)) }
+    private var icon: String { Self.symbol(for: attachment.kind) }
 }
 
 /// Import and preview one attachment for a specific lane. The scope is captured
@@ -187,6 +209,15 @@ struct AttachmentComposer: View {
     @State private var pickingVideo = false
     @State private var photoItem: PhotosPickerItem?
     #endif
+
+    static func unsupportedNotice(for laneName: String) -> String {
+        "Attachments aren’t available for \(laneName)."
+    }
+
+    static func mediaKind(for contentType: UTType) -> String {
+        contentType.conforms(to: .image) ? "image"
+            : (contentType.conforms(to: .movie) || contentType.conforms(to: .video)) ? "video" : "file"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -227,7 +258,7 @@ struct AttachmentComposer: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Attachments aren’t available for \(laneName).", systemImage: "paperclip")
+                    Label(Self.unsupportedNotice(for: laneName), systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("attachment-unsupported")
                     ForEach(attachments) { attachment in
@@ -299,8 +330,7 @@ struct AttachmentComposer: View {
                 throw AttachmentImportError.invalidFile
             }
             let contentType = item.supportedContentTypes.first
-            let kind = contentType?.conforms(to: .movie) == true || contentType?.conforms(to: .video) == true
-                ? "video" : "image"
+            let kind = contentType.map(Self.mediaKind(for:)) ?? "image"
             let ext = contentType?.preferredFilenameExtension
             let name = kind == "video" ? "Video\(ext.map { ".\($0)" } ?? "")"
                 : "Photo\(ext.map { ".\($0)" } ?? "")"
@@ -336,8 +366,7 @@ struct AttachmentComposer: View {
             }
             guard size <= ThreadAttachmentStore.maximumBytes else { throw AttachmentImportError.tooLarge }
             guard let contentType = values.contentType else { throw AttachmentImportError.unsupportedFile }
-            let kind = contentType.conforms(to: .image) ? "image"
-                : (contentType.conforms(to: .movie) || contentType.conforms(to: .video)) ? "video" : "file"
+            let kind = Self.mediaKind(for: contentType)
             let data = try Data(contentsOf: url, options: [.mappedIfSafe])
             try add(data: data, name: safeFilename(url.lastPathComponent), kind: kind,
                     contentType: contentType.identifier, scope: capturedScope)
@@ -349,14 +378,8 @@ struct AttachmentComposer: View {
     @MainActor private func add(data: Data, name: String, kind: String,
                                 contentType: String?, scope capturedScope: AttachmentScope) throws {
         guard !data.isEmpty else { throw AttachmentImportError.invalidFile }
-        guard data.count <= ThreadAttachmentStore.maximumBytes else {
-            throw AttachmentImportError.tooLarge
-        }
-        guard !name.isEmpty, ["image", "video", "file"].contains(kind) else {
-            throw AttachmentImportError.unsupportedFile
-        }
-        let attachment = ThreadAttachment(name: name, kind: kind, contentType: contentType)
-        try ThreadAttachmentStore.write(data, attachment: attachment, scope: capturedScope)
+        let attachment = try ThreadAttachmentStore.prepare(data: data, name: name, kind: kind,
+                                                           contentType: contentType, scope: capturedScope)
         importErrors[capturedScope] = nil
         onAdd(capturedScope, attachment)
     }

@@ -82,6 +82,12 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try client.mediaRequest(lane: "review", id: id, attachment: ChatMedia(id: "asset", kind: "audio")))
         XCTAssertThrowsError(try client.mediaRequest(lane: "review", id: id, attachment: ChatMedia(id: "asset", kind: "image", label: "middle")))
 
+        let file = ChatMedia(id: "notes", kind: "file")
+        let fileBody = try XCTUnwrap(client.mediaRequest(lane: "review", id: id, attachment: file).httpBody)
+        XCTAssertEqual(try JSONDecoder().decode([String:String].self, from: fileBody)["lane"], "review")
+        let notes = Data("Synthetic notes".utf8)
+        XCTAssertEqual(try InstinctChatClient.validateMediaResponse(notes, contentType: "application/octet-stream", contentLength: notes.count, kind: "file"), notes)
+        XCTAssertThrowsError(try InstinctChatClient.validateMediaResponse(notes, contentType: "text/html", contentLength: notes.count, kind: "file"))
         let bytes = Data([0x89, 0x50, 0x4e, 0x47])
         XCTAssertEqual(try InstinctChatClient.validateMediaResponse(bytes, contentType: "image/png; charset=binary", contentLength: bytes.count, kind: "image"), bytes)
         XCTAssertThrowsError(try InstinctChatClient.validateMediaResponse(bytes, contentType: "video/mp4", contentLength: bytes.count, kind: "image"))

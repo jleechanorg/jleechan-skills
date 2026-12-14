@@ -22,6 +22,13 @@ class MaironReviewTests(unittest.TestCase):
         (self.state / "repositories.json").write_text(json.dumps(self.repositories))
         self.head = "a" * 40
 
+    def request_decision(self, number=12, head=None):
+        (self.state / "decision-requests.json").write_text(json.dumps([{
+            "repository":"example-org/mairon", "number":number,
+            "head":head or self.head, "ownerType":"human", "owner":"jeffrey",
+            "state":"unresolved",
+        }]))
+
     def test_reviews_are_allowlisted_and_include_head_bound_evidence(self):
         calls = []
 
@@ -80,6 +87,8 @@ class MaironReviewTests(unittest.TestCase):
         )
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(args[0] == "pr" for args in calls))
+        fields = calls[0][calls[0].index("--json") + 1]
+        self.assertIn("isDraft", fields)
 
     def test_different_workflow_on_same_head_does_not_record_decision(self):
         request = {
@@ -97,10 +106,11 @@ class MaironReviewTests(unittest.TestCase):
 
     def test_decision_records_locally_after_live_open_head_check(self):
         calls = []
+        self.request_decision()
 
         def gh(*args):
             calls.append(args)
-            return {"state": "open", "head": {"sha": self.head}}
+            return {"state": "open", "draft": False, "head": {"sha": self.head}}
 
         body = {
             "op": "decide",
@@ -112,7 +122,7 @@ class MaironReviewTests(unittest.TestCase):
         with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
             status, response = handle(self.state, body)
         self.assertEqual((status, response), (200, {"ok": True}))
-        self.assertEqual(calls, [("api", "repos/example-org/mairon/pulls/12")])
+        self.assertEqual(calls, [("api", "repos/example-org/mairon/pulls/12")] * 2)
         history = json.loads((self.state / "reviews/history.json").read_text())
         self.assertEqual(
             {
@@ -127,19 +137,22 @@ class MaironReviewTests(unittest.TestCase):
             },
         )
         self.assertIsInstance(history[0]["at"], int)
+        request = json.loads((self.state / "decision-requests.json").read_text())[0]
+        self.assertEqual(request["state"], "resolved")
         self.assertEqual(
             (self.state / "reviews/history.json").stat().st_mode & 0o777, 0o600
         )
 
     def test_stale_or_closed_pull_request_fails_without_history(self):
         for live in (
-            {"state": "open", "head": {"sha": "b" * 40}},
-            {"state": "closed", "head": {"sha": self.head}},
+            {"state": "open", "draft": False, "head": {"sha": "b" * 40}},
+            {"state": "closed", "draft": False, "head": {"sha": self.head}},
         ):
             with (
                 self.subTest(live=live),
-                patch("scripts.mairon_reviews._run_gh", return_value=live),
+                patch("scripts.mairon_reviews._run_gh", side_effect=[live]),
             ):
+                self.request_decision()
                 status, response = handle(
                     self.state,
                     {
@@ -159,6 +172,7 @@ class MaironReviewTests(unittest.TestCase):
             "scripts.mairon_reviews._run_gh",
             side_effect=ReviewError(503, "GitHub could not be reached"),
         ):
+            self.request_decision()
             status, _ = handle(
                 self.state,
                 {
@@ -225,6 +239,79 @@ class MaironReviewTests(unittest.TestCase):
         self.assertIn(
             "Checks unavailable for this commit", response["cards"][0]["evidence"]
         )
+
+    def test_queue_requires_explicit_owner_request_for_exact_current_revision(self):
+        current = self.head
+        stale = "b" * 40
+        pull_numbers = [12, 13, 14, 15, 16]
+        rows = [
+            {"repository":"example-org/mairon", "number":12, "head":current,
+             "ownerType":"human", "owner":"jeffrey", "state":"unresolved"},
+            {"repository":"example-org/mairon", "number":13, "head":stale,
+             "ownerType":"human", "owner":"jeffrey", "state":"unresolved"},
+            {"repository":"example-org/mairon", "number":14, "head":current,
+             "ownerType":"human", "owner":"jeffrey", "state":"resolved"},
+            {"repository":"example-org/mairon", "number":15, "head":current,
+             "ownerType":"human", "owner":"jeffrey", "state":"unresolved"},
+        ]
+        (self.state / "decision-requests.json").write_text(json.dumps(rows))
+
+        def gh(*args):
+            repo = args[args.index("--repo") + 1]
+            if repo != "example-org/mairon":
+                return []
+            return [
+                {
+                    "number": number,
+                    "title": "Review",
+                    "headRefOid": current,
+                    "url": f"https://github.com/{repo}/pull/{number}",
+                    "body": "",
+                    "statusCheckRollup": [],
+                    "isDraft": number == 15,
+                }
+                for number in pull_numbers
+            ]
+
+        with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
+            status, response = handle(self.state, {"op": "reviews"})
+        self.assertEqual(status, 200)
+        cards = {card["number"]: card for card in response["cards"]}
+        self.assertTrue(cards[12]["needsDecision"])
+        self.assertFalse(cards[13]["needsDecision"], "old head request must be stale")
+        self.assertFalse(cards[14]["needsDecision"], "resolved request is routine history")
+        self.assertFalse(cards[15]["needsDecision"], "draft is not an actionable decision")
+        self.assertFalse(cards[16]["needsDecision"], "repo action flag alone is not a request")
+
+    def test_missing_request_source_is_verified_no_decision(self):
+        def gh(*args):
+            repo = args[args.index("--repo") + 1]
+            if repo == "example-org/mairon":
+                return [{"number": 12, "title": "Review", "headRefOid": self.head,
+                         "url": f"https://github.com/{repo}/pull/12", "body": "",
+                         "statusCheckRollup": [], "isDraft": False,
+                         "reviewRequests": [{"login":"reviewer", "type":"User"}]}]
+            return []
+        with patch("scripts.mairon_reviews._run_gh", side_effect=gh):
+            status, response = handle(self.state, {"op": "reviews"})
+        self.assertEqual(status, 200)
+        self.assertFalse(response["cards"][0]["needsDecision"])
+        self.assertFalse((self.state / "decision-requests.json").exists())
+
+    def test_invalid_request_source_fails_queue_closed_with_visible_error(self):
+        for owner_type, owner in (("bot", "reviewer[bot]"), ("human", "")):
+            with self.subTest(owner_type=owner_type):
+                (self.state / "decision-requests.json").write_text(
+                    json.dumps([{"repository":"example-org/mairon", "number":12,
+                                 "head":self.head, "ownerType":owner_type,
+                                 "owner":owner, "state":"unresolved"}])
+                )
+                with patch("scripts.mairon_reviews._run_gh", return_value=[]):
+                    status, response = handle(self.state, {"op":"reviews"})
+                self.assertEqual(status, 200)
+                self.assertTrue(any("Explicit decision request records are invalid" in e
+                                    for e in response["errors"]))
+                self.assertTrue(all(not card["needsDecision"] for card in response["cards"]))
 
     def test_media_is_local_metadata_bound_to_exact_repository_number_and_head(self):
         key = f"example-org/mairon#12@{self.head}"
@@ -490,9 +577,10 @@ class MaironReviewTests(unittest.TestCase):
             for number in range(1, 1002)
         ]
         (self.state / "reviews/history.json").write_text(json.dumps(history))
+        self.request_decision(number=2000)
         with patch(
             "scripts.mairon_reviews._run_gh",
-            return_value={"state": "open", "head": {"sha": self.head}},
+            return_value={"state": "open", "draft": False, "head": {"sha": self.head}},
         ):
             status, _ = handle(
                 self.state,

@@ -183,7 +183,7 @@ public struct InstinctChatClient: Sendable {
     private static func validate(_ attachment: ChatMedia) throws {
         guard !attachment.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               attachment.id.utf8.count <= maxAttachmentIDBytes,
-              ["image", "video"].contains(attachment.kind),
+              ["image", "video", "file"].contains(attachment.kind),
               attachment.label.map({ ["before", "after"].contains($0) }) ?? true
         else { throw InstinctClientError.invalidResponse }
     }
@@ -206,10 +206,11 @@ public struct InstinctChatClient: Sendable {
             .map(String.init)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        guard ["image", "video"].contains(kind), !data.isEmpty, data.count <= maxMediaBytes,
+        guard ["image", "video", "file"].contains(kind), !data.isEmpty, data.count <= maxMediaBytes,
               contentLength.map({ $0 > 0 && $0 <= maxMediaBytes }) ?? true,
               let normalizedType,
-              normalizedType.hasPrefix("\(kind)/"), normalizedType.count > kind.count + 1
+              kind == "file" ? normalizedType == "application/octet-stream" :
+                (normalizedType.hasPrefix("\(kind)/") && normalizedType.count > kind.count + 1)
         else { throw InstinctClientError.invalidResponse }
         return data
     }

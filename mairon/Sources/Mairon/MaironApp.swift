@@ -131,6 +131,15 @@ private struct ReviewWorkspace: View {
 }
 
 private struct ConversationWorkspace: View {
+    private enum SupervisorQueueState: Equatable {
+        case loading
+        case refreshing
+        case stale
+        case offline
+        case verifiedEmpty
+        case loaded
+    }
+
     @State private var conversation: Conversation
     @State private var client = InstinctClient()
     @Environment(\.scenePhase) private var scenePhase
@@ -147,6 +156,11 @@ private struct ConversationWorkspace: View {
     @State private var liveKind = "check"
     @State private var pendingLiveSubmission: PendingWorkSubmission?
     @State private var liveSubmitting = false
+    @State private var taskFormOpen = false
+    @State private var queueState: SupervisorQueueState = .loading
+    @State private var reviewsFresh = false
+    @State private var workReloadID = UUID()
+    @State private var startedWork = false
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
         var fixture = Conversation()
@@ -179,26 +193,23 @@ private struct ConversationWorkspace: View {
                     List {
                         Section {
                             HStack(spacing: 16) {
-                                metric(active.count, "Running", "waveform.path.ecg")
+                                metric(confirmedWorkCount(active.count), "Running", "waveform.path.ecg")
                                 Divider()
-                                metric(awaiting.count, "Decisions", "checkmark.circle")
+                                metric(confirmedWorkCount(queued.count), "Queued", "clock")
                                 Divider()
-                                metric(queued.count, "Queued", "clock")
+                                metric(confirmedWorkCount(ordered.count), "Tracked", "tray.full")
                             }.padding(.vertical, 6)
                         }
-                        Section("Running now") {
-                            if active.isEmpty { Text("Nothing running").foregroundStyle(.secondary) }
-                            workRows(active)
-                        }
-                        if !queued.isEmpty { Section("Up next") { workRows(queued) } }
-                        Section {
-                            NavigationLink { catchUp } label: { Label("Catch up", systemImage: "text.badge.star") }
-                                .accessibilityIdentifier("catch-up")
-                            NavigationLink { workForm } label: { Label("Run a task", systemImage: "plus.circle.fill") }
-                                .accessibilityIdentifier("new-work")
+                        Section("Supervisor-tracked work") {
+                            if let queueMessage = queueStateMessage {
+                                Text(queueMessage)
+                                    .foregroundStyle(queueState == .offline ? .secondary : .primary)
+                                    .accessibilityIdentifier("supervisor-queue-state")
+                            }
+                            if !ordered.isEmpty { workRows(ordered) }
                         }
                         if !awaiting.isEmpty {
-                            Section("Needs your decision") {
+                            Section("Needs your decision (\(awaiting.count))") {
                                 cardRows(Array(awaiting.prefix(3)))
                                 if awaiting.count > 3 {
                                     NavigationLink("All \(awaiting.count) decisions") {
@@ -207,18 +218,41 @@ private struct ConversationWorkspace: View {
                                 }
                             }
                         }
+                        Section {
+                            NavigationLink { catchUp } label: { Label("Catch up", systemImage: "text.badge.star") }
+                                .accessibilityIdentifier("catch-up")
+                        }
                         Section { connectionFooter.font(.footnote).foregroundStyle(.secondary) }
                     }
                     .navigationTitle("Queue")
                     .toolbar {
-                        Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }
+                        Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }.disabled(!startedWork)
                         Button("Settings", systemImage: "gearshape") { settingsOpen = true }
                             .accessibilityIdentifier("connection-settings")
                     }
-                    .refreshable { await loadReviews(); refreshLiveWork() }
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
                 .tabItem { Label("Queue", systemImage: "tray.full") }
-                LaneThreads().tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                LaneThreads()
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Button { taskFormOpen = true } label: {
+                                Label("Start tracked task", systemImage: "plus.circle.fill")
+                            }
+                            .accessibilityIdentifier("start-tracked-task")
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 7)
+                        .background(.bar)
+                    }
+                    .sheet(isPresented: $taskFormOpen) {
+                        NavigationStack {
+                            workForm
+                                .toolbar { Button("Done") { taskFormOpen = false } }
+                        }
+                    }
+                    .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
                         Section("Pull requests") {
@@ -228,7 +262,7 @@ private struct ConversationWorkspace: View {
                         Section("Work") { workRows(ordered) }
                     }
                     .navigationTitle("All Cards")
-                    .refreshable { await loadReviews(); refreshLiveWork() }
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
                 .tabItem { Label("Cards", systemImage: "rectangle.stack") }
                 NavigationStack {
@@ -248,7 +282,7 @@ private struct ConversationWorkspace: View {
                         Section("Past work") { workRows(ordered.filter { !isActive($0) && $0.status != "queued" }) }
                     }
                     .navigationTitle("History")
-                    .refreshable { await loadReviews(); refreshLiveWork() }
+                    .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
             }
@@ -256,14 +290,20 @@ private struct ConversationWorkspace: View {
             .sheet(isPresented: $settingsOpen) { settings }
             .task {
                 if !(await importPairing()) { resumeLiveWork() }
+                startedWork = true
                 if let bridge = InstinctChatClient.paired() { Task { try? await bridge.ping() } }
                 await loadReviews()
             }
             .onChange(of: supervisorEndpoint) { _, value in
-                if loadedOrigin != value { supervisorJobs = []; loadedOrigin = "" }
+                if loadedOrigin != value {
+                    supervisorJobs = []
+                    loadedOrigin = ""
+                    workReloadID = UUID()
+                    queueState = .loading
+                }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { refreshAll() }
+                if phase == .active && startedWork { refreshAll() }
             }
         }
     }
@@ -271,12 +311,15 @@ private struct ConversationWorkspace: View {
     private var catchUp: some View {
         List {
             Section("Needs your decision") {
-                if awaiting.isEmpty { Text(reviewNotice ?? "No decisions waiting") }
+                if awaiting.isEmpty { Text(reviewNotice ?? (reviewsFresh ? "No decisions waiting" : "Waiting for current review state…")) }
                 cardRows(awaiting)
             }
             Section("Updates since last review") {
                 let updates = ordered.filter { $0.updatedAt > lastSeen }
-                if updates.isEmpty { Text("You’re caught up").foregroundStyle(.secondary) }
+                if updates.isEmpty {
+                    Text(queueStateMessage ?? "No new supervisor-tracked updates.")
+                        .foregroundStyle(.secondary)
+                }
                 workRows(updates)
                 if let newest = updates.first {
                     Button("Mark updates as read") { lastSeen = Int(newest.updatedAt) }
@@ -284,7 +327,7 @@ private struct ConversationWorkspace: View {
             }
         }
         .navigationTitle("Catch up")
-        .refreshable { await loadReviews(); refreshLiveWork() }
+        .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
     }
 
     @State private var cards: [LiveCard] = []
@@ -308,12 +351,34 @@ private struct ConversationWorkspace: View {
     private func isActive(_ job: WorkItem) -> Bool { ["claimed", "running", "stop_requested"].contains(job.status) }
     private var active: [WorkItem] { ordered.filter(isActive) }
     private var queued: [WorkItem] { ordered.filter { $0.status == "queued" } }
-    private var awaiting: [LiveCard] { cards.filter { $0.decisions && $0.decision == nil } }
+    private var awaiting: [LiveCard] {
+        guard reviewsFresh else { return [] }
+        return cards.filter { $0.needsDecision && $0.decisions && $0.decision == nil }
+    }
 
-    private func metric(_ count: Int, _ title: String, _ icon: String) -> some View {
+    private var queueStateMessage: String? {
+        switch queueState {
+        case .loading: return "Loading supervisor-tracked work…"
+        case .refreshing: return "Refreshing supervisor-tracked work…"
+        case .stale: return "Refresh failed. Showing the last confirmed supervisor-tracked work."
+        case .offline: return "Supervisor is offline. Tracked work cannot be refreshed."
+        case .verifiedEmpty: return "No supervisor-tracked work was returned by the last successful refresh."
+        case .loaded: return nil
+        }
+    }
+
+    private func confirmedWorkCount(_ count: Int) -> Int? {
+        switch queueState {
+        case .refreshing, .stale, .loaded, .verifiedEmpty: return count
+        case .loading, .offline: return nil
+        }
+    }
+
+    private func metric(_ count: Int?, _ title: String, _ icon: String) -> some View {
         VStack(spacing: 5) {
             Image(systemName: icon).foregroundStyle(.teal)
-            Text(count, format: .number).font(.title.bold()).monospacedDigit()
+            if let count { Text(count, format: .number).font(.title.bold()).monospacedDigit() }
+            else { Text("—").font(.title.bold()).monospacedDigit() }
             Text(title).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity)
     }
@@ -333,6 +398,7 @@ private struct ConversationWorkspace: View {
     private func loadReviews() async {
         let current = UUID()
         reloadID = current
+        reviewsFresh = false
         guard let bridge = InstinctChatClient.paired() else {
             cards = []; records = []; reviewOrigin = ""
             reviewNotice = "Waiting for the paired Mac."
@@ -345,6 +411,7 @@ private struct ConversationWorkspace: View {
             cards = snapshot.cards
             records = snapshot.history
             reviewNotice = snapshot.errors.isEmpty ? nil : snapshot.errors.joined(separator: "\n")
+            reviewsFresh = snapshot.errors.isEmpty
         } catch {
             guard current == reloadID else { return }
             reviewNotice = "Couldn’t update reviews. Pull down to retry."
@@ -359,7 +426,7 @@ private struct ConversationWorkspace: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(card.repository)  #\(card.number)").font(.caption).foregroundStyle(.secondary)
                     Text(card.title).font(.headline).lineLimit(3)
-                    Text(card.decision ?? (card.decisions ? "Review requested" : "Read only"))
+                    Text(card.decision ?? (card.needsDecision ? "Decision requested" : "Read only"))
                         .font(.caption.weight(.medium)).foregroundStyle(.teal)
                 }.padding(.vertical, 5)
             }
@@ -383,8 +450,8 @@ private struct ConversationWorkspace: View {
                 }
             }
             Section {
-                if let current = cards.first(where: { $0.id == card.id }), current.decisions {
-                    if let result = current.decision { Text("Recorded · \(result)") }
+                if let current = cards.first(where: { $0.id == card.id }),
+                   reviewsFresh, current.needsDecision, current.decisions, current.decision == nil {
                     Button("Approve this revision") { decide(.approve, card) }.disabled(deciding)
                     Button("Request changes") { decide(.requestChanges, card) }.disabled(deciding)
                 } else { Text("No decision available for this revision.") }
@@ -395,7 +462,8 @@ private struct ConversationWorkspace: View {
     }
 
     private func decide(_ action: DecisionAction, _ card: LiveCard) {
-        guard !deciding, let bridge = InstinctChatClient.paired(), bridge.origin == reviewOrigin else { return }
+        guard reviewsFresh, card.needsDecision, card.decisions, card.decision == nil,
+              !deciding, let bridge = InstinctChatClient.paired(), bridge.origin == reviewOrigin else { return }
         deciding = true
         decidingID = card.id
         Task {
@@ -443,8 +511,8 @@ private struct ConversationWorkspace: View {
                     .accessibilityIdentifier("supervisor-submit")
                     .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text(liveStatus).font(.footnote)
-        }.navigationTitle("Run a task")
+            Text(liveStatus).font(.footnote).accessibilityIdentifier("supervisor-submit-status")
+        }.navigationTitle("Start tracked task")
     }
 
     private func importPairing() async -> Bool {
@@ -458,7 +526,7 @@ private struct ConversationWorkspace: View {
             }
             let origin = pair.endpoint.absoluteString
             supervisorJobs = []
-            loadedOrigin = origin
+            loadedOrigin = ""
             supervisorEndpoint = origin
             instinctContact = pair.contact
             liveStatus = "Checking the private supervisor…"
@@ -466,12 +534,16 @@ private struct ConversationWorkspace: View {
                                         result: directory.appendingPathComponent("mairon-pair-result.json"))
             guard supervisorEndpoint == origin else { return true }
             if let jobs {
+                loadedOrigin = origin
                 supervisorJobs = jobs
+                queueState = jobs.isEmpty ? .verifiedEmpty : .loaded
                 liveStatus = "Connected · " + workSummary(jobs)
             } else {
+                queueState = .offline
                 liveStatus = "Paired. Check Tailscale, then refresh work."
             }
         } catch {
+            queueState = .offline
             liveStatus = "Setup could not finish. Retry pairing from the Mac."
         }
         return true
@@ -700,9 +772,12 @@ private struct ConversationWorkspace: View {
                 pendingLiveSubmission = nil
                 pendingSubmissionData = ""
                 if livePayload == submission.payload { livePayload = "" }
+                queueState = .loaded
                 liveStatus = "Supervisor accepted the request."
+                taskFormOpen = false
             } catch {
                 if pendingLiveSubmission?.id == submission.id {
+                    queueState = loadedOrigin == submission.endpoint ? .stale : .offline
                     liveStatus = "Request remains saved for retry. \(errorMessage(error))"
                 }
             }
@@ -711,13 +786,21 @@ private struct ConversationWorkspace: View {
 
     private func refreshLiveWork() {
         let origin = supervisorEndpoint
-        guard let client = configuredClient() else { return }
+        guard let client = configuredClient() else {
+            workReloadID = UUID()
+            queueState = .offline
+            return
+        }
+        let current = UUID()
+        workReloadID = current
+        queueState = loadedOrigin == origin ? .refreshing : .loading
         Task {
             do {
                 guard let jobs = try await client.send(.list()).jobs else { throw InstinctClientError.invalidResponse }
-                guard origin == supervisorEndpoint else { return }
+                guard current == workReloadID, origin == supervisorEndpoint else { return }
                 loadedOrigin = origin
                 supervisorJobs = jobs
+                queueState = jobs.isEmpty ? .verifiedEmpty : .loaded
                 if let pending = pendingLiveSubmission,
                    let job = supervisorJobs.first(where: { pending.matches($0, at: origin) }) {
                     pendingLiveSubmission = nil
@@ -727,7 +810,11 @@ private struct ConversationWorkspace: View {
                     return
                 }
                 liveStatus = "Work list refreshed. " + workSummary(jobs)
-            } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
+            } catch {
+                guard current == workReloadID, origin == supervisorEndpoint else { return }
+                queueState = loadedOrigin == origin ? .stale : .offline
+                liveStatus = errorMessage(error)
+            }
         }
     }
 
@@ -738,6 +825,7 @@ private struct ConversationWorkspace: View {
             do {
                 _ = try await client.send(.stop(id: id))
                 guard origin == supervisorEndpoint else { return }
+                queueState = .stale
                 liveStatus = "Stop requested. Refresh to check its status."
             } catch { if origin == supervisorEndpoint { liveStatus = errorMessage(error) } }
         }

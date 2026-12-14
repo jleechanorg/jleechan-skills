@@ -1,4 +1,7 @@
+import base64
+import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -14,6 +17,13 @@ from mairon_chat import BridgeError, Imessage, Store, create_handler
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 MESSAGE_ID = "f0a1640d-9c12-41ba-884c-2b3d591b0241"
+UPLOAD_IDS = [
+    "10000000-0000-4000-8000-000000000001",
+    "10000000-0000-4000-8000-000000000002",
+    "10000000-0000-4000-8000-000000000003",
+    "10000000-0000-4000-8000-000000000004",
+    "10000000-0000-4000-8000-000000000005",
+]
 
 
 class FakeMessages:
@@ -75,14 +85,21 @@ class FakeHTTPS:
     def __init__(self):
         self.online = True
         self.calls = []
+        self.texts = {}
+        self.media_mime = "image/png"
 
     def request(self, body, timeout=8):
         self.calls.append(dict(body))
         if not self.online:
             raise BridgeError("destination is unreachable")
         if body["op"] == "ping":
-            return {"ok": True, "lane": body["lane"]}
+            return {
+                "ok": True,
+                "lane": body["lane"],
+                "attachments": getattr(self, "supports_attachments", False),
+            }
         if body["op"] == "send":
+            self.texts[body["id"]] = body["text"]
             return {
                 "id": body["id"],
                 "lane": body["lane"],
@@ -94,15 +111,16 @@ class FakeHTTPS:
             return {
                 "id": body["id"],
                 "lane": body["lane"],
-                "text": "Hi",
+                "text": self.texts.get(body["id"], "Hi"),
                 "reply": "Hi there",
                 "state": "replied",
+                "media": [{"id": "remote-file", "kind": "file", "label": None}],
             }
         raise AssertionError(body["op"])
 
     def media(self, body, timeout=8):
         self.calls.append(dict(body))
-        return b"media", "image/png"
+        return b"media", self.media_mime
 
 
 class BridgeTests(unittest.TestCase):
@@ -139,7 +157,7 @@ class BridgeTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.load(error)
 
-    def start_additional(self, factory, peer=PEER, runner=None):
+    def start_additional(self, factory, peer=PEER, runner=None, attachment_root=None):
         from http.server import ThreadingHTTPServer
 
         server = ThreadingHTTPServer(
@@ -150,6 +168,7 @@ class BridgeTests(unittest.TestCase):
                 peer,
                 runner or self.runner,
                 https_factory=factory,
+                attachment_root=attachment_root,
             ),
         )
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -379,6 +398,82 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.post_at(url, request)[0], 409)
         self.assertEqual(len(upload_paths), 1)
 
+    def test_outgoing_photo_video_and_file_with_optional_text(self):
+        delivered = []
+        upload_paths = []
+
+        def runner(command, **kwargs):
+            if command[1] == "send" and "--file" in command:
+                path = Path(command[command.index("--file") + 1])
+                text = command[command.index("--text") + 1]
+                self.assertTrue(path.exists())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                self.assertIn("MAIRON ", text)
+                upload_paths.append(path)
+                delivered.append((path.name, path.read_bytes(), text))
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner)
+        cases = [
+            ("photo.png", "image", b"synthetic-photo", "Look at this"),
+            ("clip.mp4", "video", b"synthetic-video", ""),
+            ("document.pdf", "file", b"synthetic-file", "Summarize this"),
+        ]
+        for index, (name, kind, data, text) in enumerate(cases):
+            body = {
+                "op": "send", "lane": "instinct", "id": UPLOAD_IDS[index],
+                "text": text,
+                "attachment": {
+                    "name": name, "kind": kind,
+                    "data": base64.b64encode(data).decode("ascii"),
+                },
+            }
+            code, result = self.post_at(url, body)
+            self.assertEqual(code, 200)
+            self.assertEqual(result["state"], "pending")
+            self.assertEqual(result["text"], text)
+            self.assertNotIn("upload", result)
+            self.assertEqual(self.post_at(url, body)[0], 200)
+        self.assertEqual(len(delivered), 3)
+        self.assertEqual(
+            [(name, data) for name, data, _ in delivered],
+            [(name, data) for name, _kind, data, _text in cases],
+        )
+        self.assertIn("Look at this", delivered[0][2])
+        self.assertNotIn("Look at this", delivered[1][2])
+        self.assertIn("Summarize this", delivered[2][2])
+        self.assertTrue(all(not path.exists() for path in upload_paths))
+
+    def test_outgoing_attachment_delivery_failure_is_uncertain_and_never_retried(self):
+        paths = []
+
+        def failing_runner(command, **kwargs):
+            if command[1] == "send" and "--file" in command:
+                path = Path(command[command.index("--file") + 1])
+                paths.append(path)
+                self.assertEqual(path.read_bytes(), b"broken-after-accept")
+                raise subprocess.CalledProcessError(1, command)
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=failing_runner)
+        body = {
+            "op": "send", "lane": "instinct", "id": UPLOAD_IDS[3], "text": "",
+            "attachment": {
+                "name": "failed.png", "kind": "image",
+                "data": base64.b64encode(b"broken-after-accept").decode("ascii"),
+            },
+        }
+        for _ in range(2):
+            code, result = self.post_at(url, body)
+            self.assertEqual(code, 200)
+            self.assertEqual(result["state"], "uncertain")
+        self.assertEqual(len(paths), 1)
+        self.assertFalse(paths[0].exists())
+        ledger = json.loads((Path(self.tmp.name) / "chat-ledger.json").read_text())
+        stored = ledger["instinct:" + UPLOAD_IDS[3]]
+        self.assertNotEqual(stored["upload"][2], body["attachment"]["data"])
+
     def test_unavailable_instinct_is_never_dispatched(self):
         url = self.start_additional(None, peer="")
         code, response = self.post_at(
@@ -424,6 +519,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(status, 422)
         self.assertEqual([x["op"] for x in remote.calls], ["ping"])
         self.assertEqual(self.runner.sent, [])
+
+    def test_direct_destination_attachment_requires_and_uses_advertised_support(self):
+        state = Path(self.tmp.name)
+        (state / "other.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "other": {
+                "kind": "https", "name": "Other",
+                "endpoint": "https://other.example", "credential": "other.key",
+            }
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = True
+        url = self.start_additional(lambda endpoint, token: remote)
+        data = b"synthetic direct-lane image"
+        encoded = base64.b64encode(data).decode("ascii")
+        body = {
+            "op": "send", "lane": "other", "id": UPLOAD_IDS[3], "text": "",
+            "attachment": {"name": "photo.png", "kind": "image", "data": encoded},
+        }
+        code, result = self.post_at(url, body)
+        self.assertEqual((code, result["state"], result["text"]), (200, "pending", ""))
+        self.assertEqual([call["op"] for call in remote.calls], ["ping", "send"])
+        self.assertEqual(remote.calls[1]["attachment"]["data"], encoded)
+        self.assertEqual(self.runner.sent, [])
+        ledger = json.loads((state / "chat-ledger.json").read_text())
+        self.assertEqual(
+            ledger["other:" + UPLOAD_IDS[3]]["upload"][2],
+            hashlib.sha256(data).hexdigest(),
+        )
+        self.assertNotIn(encoded, (state / "chat-ledger.json").read_text())
 
     def test_long_poll_wakes_on_exact_turn_without_blocking_write(self):
         import time
@@ -518,6 +643,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["lane"], "reviewer")
         self.assertEqual([call["op"] for call in remote.calls], ["ping", "send"])
         self.assertFalse(self.runner.sent)
+        code, result = self.post_at(
+            url, {"op": "status", "lane": "reviewer", "id": MESSAGE_ID}
+        )
+        self.assertEqual((code, result["state"]), (200, "replied"))
+        remote.media_mime = "application/pdf"
+        code, mime, data = self.post_bytes(url, {
+            "op": "media", "lane": "reviewer", "id": MESSAGE_ID,
+            "attachment": "remote-file",
+        })
+        self.assertEqual((code, mime, data), (200, "application/octet-stream", b"media"))
+        self.assertEqual(remote.calls[-1], {
+            "op": "media", "lane": "reviewer", "id": MESSAGE_ID,
+            "attachment": "remote-file",
+        })
         (state / "destinations.json").write_text(
             json.dumps(
                 {
@@ -593,7 +732,9 @@ class BridgeTests(unittest.TestCase):
 
     def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
         state = Path(self.tmp.name)
-        image = state / "instinct-image.png"
+        attachments = state / "Attachments"
+        attachments.mkdir()
+        image = attachments / "instinct-image.png"
         image.write_bytes(b"pngbytes")
         ledger = {
             "instinct:" + MESSAGE_ID: {
@@ -639,7 +780,9 @@ class BridgeTests(unittest.TestCase):
                 )
             raise AssertionError(command[1])
 
-        url = self.start_additional(lambda *_: None, runner=media_runner)
+        url = self.start_additional(
+            lambda *_: None, runner=media_runner, attachment_root=attachments
+        )
         code, mime, data = self.post_bytes(
             url,
             {
@@ -661,6 +804,118 @@ class BridgeTests(unittest.TestCase):
             },
         )
         self.assertEqual(code, 404)
+
+    def test_inbound_photo_video_and_files_match_turn_and_are_safely_served(self):
+        state = Path(self.tmp.name)
+        attachments = state / "Attachments"
+        attachments.mkdir()
+        cases = [
+            ("photo.png", "image/png", "image", "image/png", b"photo"),
+            ("clip.mp4", "video/mp4", "video", "video/mp4", b"video"),
+            ("note.txt", "text/plain", "file", "application/octet-stream", b"plain"),
+            ("paper.pdf", "application/pdf", "file", "application/octet-stream", b"pdf"),
+            ("opaque.bin", "application/x-private", "file",
+             "application/octet-stream", b"opaque"),
+        ]
+        active = {"row": None}
+
+        def runner(command, **kwargs):
+            if command[1] == "history":
+                row = active["row"]
+                wrong_id = dict(
+                    row, text=f"MAIRON 20000000-0000-4000-8000-000000000001 | wrong turn"
+                )
+                wrong_sender = dict(row, sender="+15550000002")
+                rows = [wrong_id, wrong_sender, row]
+                return CompletedProcess(
+                    command, 0, "\n".join(map(json.dumps, rows)), ""
+                )
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(
+            None, runner=runner, attachment_root=attachments
+        )
+        for index, (name, source_mime, expected_kind, expected_mime, content) in enumerate(cases):
+            identifier = UPLOAD_IDS[index]
+            attachment_id = f"inbound-{index}"
+            path = attachments / name
+            path.write_bytes(content)
+            active["row"] = {
+                "id": 100 + index,
+                "sender": PEER,
+                "is_from_me": False,
+                "text": f"MAIRON {identifier} | reply for {name}",
+                "attachments": [{
+                    "id": attachment_id,
+                    "path": str(path),
+                    "mime_type": source_mime,
+                }],
+            }
+            code, submitted = self.post_at(url, {
+                "op": "send", "lane": "instinct", "id": identifier,
+                "text": f"Inspect {name}",
+            })
+            self.assertEqual((code, submitted["state"]), (200, "pending"))
+            code, _pending_mime, _pending_data = self.post_bytes(url, {
+                "op": "media", "lane": "instinct", "id": identifier,
+                "attachment": attachment_id,
+            })
+            self.assertEqual(code, 404)
+            code, replied = self.post_at(url, {
+                "op": "status", "lane": "instinct", "id": identifier,
+            })
+            self.assertEqual((code, replied["state"]), (200, "replied"))
+            self.assertEqual(replied["reply"], f"reply for {name}")
+            self.assertEqual(replied["media"][0]["kind"], expected_kind)
+            code, mime, body = self.post_bytes(url, {
+                "op": "media", "lane": "instinct", "id": identifier,
+                "attachment": attachment_id,
+            })
+            self.assertEqual((code, mime, body), (200, expected_mime, content))
+
+    def test_inbound_media_rejects_outside_symlink_and_oversized_paths(self):
+        state = Path(self.tmp.name)
+        attachments = state / "Attachments"
+        attachments.mkdir()
+        outside = state / "outside.bin"
+        outside.write_bytes(b"outside")
+        escape = attachments / "escape.bin"
+        escape.symlink_to(outside)
+        huge = attachments / "huge.bin"
+        with huge.open("wb") as stream:
+            stream.truncate(32 * 1024 * 1024 + 1)
+        active = {"row": None}
+
+        def runner(command, **kwargs):
+            if command[1] == "history":
+                return CompletedProcess(command, 0, json.dumps(active["row"]), "")
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=runner, attachment_root=attachments)
+        external = state / "direct-outside.bin"
+        external.write_bytes(b"outside without a symlink")
+        for index, path in enumerate((external, escape, huge)):
+            identifier = UPLOAD_IDS[index]
+            attachment_id = f"unsafe-{index}"
+            active["row"] = {
+                "id": 200 + index, "sender": PEER, "is_from_me": False,
+                "text": f"MAIRON {identifier} | attached",
+                "attachments": [{
+                    "id": attachment_id, "path": str(path),
+                    "mime_type": "application/octet-stream",
+                }],
+            }
+            self.assertEqual(self.post_at(url, {
+                "op": "send", "lane": "instinct", "id": identifier, "text": "inspect"
+            })[0], 200)
+            self.assertEqual(self.post_at(url, {
+                "op": "status", "lane": "instinct", "id": identifier,
+            })[0], 200)
+            code, _mime, _data = self.post_bytes(url, {
+                "op": "media", "lane": "instinct", "id": identifier,
+                "attachment": attachment_id,
+            })
+            self.assertEqual(code, 503)
 
     def test_old_instinct_turns_migrate_without_resending(self):
         state = Path(self.tmp.name)

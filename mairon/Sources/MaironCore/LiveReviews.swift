@@ -10,6 +10,7 @@ public struct LiveCard: Decodable, Identifiable, Sendable {
     public let repository, title, head, url, workflow: String
     public let number: Int
     public let decisions: Bool
+    public let needsDecision: Bool
     public let decision: String?
     public let evidence: [String]
     public let media: [ReviewMedia]?
@@ -19,6 +20,26 @@ public struct LiveCard: Decodable, Identifiable, Sendable {
               repository.range(of: #"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"#, options: .regularExpression) != nil
         else { return nil }
         return URL(string: url)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case repository, title, head, url, workflow, number, decisions, needsDecision
+        case decision, evidence, media
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        repository = try values.decode(String.self, forKey: .repository)
+        title = try values.decode(String.self, forKey: .title)
+        head = try values.decode(String.self, forKey: .head)
+        url = try values.decode(String.self, forKey: .url)
+        workflow = try values.decode(String.self, forKey: .workflow)
+        number = try values.decode(Int.self, forKey: .number)
+        decisions = try values.decode(Bool.self, forKey: .decisions)
+        needsDecision = try values.decodeIfPresent(Bool.self, forKey: .needsDecision) ?? false
+        decision = try values.decodeIfPresent(String.self, forKey: .decision)
+        evidence = try values.decode([String].self, forKey: .evidence)
+        media = try values.decodeIfPresent([ReviewMedia].self, forKey: .media)
     }
 }
 

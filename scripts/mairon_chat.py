@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import sqlite3
+import stat
 import ssl
 import subprocess
 import sys
@@ -360,11 +361,14 @@ class Store:
 
 
 class Imessage:
-    def __init__(self, peer, executable="imsg", run=subprocess.run):
+    def __init__(self, peer, executable="imsg", run=subprocess.run, attachment_root=None):
         if peer and not IDENTIFIER.fullmatch(peer):
             raise BridgeError("configured peer is invalid")
         self.peer, self.executable, self.run = peer, executable, run
         self.last_full_read = 0.0
+        self.attachment_root = Path(attachment_root) if attachment_root else (
+            Path.home() / "Library" / "Messages" / "Attachments"
+        )
 
     def command(self, *args):
         try:
@@ -435,6 +439,48 @@ class Imessage:
             return str(value)
         return None
 
+    def _read_attachment_file(self, source):
+        root = self.attachment_root.expanduser().absolute()
+        if root.is_symlink():
+            return None
+        candidate = Path(source).expanduser()
+        if not candidate.is_absolute():
+            return None
+        try:
+            relative = candidate.relative_to(root)
+        except ValueError:
+            return None
+        parts = relative.parts
+        if not parts or any(part in ("", ".", "..") for part in parts):
+            return None
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        directory_fd = None
+        file_fd = None
+        try:
+            directory_fd = os.open(root, directory_flags)
+            for part in parts[:-1]:
+                next_fd = os.open(part, directory_flags, dir_fd=directory_fd)
+                os.close(directory_fd)
+                directory_fd = next_fd
+            file_fd = os.open(parts[-1], file_flags, dir_fd=directory_fd)
+            metadata = os.fstat(file_fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_MEDIA:
+                return None
+            with os.fdopen(file_fd, "rb") as stream:
+                file_fd = None
+                data = stream.read(MAX_MEDIA + 1)
+            if len(data) > MAX_MEDIA:
+                return None
+            return data
+        except OSError:
+            return None
+        finally:
+            if file_fd is not None:
+                os.close(file_fd)
+            if directory_fd is not None:
+                os.close(directory_fd)
+
     @staticmethod
     def _media(item):
         output = []
@@ -457,7 +503,7 @@ class Imessage:
             elif mime.startswith("video/"):
                 kind = "video"
             else:
-                continue
+                kind = "file"
             label = attachment.get("label")
             if label not in ("before", "after"):
                 label = None
@@ -568,7 +614,10 @@ class Imessage:
             match = REPLY.match(text.strip()) if isinstance(text, str) else None
             if not match or match.group(1).lower() != message_id.lower():
                 continue
-            for attachment in message.get("attachments", []):
+            attachments = message.get("attachments", [])
+            if not isinstance(attachments, list):
+                continue
+            for attachment in attachments:
                 if (
                     not isinstance(attachment, dict)
                     or self._attachment_id(attachment) != attachment_id
@@ -583,18 +632,12 @@ class Imessage:
                     if isinstance(mime, str)
                     else mimetypes.guess_type(source)[0] or ""
                 )
-                if not mime.startswith(("image/", "video/")):
+                data = self._read_attachment_file(source)
+                if data is None:
                     break
-                try:
-                    path = Path(source).expanduser().resolve(strict=True)
-                    if not path.is_file() or path.stat().st_size > MAX_MEDIA:
-                        break
-                    data = path.read_bytes()
-                except OSError:
-                    break
-                if len(data) > MAX_MEDIA:
-                    break
-                return data, mime
+                if mime.startswith(("image/", "video/")):
+                    return data, mime
+                return data, "application/octet-stream"
         raise BridgeError("attachment is unavailable")
 
 
@@ -633,9 +676,10 @@ def create_handler(
     executable="imsg",
     https_factory=None,
     background=False,
+    attachment_root=None,
 ):
     store = Store(state)
-    imsg = Imessage(peer, executable=executable, run=runner)
+    imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
 
     def watch_replies():
@@ -787,6 +831,10 @@ def create_handler(
                             for media in turn.get("media", [])
                         ):
                             return self.respond(404, {"error": "attachment not found"})
+                        selected_media = next(
+                            media for media in turn["media"]
+                            if isinstance(media, dict) and media.get("id") == attachment_id
+                        )
                         lane = destinations.lane(lane_id)
                         if turn.get("lane_config") != {
                             "kind": lane["kind"],
@@ -807,10 +855,16 @@ def create_handler(
                                     "attachment": attachment_id,
                                 }
                             )
+                    if selected_media.get("kind") == "file":
+                        mime = "application/octet-stream"
                     if (
-                        len(data) > MAX_MEDIA
+                        not isinstance(data, bytes)
+                        or len(data) > MAX_MEDIA
                         or not isinstance(mime, str)
-                        or not mime.startswith(("image/", "video/"))
+                        or not (
+                            mime.startswith(("image/", "video/"))
+                            or mime == "application/octet-stream"
+                        )
                     ):
                         raise BridgeError("attachment is unavailable")
                     self.respond_bytes(200, data, mime)

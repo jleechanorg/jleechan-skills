@@ -248,7 +248,7 @@ struct LaneThreads: View {
                 }
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.turn.up.left").font(.caption2)
-                    Text(message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    Text(message.text.isEmpty ? (message.attachment?.name ?? "Attachment") : message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
@@ -584,7 +584,8 @@ struct LaneThreads: View {
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
-        composerFocused = true
+        // Preserve an open keyboard without opening it for a picker-only send.
+        if !text.isEmpty { composerFocused = true }
         if lane.online { flushQueuedMessages() }
     }
 
