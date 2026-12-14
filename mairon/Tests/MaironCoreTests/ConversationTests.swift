@@ -95,6 +95,12 @@ final class ConversationTests: XCTestCase {
         XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://user:pass@example.invalid"))
         XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://example.invalid?token=secret"))
 
+        XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://example.invalid/base"))
+        XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https://example.invalid/v1/work"))
+        XCTAssertNil(PendingWorkSubmission.validatedEndpoint("https:///"))
+        XCTAssertEqual(PendingWorkSubmission.validatedEndpoint("https://example.invalid:8443/"),
+                       "https://example.invalid:8443/")
+
         let transferred = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"linux","submitted_host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
         XCTAssertTrue(restored.matches(transferred))
         let original = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))

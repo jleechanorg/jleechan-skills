@@ -1,11 +1,9 @@
-# Mairon stories
+# Mairon scenarios
 
-- [MAI-001](MAI-001.md) Start work on either channel.
-- [MAI-002](MAI-002.md) Check evidence and recover after disconnect.
-- [MAI-003](MAI-003.md) Review, request stop, and check local history.
+- [MAI-001](MAI-001.md) covers work identity and conversation choices.
+- [MAI-002](MAI-002.md) covers recovery and evidence.
+- [MAI-003](MAI-003.md) covers review history and stop requests.
 
-The checked-in tests use a disposable SQLite ledger, no network transport,
-and no real credentials. The fixture UI and Python ledger are not connected.
-No watchdog, real host pairing, independent gateway, production executor, or
-deployment is enabled. A successful process-fixture test is not proof of
-Mac sleep, physical iOS interaction, or systemd confinement.
+The Rust queue and Swift supervisor client use real transports. The local
+conversation examples and review cards are fixtures. The live acceptance
+goals in these stories extend beyond the [developer preview](../DESIGN-HANDOFF.md).

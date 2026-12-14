@@ -73,7 +73,8 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
     public static func validatedEndpoint(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme?.lowercased() == "https",
-              url.host != nil, url.user == nil, url.password == nil,
+              url.host?.isEmpty == false, url.user == nil, url.password == nil,
+              url.path.isEmpty || url.path == "/",
               url.query == nil, url.fragment == nil else { return nil }
         return url.absoluteString
     }
@@ -201,9 +202,7 @@ public struct InstinctClient: Sendable {
 
     public func send(_ request: WorkRequest) async throws -> WorkResponse {
         guard let endpoint else { throw InstinctClientError.invalidEndpoint }
-        guard endpoint.scheme?.lowercased() == "https", endpoint.host != nil,
-              endpoint.user == nil, endpoint.password == nil,
-              endpoint.query == nil, endpoint.fragment == nil else {
+        guard PendingWorkSubmission.validatedEndpoint(endpoint.absoluteString) != nil else {
             throw InstinctClientError.invalidEndpoint
         }
         guard let token = try tokenStore.read(), !token.isEmpty else {

@@ -321,8 +321,9 @@ private struct ConversationWorkspace: View {
 
     private func saveCredential() {
         do {
-            guard let endpoint = URL(string: supervisorEndpoint) else {
-                liveStatus = "Enter the supervisor URL before saving its credential."
+            guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
+                  let endpoint = URL(string: address) else {
+                liveStatus = "Enter the HTTPS origin without a path before saving its credential."
                 return
             }
             try KeychainCredentialStore(endpoint: endpoint).save(bearerDraft)
@@ -335,7 +336,8 @@ private struct ConversationWorkspace: View {
     }
 
     private func configuredClient() -> InstinctClient? {
-        guard let url = URL(string: supervisorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
+              let url = URL(string: address) else {
             liveStatus = "Enter the HTTPS supervisor address provided by your administrator."
             return nil
         }
@@ -348,7 +350,7 @@ private struct ConversationWorkspace: View {
             return
         }
         guard let endpoint = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint) else {
-            liveStatus = "Enter a valid HTTPS supervisor address without embedded credentials or URL parameters."
+            liveStatus = "Enter the HTTPS origin without a path, credentials or URL parameters."
             return
         }
         guard !liveSubmitting, !livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

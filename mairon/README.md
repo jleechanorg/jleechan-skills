@@ -1,12 +1,47 @@
 # Mairon
 
-The Swift app offers supervisor jobs and a separate Messages handoff to Instinct.
-Review cards and local chat examples are fixtures. Messages requires the user
-to send the draft. Instinct needs its own authenticated route to submit work.
+Mairon lets you submit a job from an iPhone or Mac, choose a Mac or Linux
+worker, inspect its result and request a stop. The Linux host keeps the
+queue. A worker can run the bundled recovery exercise, run the installed
+Rust tests or use a one-call grant for read-only analysis or a local patch
+proposal.
+
+**Developer preview.** The queue and worker commands are real. Review cards
+and example conversations use fixtures. The assistant catalog ranks simulated
+placements without dispatching them. Instinct receives a draft through
+Messages after you send it. The app does not merge PRs, deploy code or
+automatically apply a proposal.
+
+```mermaid
+flowchart LR
+    App[iPhone or Mac] -->|private HTTPS| Queue[Linux queue]
+    Linux[Linux worker] <-->|local| Queue
+    Mac[Mac worker] <-->|SSH| Queue
+    App -->|user sends draft| Instinct
+    Instinct -->|verified reply via coordinator| Queue
+```
+
+## Try it without installing a service
+
+From the repository root, use Rust 1.89 or later. The first build may need
+to download dependencies. The following commands create a private temporary
+queue and list one job. They do not contact an assistant or start a worker.
+
+```sh
+state=$(mktemp -d)
+printf '%s\n' '{"op":"submit","id":"demo-1","host":"linux","kind":"recovery","payload":"Run the recovery exercise"}' |
+  cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- queue "$state"
+printf '%s\n' '{"op":"list"}' |
+  cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- queue "$state"
+```
+
+Look for `demo-1` with status `queued`. Run the Swift tests on a Mac with
+`swift test --package-path mairon`. See the [design and scope](DESIGN-HANDOFF.md)
+and [registry specification](registry/SPEC.md).
 
 ## Run the Rust workers
 
-From this directory use Rust 1.89+ and Cargo. Run `cargo test --locked
+From the `mairon/` directory use Rust 1.89+ and Cargo. Run `cargo test --locked
 --manifest-path runtime/Cargo.toml` and `cargo build --release --locked
 --manifest-path runtime/Cargo.toml`. For a detached restart exercise, run
 `deploy/run-acceptance.sh "$output"` with a private, existing output directory
@@ -141,17 +176,16 @@ catalog unchanged in that checkout first.
 ```sh
 (
 set -eu
-cargo build --locked --manifest-path mairon/runtime/Cargo.toml
-bin=mairon/runtime/target/debug/mairon
+mairon_cli() { cargo run --quiet --locked --manifest-path mairon/runtime/Cargo.toml -- "$@"; }
 printf "Catalog checkout path? "
 IFS= read -r catalog
 test -n "$catalog" || exit 1
 pin=$(git -C "$catalog" rev-parse HEAD)
-"$bin" registry "$catalog" "$pin"
+mairon_cli registry "$catalog" "$pin"
 scenario=$(mktemp)
 jq --arg pin "$pin" '.capability_receipts[].catalog_sha=$pin' \
   mairon/registry/preview.example.json > "$scenario"
-result=$("$bin" registry "$catalog" "$pin" "$scenario")
+result=$(mairon_cli registry "$catalog" "$pin" "$scenario")
 printf "%s\n" "$result" | jq .placement
 )
 ```
