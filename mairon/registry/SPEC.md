@@ -30,8 +30,9 @@ The CLI reads the chosen commit even if local files have changed.
 
 ## Non-goals
 
-This release never contacts assistants, launches jobs, repairs a host or
-approves spending. Live signatures, account enrollment, the complete handbook
+Placement previews never contact assistants, repair a host or approve
+spending. Dispatch only queues a job; it never grants the agent call, which
+stays with the local queue owner. Live signatures, account enrollment, the complete handbook
 inventory and iOS controls are separate work.
 
 ## User stories
@@ -49,7 +50,55 @@ and abbreviated commits. Exclude missing, expired, unavailable or conflicting
 proof. A newer verified denial takes precedence. Prefer the lowest complete
 cost, then a preferred assistant, its cloud, personal machines and cmux.
 A priced route requires a sufficient explicit scenario budget. Return no
-selection when none qualifies. Every placement returns dispatch disabled.
+selection when none qualifies. A preview always returns dispatch disabled; only the dispatch command enqueues.
+
+## Dispatch
+
+`mairon dispatch REPOSITORY FULL_SHA SCENARIO QUEUE_DIR` places the scenario
+exactly as a preview does, then submits one `agent` job to the worker queue on
+the scenario's `dispatch.host` (`mac` or `linux`). The scenario's
+`dispatch` object carries `request_id`, `host` and `payload`; the job id is
+`place-<request_id>`. Retrying a request id returns the queued job and adds
+none, even after proofs expire; reusing an id with a different host or payload
+fails. No qualifying route means exit 1, a reason list and an empty queue.
+Over-budget, unproven, expired, unavailable and busy routes are all refused
+this way. Placement is enforced at dispatch: an assistant without an exact,
+unexpired, verified passing proof for every requested operation is never placed.
+
+## Free-first ordering
+
+Rank qualifying routes by complete verified cost, so an assistant whose route
+costs zero (for example Instinct or Dot on an existing subscription) always
+precedes a paid one that fits the budget. Preference, assistant cloud,
+personal host, cmux and stable IDs only break ties. A priced route needs an
+explicit budget; unknown cost never qualifies.
+
+## Machine setup and refresh
+
+Setup records the chosen assistants and tools at a pinned commit. Refresh is
+a new setup run against a newer commit, or a new capability proof for the
+same one. Prefer the assistant's own cloud, then a personal machine; use a
+cmux cloud machine only as the fallback when the personal machine is busy,
+unreachable or lacks proof. Each fallback needs its own proof and counts its
+own cost. Never fall back to an unproven route.
+
+## Handbook repository
+
+The operator's own Git repository may hold `mairon/handbook.json` beside the
+catalog, read at the same pinned commit under the same blob rules:
+
+`{"version":1,"tools":[{"tool":"repo.git","guidance":"..."}],"repos":[{"repo":"org/name","rules":["..."]}]}`
+
+Tool entries must name registered tools, once each. A missing handbook is
+allowed; an invalid one fails the command. The loader only reads text and
+emits it under `handbook`; it executes nothing.
+
+## Per-repo workflow rules
+
+`repos` entries hold the workflow rules a worker follows in that repository,
+such as how to open and label pull requests, which checks to run and what
+needs human approval. Keep rules short, one instruction each. They are
+guidance for the assistant; they never widen a grant or skip a proof.
 
 ## Proof plan
 
