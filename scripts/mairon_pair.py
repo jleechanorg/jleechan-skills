@@ -100,12 +100,24 @@ def endpoint_from_serve_key(key: str) -> str:
 
 
 def find_supervisor_endpoint(serve_status: dict, dns_name: str) -> str:
+    # Authority: mairon/README.md:98-104 requires the authenticated queue host's own Serve origin.
     # Require a dedicated HTTPS origin. A narrower handler could intercept
     # the Authorization header even when the root proxy looks correct.
+    if not isinstance(serve_status, dict) or not isinstance(
+        serve_status.get("Web"), dict
+    ):
+        raise PairingError("Tailscale Serve status is unavailable or invalid")
     candidates = set()
-    for key, route in serve_status.get("Web", {}).items():
+    for key, route in serve_status["Web"].items():
+        if not isinstance(route, dict):
+            raise PairingError("Tailscale Serve route is invalid")
         handlers = route.get("Handlers", {})
-        if handlers.get("/", {}).get("Proxy") == "http://127.0.0.1:18794":
+        if not isinstance(handlers, dict):
+            raise PairingError("Tailscale Serve handlers are invalid")
+        root_handler = handlers.get("/", {})
+        if not isinstance(root_handler, dict):
+            raise PairingError("Tailscale Serve root handler is invalid")
+        if root_handler.get("Proxy") == "http://127.0.0.1:18794":
             if set(handlers) != {"/"}:
                 raise PairingError("the supervisor requires a dedicated Serve origin")
             candidates.add(endpoint_from_serve_key(key))
@@ -121,6 +133,7 @@ def find_supervisor_endpoint(serve_status: dict, dns_name: str) -> str:
 def make_pairing_payload(
     *, contact: str, endpoint: str, bearer: str, now=None, nonce=None
 ):
+    # Authority: mairon/REPAIR-AND-CHAT.md:85-90 requires host identity, authenticated access and nonce correlation.
     contact = parse_instinct_contact(contact)
     canonical_endpoint = endpoint_from_serve_key(endpoint)
     if endpoint != canonical_endpoint:
@@ -464,6 +477,7 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        # Authority: mairon/README.md:107-109 requires serialized setup and lock release on exit.
         # A single paired installer owns the phone cache and receipt slot.
         # The OS releases this advisory lock on exit, including interruption.
         cache = Path.home() / "Library/Caches/Mairon"

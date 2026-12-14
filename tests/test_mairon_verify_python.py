@@ -496,3 +496,27 @@ class T(unittest.TestCase):
             self.assertFalse(
                 run_tests(root, test, "test_value", root / "second")["failures"]
             )
+
+    def test_runner_preserves_package_context_for_relative_imports(self):
+        from scripts.mairon_verify_python import run_tests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            package = root / "tests"
+            package.mkdir()
+            (package / "__init__.py").write_text("VALUE = 7\n")
+            (package / "helpers.py").write_text("EXPECTED = 7\n")
+            test = package / "test_subject.py"
+            test.write_text(
+                """import unittest
+from .helpers import EXPECTED
+class T(unittest.TestCase):
+    def test_value(self):
+        self.assertEqual(EXPECTED, 7)
+"""
+            )
+            result = run_tests(root, test, "test_value", root / "private")
+            self.assertEqual(result["ids"], ["tests.test_subject.T.test_value:4"])
+            self.assertEqual(result["failures"], [])
+            self.assertEqual(result["errors"], [])
+            self.assertEqual(list(package.rglob("*.pyc")), [])

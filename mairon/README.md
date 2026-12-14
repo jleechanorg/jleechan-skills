@@ -207,6 +207,9 @@ python3 "$verifier" --mairon "$binary" --state "$queue" --id "$job" \
 ```
 
 Both paths identify existing files relative to the pinned repository root.
+Each test subprocess has a 180-second deadline. A timeout aborts verification
+without recording a receipt; rerun with a test setup that completes within the
+deadline.
 The granted excerpt must occur exactly once. The coordinator overlays the
 reviewed test file and requires one failing test matching the case selector.
 It compiles the exact substitution, reruns that test and compares the

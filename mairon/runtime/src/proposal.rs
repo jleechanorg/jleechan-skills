@@ -72,6 +72,7 @@ pub fn save(dir: &Path, source: &str, data: &str) -> Result<String, String> {
 
 /// The trusted coordinator checks out the revision and runs the tests.
 /// Bind its decision to the bytes the worker actually reported.
+/// Authority: mairon/README.md:173-185 requires pinned-revision provenance and receipt digest binding.
 pub fn check_receipt(job: &Value, receipt: &Value) -> Result<(), String> {
     use sha2::{Digest, Sha256};
 
@@ -90,7 +91,7 @@ pub fn check_receipt(job: &Value, receipt: &Value) -> Result<(), String> {
     let hex = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
     if !matches!(r.outcome, "verified" | "rejected")
         || r.summary.trim().is_empty()
-        || !hex(r.revision, 40)
+        || !(hex(r.revision, 40) || hex(r.revision, 64))
         || !hex(r.regression_sha256, 64)
     {
         return Err("invalid verification receipt".into());
