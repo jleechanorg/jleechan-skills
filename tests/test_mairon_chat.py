@@ -588,6 +588,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["state"], "pending")
         self.assertIn("Answer as Instinct", self.runner.sent[0])
         self.assertIn("Hello?", self.runner.sent[0])
+        for url in (
+            "https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md",
+            "https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md",
+        ):
+            self.assertEqual(self.runner.sent[0].count(url), 1)
+            self.assertLess(self.runner.sent[0].index(url), self.runner.sent[0].index("Hello?"))
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)
         code, result = self.post({"op": "status", "id": MESSAGE_ID})

@@ -16,6 +16,9 @@ authorized host work.
 
 ## Acceptance
 
+- Every outgoing header links to the [Dot handbook](https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md) and the
+  [Dot AGENTS.md in Git](https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md).
+
 - A free-form draft includes a generated correlation ID and the complete
   operator message.
 - A job-status draft uses that job's stable ID in both the request and reply
