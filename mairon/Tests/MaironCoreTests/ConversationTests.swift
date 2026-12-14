@@ -3,6 +3,14 @@ import XCTest
 @testable import MaironCore
 
 final class ConversationTests: XCTestCase {
+    func testSendsGoThroughTheRelayWheneverItIsReachable() {
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: false, hasAttachments: false), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: true, hasAttachments: true), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: false, hasAttachments: false), .messagesHandoff)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: true, hasAttachments: false), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: false, hasAttachments: true), .relay)
+    }
+
     func testDuplicateCommandStaysOneRowUntilAccepted() {
         var chat = Conversation()
         chat.enqueue(id: "command-1", text: "Run fixtures")
