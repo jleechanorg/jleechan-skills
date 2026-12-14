@@ -558,6 +558,7 @@ async function probeSession(expectedDigest) {
   try {
     await launchExistingProfileOnly(PROBE_LAUNCH_TIMEOUT_MS);
     const operation = (async () => {
+      const probeStarted = Date.now();
       const page = await ctx.newPage();
       await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: PROBE_DEADLINE_MS });
       const session = await checkAuthSession(page, PROBE_FETCH_TIMEOUT_MS);
@@ -565,6 +566,8 @@ async function probeSession(expectedDigest) {
       endpointStatus = hasHttpStatus ? session.status : null;
       const title = await page.title().catch(() => '');
       const composer = page.locator(COMPOSER);
+      // domcontentloaded fires before the SPA hydrates; the composer only mounts after the skeleton resolves.
+      await composer.first().waitFor({ state: 'visible', timeout: Math.max(0, PROBE_DEADLINE_MS - 2000 - (Date.now() - probeStarted)) }).catch(() => {});
       const composerCount = await composer.count().catch(() => null);
       composerAvailable = composerCount === null
         ? null
