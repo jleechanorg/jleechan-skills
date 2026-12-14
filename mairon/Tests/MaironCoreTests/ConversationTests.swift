@@ -102,9 +102,10 @@ final class ConversationTests: XCTestCase {
                        "https://example.invalid:8443/")
 
         let transferred = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"linux","submitted_host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
-        XCTAssertTrue(restored.matches(transferred))
+        XCTAssertTrue(restored.matches(transferred, at: pending.endpoint))
         let original = try JSONDecoder().decode(WorkItem.self, from: Data(#"{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","kind":"recovery","host":"mac","payload":"Run the queued recovery test","status":"complete","updated_at":100}"#.utf8))
-        XCTAssertTrue(restored.matches(original))
+        XCTAssertTrue(restored.matches(original, at: pending.endpoint))
+        XCTAssertFalse(restored.matches(original, at: "https://another.invalid"))
     }
 
     func testInstinctHandoffsRequestLiveProofAndPreserveMessage() throws {
@@ -120,13 +121,45 @@ final class ConversationTests: XCTestCase {
             XCTAssertTrue(body.hasPrefix("Act on the requested outcome now."))
             let sections = body.components(separatedBy: "\n\n")
             XCTAssertTrue(sections.first?.contains("dot/AGENTS.md#act-dont-ask") == true)
+            XCTAssertTrue(sections.first?.contains("Instinct inference only") == true)
+            XCTAssertTrue(sections.first?.contains("Tailscale") == true)
             XCTAssertEqual(sections.dropFirst().first, draft)
             XCTAssertTrue(body.contains("tailscale ping --c 1 --timeout 5s"))
             XCTAssertTrue(body.contains(handbook))
             XCTAssertEqual(InstinctMessageHandoff.url(contact: "+15551234567", message: body), url)
         }
+        for invalid in ["+15551234567,+15550000000", "peer@example.org;other@example.org", "//other", "peer?body=override"] {
+            XCTAssertNil(InstinctMessageHandoff.url(contact: invalid, message: "task"))
+        }
         XCTAssertNil(InstinctMessageHandoff.url(contact: "+15551234567", message: "  "))
         XCTAssertNil(InstinctMessageHandoff.url(contact: " ", message: "test"))
+    }
+
+    func testWorkProposalDisplaysVerifiedStatusOnlyForMatchingEvidence() throws {
+        let encodedJob = #"{"id":"job-42","kind":"agent","host":"mac","payload":"Fix the bug","status":"complete","updated_at":100,"proposal":true,"evidence":[{"sha256":"evidence-1","at":100,"value":{"output":"candidate"}}],"verification":{"outcome":"verified","evidence_sha256":"evidence-1","source_sha256":"source-1","candidate_sha256":"candidate-1","regression_sha256":"test-1","revision":"abcdef0","summary":"Regression passes"}}"#
+        let job = try JSONDecoder().decode(WorkItem.self, from: Data(encodedJob.utf8))
+        let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as! [String: Any]
+        XCTAssertEqual(roundTrip["proposal"] as? Bool, true)
+        let verification = roundTrip["verification"] as? [String: Any]
+        XCTAssertEqual(verification?["outcome"] as? String, "verified")
+        XCTAssertEqual(verification?["evidence_sha256"] as? String, "evidence-1")
+        XCTAssertEqual(verification?["summary"] as? String, "Regression passes")
+        XCTAssertEqual(job.displayStatus, "Verified repair · Regression passes")
+
+        let stale = encodedJob.replacingOccurrences(of: #""sha256":"evidence-1""#,
+                                                   with: #""sha256":"old-evidence""#)
+        XCTAssertEqual(try JSONDecoder().decode(WorkItem.self, from: Data(stale.utf8)).displayStatus,
+                       "Proposal · unverified")
+
+        let rejected = encodedJob.replacingOccurrences(of: "verified", with: "rejected")
+            .replacingOccurrences(of: "Regression passes", with: "Regression failed")
+        XCTAssertEqual(try JSONDecoder().decode(WorkItem.self, from: Data(rejected.utf8)).displayStatus,
+                       "Rejected proposal · Regression failed")
+
+        let legacy = try JSONDecoder().decode(WorkItem.self, from: Data(
+            #"{"id":"legacy","kind":"recovery","host":"linux","payload":"Run","status":"complete","updated_at":100}"#.utf8
+        ))
+        XCTAssertEqual(legacy.displayStatus, "complete")
     }
     func testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -143,5 +176,97 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(try ReviewHistoryFile(url: url).load(), queue.decisions)
         try Data("bad json".utf8).write(to: url)
         XCTAssertThrowsError(try ReviewHistoryFile(url: url).load())
+    }
+}
+
+final class PairingTests: XCTestCase {
+    func testPairingConsumesOnceAndRejectsExpiredOrInvalidSetup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("mairon-pair.json")
+        let nonce = UUID().uuidString
+        let bearer = String(repeating: "a", count: 40)
+        func stage(_ expiry: Int, _ contact: String = "+15551234567") throws {
+            try JSONSerialization.data(withJSONObject: [
+                "nonce": nonce, "endpoint": "https://example.invalid:8443",
+                "bearer": bearer, "contact": contact, "expires": expiry
+            ]).write(to: file)
+        }
+        for (expiry, contact) in [(99, "peer@example.org"), (900, "peer@example.org"),
+                                  (200, "first@example.org second@example.org")] {
+            try stage(expiry, contact)
+            XCTAssertThrowsError(try DevicePairing.consume(file, now: 100) { _, _ in XCTFail() })
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+        try stage(200)
+        XCTAssertThrowsError(try DevicePairing.consume(file, now: 100) { _, _ in
+            throw InstinctClientError.missingCredential
+        })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try stage(200)
+        let pair = try DevicePairing.consume(file, now: 100) { url, value in
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertEqual(url.host, "example.invalid")
+            XCTAssertEqual(value, bearer)
+        }
+        XCTAssertEqual(pair.contact, "+15551234567")
+        XCTAssertEqual(pair.nonce, nonce)
+        XCTAssertThrowsError(try DevicePairing.consume(file, now: 100) { _, _ in XCTFail() })
+    }
+}
+
+private struct PairingTestStore: CredentialStore {
+    func read() throws -> String? { "fixture" }
+    func save(_ value: String) throws {}
+}
+
+private final class PairingListProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(url.path, "/v1/work")
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            let data = try? JSONSerialization.jsonObject(with: stream) as? [String: String]
+            XCTAssertEqual(data, ["op": "list"])
+        } else {
+            XCTAssertEqual(try? JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data()), ["op": "list"])
+        }
+        if url.host == "offline.invalid" {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: url.host == "denied.invalid" ? 401 : 200,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let body = url.host == "missing.invalid" ? "{}" : #"{"jobs":[]}"#
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+extension PairingTests {
+    func testPairingChecksOnlyListAndDistinguishesEmptyFromFailure() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PairingListProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let result = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: result) }
+        for host in ["empty.invalid", "missing.invalid", "denied.invalid", "offline.invalid"] {
+            let endpoint = URL(string: "https://" + host)!
+            let pairing = DevicePairing(contact: "peer@example.org", endpoint: endpoint, nonce: UUID().uuidString)
+            let client = InstinctClient(endpoint: endpoint, tokenStore: PairingTestStore(), session: session)
+            let jobs = await pairing.check(using: client, result: result)
+            let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: result)) as? [String: Any])
+            XCTAssertEqual(receipt["nonce"] as? String, pairing.nonce)
+            XCTAssertEqual(receipt["status"] as? String, host == "empty.invalid" ? "connected" : "offline")
+            XCTAssertEqual(jobs?.count, host == "empty.invalid" ? 0 : nil)
+        }
     }
 }

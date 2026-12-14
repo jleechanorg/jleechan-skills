@@ -50,8 +50,33 @@ fn record<'a>(db: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
         .ok_or_else(|| err("unknown job id"))
 }
 
-/// Request one atomic queue operation. Supported operations are submit, list, stop, claim and report.
+fn project_proposal(job: &mut Value) {
+    if crate::proposal::is_local_proposal(job) {
+        job["proposal"] = json!(true);
+    } else if let Some(fields) = job.as_object_mut() {
+        fields.remove("proposal");
+    }
+}
+
+fn project_proposals(response: &mut Value) {
+    if let Some(job) = response.get_mut("job") {
+        project_proposal(job);
+    }
+    if let Some(jobs) = response.get_mut("jobs").and_then(Value::as_array_mut) {
+        for job in jobs {
+            project_proposal(job);
+        }
+    }
+}
+
+/// Queue operations run under one lock. The gateway exposes only a subset.
 pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
+    let mut result = transact(dir, input)?;
+    project_proposals(&mut result);
+    Ok(result)
+}
+
+fn transact(dir: &Path, input: Value) -> Result<Value, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let lock_path = dir.join("queue.lock");
     let lock = OpenOptions::new()
@@ -158,6 +183,33 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
             j["updated_at"] = json!(now());
             json!({"job":j})
         }
+        "verify" => {
+            let id = input["id"].as_str().ok_or("id required")?;
+            let verification = input.get("verification").ok_or("verification required")?;
+            let job = record(&mut db, id)?;
+            if job["kind"] != "agent"
+                || !crate::proposal::is_local_proposal(job)
+                || job["grant"]["remaining"] != 0
+                || job["status"] != "complete"
+            {
+                return Err(err(
+                    "verification requires a completed, consumed local proposal",
+                ));
+            }
+            crate::proposal::check_receipt(job, verification)?;
+            if let Some(existing) = job.get("verification") {
+                if existing == verification {
+                    json!({"job":job})
+                } else {
+                    return Err(err("verification receipt is immutable"));
+                }
+            } else {
+                job["verification"] = verification.clone();
+                job["updated_at"] = json!(now());
+                changed = true;
+                json!({"job":job})
+            }
+        }
         "reconcile" => {
             let h = host(&input["host"])?;
             let mut ids = Vec::new();
@@ -216,7 +268,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
                 Some("queued") => j["status"] = "stopped".into(),
                 Some("claimed" | "running") => j["status"] = "stop_requested".into(),
                 Some("complete" | "failed" | "stopped" | "stop_requested" | "reconcile") => {
-                    return Ok(json!({"job": j}));
+                    return Ok(json!({"job":j}));
                 }
                 _ => return Err(err("invalid status")),
             }
@@ -460,6 +512,151 @@ mod tests {
         x["kind"] = json!("merge");
         assert!(request(&d, x).is_err());
     }
+
+    #[test]
+    fn verification_is_bound_immutable_and_idempotent() {
+        let d = dir();
+        request(
+            &d,
+            json!({"op":"submit","id":"verified","kind":"agent","host":"mac","payload":"fix"}),
+        )
+        .unwrap();
+        let source = "def f():\n    return 1\n";
+        request(&d, json!({"op":"grant","id":"verified","host":"mac","generation":0,"payload":"fix","calls":1,"expires":now()+60,"local_patch":{"port":11434,"model":"local","source":source}})).unwrap();
+        assert_eq!(
+            request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["proposal"],
+            true
+        );
+        request(&d, json!({"op":"claim","host":"mac","worker":"mac"})).unwrap();
+        request(
+            &d,
+            json!({"op":"report","id":"verified","worker":"mac","status":"running","generation":0}),
+        )
+        .unwrap();
+        let replacement = "def f():\n    return 2\n";
+        let report = request(&d, json!({"op":"report","id":"verified","worker":"mac","status":"complete","generation":0,"evidence":{"exit":0,"output":format!("{}{replacement}", crate::proposal::OUTPUT_PREFIX)}})).unwrap();
+        let evidence = report["job"]["evidence"][1]["sha256"].as_str().unwrap();
+        let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+        let revision = "a".repeat(40);
+        let receipt = json!({"outcome":"verified","evidence_sha256":evidence,"source_sha256":hash(source.as_bytes()),"candidate_sha256":hash(replacement.as_bytes()),"regression_sha256":hash(b"regression"),"revision":revision,"summary":"candidate passes regression"});
+        let mut sha256_revision = receipt.clone();
+        sha256_revision["revision"] = json!("b".repeat(64));
+        assert!(crate::proposal::check_receipt(&report["job"], &sha256_revision).is_ok());
+        let queue_path = d.join("queue.json");
+        let mut stored: Value = serde_json::from_slice(&fs::read(&queue_path).unwrap()).unwrap();
+        stored["jobs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("proposal");
+        fs::write(&queue_path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        for (key, value) in [
+            ("candidate_sha256", json!(hash(b"forged"))),
+            ("source_sha256", json!(hash(b"wrong source"))),
+            ("evidence_sha256", json!(hash(b"other report"))),
+            ("revision", json!("not-a-commit")),
+            ("revision", json!("c".repeat(39))),
+            ("revision", json!("c".repeat(41))),
+            ("revision", json!("c".repeat(63))),
+            ("trusted", json!(true)),
+            ("outcome", json!("complete")),
+        ] {
+            let mut forged = receipt.clone();
+            forged[key] = value;
+            assert!(request(
+                &d,
+                json!({"op":"verify","id":"verified","verification":forged})
+            )
+            .is_err());
+        }
+        let first = request(
+            &d,
+            json!({"op":"verify","id":"verified","verification":receipt}),
+        )
+        .unwrap();
+        assert_eq!(first["job"]["verification"]["outcome"], "verified");
+        let before = fs::read(d.join("queue.json")).unwrap();
+        let duplicate = request(
+            &d,
+            json!({"op":"verify","id":"verified","verification":first["job"]["verification"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            duplicate["job"]["verification"],
+            first["job"]["verification"]
+        );
+        assert_eq!(fs::read(d.join("queue.json")).unwrap(), before);
+        let mut conflicting = first["job"]["verification"].clone();
+        conflicting["outcome"] = json!("rejected");
+        assert!(request(
+            &d,
+            json!({"op":"verify","id":"verified","verification":conflicting})
+        )
+        .is_err());
+        assert_eq!(
+            request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["evidence"],
+            first["job"]["evidence"]
+        );
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn legacy_local_patch_jobs_project_as_proposals_on_list_and_single_responses() {
+        let d = dir();
+        let local =
+            json!({"op":"submit","id":"legacy","kind":"agent","host":"mac","payload":"fix"});
+        request(&d, local.clone()).unwrap();
+        request(&d, json!({"op":"grant","id":"legacy","host":"mac","generation":0,"payload":"fix","calls":1,"expires":now()+60,"local_patch":{"port":11434,"model":"local","source":"source"}})).unwrap();
+        request(
+            &d,
+            json!({"op":"submit","id":"ordinary","kind":"agent","host":"mac","payload":"review"}),
+        )
+        .unwrap();
+        let path = d.join("queue.json");
+        let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        stored["jobs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("proposal");
+        fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+        assert_eq!(
+            request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["proposal"],
+            true
+        );
+        assert!(request(&d, json!({"op":"list"})).unwrap()["jobs"][1]["proposal"].is_null());
+        assert_eq!(request(&d, local).unwrap()["job"]["proposal"], true);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn proposal_marker_clears_when_work_changes_route_or_mode() {
+        let d = dir();
+        for id in ["handoff", "downgrade"] {
+            request(
+                &d,
+                json!({"op":"submit","id":id,"kind":"agent","host":"mac","payload":"fix"}),
+            )
+            .unwrap();
+            request(&d, json!({"op":"grant","id":id,"host":"mac","generation":0,"payload":"fix","calls":1,"expires":now()+60,"local_patch":{"port":11434,"model":"local","source":"source"}})).unwrap();
+        }
+        request(
+            &d,
+            json!({"op":"handoff","id":"handoff","host":"mac","generation":0,"target":"linux"}),
+        )
+        .unwrap();
+        request(
+            &d,
+            json!({"op":"grant","id":"downgrade","host":"mac","generation":0,"payload":"fix","calls":1,"expires":now()+60}),
+        )
+        .unwrap();
+        let jobs = request(&d, json!({"op":"list"})).unwrap();
+        assert!(jobs["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|job| job["proposal"].is_null()));
+        fs::remove_dir_all(d).unwrap();
+    }
 }
 
 #[test]
@@ -473,6 +670,7 @@ fn grant_is_owner_bound_and_charged_once() {
     let mut grant = json!({"op":"grant","id":"a","host":"linux","generation":0,"calls":1,"expires":now()+60,"payload":"review"});
     let claim = json!({"op":"claim","host":"mac","worker":"mac"});
     request(&d, grant.clone()).unwrap();
+    assert!(request(&d, json!({"op":"list"})).unwrap()["jobs"][0]["proposal"].is_null());
     let transfer = json!({"op":"handoff","id":"a","host":"linux","generation":0,"target":"mac"});
     request(&d, transfer.clone()).unwrap();
     assert!(request(&d, transfer).is_err());

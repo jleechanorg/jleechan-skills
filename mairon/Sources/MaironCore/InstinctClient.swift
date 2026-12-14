@@ -15,6 +15,8 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
     public let payload: String
     public let status: String
     public let evidence: [WorkEvidence]?
+    public let proposal: Bool?
+    public let verification: WorkVerification?
     public let updatedAt: Int64
 
     enum CodingKeys: String, CodingKey {
@@ -22,6 +24,38 @@ public struct WorkItem: Codable, Equatable, Sendable, Identifiable {
         case updatedAt = "updated_at"
         case submittedHost = "submitted_host"
         case instinctNote = "instinct_note"
+        case proposal, verification
+    }
+
+    public var displayStatus: String {
+        guard proposal == true, status == "complete" else { return status }
+        guard let verification,
+              evidence?.last?.sha256 == verification.evidenceSHA256 else {
+            return "Proposal · unverified"
+        }
+        switch verification.outcome {
+        case "verified": return "Verified repair · \(verification.summary)"
+        case "rejected": return "Rejected proposal · \(verification.summary)"
+        default: return "Proposal · unverified"
+        }
+    }
+}
+
+public struct WorkVerification: Codable, Equatable, Sendable {
+    public let outcome: String
+    public let evidenceSHA256: String
+    public let sourceSHA256: String
+    public let candidateSHA256: String
+    public let regressionSHA256: String
+    public let revision: String
+    public let summary: String
+
+    enum CodingKeys: String, CodingKey {
+        case outcome, revision, summary
+        case evidenceSHA256 = "evidence_sha256"
+        case sourceSHA256 = "source_sha256"
+        case candidateSHA256 = "candidate_sha256"
+        case regressionSHA256 = "regression_sha256"
     }
 }
 
@@ -65,7 +99,8 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
         .submit(id: id, kind: kind, host: host, payload: payload)
     }
 
-    public func matches(_ job: WorkItem) -> Bool {
+    public func matches(_ job: WorkItem, at origin: String) -> Bool {
+        Self.validatedEndpoint(origin) == endpoint &&
         job.id.lowercased() == id.uuidString.lowercased() &&
         (job.submittedHost ?? job.host) == host && job.kind == kind && job.payload == payload
     }
@@ -88,13 +123,58 @@ public struct PendingWorkSubmission: Codable, Equatable, Sendable {
     }
 }
 
+/// A trusted paired installer writes this once into the app's private cache.
+/// Only non-secret metadata survives the Keychain write.
+public struct DevicePairing: Sendable {
+    public let contact: String
+    public let endpoint: URL
+    public let nonce: String
+
+    public static func consume(_ file: URL, now: TimeInterval = Date().timeIntervalSince1970,
+                               save: (URL, String) throws -> Void) throws -> Self {
+        struct Transfer: Decodable {
+            let contact, endpoint, nonce, bearer: String
+            let expires: TimeInterval
+        }
+        let bytes = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        let transfer = try JSONDecoder().decode(Transfer.self, from: bytes)
+        guard transfer.expires > now, transfer.expires <= now + 300,
+              UUID(uuidString: transfer.nonce) != nil,
+              transfer.bearer.utf8.count >= 32,
+              transfer.bearer.utf8.allSatisfy({ (33...126).contains($0) }),
+              InstinctMessageHandoff.validRecipient(transfer.contact),
+              let origin = PendingWorkSubmission.validatedEndpoint(transfer.endpoint),
+              let endpoint = URL(string: origin) else { throw InstinctClientError.invalidResponse }
+        try save(endpoint, transfer.bearer)
+        return Self(contact: transfer.contact, endpoint: endpoint, nonce: transfer.nonce)
+    }
+
+    public func check(using client: InstinctClient, result: URL) async -> [WorkItem]? {
+        let jobs = try? await client.send(.list()).jobs
+        let receipt: [String: Any] = ["nonce": nonce, "status": jobs == nil ? "offline" : "connected",
+                                     "jobs": jobs?.count ?? 0]
+        try? JSONSerialization.data(withJSONObject: receipt).write(to: result, options: .atomic)
+        return jobs
+    }
+}
+
 public enum InstinctMessageHandoff {
+    static func validRecipient(_ value: String) -> Bool {
+        if value.contains("@") {
+            return value.range(of: #"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
+                && !value.contains(where: { $0.isWhitespace })
+        }
+        let digits = value.hasPrefix("+") ? value.dropFirst() : value[...]
+        return !digits.isEmpty && digits.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
     private static let autonomy = """
-    Act on the requested outcome now. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
+    Act on the requested outcome now. Instinct inference only. Do not delegate inference or fall back to another model. Follow the applicable AGENTS.md. For authorized host work use authenticated Tailscale HTTPS first. Carry existing approvals forward for the same task. Do the routine steps, verify the end state, and report proof. If blocked, try another authorized route and keep independent work moving. Ask only for a specific decision or action only the user can take. Follow https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
     """
 
     private static let accessCheck = """
-    Mairon: get Tailscale working. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
+    For authorized host work only, check Tailscale within the task scope. Follow the Dot handbook https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md#instinct-startup-and-reconnect--december-13-2026
     1. On your checking worker run tailscale status, then tailscale ping --c 1 --timeout 5s <peer> for Mac and Ubuntu separately.
     2. If down, fix the local daemon/socket first, use the authorized login flow, then retry. Act on existing approvals without asking again.
     3. Even if login fails, test hostname via each authenticated HTTPS gateway. Reply with time, origin, each pong latency or exact error, and each HTTP code and hostname. Omit secrets and login links.
@@ -103,7 +183,7 @@ public enum InstinctMessageHandoff {
     public static func url(contact: String, message: String) -> URL? {
         let recipient = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !recipient.isEmpty, !text.isEmpty else { return nil }
+        guard validRecipient(recipient), !text.isEmpty else { return nil }
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
