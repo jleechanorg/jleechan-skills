@@ -81,9 +81,23 @@ def _repositories(state: Path) -> dict[str, dict[str, Any]]:
             or not settings["workflow"].strip()
             or len(settings["workflow"]) > 120
             or not isinstance(settings.get("decisions"), bool)
+            or not _valid_rules(settings.get("rules"))
         ):
             raise ReviewError(500, "Review repository configuration is invalid")
     return value
+
+
+def _valid_rules(rules: Any) -> bool:
+    """Optional per-repository rules: {"requiredChecks": ["check name", ...]}."""
+    if rules is None:
+        return True
+    required = rules.get("requiredChecks") if isinstance(rules, dict) else None
+    return (
+        set(rules) == {"requiredChecks"}
+        and isinstance(required, list)
+        and len(required) <= 20
+        and all(isinstance(name, str) and 0 < len(name) <= 80 for name in required)
+    )
 
 
 def _safe_text(value: Any, limit: int = 240) -> str:
@@ -211,6 +225,29 @@ def _check_evidence(result: Any, head: str) -> tuple[list[str], str | None]:
     if not result:
         evidence.append(f"No check runs reported for {head}")
     return evidence, None
+
+
+def _required_check_evidence(result: Any, head: str, required: list[str]) -> list[str]:
+    """Report each required check's state at this exact head; a check at another head never counts."""
+    runs = [item for item in result if isinstance(item, dict)] if isinstance(result, list) else []
+    lines = []
+    for name in required:
+        states = [
+            str(item.get("conclusion") or item.get("status") or item.get("state") or "").lower()
+            for item in runs
+            if (item.get("name") or item.get("context")) == name
+            and (item.get("headSha") or item.get("head_sha")) == head
+        ]
+        if not states:
+            outcome = "missing"
+        elif any(state in _FAILED_STATES for state in states):
+            outcome = "failed"
+        elif all(state in ("success", "neutral", "skipped") for state in states):
+            outcome = "passed"
+        else:
+            outcome = "pending"
+        lines.append(f"Required check {_safe_text(name, 80)}: {outcome} at {head}")
+    return lines
 
 
 def _state_root(state: Path) -> Path:
@@ -423,6 +460,9 @@ def _list_cards(
         if check_error:
             errors.append(f"{repository} #{number}: {check_error}")
         evidence = _body_evidence(pr.get("body")) + checks
+        required = (settings.get("rules") or {}).get("requiredChecks", [])
+        if required:
+            evidence += _required_check_evidence(pr.get("statusCheckRollup"), head, required)
         cards.append(
             {
                 "repository": repository,
