@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import base64
+import copy
+import json
 import re
 from pathlib import Path
 
@@ -10,7 +12,9 @@ from playwright.async_api import async_playwright
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, default=18799)
-BASE = f"http://127.0.0.1:{parser.parse_args().port}/"
+parser.add_argument("--screenshot", help="write a screenshot of the merged thread here")
+ARGS = parser.parse_args()
+BASE = f"http://127.0.0.1:{ARGS.port}/"
 
 
 ROOT = Path(__file__).parent
@@ -96,6 +100,11 @@ async def run():
 
             if op == "reviews":
                 await request.fulfill(json={"cards": [], "history": [], "errors": []})
+                return
+
+            if op == "thread":
+                # An older relay does not know the op; the chat falls back to per-turn behaviour.
+                await request.fulfill(status=400, json={"error": "invalid operation"})
                 return
 
             if op == "send":
@@ -447,4 +456,202 @@ async def run():
         await browser.close()
 
 
+LANES = [
+    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+]
+GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
+EPOCH = GOLDEN["epoch"]
+
+
+def thread_item(guid, ts, text, *, from_me=False, **extra):
+    return {
+        "guid": guid, "ts": ts, "from_me": from_me, "text": text, "reply_to": None,
+        "reactions": [], "attachments": [], "edited": False, "retracted": False,
+        "origin": "external", "turn": None, **extra,
+    }
+
+
+def thread_page(items, after, *, more=False, before=None, earlier=False):
+    return {
+        "items": items, "next_after": after, "prev_before": before, "has_earlier": earlier,
+        "has_more": more, "epoch": EPOCH, "server_time": 1765739000000,
+    }
+
+
+async def run_thread():
+    """A fixture relay serves the merged Instinct thread; no real message is read or sent."""
+    base_ts = GOLDEN["items"][0]["ts"]
+    pushed = asyncio.Queue()
+    thread_requests = []
+    media_requests = []
+    sends = []
+    violations = []
+    sent_turn = {}
+    closed = asyncio.Event()
+    older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
+    current = copy.deepcopy(GOLDEN["items"])
+
+    def key(item):
+        turn = item["turn"]
+        return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
+
+    async def push(page):
+        for item in page["items"]:
+            current[:] = [other for other in current if key(other) != key(item) and other["guid"] != item["guid"]]
+            current.append(item)
+        await pushed.put(page)
+
+    def newest():
+        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
+
+    async def route(request):
+        body = request.request.post_data_json
+        op = body.get("op")
+        if request.request.url.endswith("/v1/work"):
+            await request.fulfill(json={"jobs": []})
+        elif op == "lanes":
+            await request.fulfill(json={"lanes": LANES})
+        elif op == "reviews":
+            await request.fulfill(json={"cards": [], "history": [], "errors": []})
+        elif op == "thread":
+            thread_requests.append(body)
+            if body.get("before"):
+                await request.fulfill(json=thread_page([older], "v3:5:0", earlier=False))
+            elif "after" not in body:
+                await request.fulfill(json=newest())
+            else:
+                if body.get("wait_ms") != 6000:
+                    violations.append("incremental thread poll did not long-poll")
+                waiter = asyncio.ensure_future(pushed.get())
+                closer = asyncio.ensure_future(closed.wait())
+                done, pending = await asyncio.wait({waiter, closer}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                try:
+                    if waiter in done:
+                        await request.fulfill(json=waiter.result())
+                    else:
+                        await request.fulfill(json=thread_page([], body["after"]))
+                except Exception:
+                    pass
+        elif op == "media":
+            media_requests.append(body)
+            if "id" in body or not body.get("guid"):
+                violations.append("thread media used the per-turn form")
+            await request.fulfill(body=IMAGE, content_type="image/png")
+        elif op == "send":
+            sends.append(body)
+            sent_turn.update(body)
+            await request.fulfill(json={"id": body["id"], "lane": "instinct", "text": body["text"], "reply": None, "state": "pending", "media": []})
+        elif op == "status":
+            await request.fulfill(json={"id": body["id"], "lane": "instinct", "text": sent_turn["text"], "reply": "ok", "state": "replied", "media": []})
+        else:
+            violations.append("unexpected chat operation: " + str(op))
+            await request.fulfill(status=400, json={"error": "unexpected"})
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(channel="chrome", headless=True, args=["--disable-gpu"])
+        context = await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})
+        page = await context.new_page()
+        page.set_default_timeout(12000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.route("**/v1/**", route)
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Chat").click()
+        items = page.get_by_test_id("thread-item")
+        await items.nth(len(GOLDEN["items"]) - 1).wait_for()
+
+        # The whole thread renders: external text, a Mairon turn, another-device outgoing text,
+        # an unsent tombstone, an edit mark, a quoted reply, a collapsed tapback and an attachment.
+        assert await items.count() == len(GOLDEN["items"]), "a tapback or placeholder became an extra bubble"
+        await page.get_by_text("Morning. Did the build finish?", exact=True).wait_for()
+        phone = page.locator('[data-guid="g-phone-1"]')
+        assert "chat-message--outgoing" in await phone.get_attribute("class")
+        assert await phone.get_attribute("data-origin") == "external"
+        assert "Edited" in await phone.inner_text()
+        assert "2" in await phone.get_by_test_id("thread-reactions").inner_text()
+        assert await page.locator('[data-guid="g-turn-1"]').get_by_test_id("thread-reactions").inner_text() == "\U0001F44D"
+        await page.get_by_text("Message unsent", exact=True).wait_for()
+        quote = page.locator('[data-guid="g-native-1"]').get_by_test_id("thread-quote")
+        assert "Sent from my phone: please rerun them" in await quote.inner_text()
+        await page.get_by_text("failures.txt", exact=True).wait_for()
+        order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        assert order == [item["guid"] for item in GOLDEN["items"]], order
+
+        # Load earlier pages by the stored cursor and prepends the older message.
+        await page.get_by_test_id("thread-load-earlier").click()
+        await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
+        assert await items.first.get_attribute("data-guid") == "g-old-1"
+        assert await page.get_by_test_id("thread-load-earlier").count() == 0
+        assert thread_requests[-1]["before"] == "v3:5:0"
+
+        # A message typed elsewhere appears without a reload, with an image through the guid media op.
+        await push(thread_page(
+            [thread_item("g-ext-2", base_ts + 400_000, "Typed on my laptop", attachments=[{"id": "att-2", "kind": "image", "name": "photo.png", "mime": "image/png", "size": len(IMAGE)}])],
+            "v3:42:0a1b", more=True))
+        await page.get_by_text("Typed on my laptop", exact=True).wait_for()
+        await page.locator('[data-guid="g-ext-2"] img').wait_for()
+        assert media_requests and media_requests[-1]["guid"] == "g-ext-2" and media_requests[-1]["attachment"] == "att-2"
+
+        # has_more makes the client ask again at once from the advanced cursor; the second page
+        # carries the real row for the placeholder turn (same turn id), so nothing duplicates.
+        real = copy.deepcopy(GOLDEN["items"][-1])
+        real["guid"] = "g-real-2"
+        await push(thread_page([real], "v3:43:0a1b"))
+        await page.locator('[data-guid="g-real-2"]').wait_for()
+        assert await page.get_by_text("Follow up on the relay failures", exact=True).count() == 1
+        afters = [request["after"] for request in thread_requests if "after" in request]
+        assert afters[:3] == ["v3:41:0a1b", "v3:42:0a1b", "v3:43:0a1b"], afters
+
+        # Send, then thread delivers the turn row and its answer: one bubble per message.
+        await page.locator("textarea.chat-composer__input").fill("Please summarize the thread")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("Please summarize the thread", exact=True).wait_for()
+        await asyncio.sleep(0.6)
+        turn_id = sends[0]["id"]
+        await push(thread_page([
+            thread_item("g-sent-1", base_ts + 500_000, "Please summarize the thread", from_me=True, origin="mairon",
+                        turn={"id": turn_id, "state": "pending", "answers": None}),
+            thread_item("g-answer-1", base_ts + 510_000, "Summary: all quiet.",
+                        turn={"id": turn_id, "state": "replied", "answers": turn_id}),
+        ], "v3:45:0a1b"))
+        await page.get_by_text("Summary: all quiet.", exact=True).wait_for()
+        await asyncio.sleep(0.8)
+        assert await page.get_by_text("Please summarize the thread", exact=True).count() == 1
+        assert len(sends) == 1
+
+        # A second device with its own storage shows the same history in the same order.
+        second = await (await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})).new_page()
+        await second.route("**/v1/**", route)
+        await second.goto(BASE)
+        await second.get_by_role("button", name="Chat").click()
+        await second.locator('[data-guid="g-ext-1"]').wait_for()
+        second_order = await second.get_by_test_id("thread-item").evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        first_order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
+        assert len(second_order) == len(set(second_order))
+        await second.close()
+
+        assert "Sent" == (await page.locator('[data-guid="g-sent-1"] .chat-state').inner_text()), "an answered turn still shows awaiting reply"
+        if ARGS.screenshot:
+            await page.set_viewport_size({"width": 1280, "height": 2100})
+            await page.get_by_test_id("thread-item").first.scroll_into_view_if_needed()
+            await page.screenshot(path=ARGS.screenshot)
+
+        # Switching lanes aborts the poller: no further thread request starts.
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        await asyncio.sleep(0.5)
+        seen = len(thread_requests)
+        await asyncio.sleep(1.5)
+        assert len(thread_requests) == seen, "thread poller kept running after leaving the lane"
+        closed.set()
+        assert not violations, violations
+        assert not errors, errors
+        print("Synthetic browser thread passed:", len(thread_requests), "thread requests;", len(media_requests), "media reads.")
+        await browser.close()
+
+
 asyncio.run(run())
+asyncio.run(run_thread())

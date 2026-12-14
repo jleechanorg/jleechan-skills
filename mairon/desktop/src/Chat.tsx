@@ -22,17 +22,28 @@ import {
 } from "react";
 import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
+import { ThreadMessages } from "./ThreadMessages";
 import {
   ChatReplyTarget,
   ChatMedia,
   ChatTurn,
   LaneDraft,
   ReplyQuote,
+  ThreadMode,
+  ThreadState,
+  clearThread,
+  emptyThread,
   loadComposer,
+  loadThread,
   loadTurns,
+  mergeThread,
   mergeTurn,
+  parseThreadPage,
   saveComposer,
+  saveThread,
   saveTurns,
+  threadList,
+  uncoveredTurns,
 } from "./chatState";
 import "./chat.css";
 
@@ -69,6 +80,37 @@ const TEXT_PREVIEW_LIMIT = 12_000;
 const POLL_MIN = 500;
 const POLL_MAX = 30000;
 const POLL_ERROR_MIN = 2000;
+const THREAD_LANE = "instinct";
+const THREAD_STALE_MS = 60_000;
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+function foreground(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (!document.hidden) return resolve();
+    const done = () => {
+      document.removeEventListener("visibilitychange", check);
+      resolve();
+    };
+    const check = () => {
+      if (!document.hidden) done();
+    };
+    document.addEventListener("visibilitychange", check);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
 
 type Children = {
   children?: React.ReactNode;
@@ -298,6 +340,11 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const [laneError, setLaneError] = useState("");
   const [sendError, setSendError] = useState("");
   const [attachmentNotice, setAttachmentNotice] = useState("");
+  const [thread, setThread] = useState<ThreadState>(() => loadThread());
+  const [threadSupported, setThreadSupported] = useState(true);
+  const [threadStale, setThreadStale] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const threadRef = useRef(thread);
 
   const turnsRef = useRef(turns);
   const mediaUrlsRef = useRef(mediaUrls);
@@ -310,10 +357,17 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
 
   const lane = lanes.find((item) => item.id === selectedLane);
   const laneTurns = turns[selectedLane] ?? [];
+  const threadMode = selectedLane === THREAD_LANE && threadSupported;
+  const threadItems = useMemo(
+    () => (threadMode ? threadList(thread) : []),
+    [thread, threadMode],
+  );
+  const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
+  const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length]);
+  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
   const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
@@ -411,6 +465,90 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   useEffect(() => {
     saveComposer({ drafts, quotes });
   }, [drafts, quotes]);
+
+  const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
+    const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
+    threadRef.current = next;
+    setThread(next);
+    saveThread(next);
+  }, []);
+
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || !threadSupported) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const run = async () => {
+      let delay = POLL_ERROR_MIN;
+      let lastSync = Date.now();
+      let catchUp = false;
+      while (!signal.aborted) {
+        if (document.hidden) {
+          await foreground(signal);
+          catchUp = Date.now() - lastSync > THREAD_STALE_MS;
+          continue;
+        }
+        const cursor = threadRef.current.after;
+        const mode: ThreadMode = catchUp || !cursor ? "newest" : "after";
+        try {
+          const page = await chat<unknown>(
+            {
+              op: "thread",
+              lane: THREAD_LANE,
+              limit: catchUp ? 200 : 100,
+              ...(mode === "after" ? { after: cursor, wait_ms: 6000 } : {}),
+            },
+            signal,
+          );
+          if (signal.aborted) break;
+          applyThread(page, mode);
+          catchUp = false;
+          lastSync = Date.now();
+          delay = POLL_ERROR_MIN;
+          setThreadStale(false);
+        } catch (error) {
+          if (signal.aborted) break;
+          const failure = error as { status?: number; body?: { error?: string } };
+          if (failure.status === 400 && failure.body?.error === "invalid operation") {
+            setThreadSupported(false);
+            break;
+          }
+          setThreadStale(true);
+          await pause(delay, signal);
+          delay = Math.min(POLL_MAX, delay * 2);
+        }
+      }
+    };
+    void run();
+    return () => controller.abort();
+  }, [selectedLane, threadSupported, applyThread]);
+
+  const loadEarlier = async () => {
+    const cursor = threadRef.current.before;
+    if (!cursor || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      applyThread(
+        await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }),
+        "before",
+      );
+    } catch {
+      setThreadStale(true);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const revision = lane?.revision;
+  const revisionRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || !revision) return;
+    if (revisionRef.current && revisionRef.current !== revision) {
+      clearThread();
+      threadRef.current = emptyThread();
+      setThread(threadRef.current);
+    }
+    revisionRef.current = revision;
+  }, [selectedLane, revision]);
 
   const refreshLanes = useCallback(async () => {
     try {
@@ -952,6 +1090,15 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             </Pressable>
           </View>
         )}
+        {threadMode && threadStale && (
+          <View className="chat-banner chat-banner--notice" role="status">
+            <Text>
+              {thread.syncedAt
+                ? "Showing the saved conversation as of " + formatTime(thread.syncedAt) + "."
+                : "The conversation could not be loaded."}
+            </Text>
+          </View>
+        )}
         {sendError && (
           <View className="chat-banner chat-banner--notice">
             <Text>{sendError}</Text>
@@ -968,7 +1115,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           className="chat-thread__scroll"
           contentContainerClassName="chat-thread__content"
         >
-          {laneTurns.length === 0 ? (
+          {visibleTurns.length === 0 && threadItems.length === 0 ? (
             <View className="chat-welcome">
               <Image
                 source={{ uri: icon }}
@@ -996,7 +1143,24 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
             </View>
           ) : (
             <View className="chat-messages">
-              {laneTurns.map((turn) => (
+              {threadMode && thread.hasEarlier && (
+                <Pressable
+                  className="chat-thread__earlier"
+                  data-testid="thread-load-earlier"
+                  disabled={loadingEarlier}
+                  onPress={() => void loadEarlier()}
+                >
+                  <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
+                </Pressable>
+              )}
+              {threadMode && (
+                <ThreadMessages
+                  items={threadItems}
+                  lane={THREAD_LANE}
+                  laneName={lane?.name ?? "Instinct"}
+                />
+              )}
+              {visibleTurns.map((turn) => (
                 <View key={turn.lane + ":" + turn.id} className="chat-exchange">
                   <View className="chat-message chat-message--outgoing">
                     {turn.replyTo && turn.replyText && (
