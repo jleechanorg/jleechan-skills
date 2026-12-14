@@ -28,7 +28,7 @@ def load(scripts):
     scripts = str(Path(scripts).resolve())
     sys.path.insert(0, scripts)
     try:
-        for name in ("mairon_chat", "mairon_routing", "mairon_upload"):
+        for name in ("mairon_chat", "mairon_poll", "mairon_routing", "mairon_upload"):
             sys.modules.pop(name, None)
         spec = importlib.util.spec_from_file_location("chat_" + str(abs(hash(scripts))), scripts + "/mairon_chat.py")
         module = importlib.util.module_from_spec(spec)

@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
+    from .mairon_poll import PollSchedule
     from .mairon_routing import SYSTEM_HEADER
     from .mairon_thread import (
         ChatUnavailable,
@@ -47,6 +48,7 @@ try:
         upload_signature,
     )
 except ImportError:
+    from mairon_poll import PollSchedule
     from mairon_routing import SYSTEM_HEADER
     from mairon_thread import (
         ChatUnavailable,
@@ -583,8 +585,8 @@ class Imessage:
             return {}
         return found
 
-    def replies(self, identifiers):
-        if self.run is subprocess.run:
+    def replies(self, identifiers, full=False):
+        if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
                 Path.home() / "Library/Messages/chat.db", identifiers
             )
@@ -681,7 +683,7 @@ def stamp(item, stage):
     item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
 
 
-def reconcile_replies(store, imsg, *, indexed_only=False):
+def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
         turn["id"]
@@ -693,6 +695,8 @@ def reconcile_replies(store, imsg, *, indexed_only=False):
     matches = (
         imsg.indexed_replies(Path.home() / "Library/Messages/chat.db", pending)
         if indexed_only and imsg.run is subprocess.run
+        else imsg.replies(pending, full=True)
+        if full
         else imsg.replies(pending)
     )
     count = 0
@@ -709,6 +713,18 @@ def reconcile_replies(store, imsg, *, indexed_only=False):
     return count
 
 
+def poll_tick(store, imsg):
+    """One scheduled check: at most one indexed read and one history read."""
+    count = 0
+    if imsg.run is subprocess.run:
+        count = reconcile_replies(store, imsg, indexed_only=True)
+    try:
+        return count + reconcile_replies(store, imsg, full=True)
+    except (BridgeError, OSError):
+        # A read failure does not revoke an accepted send; keep the indexed matches.
+        return count
+
+
 def create_handler(
     state: Path,
     bearer: str,
@@ -722,8 +738,10 @@ def create_handler(
     database=None,
     thread_sleep=time.sleep,
     thread_clock=time.monotonic,
+    schedule=None,
 ):
     store = Store(state)
+    schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
     if database is None and runner is subprocess.run:
@@ -787,23 +805,18 @@ def create_handler(
             return 503, {"error": "chat unavailable"}
 
     def watch_replies():
-        def fallback():
-            while not stopped.wait(5):
-                try:
-                    reconcile_replies(store, imsg)
-                except (BridgeError, OSError):
-                    continue
-
-        # A slow attachment history lookup must not delay independent text receipts.
-        threading.Thread(target=fallback, daemon=True).start()
-        while not stopped.wait(0.65):
+        while schedule.wait():
             try:
-                reconcile_replies(store, imsg, indexed_only=True)
-            except (BridgeError, OSError):
-                # A read failure does not revoke an already accepted send.
-                continue
-
-    stopped = threading.Event()
+                matched = poll_tick(store, imsg)
+                if matched:
+                    schedule.kick()
+                print(
+                    f"mairon_poll: tick matched={matched} next={schedule.next_delay()}",
+                    file=sys.stderr,
+                )
+            except Exception as exc:
+                # One loop owns all polling: any failure is logged and retried next tick.
+                print("mairon_poll: tick failed:", repr(exc), file=sys.stderr)
 
     def external_lane(lane_id):
         lane = destinations.lane(lane_id)
@@ -1387,6 +1400,9 @@ def create_handler(
                             store.commit(turn_key, ledger)
                         except BridgeError:
                             pass
+                        finally:
+                            # The send was dispatched: poll on the fast ladder.
+                            schedule.kick()
                         return self.respond(200, public_turn(item))
                     if op == "status":
                         if not item:
@@ -1435,7 +1451,7 @@ def create_handler(
                 return self.respond(503, {"error": "chat destination is unavailable"})
 
     Handler.watch_replies = staticmethod(watch_replies)
-    Handler.stop_watcher = staticmethod(stopped.set)
+    Handler.stop_watcher = staticmethod(schedule.stop)
     return Handler
 
 
