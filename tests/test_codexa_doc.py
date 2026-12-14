@@ -58,8 +58,35 @@ class CodexaDocTests(unittest.TestCase):
             self.assertFalse((fake_home / ".codex" / "auth.json").is_symlink())
             codexa_home.unlink()
 
-            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
+            # Pre-existing real directory at ~/.codex/codexa/sessions must be rejected without nested link
             codexa_home.mkdir(parents=True)
+            real_sessions = codexa_home / "sessions"
+            real_sessions.mkdir()
+            bad_dir_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup_block],
+                env=dict(os.environ, HOME=str(fake_home)),
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_dir_setup.returncode, 0)
+            self.assertFalse((real_sessions / "sessions").is_symlink())
+            real_sessions.rmdir()
+
+            # Intermediate ln failure inside the loop must propagate non-zero exit
+            failing_ln_script = (
+                'ln() { [ "$2" != "../auth.json" ] && command ln "$@"; }\n'
+                f"{setup_block}\n"
+            )
+            bad_ln_setup = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", failing_ln_script],
+                env=dict(os.environ, HOME=str(fake_home)),
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_ln_setup.returncode, 0)
+
+            # Pre-existing symlink at ~/.codex/codexa/AGENTS.md must not truncate target
+            (codexa_home / "AGENTS.md").unlink(missing_ok=True)
             (codexa_home / "AGENTS.md").symlink_to(original_agents)
 
             # Create skills in project (-C target), symlinked dir, and user ~/.agents/skills (incl. DEL + non-BMP UTF-8)
@@ -138,10 +165,10 @@ class CodexaDocTests(unittest.TestCase):
             # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd / --cd= variants
             for shell_cmd in shells:
                 for cd_args, override_args, expected_tail in (
-                    (f'-C "{project}"', '-m override-model "two words"', ["-m", "override-model", "two words"]),
-                    (f'"-C{project}"', '-c model=override-model "two words"', ["-c", "model=override-model", "two words"]),
-                    (f'--cd "{project}"', '-m override-model "two words"', ["-m", "override-model", "two words"]),
-                    (f'"--cd={project}"', '-c model=override-model "two words"', ["-c", "model=override-model", "two words"]),
+                    (f'-C "{project}"', '-m override-model "two words"', ["-C", str(project), "-m", "override-model", "two words"]),
+                    (f'"-C{project}"', '-c model=override-model "two words"', [f"-C{project}", "-c", "model=override-model", "two words"]),
+                    (f'--cd "{project}"', '-m override-model "two words"', ["--cd", str(project), "-m", "override-model", "two words"]),
+                    (f'"--cd={project}"', '-c model=override-model "two words"', [f"--cd={project}", "-c", "model=override-model", "two words"]),
                 ):
                     script = (
                         f"{func_block}\n"

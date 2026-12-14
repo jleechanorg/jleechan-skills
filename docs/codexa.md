@@ -15,13 +15,18 @@ It is the Codex counterpart to [`claudea`](../.claude/scripts/claudea.sh) and pa
 Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks your regular account/config/history files from `~/.codex` and places an empty `AGENTS.md` in its place (re-running replaces existing entries inside `~/.codex/codexa/`):
 
 ```bash
-[ ! -L "$HOME/.codex/codexa" ] \
-  && mkdir -p "$HOME/.codex/codexa" \
-  && rm -f "$HOME/.codex/codexa/AGENTS.md" \
-  && : > "$HOME/.codex/codexa/AGENTS.md" \
-  && for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
-    ln -sfn "../$item" "$HOME/.codex/codexa/$item"
+(
+  set -e
+  [ ! -L "$HOME/.codex/codexa" ]
+  mkdir -p "$HOME/.codex/codexa"
+  rm -f "$HOME/.codex/codexa/AGENTS.md"
+  : > "$HOME/.codex/codexa/AGENTS.md"
+  for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
+    dst="$HOME/.codex/codexa/$item"
+    [ -L "$dst" ] || [ ! -d "$dst" ]
+    ln -sfn "../$item" "$dst"
   done
+)
 ```
 
 ## 2. Add `codexa`, `codexr`, `codex_raw`, and `codexac` to your shell rc
