@@ -3,6 +3,28 @@ import XCTest
 @testable import MaironCore
 
 final class ConversationTests: XCTestCase {
+    func testLaneDecodesOptionalAccountNameAndEmail() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["lanes": [
+            ["id": "dot", "name": "Dot", "kind": "dot", "online": true,
+             "account_name": "Example Dot", "account_email": "dot@example.invalid"],
+            ["id": "assistant", "name": "Assistant", "kind": "https", "online": true,
+             "account_name": "Example Assistant"],
+            ["id": "linux", "name": "Linux", "kind": "https", "online": false]
+        ]])
+        let lanes = try InstinctChatClient.decodeLanes(data)
+        XCTAssertEqual(lanes[0].accountName, "Example Dot")
+        XCTAssertEqual(lanes[0].accountEmail, "dot@example.invalid")
+        XCTAssertEqual(lanes[0].accountLabel, "Example Dot · dot@example.invalid")
+        XCTAssertEqual(lanes[1].accountLabel, "Example Assistant")
+        XCTAssertNil(lanes[1].accountEmail)
+        XCTAssertNil(lanes[2].accountName)
+        XCTAssertNil(lanes[2].accountEmail)
+        XCTAssertNil(lanes[2].accountLabel)
+        // The cached destination list keeps the labels across launches.
+        let cached = try JSONDecoder().decode([ChatLane].self, from: JSONEncoder().encode(lanes))
+        XCTAssertEqual(cached, lanes)
+    }
+
     func testSendsGoThroughTheRelayWheneverItIsReachable() {
         XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: false, hasAttachments: false), .relay)
         XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: true, hasAttachments: true), .relay)
