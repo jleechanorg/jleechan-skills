@@ -17,13 +17,15 @@ Create a dedicated `CODEX_HOME` directory at `~/.codex/codexa` that symlinks you
 ```bash
 (
   [ ! -L "$HOME/.codex/codexa" ] || exit 1
+  for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
+    dst="$HOME/.codex/codexa/$item"
+    { [ -L "$dst" ] || [ ! -d "$dst" ]; } || exit 1
+  done
   mkdir -p "$HOME/.codex/codexa" "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" || exit 1
   rm -f "$HOME/.codex/codexa/AGENTS.md" "$HOME/.codex/codexa/AGENTS.override.md" || exit 1
   : > "$HOME/.codex/codexa/AGENTS.md" || exit 1
   for item in accounts archived_sessions auth.json auth.json.lock auth.lock config.toml history.jsonl session_index.jsonl sessions; do
-    dst="$HOME/.codex/codexa/$item"
-    { [ -L "$dst" ] || [ ! -d "$dst" ]; } || exit 1
-    ln -sfn "../$item" "$dst" || exit 1
+    ln -sfn "../$item" "$HOME/.codex/codexa/$item" || exit 1
   done
 )
 ```
@@ -53,7 +55,7 @@ for index, arg in enumerate(sys.argv[1:], 1):
         cwd = Path(sys.argv[index + 1]).resolve()
         break
     if arg.startswith("-C") and len(arg) > 2:
-        cwd = Path(arg[2:]).resolve()
+        cwd = Path(arg[3:] if arg.startswith("-C=") else arg[2:]).resolve()
         break
     if arg.startswith("--cd="):
         cwd = Path(arg.split("=", 1)[1]).resolve()
@@ -106,7 +108,7 @@ codexa exec --ephemeral -C "$PWD" "Reply with OK."
 You can override the default model or reasoning effort per invocation by passing trailing flags:
 
 ```sh
-codexa -m gpt-6.3-astra -c model_reasoning_effort=high exec --ephemeral -C "$PWD" "Reply with OK."
+codexa -m gpt-6.2-sol -c model_reasoning_effort=high exec --ephemeral -C "$PWD" "Reply with OK."
 ```
 
 To compare `codexa` against normal `codex` on real tasks, use the [`/codexa-bench`](../.claude/skills/codexa-bench/SKILL.md) skill.

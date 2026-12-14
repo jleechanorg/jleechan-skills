@@ -177,11 +177,12 @@ class CodexaDocTests(unittest.TestCase):
                 str((user_skill / "SKILL.md").resolve()),
             }
 
-            # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / --cd / --cd= variants
+            # 2. Run codexa() in bash (and zsh if available) across -C / -C<dir> / -C=<dir> / --cd / --cd= variants
             for shell_cmd in shells:
                 for invoke_line, expected_tail in (
                     ('codexa -C "$TEST_PROJECT" -m override-model "two words"', ["-C", str(project), "-m", "override-model", "two words"]),
                     ('codexa "-C$TEST_PROJECT" -c model=override-model "two words"', [f"-C{project}", "-c", "model=override-model", "two words"]),
+                    ('codexa "-C=$TEST_PROJECT" -m override-model "two words"', [f"-C={project}", "-m", "override-model", "two words"]),
                     ('codexa --cd "$TEST_PROJECT" -m override-model "two words"', ["--cd", str(project), "-m", "override-model", "two words"]),
                     ('codexa "--cd=$TEST_PROJECT" -c model=override-model "two words"', [f"--cd={project}", "-c", "model=override-model", "two words"]),
                 ):
