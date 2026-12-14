@@ -1,0 +1,116 @@
+import MaironCore
+import SwiftUI
+
+/// One message of the whole Instinct conversation: typed in Messages, on another device, or sent by Mairon.
+struct ThreadItemRow: View {
+    let item: ThreadItem
+    var quoteLoaded = false
+    var onQuote: (String) -> Void = { _ in }
+    var onCheck: (UUID) -> Void = { _ in }
+
+    private var turnID: UUID? { item.turn?.id.flatMap(UUID.init(uuidString:)) }
+
+    var body: some View {
+        VStack(alignment: item.fromMe ? .trailing : .leading, spacing: 4) {
+            if let quote = item.replyTo {
+                quoteHeader(quote)
+            }
+            if item.retracted {
+                Text("Message unsent").font(.callout.italic()).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("thread-retracted-\(item.guid)")
+            } else if let text = item.text, !text.isEmpty {
+                if item.fromMe {
+                    HStack {
+                        Spacer(minLength: 40)
+                        Text(text)
+                            .font(.body).foregroundStyle(.white)
+                            .padding(.horizontal, 15).padding(.vertical, 10)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    }
+                } else {
+                    Text(text).font(.body).textSelection(.enabled)
+                        .padding(.trailing, 36)
+                }
+            }
+            if !item.attachments.isEmpty && !item.retracted {
+                ThreadMedia(
+                    lane: "instinct",
+                    itemGUID: item.guid,
+                    attachments: item.attachments.map { ChatMedia(id: $0.id, kind: $0.kind) }
+                )
+                .frame(maxWidth: 260, alignment: item.fromMe ? .trailing : .leading)
+            }
+            if !item.reactions.isEmpty && !item.retracted {
+                reactionChips
+            }
+            footer
+        }
+        .frame(maxWidth: .infinity, alignment: item.fromMe ? .trailing : .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("thread-item-\(item.guid)")
+    }
+
+    private func quoteHeader(_ quote: ThreadQuote) -> some View {
+        let label = Label(quote.excerpt ?? "Earlier message", systemImage: "arrow.turn.up.left")
+            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        return Group {
+            if quoteLoaded {
+                Button { onQuote(quote.guid) } label: { label }.buttonStyle(.plain)
+            } else {
+                label
+            }
+        }
+        .accessibilityIdentifier("thread-quote-\(item.guid)")
+    }
+
+    private var reactionChips: some View {
+        let groups = Dictionary(grouping: item.reactions, by: { Self.symbol($0) })
+        return HStack(spacing: 6) {
+            ForEach(groups.keys.sorted(), id: \.self) { symbol in
+                Text(groups[symbol]!.count > 1 ? "\(symbol) \(groups[symbol]!.count)" : symbol)
+                    .font(.caption)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.quaternary, in: Capsule())
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("thread-reactions-\(item.guid)")
+    }
+
+    @ViewBuilder private var footer: some View {
+        if item.origin == "mairon", item.fromMe, let state = item.turn?.state {
+            switch state {
+            case "pending":
+                Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
+            case "uncertain":
+                HStack(spacing: 8) {
+                    Text("Delivery uncertain").font(.caption).foregroundStyle(.orange)
+                    if let turnID {
+                        Button("Check") { onCheck(turnID) }
+                            .font(.caption)
+                            .accessibilityIdentifier("lane-check-\(turnID.uuidString)")
+                    }
+                }
+            default: EmptyView()
+            }
+        }
+        if item.edited && !item.retracted {
+            Text("Edited").font(.caption2).foregroundStyle(.secondary)
+        }
+        if item.truncated {
+            Text("Long message shortened").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private static func symbol(_ reaction: ThreadReaction) -> String {
+        switch reaction.type {
+        case "love": return "\u{2764}\u{FE0F}"
+        case "like": return "\u{1F44D}"
+        case "dislike": return "\u{1F44E}"
+        case "laugh": return "\u{1F602}"
+        case "emphasis": return "\u{203C}\u{FE0F}"
+        case "question": return "\u{2753}"
+        default: return reaction.emoji ?? "\u{2022}"
+        }
+    }
+}
