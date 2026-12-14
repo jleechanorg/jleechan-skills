@@ -46,11 +46,29 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
 
     Enrolling into a different file than the scheduler's leaves the PR unnudged.
     """
+    from xml.parsers.expat import ExpatError
+
     try:
         with open(plist, "rb") as handle:
-            args = plistlib.load(handle).get("ProgramArguments", [])
-        return Path(args[args.index("--config") + 1])
-    except (OSError, ValueError, IndexError, plistlib.InvalidFileException):
+            job = plistlib.load(handle)
+        args = job.get("ProgramArguments", [])
+        if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+            return fallback
+        config = None
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg == "--config":
+                if index + 1 >= len(args) or args[index + 1].startswith("-"):
+                    return fallback
+                config = args[index + 1]
+                index += 1
+            elif arg.startswith("--config="):
+                config = arg.partition("=")[2]
+            index += 1
+        return Path(config) if config else fallback
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, ExpatError,
+            plistlib.InvalidFileException):
         return fallback
 
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
@@ -271,21 +289,31 @@ def retire(args):
 
 
 def retry_now(args):
+    if args.name != DEFAULT_NAME and not args.config_explicit:
+        sys.exit(f"retry-now with --name {args.name!r} needs an explicit --config")
     state_dir = load(args.config).get("state_dir")
     state = Path(state_dir).expanduser() / "receipts.sqlite3" if state_dir else None
+    updated = False
     if state and state.is_file():
         with sqlite3.connect(state) as db:
-            db.execute("UPDATE target SET next_due=? WHERE repo=? AND number=?",
-                       (time.time(), args.repo, args.pr))
+            cursor = db.execute("UPDATE target SET next_due=? WHERE repo=? AND number=?",
+                                (time.time(), args.repo, args.pr))
+            updated = cursor.rowcount > 0
     elif not args.kick:
         sys.exit("retry-now needs the config's state_dir with a receipts.sqlite3 from an earlier tick")
+    if not updated and not args.kick:
+        sys.exit(f"{args.repo}#{args.pr} is not in the receipts database; no retry was scheduled")
     if args.kick:
         label, service = lane_targets(args.name)
         uid = os.getuid()
         command = (["launchctl", "kickstart", f"gui/{uid}/{label}"]
                    if sys.platform == "darwin" else ["systemctl", "--user", "start", service])
         subprocess.run(command, check=True, timeout=30)
-    print(f"{args.repo}#{args.pr} is due now")
+    if updated:
+        print(f"{args.repo}#{args.pr} is due now")
+    else:
+        state_note = "no receipt row was updated" if state and state.is_file() else "no receipt database was available"
+        print(f"{args.repo}#{args.pr} tick started; {state_note}")
 
 
 def _table_columns(db, table):
@@ -524,6 +552,7 @@ def main(argv=None):
     prune_cmd.add_argument("--prune-closed-after-hours", type=float,
                            help="hours after close/merge before pruning (default: config or 0)")
     args = parser.parse_args(argv)
+    args.config_explicit = args.config is not None
     if args.config is None:
         args.config = default_config()
     if args.command == "retry-now":

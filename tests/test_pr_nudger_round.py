@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +17,51 @@ import pr_owner_nudger as nudger  # noqa: E402
 
 
 class DefaultConfigTest(unittest.TestCase):
+    def test_regression_949_last_config_flag_wins(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as tmp:
+            plist = Path(tmp) / "unit.plist"
+            fallback = Path(tmp) / "fallback.json"
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config", "/x/old.json",
+                "--config=/x/live.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/live.json"))
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config=/x/path=with-equals.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/path=with-equals.json"))
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": [
+                "/bin/bash", "run.sh", "--config=", "--config", "/x/later.json",
+            ]}))
+            self.assertEqual(round_cli.default_config(plist, fallback), Path("/x/later.json"))
+
+            # A malformed last occurrence must not silently keep an earlier path.
+            for args in (
+                ["/bin/bash", "run.sh", "--config", "/x/old.json", "--config"],
+                ["/bin/bash", "run.sh", "--config", "/x/old.json", "--config", "--apply"],
+            ):
+                plist.write_bytes(plistlib.dumps({"ProgramArguments": args}))
+                self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+            # A plist that parses but has the wrong shape is as unusable as a corrupt one.
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": "not-an-argument-list"}))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(plistlib.dumps(["not-a-dictionary"]))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+            plist.write_bytes(b"<?xml version='1.0'?><plist><dict><key>broken")
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(b'<plist version="1.0"><key>orphan</key></plist>')
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+    def test_explicit_cli_config_takes_precedence(self):
+        explicit = Path("/x/operator.json")
+        with patch.object(round_cli, "default_config", side_effect=AssertionError), \
+                patch.object(round_cli, "prune") as prune:
+            round_cli.main(["--config", str(explicit), "prune", "--dry-run"])
+        self.assertEqual(prune.call_args.args[0].config, explicit)
+
     def test_follows_installed_launchd_config_else_fallback(self):
         import plistlib
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,10 +245,38 @@ class RoundTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
         self.assertFalse((state / "receipts.sqlite3").exists())
-        with patch.object(round_cli.subprocess, "run") as run:
+        output = io.StringIO()
+        with patch.object(round_cli.subprocess, "run") as run, redirect_stdout(output):
             self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick")
         run.assert_called_once()
         self.assertFalse((state / "receipts.sqlite3").exists())
+        self.assertIn("tick started", output.getvalue())
+        self.assertNotIn("is due now", output.getvalue())
+
+    def test_retry_now_reports_when_no_receipt_row_was_updated(self):
+        state = self.root / "empty-target-state"
+        state.mkdir()
+        self.config.write_text(json.dumps({"state_dir": str(state), "targets": []}))
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
+            db.execute("INSERT INTO target VALUES ('base/project', 99, 9e12)")
+
+        with patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaises(SystemExit) as exc:
+                self.run_cli("retry-now", "--repo", "base/project", "--pr", "12")
+        run.assert_not_called()
+        self.assertIn("not in the receipts database", str(exc.exception))
+        self.assertIn("no retry was scheduled", str(exc.exception))
+        self.assertEqual(exc.exception.code, "base/project#12 is not in the receipts database; no retry was scheduled")
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)
+
+        output = io.StringIO()
+        with patch.object(round_cli.subprocess, "run") as run, redirect_stdout(output):
+            self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick")
+        run.assert_called_once()
+        self.assertIn("tick started", output.getvalue())
+        self.assertNotIn("is due now", output.getvalue())
 
     def test_retry_now_kick_supports_named_lanes(self):
         self.config.write_text(json.dumps({"state_dir": str(self.root / "missing"), "targets": []}))
@@ -229,6 +304,22 @@ class RoundTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.run_cli("retry-now", "--repo", "base/project", "--pr", "12", "--kick", "--name", bad)
                 bad_run.assert_not_called()
+
+    def test_retry_now_named_lane_requires_its_config_when_not_explicit(self):
+        state = self.root / "default-state"
+        state.mkdir()
+        self.config.write_text(json.dumps({"state_dir": str(state), "targets": []}))
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            db.execute("CREATE TABLE target (repo TEXT, number INTEGER, next_due REAL)")
+            db.execute("INSERT INTO target VALUES ('base/project', 12, 9e12)")
+        with patch.object(round_cli, "default_config", return_value=self.config), \
+                patch.object(round_cli.subprocess, "run") as run:
+            with self.assertRaisesRegex(SystemExit, "needs an explicit --config"):
+                round_cli.main(["retry-now", "--repo", "base/project", "--pr", "12",
+                                "--name", "pr-owner-nudger-agy", "--kick"])
+        run.assert_not_called()
+        with sqlite3.connect(state / "receipts.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT next_due FROM target").fetchone()[0], 9e12)
 
     def test_enroll_supports_agy_cli_without_codex_auth_or_codex_policy(self):
         scope = self.root / "scope.md"
