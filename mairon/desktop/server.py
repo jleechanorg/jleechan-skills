@@ -118,6 +118,14 @@ def _safe_json(value, secrets: tuple[str, ...]):
     return value
 
 
+def _token(value, limit: int) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= limit
+        and all(32 < ord(char) < 127 for char in value)
+    )
+
+
 def _validate_chat(body: dict) -> tuple[str, int]:
     op = body.get("op")
     if op == "lanes" or op == "reviews":
@@ -144,6 +152,30 @@ def _validate_chat(body: dict) -> tuple[str, int]:
         raise ValueError
     if op == "ping":
         if set(body) - {"op", "lane"}:
+            raise ValueError
+    elif op == "thread":
+        if set(body) - {"op", "lane", "after", "before", "limit", "wait_ms"}:
+            raise ValueError
+        if lane != "instinct" or ("after" in body and "before" in body):
+            raise ValueError
+        for key in ("after", "before"):
+            if key in body and not _token(body[key], 256):
+                raise ValueError
+        limit = body.get("limit", 1)
+        wait_ms = body.get("wait_ms", 0)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 200
+            or isinstance(wait_ms, bool)
+            or not isinstance(wait_ms, int)
+            or not 0 <= wait_ms <= 10_000
+        ):
+            raise ValueError
+    elif op == "media" and "guid" in body:
+        if set(body) != {"op", "lane", "guid", "attachment"} or not (
+            _token(body["guid"], 200) and _token(body["attachment"], 256)
+        ):
             raise ValueError
     elif op in ("send", "status", "media"):
         allowed = {"op", "id", "lane"}

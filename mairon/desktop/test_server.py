@@ -280,6 +280,58 @@ class MaironDesktopServerTests(unittest.TestCase):
                 self.assertEqual(status, 400)
             self.assertEqual(len(FakeChat.requests), before)
 
+    def test_thread_and_guid_media_operations_are_validated_before_proxying(self):
+        cursor = "v3:41:0a1b"
+        valid = (
+            {"op": "thread", "lane": "instinct"},
+            {"op": "thread", "lane": "instinct", "limit": 200, "wait_ms": 6000},
+            {"op": "thread", "lane": "instinct", "after": cursor, "limit": 1},
+            {"op": "thread", "lane": "instinct", "before": cursor},
+            {"op": "media", "lane": "instinct", "guid": "G-1", "attachment": "att-1"},
+        )
+        for payload in valid:
+            with self.subTest(payload=payload):
+                before = len(FakeChat.requests)
+                status, _, _ = self.request(
+                    "POST", "/v1/chat", json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(FakeChat.requests[-1][2], payload)
+                self.assertEqual(len(FakeChat.requests), before + 1)
+        identifier = "12345678-1234-4234-8234-123456789abc"
+        invalid = (
+            {"op": "thread", "lane": "mac"},
+            {"op": "thread", "lane": "instinct", "after": cursor, "before": cursor},
+            {"op": "thread", "lane": "instinct", "limit": 201},
+            {"op": "thread", "lane": "instinct", "limit": 0},
+            {"op": "thread", "lane": "instinct", "limit": True},
+            {"op": "thread", "lane": "instinct", "wait_ms": 10001},
+            {"op": "thread", "lane": "instinct", "after": ""},
+            {"op": "thread", "lane": "instinct", "after": "x" * 257},
+            {"op": "thread", "lane": "instinct", "after": "a\nb"},
+            {"op": "thread", "lane": "instinct", "chat": "other"},
+            {"op": "thread", "lane": "instinct", "id": identifier},
+            {"op": "media", "lane": "instinct", "guid": "G-1"},
+            {"op": "media", "lane": "instinct", "guid": "", "attachment": "att-1"},
+            {"op": "media", "lane": "instinct", "guid": "a\nb", "attachment": "att-1"},
+            {
+                "op": "media",
+                "lane": "instinct",
+                "id": identifier,
+                "guid": "G-1",
+                "attachment": "att-1",
+            },
+        )
+        for payload in invalid:
+            before = len(FakeChat.requests)
+            with self.subTest(payload=payload):
+                status, _, raw = self.request(
+                    "POST", "/v1/chat", json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 400)
+                self.assertNotEqual(json.loads(raw)["error"], "invalid operation")
+            self.assertEqual(len(FakeChat.requests), before)
+
     def test_chat_media_is_binary_bounded_and_redirects_are_not_followed_or_relayed(
         self,
     ):
