@@ -8,6 +8,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,6 +25,7 @@ ID1 = "11111111-1111-4111-8111-111111111111"
 ID2 = "22222222-2222-4222-8222-222222222222"
 THREAD1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 THREAD2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+AGY_CONVERSATION = "f7db9b7c-ddec-4723-abfb-30494c8326f9"
 IMAGE1 = {
     "name": "first.png",
     "kind": "image",
@@ -587,6 +589,59 @@ class LatchAndEngineTests(unittest.TestCase):
         while time.monotonic() < deadline and not any("--resume" in c for c in self.calls):
             time.sleep(0.01)
         self.assertIn(CLAUDE_SESSION, next(c for c in self.calls if "--resume" in c))
+
+    def agy_run(self, command, **kwargs):
+        self.calls.append(list(command))
+        if command[1:] == ["usage"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if self.limit_text:
+            body = json.dumps(
+                {"conversation_id": "", "status": "ERROR", "response": "", "error": self.limit_text}
+            )
+            return subprocess.CompletedProcess(command, 1, body, "error: " + self.limit_text)
+        # Shape captured from agy 1.5.30 `--output-format json`.
+        body = json.dumps(
+            {"conversation_id": AGY_CONVERSATION, "status": "SUCCESS", "response": "PONG\n",
+             "duration_seconds": 2.47, "num_turns": 1, "usage": {"total_tokens": 34590}}
+        )
+        return subprocess.CompletedProcess(command, 0, body, "")
+
+    def test_agy_engine_pins_model_passes_prompt_and_resumes_conversation(self):
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.agy_run, engine="agy",
+            clock=lambda: self.now,
+        )
+        self.assertTrue(service.ping()["ok"])
+        service.submit(ID1, "linux", "hello")
+        self.assertEqual(self.wait(service, "replied")["reply"], "PONG")
+        run = next(c for c in self.calls if any(a.startswith("--print=") for a in c))
+        self.assertEqual(run[run.index("--model") + 1], "gemini-4-hydrogen-high")
+        self.assertEqual(run[run.index("--mode") + 1], "accept-edits")
+        self.assertEqual(run[run.index("--output-format") + 1], "json")
+        self.assertIn("--print=hello", run)
+        self.assertNotIn("--conversation", run)
+        self.assertEqual(service.ledger.thread("linux"), AGY_CONVERSATION)
+        service.submit(ID2, "linux", "again")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any("--conversation" in c for c in self.calls):
+            time.sleep(0.01)
+        resumed = next(c for c in self.calls if "--conversation" in c)
+        self.assertEqual(resumed[resumed.index("--conversation") + 1], AGY_CONVERSATION)
+
+    def test_agy_quota_error_latches_lane_with_iso_reset_time(self):
+        self.limit_text = "Gemini Models Five Hour Limit Remaining 0% resets 2026-12-14T23:14:56Z"
+        self.now = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc).timestamp()
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.agy_run, engine="agy",
+            clock=lambda: self.now,
+        )
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        self.assertEqual(service.ledger.data["unavailable"]["linux"], "usage limit reported")
+        self.assertEqual(
+            service.ledger.data["unavailable_until"]["linux"],
+            int(datetime(2026, 12, 14, 23, 14, 56, tzinfo=timezone.utc).timestamp()),
+        )
 
     def test_parseable_usage_limit_latch_expires_and_unparseable_persists(self):
         self.limit_text = "You've hit your weekly limit · resets 7pm (America/Los_Angeles)"
