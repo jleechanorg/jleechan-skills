@@ -1,0 +1,338 @@
+import Foundation
+
+public struct ThreadReaction: Codable, Sendable, Equatable, Hashable {
+    public let type: String
+    public let emoji: String?
+    public let fromMe: Bool
+    public let ts: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case type, emoji, ts
+        case fromMe = "from_me"
+    }
+
+    public init(type: String, emoji: String? = nil, fromMe: Bool = false, ts: Int = 0) {
+        self.type = type
+        self.emoji = emoji
+        self.fromMe = fromMe
+        self.ts = ts
+    }
+}
+
+public struct ThreadQuote: Codable, Sendable, Equatable, Hashable {
+    public let guid: String
+    public let excerpt: String?
+
+    public init(guid: String, excerpt: String? = nil) {
+        self.guid = guid
+        self.excerpt = excerpt
+    }
+}
+
+public struct ThreadItemAttachment: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let mime: String
+    public let name: String
+    public let size: Int
+
+    public init(id: String, kind: String, mime: String = "", name: String = "", size: Int = 0) {
+        self.id = id
+        self.kind = kind
+        self.mime = mime
+        self.name = name
+        self.size = size
+    }
+}
+
+public struct ThreadTurnRef: Codable, Sendable, Equatable, Hashable {
+    public let id: String?
+    public let state: String?
+    public let answers: String?
+
+    public init(id: String? = nil, state: String? = nil, answers: String? = nil) {
+        self.id = id
+        self.state = state
+        self.answers = answers
+    }
+}
+
+/// One message of the whole Messages conversation, as the relay reports it.
+public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
+    public let guid: String
+    public let ts: Int
+    public let fromMe: Bool
+    public let text: String?
+    public let replyTo: ThreadQuote?
+    public let reactions: [ThreadReaction]
+    public let attachments: [ThreadItemAttachment]
+    public let edited: Bool
+    public let retracted: Bool
+    public let origin: String
+    public let turn: ThreadTurnRef?
+    public let truncated: Bool
+
+    public var id: String { guid }
+    public var isPlaceholder: Bool { guid.hasPrefix(ThreadStore.placeholderPrefix) }
+
+    private enum CodingKeys: String, CodingKey {
+        case guid, ts, text, reactions, attachments, edited, retracted, origin, turn, truncated
+        case fromMe = "from_me"
+        case replyTo = "reply_to"
+    }
+
+    public init(
+        guid: String,
+        ts: Int,
+        fromMe: Bool = false,
+        text: String? = nil,
+        replyTo: ThreadQuote? = nil,
+        reactions: [ThreadReaction] = [],
+        attachments: [ThreadItemAttachment] = [],
+        edited: Bool = false,
+        retracted: Bool = false,
+        origin: String = "external",
+        turn: ThreadTurnRef? = nil,
+        truncated: Bool = false
+    ) {
+        self.guid = guid
+        self.ts = ts
+        self.fromMe = fromMe
+        self.text = text
+        self.replyTo = replyTo
+        self.reactions = reactions
+        self.attachments = attachments
+        self.edited = edited
+        self.retracted = retracted
+        self.origin = origin
+        self.turn = turn
+        self.truncated = truncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        guid = try values.decode(String.self, forKey: .guid)
+        ts = try values.decode(Int.self, forKey: .ts)
+        fromMe = try values.decodeIfPresent(Bool.self, forKey: .fromMe) ?? false
+        text = try values.decodeIfPresent(String.self, forKey: .text)
+        replyTo = try values.decodeIfPresent(ThreadQuote.self, forKey: .replyTo)
+        reactions = try values.decodeIfPresent([ThreadReaction].self, forKey: .reactions) ?? []
+        attachments = try values.decodeIfPresent([ThreadItemAttachment].self, forKey: .attachments) ?? []
+        edited = try values.decodeIfPresent(Bool.self, forKey: .edited) ?? false
+        retracted = try values.decodeIfPresent(Bool.self, forKey: .retracted) ?? false
+        origin = try values.decodeIfPresent(String.self, forKey: .origin) ?? "external"
+        turn = try values.decodeIfPresent(ThreadTurnRef.self, forKey: .turn)
+        truncated = try values.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+public struct ThreadPage: Codable, Sendable, Equatable {
+    public let items: [ThreadItem]
+    public let nextAfter: String?
+    public let prevBefore: String?
+    public let hasEarlier: Bool
+    public let hasMore: Bool
+    public let stale: Bool
+    public let reset: Bool
+    public let epoch: String
+
+    private enum CodingKeys: String, CodingKey {
+        case items, stale, reset, epoch
+        case nextAfter = "next_after"
+        case prevBefore = "prev_before"
+        case hasEarlier = "has_earlier"
+        case hasMore = "has_more"
+    }
+
+    public init(
+        items: [ThreadItem],
+        nextAfter: String? = nil,
+        prevBefore: String? = nil,
+        hasEarlier: Bool = false,
+        hasMore: Bool = false,
+        stale: Bool = false,
+        reset: Bool = false,
+        epoch: String
+    ) {
+        self.items = items
+        self.nextAfter = nextAfter
+        self.prevBefore = prevBefore
+        self.hasEarlier = hasEarlier
+        self.hasMore = hasMore
+        self.stale = stale
+        self.reset = reset
+        self.epoch = epoch
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        items = try values.decode([ThreadItem].self, forKey: .items)
+        nextAfter = try values.decodeIfPresent(String.self, forKey: .nextAfter)
+        prevBefore = try values.decodeIfPresent(String.self, forKey: .prevBefore)
+        hasEarlier = try values.decodeIfPresent(Bool.self, forKey: .hasEarlier) ?? false
+        hasMore = try values.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+        stale = try values.decodeIfPresent(Bool.self, forKey: .stale) ?? false
+        reset = try values.decodeIfPresent(Bool.self, forKey: .reset) ?? false
+        epoch = try values.decode(String.self, forKey: .epoch)
+    }
+}
+
+/// Which relay call produced a page; it decides which cursors the page may move.
+public enum ThreadPageKind: String, Sendable {
+    case newest, after, before, anchor
+}
+
+public struct ThreadRequest: Sendable, Equatable {
+    public let kind: ThreadPageKind
+    public let after: String?
+    public let before: String?
+    public let limit: Int
+    public let waitMs: Int
+}
+
+public enum ThreadApplyResult: Sendable, Equatable {
+    case applied
+    /// The conversation changed underneath the cache: the store is empty and must reload the newest page.
+    case restarted
+}
+
+/// The cached conversation. Items are keyed by message GUID, so a page delivered twice, a page that
+/// overlaps another, or a re-emitted edit never produces a second bubble.
+public struct ThreadStore: Codable, Sendable, Equatable {
+    public static let placeholderPrefix = "turn:"
+    public static let persistedLimit = 500
+    public static let defaultLimit = 100
+    public static let catchUpLimit = 200
+    public static let longPollMs = 6000
+
+    public private(set) var epoch: String?
+    public private(set) var after: String?
+    public private(set) var before: String?
+    public private(set) var hasEarlier = false
+    public private(set) var stale = false
+    private var byGUID: [String: ThreadItem] = [:]
+    private var moreWaiting = false
+
+    private enum CodingKeys: String, CodingKey {
+        case epoch, after, before, hasEarlier, stale, byGUID
+    }
+
+    public init() {}
+
+    /// Oldest first, ties broken by GUID, matching the relay's order.
+    public var items: [ThreadItem] {
+        byGUID.values.sorted { ($0.ts, $0.guid) < ($1.ts, $1.guid) }
+    }
+
+    public var isEmpty: Bool { byGUID.isEmpty }
+
+    /// True when the store holds an item for the Mairon turn, so a local copy of that turn is redundant.
+    public func covers(turn id: UUID) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { $0.turn?.id?.lowercased() == key }
+    }
+
+    /// True when the store holds the peer's answer to the Mairon turn.
+    public func answered(turn id: UUID) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { $0.turn?.answers?.lowercased() == key }
+    }
+
+    /// The older history has a cursor to continue from.
+    public var canLoadEarlier: Bool { hasEarlier && before != nil }
+    var needsAnchor: Bool { hasEarlier && before == nil }
+
+    public func nextRequest(limit: Int = ThreadStore.defaultLimit, longPollMs: Int = ThreadStore.longPollMs) -> ThreadRequest {
+        guard let after else {
+            return ThreadRequest(kind: .newest, after: nil, before: nil, limit: limit, waitMs: 0)
+        }
+        if moreWaiting {
+            return ThreadRequest(kind: .after, after: after, before: nil, limit: max(limit, Self.catchUpLimit), waitMs: 0)
+        }
+        if needsAnchor {
+            return ThreadRequest(kind: .anchor, after: nil, before: nil, limit: limit, waitMs: 0)
+        }
+        return ThreadRequest(kind: .after, after: after, before: nil, limit: limit, waitMs: longPollMs)
+    }
+
+    public func earlierRequest(limit: Int = ThreadStore.defaultLimit) -> ThreadRequest? {
+        guard hasEarlier, let before else { return nil }
+        return ThreadRequest(kind: .before, after: nil, before: before, limit: limit, waitMs: 0)
+    }
+
+    @discardableResult
+    public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind) -> ThreadApplyResult {
+        var kind = kind
+        if let epoch, epoch != page.epoch {
+            clear()
+            guard kind == .newest else { return .restarted }
+        }
+        if page.reset && kind == .after {
+            clear()
+            kind = .newest
+        }
+        epoch = page.epoch
+        for item in page.items {
+            // An older page never overwrites what a later delivery already updated.
+            if kind == .before, byGUID[item.guid] != nil { continue }
+            byGUID[item.guid] = item
+        }
+        dropSettledPlaceholders()
+        switch kind {
+        case .newest:
+            after = page.nextAfter
+            before = page.prevBefore
+            hasEarlier = page.hasEarlier
+            stale = page.stale
+            moreWaiting = page.hasMore
+        case .after:
+            if let next = page.nextAfter { after = next }
+            stale = page.stale
+            moreWaiting = page.hasMore
+        case .before, .anchor:
+            before = page.prevBefore
+            hasEarlier = page.hasEarlier
+        }
+        return .applied
+    }
+
+    /// Forget everything cached, e.g. after the relay rejects a cursor.
+    public mutating func clear() {
+        self = ThreadStore()
+    }
+
+    /// What is written to disk: the newest 500 items. Trimmed history is re-anchored on the next sync.
+    public func persisted() -> ThreadStore {
+        guard byGUID.count > Self.persistedLimit else { return self }
+        var copy = self
+        copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })
+        copy.before = nil
+        copy.hasEarlier = true
+        return copy
+    }
+
+    private mutating func dropSettledPlaceholders() {
+        let real = Set(byGUID.values.filter { !$0.isPlaceholder }.compactMap { $0.turn?.id?.lowercased() })
+        for item in byGUID.values where item.isPlaceholder {
+            if let id = item.turn?.id?.lowercased(), real.contains(id) { byGUID[item.guid] = nil }
+        }
+    }
+}
+
+/// Pacing for the thread poller: failures back off exponentially, an empty answer waits a beat.
+public struct ThreadBackoff: Sendable, Equatable {
+    public let base: Double
+    public let maximum: Double
+    public let idle: Double
+    public private(set) var delay: Double
+
+    public init(base: Double = 3, maximum: Double = 30, idle: Double = 0.5) {
+        self.base = base
+        self.maximum = maximum
+        self.idle = idle
+        delay = 0
+    }
+
+    public mutating func succeeded(empty: Bool) { delay = empty ? idle : 0 }
+    public mutating func failed() { delay = min(maximum, max(base, delay * 2)) }
+}
