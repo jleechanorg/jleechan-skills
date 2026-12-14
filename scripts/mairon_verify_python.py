@@ -19,7 +19,7 @@ from pathlib import Path
 OUTPUT_PREFIX = "Proposed edit for review (local inference, no provider charge):\n"
 
 RUN_TESTS = """
-import json, sys, unittest
+import importlib.util, json, sys, traceback, unittest
 from pathlib import Path
 
 test, case, output = sys.argv[1:]
@@ -27,7 +27,13 @@ sys.path.insert(0, str(Path.cwd()))
 loader = unittest.TestLoader()
 if case:
     loader.testNamePatterns = ["*" + case + "*"]
-suite = loader.discover(str(Path(test).parent), pattern=Path(test).name)
+path = Path(test)
+sys.path.insert(0, str(path.parent))
+spec = importlib.util.spec_from_file_location(path.stem, path)
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+suite = loader.loadTestsFromModule(module)
 
 class TestRun(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
@@ -35,8 +41,27 @@ class TestRun(unittest.TextTestResult):
         self.identities = []
 
     def startTest(self, test):
-        self.identities.append(test.id())
+        code = getattr(test, test._testMethodName).__code__
+        if Path(code.co_filename).resolve() != path.resolve():
+            raise RuntimeError("test method must belong to the reviewed file")
+        self.identities.append(f"{test.id()}:{code.co_firstlineno}")
         super().startTest(test)
+
+    def in_test(self, test, err):
+        code = getattr(test, test._testMethodName).__code__
+        return any(frame.f_code is code for frame, _ in traceback.walk_tb(err[2]))
+
+    def addFailure(self, test, err):
+        if self.in_test(test, err):
+            super().addFailure(test, err)
+        else:
+            self.addError(test, err)
+
+    def addSubTest(self, test, subtest, err):
+        if err is not None and not self.in_test(test, err):
+            self.addError(test, err)
+        else:
+            super().addSubTest(test, subtest, err)
 
 result = unittest.TextTestRunner(resultclass=TestRun).run(suite)
 Path(output).write_text(json.dumps({
@@ -156,7 +181,9 @@ def verify(args):
     ):
         raise ValueError("verification requires a completed local proposal")
     source = source_value.encode("utf-8")
-    report = (job.get("evidence") or [])[-1]
+    if not job.get("evidence"):
+        raise ValueError("proposal has no worker report")
+    report = job["evidence"][-1]
     output = report.get("value", {}).get("output")
     candidate = args.candidate.read_bytes()
     test = args.regression.read_bytes()

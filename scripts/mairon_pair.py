@@ -429,6 +429,9 @@ def pair(
                     return jobs
                 except StalePairingReceipt:
                     pass
+                except (OSError, PairingError):
+                    _clear_staged_pair(device, temporary, copy_to, runner)
+                    raise
             sleeper(1)
         _clear_staged_pair(device, temporary, copy_to, runner)
         raise PairingError(

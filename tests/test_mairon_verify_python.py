@@ -297,34 +297,38 @@ class T(unittest.TestCase):
         finally:
             temporary.cleanup()
 
-    def test_exact_baseline_test_passes_in_snapshot(self):
-        temporary, root, target, tests, _, args = self.make_case(candidate="value = 1")
-        calls = []
-        try:
-            tests.write_text(
-                """import unittest
-import subject
-class T(unittest.TestCase):
-    if subject.value == 0:
+    def test_setup_assertion_and_redefined_test_cannot_verify(self):
+        for body in (
+            """    def setUp(self):
+        self.assertEqual(subject.value, 1)
+    def test_value(self):
+        pass
+""",
+            """    if subject.value == 0:
         def test_value(self):
             self.fail("original failure")
     else:
         def test_value(self):
             self.assertEqual(subject.value, 1)
-"""
+""",
+        ):
+            temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
+            self.addCleanup(temp.cleanup)
+            tests.write_text(
+                "import unittest, subject\nclass T(unittest.TestCase):\n" + body
             )
+            calls = []
             with (
+                self.subTest(body=body),
                 contextlib.chdir(root),
                 patch(
                     "subprocess.check_output",
                     side_effect=self.queue_mock(args, "value = 0", "value = 1", calls),
                 ),
             ):
-                self.assertEqual(verify(args), 0)
-            self.assertEqual(calls[-1]["verification"]["outcome"], "verified")
-            self.assertEqual(target.read_text(), "value = 0")
-        finally:
-            temporary.cleanup()
+                with self.assertRaises((ValueError, RuntimeError)):
+                    verify(args)
+                self.assertEqual([call["op"] for call in calls], ["list"])
 
     def test_passing_candidate_cannot_drop_another_test(self):
         temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
