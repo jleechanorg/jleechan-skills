@@ -33,3 +33,21 @@ metadata, public documentation, and the installer.
 ## PR workflow discovery
 
 Use [.claude/skills/pr-workflow-manager/SKILL.md](.claude/skills/pr-workflow-manager/SKILL.md) as the entry point and [.claude/skills/pr-lifecycle/SKILL.md](.claude/skills/pr-lifecycle/SKILL.md) as the shared default lifecycle contract. This repository explicitly opts into its visible six-stage title/label/body workflow. Keep these references and the entry point synchronized with the contract; do not duplicate the stage rules here or in a design document. These maintenance paths and the six-stage opt-in apply to this package only; exported skills must resolve the consuming repository’s instructions without assuming it adopts this workflow.
+
+## Standing merge and rebuild authority
+
+The repository owner grants a standing approval, dated 2026-12-14: a coding agent may merge its own pull request in this repository once it judges the PR ready. No separate live merge approval is needed, whatever the PR's size. Ready means:
+
+- applicable CI passes at the exact head;
+- there are no merge conflicts;
+- one independent review (a different model or reviewer than the author) passed at that head;
+- the merge uses `--match-head-commit <head>`.
+
+After merging a change to the Mairon app (`mairon/`), rebuild and reinstall it without asking:
+
+- the macOS desktop app, with `mairon/desktop/mac/build.sh`;
+- the iOS app, as a signed device build installed with `xcrun devicectl`.
+
+Do not quit an app that is in use; stage the new bundle instead. Do not drive the phone UI, take screenshots on the phone, or launch the app on it.
+
+This grant does not cover force-pushes, history rewrites, creating or rotating credentials, production deploys, or sending messages to people. Those still need the owner.
