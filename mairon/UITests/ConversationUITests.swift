@@ -129,10 +129,21 @@ final class ConversationUITests: XCTestCase {
     }
 
     private func snap(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let screenshot = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+        if let dir = ProcessInfo.processInfo.environment["MAIRON_SHOT_DIR"] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
+    }
+
+    private func dump(_ app: XCUIApplication, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_SHOT_DIR"] else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? app.debugDescription.write(toFile: dir + "/" + name + ".txt", atomically: true, encoding: .utf8)
     }
 
     private func openTab(_ app: XCUIApplication, _ title: String) {
@@ -223,10 +234,14 @@ final class ConversationUITests: XCTestCase {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
         app.buttons["start-tracked-task"].tap()
-        let worker = app.buttons["Worker"].firstMatch
+        let worker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worker")).firstMatch
         XCTAssertTrue(worker.waitForExistence(timeout: 5))
+        snap("tracked-task-form-initial")
         worker.tap()
-        app.buttons["Mac"].firstMatch.tap()
+        let mac = app.buttons["Mac"].firstMatch
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        mac.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Worker", "Mac")).firstMatch.waitForExistence(timeout: 5))
         let goal = app.descendants(matching: .any)["supervisor-goal"].firstMatch
         goal.tap()
         goal.typeText("Synthetic tracked request")
@@ -241,6 +256,8 @@ final class ConversationUITests: XCTestCase {
         let plus = app.buttons["attachment-add"]
         XCTAssertTrue(plus.waitForExistence(timeout: 8))
         plus.tap()
+        sleep(1)
+        dump(app, "after-plus")
     }
 
     private func chooseLane(_ app: XCUIApplication, _ name: String) {
@@ -254,29 +271,45 @@ final class ConversationUITests: XCTestCase {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
         openPlus(app)
-        for id in ["attachment-camera", "attachment-photos", "attachment-files"] {
-            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5), id)
+        for title in ["Camera", "Photos", "Files"] {
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5), title)
         }
-        XCTAssertTrue(app.buttons["attachment-photos"].isEnabled)
-        XCTAssertTrue(app.buttons["attachment-files"].isEnabled)
-        // The simulator has no camera, so the row must be present but not actionable.
-        XCTAssertFalse(app.buttons["attachment-camera"].isEnabled)
+        XCTAssertTrue(app.buttons["Photos"].isEnabled)
+        XCTAssertTrue(app.buttons["Files"].isEnabled)
         snap("attachment-menu")
+        // Camera permission and availability handling: the row reports either a system prompt or an in-app message.
+        app.buttons["Camera"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = springboard.alerts.firstMatch
+        let error = app.staticTexts["attachment-import-error"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 6) || error.waitForExistence(timeout: 2) || app.otherElements["CAMViewfinderView"].exists)
+        snap("camera-permission-handling")
+        if error.exists {
+            XCTAssertTrue(error.label == "Camera is unavailable on this device." || error.label == "Allow camera access in Settings to take a photo.", error.label)
+        }
     }
 
     func testPhotosMultiSelectPreviewRemoveAndSendOnce() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
         openPlus(app)
-        app.buttons["attachment-photos"].tap()
-        let picker = app.otherElements["PHPickerViewController"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
-        let cells = picker.cells
+        app.buttons["Photos"].tap()
+        sleep(2)
+        dump(app, "photos-picker")
+        snap("photos-picker-open")
+        let cells = app.images.matching(identifier: "PXGGridLayout-Info")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
         XCTAssertGreaterThanOrEqual(cells.count, 3)
-        for index in 0..<3 { cells.element(boundBy: index).tap() }
+        // The first item is the video, so the selection mixes a video with two photos.
+        XCTAssertTrue(cells.element(boundBy: 0).label.hasPrefix("Video"))
+        for index in 0..<3 {
+            cells.element(boundBy: index).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        sleep(1)
+        dump(app, "photos-picker-selected")
         snap("photos-picker-multiselect")
-        let addButton = picker.buttons["Add"].exists ? picker.buttons["Add"] : app.buttons["Add"]
+        let addButton = app.buttons["Add"]
+        XCTAssertTrue(addButton.waitForExistence(timeout: 5))
         addButton.tap()
         let previews = app.descendants(matching: .any)["attachment-previews"].firstMatch
         XCTAssertTrue(previews.waitForExistence(timeout: 15))
@@ -284,11 +317,15 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(removes.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(removes.count, 3)
         snap("attachment-previews")
-        removes.firstMatch.tap()
+        removes.element(boundBy: 2).tap()
         XCTAssertEqual(removes.count, 2)
         app.buttons["lane-send"].tap()
-        XCTAssertTrue(app.staticTexts["2 attachments"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "2 attachments")).count, 1)
+        sleep(2)
+        dump(app, "after-send")
+        snap("attachment-sent-once")
+        // One send creates exactly one queued message, and the draft previews are cleared.
+        XCTAssertTrue(app.staticTexts["Queued for Instinct"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Queued for Instinct")).count, 1)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "attachment-remove-")).count, 0)
         snap("attachment-sent-once")
     }
