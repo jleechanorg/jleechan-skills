@@ -285,6 +285,22 @@ async def run():
         await page.get_by_text("offline queue cancellation", exact=True).wait_for()
         await page.get_by_role("button", name="Cancel").click()
         assert not await page.get_by_text("offline queue cancellation", exact=True).count()
+        # A send in the same task as a cancel must not resurrect the canceled draft.
+        await box.fill("same-task canceled")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("same-task canceled", exact=True).wait_for()
+        await box.fill("same-task kept")
+        await page.evaluate(
+            """() => {
+              [...document.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click();
+              document.querySelector(".chat-composer__send").click();
+            }"""
+        )
+        await page.get_by_text("same-task kept", exact=True).wait_for()
+        await asyncio.sleep(0.3)
+        assert not await page.get_by_text("same-task canceled", exact=True).count(), "canceled draft resurrected"
+        await page.get_by_role("button", name="Cancel").click()
+        assert not await page.get_by_text("same-task kept", exact=True).count()
         assert not sent
 
         # Image upload preview is removable before creating a send.

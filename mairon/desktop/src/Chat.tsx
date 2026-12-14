@@ -346,7 +346,16 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const threadRef = useRef(thread);
 
+  // Every writer goes through commitTurns, so the ref is always the newest turns even
+  // before React renders; a handler in the same task never builds on a stale copy.
   const turnsRef = useRef(turns);
+  const commitTurns = useCallback((change: (current: typeof turns) => typeof turns) => {
+    const current = turnsRef.current;
+    const next = change(current);
+    if (next === current) return;
+    turnsRef.current = next;
+    setTurns(next);
+  }, []);
   const mediaUrlsRef = useRef(mediaUrls);
   const filePreviewsRef = useRef(filePreviews);
   const mediaInflightRef = useRef(new Set<string>());
@@ -450,9 +459,6 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
     });
     setMediaErrors((current) => ({ ...current, [key]: true }));
   };
-  useEffect(() => {
-    turnsRef.current = turns;
-  }, [turns]);
   useEffect(() => {
     mediaUrlsRef.current = mediaUrls;
   }, [mediaUrls]);
@@ -594,7 +600,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
 
   const updateTurn = useCallback(
     (laneId: string, id: string, change: Partial<ChatTurn>) => {
-      setTurns((current) => {
+      commitTurns((current) => {
         const existing = current[laneId]?.find((turn) => turn.id === id);
         if (!existing) return current;
         return {
@@ -605,7 +611,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
         };
       });
     },
-    [],
+    [commitTurns],
   );
   const applyReceipt = useCallback(
     (laneId: string, id: string, result: TurnResponse) => {
@@ -805,7 +811,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
   const cancelQueued = (turn: ChatTurn) => {
     if (dispatching.current.has(turn.id)) return;
     queuedFiles.current.delete(turn.id);
-    setTurns((current) => ({
+    commitTurns((current) => ({
       ...current,
       [turn.lane]: current[turn.lane].filter((t) => t.id !== turn.id),
     }));
