@@ -1208,6 +1208,14 @@ class BridgeTests(unittest.TestCase):
         for lane_id in ("unlabeled", "bad", "instinct"):
             self.assertNotIn("account_name", lanes[lane_id])
             self.assertNotIn("account_email", lanes[lane_id])
+        # Labels are display-only: changing them keeps the lane revision.
+        destinations = json.loads((state / "destinations.json").read_text())
+        destinations["labeled"]["account_name"] = "Renamed Dot"
+        (state / "destinations.json").write_text(json.dumps(destinations))
+        code, again = self.post_at(url, {"op": "lanes"})
+        relabeled = {lane["id"]: lane for lane in again["lanes"]}["labeled"]
+        self.assertEqual(relabeled["account_name"], "Renamed Dot")
+        self.assertEqual(relabeled["revision"], lanes["labeled"]["revision"])
 
     def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
         state = Path(self.tmp.name)

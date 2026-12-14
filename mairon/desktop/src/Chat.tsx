@@ -1056,7 +1056,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                     : "Secure chat"}
               </Text>
               {(item.account_name || item.account_email) && (
-                <Text className="chat-lane__kind">
+                <Text className="chat-lane__account">
                   {[item.account_name, item.account_email]
                     .filter(Boolean)
                     .join(" · ")}
