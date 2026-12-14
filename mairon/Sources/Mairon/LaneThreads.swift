@@ -271,7 +271,7 @@ struct LaneThreads: View {
             if !message.text.isEmpty {
                 HStack {
                     Spacer(minLength: 40)
-                    Text(message.text)
+                    Text(ChatLinks.formatted(message.text))
                         .font(.body).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.vertical, 10)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
@@ -312,7 +312,7 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                Text(reply).font(.body).textSelection(.enabled)
+                Text(ChatLinks.formatted(reply)).font(.body).textSelection(.enabled)
                 ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
                 replyButton(message, incoming: true)
             }
@@ -472,6 +472,15 @@ struct LaneThreads: View {
             if origin.isEmpty {
                 origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
                 for lane in fixture { messagesByLane[lane.id] = [] }
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1" {
+                    messagesByLane["instinct"] = [LaneMessage(
+                        id: UUID(), laneID: "instinct", text: "Read (https://example.invalid/message).",
+                        createdAt: Date(), delivery: .replied,
+                        reply: "See https://example.invalid/reply! Leave file:///tmp/demo as text.", replyMedia: []
+                    )]
+                }
+                #endif
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
