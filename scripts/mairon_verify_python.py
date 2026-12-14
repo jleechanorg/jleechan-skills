@@ -281,9 +281,12 @@ def verify(args):
             if regression["failures"]:
                 summary = "candidate failed the focused regression"
             else:
+                baseline = run_snapshot("baseline-suite")
                 suite = run_snapshot("candidate-suite", updated)
                 if (
-                    suite["ids"].count(test_id) != 1
+                    baseline["errors"]
+                    or sorted(baseline["ids"]) != sorted(suite["ids"])
+                    or suite["ids"].count(test_id) != 1
                     or suite["errors"]
                     or suite["skipped"]
                     or suite["expected_failures"]

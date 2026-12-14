@@ -325,3 +325,27 @@ class T(unittest.TestCase):
             self.assertEqual(target.read_text(), "value = 0")
         finally:
             temporary.cleanup()
+
+    def test_passing_candidate_cannot_drop_another_test(self):
+        temp, root, _, tests, _, args = self.make_case(candidate="value = 1")
+        self.addCleanup(temp.cleanup)
+        tests.write_text("""import unittest
+import subject
+class T(unittest.TestCase):
+    def test_value(self):
+        self.assertEqual(subject.value, 1)
+    if subject.value == 0:
+        def test_existing(self):
+            pass
+""")
+        calls = []
+        with (
+            contextlib.chdir(root),
+            patch(
+                "subprocess.check_output",
+                side_effect=self.queue_mock(args, "value = 0", "value = 1", calls),
+            ),
+            self.assertRaisesRegex(RuntimeError, "suite collection"),
+        ):
+            verify(args)
+        self.assertEqual([call["op"] for call in calls], ["list"])
