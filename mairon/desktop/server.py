@@ -148,7 +148,7 @@ def _validate_chat(body: dict) -> tuple[str, int]:
     elif op in ("send", "status", "media"):
         allowed = {"op", "id", "lane"}
         if op == "send":
-            allowed.update(("text", "attachment", "revision"))
+            allowed.update(("text", "attachment", "attachments", "revision", "reply_to"))
         elif op == "media":
             allowed.add("attachment")
         if op == "status":
@@ -161,11 +161,28 @@ def _validate_chat(body: dict) -> tuple[str, int]:
             text = body.get("text", "")
             if not isinstance(text, str) or len(text) > 12_000:
                 raise ValueError
-            attachment = body.get("attachment")
-            if attachment is None:
-                if not text.strip():
+            if "reply_to" in body:
+                target = body["reply_to"]
+                if (
+                    not isinstance(target, dict)
+                    or set(target) != {"lane", "kind", "id"}
+                    or target["lane"] != lane
+                    or target["kind"] not in ("message_id", "reply_id")
+                    or not isinstance(target["id"], str)
+                    or not target["id"].strip()
+                    or len(target["id"]) > 512
+                ):
+                    raise ValueError
+            if "attachments" in body:
+                uploads = body["attachments"]
+                if "attachment" in body or not isinstance(uploads, list) or not 1 <= len(uploads) <= 10:
                     raise ValueError
             else:
+                uploads = [body["attachment"]] if "attachment" in body else []
+            if not uploads and not text.strip():
+                raise ValueError
+            remaining = MAX_MEDIA_UPLOAD
+            for attachment in uploads:
                 if (
                     not isinstance(attachment, dict)
                     or set(attachment) != {"name", "kind", "data"}
@@ -182,8 +199,9 @@ def _validate_chat(body: dict) -> tuple[str, int]:
                     decoded = base64.b64decode(attachment["data"], validate=True)
                 except (ValueError, binascii.Error) as exc:
                     raise ValueError from exc
-                if not decoded or len(decoded) > MAX_MEDIA_UPLOAD:
+                if not decoded or len(decoded) > remaining:
                     raise ValueError
+                remaining -= len(decoded)
                 mime = (
                     mimetypes.guess_type(attachment["name"])[0]
                     or "application/octet-stream"

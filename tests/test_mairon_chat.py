@@ -87,6 +87,18 @@ class FakeHTTPS:
         self.calls = []
         self.texts = {}
         self.media_mime = "image/png"
+        self.supports_attachments = False
+        self.supports_multiple_attachments = False
+        self.attachment_kinds = None
+        self.threaded_replies = False
+        self.message_id_override = None
+        self.reply_id_override = None
+
+    def message_id(self, identifier):
+        return self.message_id_override or "message-" + identifier
+
+    def reply_id(self, identifier):
+        return self.reply_id_override or "reply-" + identifier
 
     def request(self, body, timeout=8):
         self.calls.append(dict(body))
@@ -96,7 +108,10 @@ class FakeHTTPS:
             return {
                 "ok": True,
                 "lane": body["lane"],
-                "attachments": getattr(self, "supports_attachments", False),
+                "attachments": self.supports_attachments,
+                "multiple_attachments": self.supports_multiple_attachments,
+                "attachment_kinds": self.attachment_kinds,
+                "threaded_replies": self.threaded_replies,
             }
         if body["op"] == "send":
             self.texts[body["id"]] = body["text"]
@@ -106,6 +121,8 @@ class FakeHTTPS:
                 "text": body["text"],
                 "reply": None,
                 "state": "pending",
+                "message_id": self.message_id(body["id"]),
+                "reply_id": self.reply_id(body["id"]),
             }
         if body["op"] == "status":
             return {
@@ -115,6 +132,8 @@ class FakeHTTPS:
                 "reply": "Hi there",
                 "state": "replied",
                 "media": [{"id": "remote-file", "kind": "file", "label": None}],
+                "message_id": self.message_id(body["id"]),
+                "reply_id": self.reply_id(body["id"]),
             }
         raise AssertionError(body["op"])
 
@@ -157,7 +176,9 @@ class BridgeTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.load(error)
 
-    def start_additional(self, factory, peer=PEER, runner=None, attachment_root=None):
+    def start_additional(
+        self, factory, peer=PEER, runner=None, attachment_root=None, dot_factory=None
+    ):
         from http.server import ThreadingHTTPServer
 
         server = ThreadingHTTPServer(
@@ -169,6 +190,7 @@ class BridgeTests(unittest.TestCase):
                 runner or self.runner,
                 https_factory=factory,
                 attachment_root=attachment_root,
+                dot_factory=dot_factory,
             ),
         )
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -404,6 +426,9 @@ class BridgeTests(unittest.TestCase):
 
         def runner(command, **kwargs):
             if command[1] == "send" and "--file" in command:
+                self.assertEqual(command[2:6], ["--chat-id", "7", "--service", "imessage"])
+                self.assertEqual(command.count("--file"), 1)
+                self.assertNotIn("--to", command)
                 path = Path(command[command.index("--file") + 1])
                 text = command[command.index("--text") + 1]
                 self.assertTrue(path.exists())
@@ -550,6 +575,287 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertNotIn(encoded, (state / "chat-ledger.json").read_text())
 
+    def test_mixed_https_attachments_use_one_turn_and_keep_order_on_retry(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "vision": {
+                "kind": "https", "name": "Vision",
+                "endpoint": "https://vision.example", "credential": "remote.key",
+            }
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = True
+        remote.supports_multiple_attachments = True
+        remote.attachment_kinds = ["image", "video", "file"]
+        url = self.start_additional(lambda *_: remote)
+        body = {
+            "op": "send", "lane": "vision", "id": UPLOAD_IDS[1],
+            "text": "Compare these",
+            "attachments": [
+                {"name": "front.png", "kind": "image",
+                 "data": base64.b64encode(b"front").decode("ascii")},
+                {"name": "walkthrough.mp4", "kind": "video",
+                 "data": base64.b64encode(b"walkthrough").decode("ascii")},
+                {"name": "notes.pdf", "kind": "file",
+                 "data": base64.b64encode(b"notes").decode("ascii")},
+            ],
+        }
+        code, sent = self.post_at(url, body)
+        self.assertEqual((code, sent["state"], sent["text"]), (200, "pending", "Compare these"))
+        self.assertEqual(sent["id"], UPLOAD_IDS[1])
+        first_send = remote.calls[1]
+        self.assertEqual(first_send["op"], "send")
+        self.assertEqual(first_send["id"], UPLOAD_IDS[1])
+        self.assertEqual(first_send["attachments"], body["attachments"])
+        retry_code, retry = self.post_at(url, body)
+        self.assertEqual((retry_code, retry["id"]), (200, UPLOAD_IDS[1]))
+        self.assertEqual([call["op"] for call in remote.calls], ["ping", "send", "status"])
+        self.assertFalse(self.runner.sent)
+        ledger = json.loads((state / "chat-ledger.json").read_text())
+        signature = ledger["vision:" + UPLOAD_IDS[1]]["upload"]
+        self.assertEqual([entry[:2] for entry in signature], [
+            ["front.png", "image"], ["walkthrough.mp4", "video"], ["notes.pdf", "file"]
+        ])
+
+    def test_mixed_upload_rejected_before_dispatch_without_explicit_capabilities(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "codex": {
+                "kind": "https", "name": "Codex",
+                "endpoint": "https://codex.example", "credential": "remote.key",
+            }
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = True
+        remote.supports_multiple_attachments = True
+        remote.attachment_kinds = ["image"]
+        url = self.start_additional(lambda *_: remote)
+        body = {
+            "op": "send", "lane": "codex", "id": UPLOAD_IDS[2], "text": "",
+            "attachments": [
+                {"name": "photo.png", "kind": "image",
+                 "data": base64.b64encode(b"photo").decode("ascii")},
+                {"name": "clip.mp4", "kind": "video",
+                 "data": base64.b64encode(b"clip").decode("ascii")},
+            ],
+        }
+        code, result = self.post_at(url, body)
+        self.assertEqual(code, 422)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual(result["id"], UPLOAD_IDS[2])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+        self.assertFalse(self.runner.sent)
+        self.assertFalse((state / "chat-ledger.json").exists())
+
+    def test_instinct_and_dot_reject_multi_uploads_without_dispatch(self):
+        attachments = [
+            {"name": "a.png", "kind": "image",
+             "data": base64.b64encode(b"a").decode("ascii")},
+            {"name": "b.png", "kind": "image",
+             "data": base64.b64encode(b"b").decode("ascii")},
+        ]
+        instinct_url = self.start_additional(None)
+        code, result = self.post_at(instinct_url, {
+            "op": "send", "lane": "instinct", "id": UPLOAD_IDS[3],
+            "text": "two images", "attachments": attachments,
+        })
+        self.assertEqual(code, 422, result)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual(self.runner.sent, [])
+        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
+
+        state = Path(self.tmp.name)
+        (state / "destinations.json").write_text(json.dumps({
+            "dotlane": {"kind": "dot", "name": "Dot lane", "account": "example"}
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = True
+        remote.supports_multiple_attachments = False
+        remote.attachment_kinds = ["image", "video", "file"]
+        url = self.start_additional(
+            None, dot_factory=lambda _state, _lane: remote
+        )
+        code, result = self.post_at(url, {
+            "op": "send", "lane": "dotlane", "id": UPLOAD_IDS[4],
+            "text": "two images", "attachments": attachments,
+        })
+        self.assertEqual(code, 422, (result, remote.calls))
+        self.assertTrue(result["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+        self.assertEqual(self.runner.sent, [])
+
+    def test_reply_to_requires_same_lane_known_id_and_capability(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "threaded": {
+                "kind": "https", "name": "Threaded",
+                "endpoint": "https://threaded.example", "credential": "remote.key",
+            },
+            "plain": {
+                "kind": "https", "name": "Plain",
+                "endpoint": "https://plain.example", "credential": "remote.key",
+            },
+        }))
+        threaded = FakeHTTPS()
+        threaded.threaded_replies = True
+        plain = FakeHTTPS()
+        url = self.start_additional(
+            lambda endpoint, _token: threaded if "threaded" in endpoint else plain
+        )
+        first_id = UPLOAD_IDS[0]
+        code, first = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": first_id, "text": "first",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(first["message_id"], "message-" + first_id)
+        self.assertEqual(first["reply_id"], "reply-" + first_id)
+
+        reply_id = {
+            "lane": "threaded", "kind": "reply_id", "id": "reply-" + first_id,
+        }
+        second_id = UPLOAD_IDS[1]
+        code, second = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": second_id, "text": "follow up",
+            "reply_to": reply_id,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(threaded.calls[-1]["reply_to"], reply_id)
+        self.assertEqual(second["id"], second_id)
+
+        cross = {"lane": "plain", "kind": "message_id", "id": first["message_id"]}
+        before = len(plain.calls)
+        code, response = self.post_at(url, {
+            "op": "send", "lane": "plain", "id": UPLOAD_IDS[2], "text": "cross",
+            "reply_to": cross,
+        })
+        self.assertEqual(code, 409)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual(len(plain.calls), before)
+
+        code, response = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": UPLOAD_IDS[3], "text": "unknown",
+            "reply_to": {"lane": "threaded", "kind": "message_id", "id": "invented"},
+        })
+        self.assertEqual(code, 409)
+        self.assertEqual(len([call for call in threaded.calls if call["op"] == "send"]), 2)
+
+        plain_original_id = UPLOAD_IDS[4]
+        code, plain_original = self.post_at(url, {
+            "op": "send", "lane": "plain", "id": plain_original_id, "text": "original",
+        })
+        self.assertEqual(code, 200)
+        before = len(plain.calls)
+        code, response = self.post_at(url, {
+            "op": "send", "lane": "plain", "id": MESSAGE_ID, "text": "unsupported",
+            "reply_to": {
+                "lane": "plain", "kind": "message_id",
+                "id": plain_original["message_id"],
+            },
+        })
+        self.assertEqual(code, 422)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual(len(plain.calls), before + 1)  # one capability ping, no send
+
+    def test_mac_sender_rejects_mixed_and_native_replies_without_downgrade(self):
+        code, result = self.post({"op": "lanes"})
+        self.assertEqual(code, 200)
+        lane = next(item for item in result["lanes"] if item["id"] == "instinct")
+        self.assertTrue(lane["attachments"])
+        self.assertFalse(lane["multiple_attachments"])
+        self.assertFalse(lane["threaded_replies"])
+        files = [
+            {"name": "photo.png", "kind": "image", "data": "YQ=="},
+            {"name": "clip.mp4", "kind": "video", "data": "Yg=="},
+        ]
+        target = {"lane": "instinct", "kind": "reply_id", "id": "original-guid"}
+        for identifier, payload in zip(UPLOAD_IDS, [
+            {"attachments": files}, {"reply_to": target},
+            {"reply_to": target, "attachments": files},
+            {"reply_to": target, "attachment": files[0]},
+        ]):
+            with self.subTest(identifier=identifier):
+                request = {"op": "send", "lane": "instinct", "id": identifier,
+                           "revision": lane["revision"], "text": "Follow up", **payload}
+                for _ in range(2):
+                    code, result = self.post(request)
+                    self.assertEqual(code, 422, result)
+                    self.assertTrue(result["not_sent"])
+                    self.assertEqual((result["lane"], result["id"]), ("instinct", identifier))
+                    self.assertIn("Mac sender", result["error"])
+                    self.assertIn("replies" if "reply_to" in payload else "attachment", result["error"])
+        self.assertFalse(self.runner.sent)
+        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
+
+    def test_instinct_reply_to_is_rejected_without_native_support(self):
+        code, response = self.post({
+            "op": "send", "lane": "instinct", "id": UPLOAD_IDS[4], "text": "follow up",
+            "reply_to": {
+                "lane": "instinct", "kind": "reply_id", "id": "server-issued-id",
+            },
+        })
+        self.assertEqual(code, 422)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual(response["id"], UPLOAD_IDS[4])
+        self.assertEqual(self.runner.sent, [])
+        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
+
+    def test_reply_to_rejects_ambiguous_ids_and_changed_destination(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        config = {
+            "threaded": {
+                "kind": "https", "name": "Threaded",
+                "endpoint": "https://threaded.example", "credential": "remote.key",
+            }
+        }
+        (state / "destinations.json").write_text(json.dumps(config))
+        remote = FakeHTTPS()
+        remote.threaded_replies = True
+        remote.message_id_override = "shared-provider-id"
+        url = self.start_additional(lambda *_: remote)
+        for identifier in UPLOAD_IDS[:2]:
+            code, _ = self.post_at(url, {
+                "op": "send", "lane": "threaded", "id": identifier, "text": "same",
+            })
+            self.assertEqual(code, 200)
+        count = len(remote.calls)
+        code, result = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": UPLOAD_IDS[2], "text": "ambiguous",
+            "reply_to": {
+                "lane": "threaded", "kind": "message_id", "id": "shared-provider-id",
+            },
+        })
+        self.assertEqual(code, 409)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual(len(remote.calls), count)
+
+        remote.message_id_override = None
+        current_id = UPLOAD_IDS[3]
+        code, original = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": current_id, "text": "route-bound",
+        })
+        self.assertEqual(code, 200)
+        changed = {
+            "threaded": {
+                "kind": "https", "name": "Threaded",
+                "endpoint": "https://changed.example", "credential": "remote.key",
+            }
+        }
+        (state / "destinations.json").write_text(json.dumps(changed))
+        count = len(remote.calls)
+        code, result = self.post_at(url, {
+            "op": "send", "lane": "threaded", "id": MESSAGE_ID, "text": "new route",
+            "reply_to": {
+                "lane": "threaded", "kind": "message_id", "id": original["message_id"],
+            },
+        })
+        self.assertEqual(code, 409)
+        self.assertTrue(result["not_sent"])
+        self.assertEqual(len(remote.calls), count)
+
     def test_long_poll_wakes_on_exact_turn_without_blocking_write(self):
         import time
 
@@ -603,6 +909,29 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.post({"op": "ping"}), (200, {"ok": True}))
         code, _ = self.post({"op": "send", "id": "invalid", "text": "hello"})
         self.assertEqual(code, 400)
+
+    def test_ping_preserves_remote_capabilities_and_instinct_compatibility(self):
+        self.assertEqual(self.post({"op": "ping"}), (200, {"ok": True}))
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "remote": {
+                "kind": "https", "name": "Remote",
+                "endpoint": "https://remote.example", "credential": "remote.key",
+            }
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = True
+        remote.supports_multiple_attachments = True
+        remote.attachment_kinds = ["image"]
+        remote.threaded_replies = True
+        url = self.start_additional(lambda *_: remote)
+        code, capabilities = self.post_at(url, {"op": "ping", "lane": "remote"})
+        self.assertEqual(code, 200)
+        self.assertTrue(capabilities["attachments"])
+        self.assertTrue(capabilities["multiple_attachments"])
+        self.assertEqual(capabilities["attachment_kinds"], ["image"])
+        self.assertTrue(capabilities["threaded_replies"])
 
     def test_group_chat_is_never_selected(self):
         def group_only(command, **_kwargs):

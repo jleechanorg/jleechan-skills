@@ -8,11 +8,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from mairon_upload import (
+    MAX_ATTACHMENTS,
     MAX_ATTACHMENT_BYTES,
     UploadError,
     decode_attachment,
+    decode_attachments,
     private_file,
+    supports_attachment_kinds,
     supports_attachments,
+    supports_multiple_attachments,
+    upload_signature,
 )
 
 
@@ -84,6 +89,71 @@ class UploadTests(unittest.TestCase):
         for response in ({"ok": True}, {"attachments": False}, None, True):
             with self.subTest(response=response):
                 self.assertFalse(supports_attachments(response))
+
+    def test_ordered_multi_upload_preserves_hashes_and_aggregate_limit(self):
+        uploads = decode_attachments([
+            {"name": "one.png", "kind": "image",
+             "data": base64.b64encode(b"first").decode("ascii")},
+            {"name": "two.mp4", "kind": "video",
+             "data": base64.b64encode(b"second").decode("ascii")},
+        ])
+        self.assertEqual([upload.name for upload in uploads], ["one.png", "two.mp4"])
+        self.assertEqual(
+            upload_signature(uploads),
+            [
+                ["one.png", "image", hashlib.sha256(b"first").hexdigest()],
+                ["two.mp4", "video", hashlib.sha256(b"second").hexdigest()],
+            ],
+        )
+        with self.assertRaises(UploadError):
+            decode_attachments([])
+        with self.assertRaises(UploadError):
+            decode_attachments([{"name": "x.bin", "kind": "file", "data": "eA=="}]
+                               * (MAX_ATTACHMENTS + 1))
+
+    def test_multi_and_kind_capabilities_are_explicit(self):
+        caps = {
+            "attachments": True,
+            "multiple_attachments": True,
+            "attachment_kinds": ["image", "video"],
+        }
+        uploads = decode_attachments([
+            {"name": "one.png", "kind": "image",
+             "data": base64.b64encode(b"first").decode("ascii")},
+            {"name": "two.mp4", "kind": "video",
+             "data": base64.b64encode(b"second").decode("ascii")},
+        ])
+        self.assertTrue(supports_attachments(caps))
+        self.assertTrue(supports_multiple_attachments(caps))
+        self.assertTrue(supports_attachment_kinds(caps, uploads))
+        self.assertFalse(supports_multiple_attachments({"attachments": True}))
+        self.assertTrue(
+            supports_attachment_kinds(
+                {"attachments": True}, [uploads[0]]
+            )
+        )
+        self.assertFalse(
+            supports_attachment_kinds(
+                {**caps, "attachment_kinds": ["image"]}, uploads
+            )
+        )
+
+    def test_aggregate_size_limit_is_strict(self):
+        import mairon_upload
+
+        original_limit = mairon_upload.MAX_ATTACHMENT_BYTES
+        try:
+            mairon_upload.MAX_ATTACHMENT_BYTES = 8
+            values = [
+                {"name": "one.bin", "kind": "file",
+                 "data": base64.b64encode(b"12345").decode("ascii")},
+                {"name": "two.bin", "kind": "file",
+                 "data": base64.b64encode(b"6789").decode("ascii")},
+            ]
+            with self.assertRaises(UploadError):
+                decode_attachments(values)
+        finally:
+            mairon_upload.MAX_ATTACHMENT_BYTES = original_limit
 
 
 if __name__ == "__main__":

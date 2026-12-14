@@ -128,7 +128,8 @@ def _decision_requests(
     for item in value:
         if (
             not isinstance(item, dict)
-            or set(item) != {"repository", "number", "head", "ownerType", "owner", "state"}
+            or set(item)
+            != {"repository", "number", "head", "ownerType", "owner", "state"}
             or not isinstance(item["repository"], str)
             or item["repository"] not in repositories
             or isinstance(item["number"], bool)
@@ -275,6 +276,24 @@ def _history_for_cards(root: Path) -> list[dict[str, Any]]:
     return [item for _, item in entries]
 
 
+def _recorded_decision(
+    history: list[dict[str, Any]],
+    repository: str,
+    number: int,
+    head: str,
+    workflow: str,
+) -> dict[str, Any] | None:
+    matching = [
+        item
+        for item in history
+        if item["repository"] == repository
+        and item["number"] == number
+        and item["head"].lower() == head.lower()
+        and item.get("workflow") == workflow
+    ]
+    return matching[-1] if matching else None
+
+
 def _media_for_cards(
     root: Path, repositories: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
@@ -414,7 +433,8 @@ def _list_cards(
                 "workflow": _safe_text(settings["workflow"], 120),
                 "decisions": settings["decisions"],
                 "needsDecision": (
-                    pr.get("isDraft") is False
+                    settings["decisions"]
+                    and pr.get("isDraft") is False
                     and (repository, number, head.lower()) in decision_requests
                 ),
                 "evidence": evidence,
@@ -427,7 +447,10 @@ def _list_cards(
 
 
 def _reviews(
-    state: Path, root: Path, repositories: dict[str, dict[str, Any]]
+    state: Path,
+    root: Path,
+    repositories: dict[str, dict[str, Any]],
+    decision_transports: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cards: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -453,7 +476,51 @@ def _reviews(
         entry = latest.get((card["repository"], card["number"], card["head"]))
         if entry and entry.get("workflow", card["workflow"]) == card["workflow"]:
             card["decision"] = entry["action"]
-    return {"cards": cards, "history": history[:100], "errors": errors}
+    # Alert only from a complete, current review snapshot. A failed or partial
+    # refresh must not create an alert from stale or ambiguous request state.
+    try:
+        if not errors:
+            try:
+                from .mairon_decision_delivery import DecisionDeliveryError, synchronize
+            except ImportError:
+                from mairon_decision_delivery import DecisionDeliveryError, synchronize
+            open_decisions = [
+                {
+                    "repository": card["repository"],
+                    "number": card["number"],
+                    "head": card["head"],
+                }
+                for card in cards
+                if (
+                    card.get("decisions") is True
+                    and card.get("needsDecision") is True
+                    and card.get("decision") is None
+                )
+            ]
+            pending = synchronize(root, open_decisions, decision_transports)
+        else:
+            try:
+                from .mairon_decision_delivery import (
+                    DecisionDeliveryError,
+                    pending_decisions,
+                )
+            except ImportError:
+                from mairon_decision_delivery import (
+                    DecisionDeliveryError,
+                    pending_decisions,
+                )
+            pending = pending_decisions(root)
+    except (DecisionDeliveryError, OSError, ValueError):
+        # Delivery bookkeeping must never hide review cards or mark a decision
+        # delivered. The next complete refresh can safely reconcile it.
+        errors.append("Local decision delivery status is unavailable")
+        pending = []
+    return {
+        "cards": cards,
+        "history": history[:100],
+        "errors": errors,
+        "pending_decisions": pending,
+    }
 
 
 def _decide(
@@ -488,9 +555,26 @@ def _decide(
     decision_requests, errors = _decision_requests(root, repositories)
     request_key = (repository, number, head.lower())
     if errors:
-        raise ReviewError(409, "Explicit decision request needs repair. Refresh the review card.")
+        raise ReviewError(
+            409, "Explicit decision request needs repair. Refresh the review card."
+        )
     if request_key not in decision_requests:
-        raise ReviewError(409, "No unresolved human decision request exists for this revision")
+        existing = _recorded_decision(
+            _read_history(_history_path(root)),
+            repository,
+            number,
+            head,
+            _safe_text(repositories[repository]["workflow"], 120),
+        )
+        if existing:
+            return 200, {
+                "ok": True,
+                "already_recorded": True,
+                "decision": existing["action"],
+            }
+        raise ReviewError(
+            409, "No unresolved human decision request exists for this revision"
+        )
     try:
         pr = _run_gh("api", f"repos/{repository}/pulls/{number}")
     except ReviewError as exc:
@@ -515,6 +599,23 @@ def _decide(
                 409, "Repository rules changed while checking the revision"
             )
         history = _read_history(history_path)
+        # History is the durable action record. Check it before trusting the
+        # request file because the process may have stopped after writing history
+        # but before marking the request resolved, or the exact request may later
+        # be recreated by configuration repair.
+        existing = _recorded_decision(
+            history,
+            repository,
+            number,
+            head,
+            _safe_text(repositories[repository]["workflow"], 120),
+        )
+        if existing:
+            return 200, {
+                "ok": True,
+                "already_recorded": True,
+                "decision": existing["action"],
+            }
         # The request may have been resolved or replaced while GitHub was checked.
         fresh_requests, errors = _decision_requests(root, repositories)
         if errors or request_key not in fresh_requests:
@@ -530,7 +631,9 @@ def _decide(
             or not isinstance(current_pr.get("head"), dict)
             or current_pr["head"].get("sha") != head
         ):
-            raise ReviewError(409, "Pull request is closed, draft, or its head has changed")
+            raise ReviewError(
+                409, "Pull request is closed, draft, or its head has changed"
+            )
         history.append(
             {
                 "repository": repository,
@@ -545,14 +648,33 @@ def _decide(
         request_path = root / "decision-requests.json"
         request_rows = json.loads(request_path.read_text())
         for item in request_rows:
-            if (item["repository"], item["number"], item["head"].lower()) == request_key:
+            if (
+                item["repository"],
+                item["number"],
+                item["head"].lower(),
+            ) == request_key:
                 item["state"] = "resolved"
                 break
         _write_json_array(request_path, request_rows)
+    # The decision is already durably recorded. Closing the alert record is
+    # best-effort so a damaged notification journal cannot undo the decision.
+    try:
+        try:
+            from .mairon_decision_delivery import DecisionDeliveryError, resolve
+        except ImportError:
+            from mairon_decision_delivery import DecisionDeliveryError, resolve
+        resolve(root, repository, number, head)
+    except (DecisionDeliveryError, OSError):
+        pass
     return 200, {"ok": True}
 
 
-def handle(state: Path, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+def handle(
+    state: Path,
+    body: dict[str, Any],
+    *,
+    decision_transports: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
     """Handle an authenticated bridge request without writing to GitHub."""
     try:
         if not isinstance(body, dict):
@@ -563,7 +685,7 @@ def handle(state: Path, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if operation == "reviews":
             if set(body) != {"op"}:
                 raise ReviewError(400, "Unexpected review request fields")
-            return 200, _reviews(Path(state), root, repositories)
+            return 200, _reviews(Path(state), root, repositories, decision_transports)
         if operation == "decide":
             if set(body) - {"workflow"} != {
                 "op",

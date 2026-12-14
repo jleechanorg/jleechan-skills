@@ -42,9 +42,13 @@ final class InstinctChatTests: XCTestCase {
         let legacyTurn = try InstinctChatClient.decode(json, id: id, text: "Hello?", lane: "review")
         XCTAssertNil(legacyTurn.lane)
         XCTAssertNil(legacyTurn.media)
-        let mediaTurn = try JSONSerialization.data(withJSONObject: ["id":id.uuidString,"text":"Hello?","reply":"Hi","state":"replied","lane":"review","media":[["id":"pic-1","kind":"image","label":"after"]]])
+        XCTAssertNil(legacyTurn.messageID)
+        XCTAssertNil(legacyTurn.replyID)
+        let mediaTurn = try JSONSerialization.data(withJSONObject: ["id":id.uuidString,"text":"Hello?","reply":"Hi","state":"replied","lane":"review","media":[["id":"pic-1","kind":"image","label":"after"]],"message_id":"out-1","reply_id":"in-2"])
         let decoded = try InstinctChatClient.decode(mediaTurn, id: id, text: "Hello?", lane: "review")
         XCTAssertEqual(decoded.media, [ChatMedia(id: "pic-1", kind: "image", label: "after")])
+        XCTAssertEqual(decoded.messageID, "out-1")
+        XCTAssertEqual(decoded.replyID, "in-2")
         let badMediaTurn = try JSONSerialization.data(withJSONObject: ["id":id.uuidString,"text":"Hello?","reply":"Hi","state":"replied","lane":"review","media":[["id":"sound-1","kind":"audio"]]])
         XCTAssertThrowsError(try InstinctChatClient.decode(badMediaTurn, id: id, text: "Hello?", lane: "review"))
     }
@@ -58,10 +62,33 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertEqual(lanes.map(\.id), ["instinct", "review"])
         XCTAssertEqual(lanes[0], ChatLane(id: "instinct", name: "Instinct", kind: "messages", online: true))
         XCTAssertNil(lanes[0].attachments)
+        XCTAssertNil(lanes[0].multipleAttachments)
+        XCTAssertNil(lanes[0].attachmentKinds)
+        XCTAssertNil(lanes[0].threadedReplies)
         let attachmentLaneData = try JSONSerialization.data(withJSONObject: ["lanes":[
-            ["id":"vision","name":"Vision","kind":"assistant","online":true,"attachments":true]
+            ["id":"vision","name":"Vision","kind":"assistant","online":true,
+             "attachments":true,"multiple_attachments":false,"threaded_replies":false]
         ]])
-        XCTAssertEqual(try InstinctChatClient.decodeLanes(attachmentLaneData)[0].attachments, true)
+        let attachmentLane = try XCTUnwrap(InstinctChatClient.decodeLanes(attachmentLaneData).first)
+        XCTAssertEqual(attachmentLane.attachments, true)
+        XCTAssertEqual(attachmentLane.multipleAttachments, false)
+        XCTAssertEqual(attachmentLane.threadedReplies, false)
+        let multiUploadLaneData = try JSONSerialization.data(withJSONObject: ["lanes":[
+            ["id":"mac","name":"Mac","kind":"https","online":true,
+             "attachments":true,"multiple_attachments":true,
+             "attachment_kinds":["image","video","file"],
+             "threaded_replies":true,"revision":"r1"]
+        ]])
+        let multiUploadLane = try XCTUnwrap(InstinctChatClient.decodeLanes(multiUploadLaneData).first)
+        XCTAssertTrue(multiUploadLane.multipleAttachments == true)
+        XCTAssertEqual(multiUploadLane.attachmentKinds, ["image", "video", "file"])
+        XCTAssertEqual(multiUploadLane.revision, "r1")
+        XCTAssertTrue(multiUploadLane.threadedReplies == true)
+        let badKinds = try JSONSerialization.data(withJSONObject: ["lanes":[
+            ["id":"mac","name":"Mac","kind":"https","online":true,
+             "attachment_kinds":["image","script"]]
+        ]])
+        XCTAssertThrowsError(try InstinctChatClient.decodeLanes(badKinds))
         XCTAssertThrowsError(try InstinctChatClient.decodeLanes(JSONSerialization.data(withJSONObject: ["lanes":[
             ["id":"same","name":"One","kind":"messages","online":true],
             ["id":"same","name":"Two","kind":"assistant","online":false]
@@ -120,6 +147,108 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "safe.bin", kind: "audio", data: bytes)))
         XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "safe.bin", kind: "file", data: Data())))
         XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "large.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes + 1))))
+    }
+
+    func testMixedMultiUploadEncodingAndLimits() throws {
+        let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
+        let id = UUID()
+        let uploads = [
+            ChatUpload(name: "note.txt", kind: "file", data: Data("notes".utf8)),
+            ChatUpload(name: "photo.png", kind: "image", data: Data([0, 1, 2])),
+            ChatUpload(name: "clip.mov", kind: "video", data: Data([3, 4, 5])),
+        ]
+        let target = ChatReplyTarget(lane: "review", kind: "reply_id", id: "original-reply")
+        let request = try client.request(
+            id: id,
+            text: "context",
+            lane: "review",
+            attachments: uploads,
+            revision: "candidate-1",
+            replyTo: target
+        )
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+        )
+        XCTAssertEqual(body["op"] as? String, "send")
+        XCTAssertEqual(body["id"] as? String, id.uuidString.lowercased())
+        XCTAssertEqual(body["lane"] as? String, "review")
+        XCTAssertEqual(body["text"] as? String, "context")
+        XCTAssertEqual(body["revision"] as? String, "candidate-1")
+        XCTAssertEqual(
+            body["reply_to"] as? [String: String],
+            ["lane": "review", "kind": "reply_id", "id": "original-reply"]
+        )
+        XCTAssertNil(body["attachment"])
+        let encoded = try XCTUnwrap(body["attachments"] as? [[String: String]])
+        XCTAssertEqual(encoded.count, uploads.count)
+        XCTAssertEqual(encoded.map { $0["name"] ?? "" }, uploads.map(\.name))
+        XCTAssertEqual(encoded.map { $0["kind"] ?? "" }, uploads.map(\.kind))
+        XCTAssertEqual(encoded.map { $0["data"] ?? "" }, uploads.map { $0.data.base64EncodedString() })
+
+        let arraySingle = try client.request(id: id, text: "", attachments: [uploads[0]])
+        let singleBody = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(arraySingle.httpBody)) as? [String: Any]
+        )
+        XCTAssertNotNil(singleBody["attachment"])
+        XCTAssertNil(singleBody["attachments"])
+
+        let messageTargetRequest = try client.request(
+            id: id,
+            text: "follow-up",
+            lane: "review",
+            attachments: [],
+            replyTo: ChatReplyTarget(lane: "review", kind: "message_id", id: "outgoing-message")
+        )
+        let messageTargetBody = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(messageTargetRequest.httpBody)) as? [String: Any]
+        )
+        XCTAssertEqual(
+            messageTargetBody["reply_to"] as? [String: String],
+            ["lane": "review", "kind": "message_id", "id": "outgoing-message"]
+        )
+
+        let ten = try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 10))
+        let tenBody = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(ten.httpBody)) as? [String: Any]
+        )
+        XCTAssertEqual((tenBody["attachments"] as? [[String: String]])?.count, 10)
+        XCTAssertThrowsError(
+            try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 11))
+        )
+        XCTAssertThrowsError(try client.request(id: id, text: "", attachments: []))
+        XCTAssertThrowsError(try client.request(id: id, text: nil, attachments: uploads))
+        XCTAssertThrowsError(
+            try client.request(
+                id: id,
+                text: "reply",
+                lane: "review",
+                attachments: [],
+                replyTo: ChatReplyTarget(lane: "mac", kind: "reply_id", id: "target")
+            )
+        )
+        XCTAssertThrowsError(
+            try client.request(
+                id: id,
+                text: "reply",
+                lane: "review",
+                attachments: [],
+                replyTo: ChatReplyTarget(lane: "review", kind: "unknown", id: "target")
+            )
+        )
+        XCTAssertThrowsError(
+            try client.request(
+                id: id,
+                text: nil,
+                lane: "review",
+                replyTo: ChatReplyTarget(lane: "review", kind: "message_id", id: "target")
+            )
+        )
+        XCTAssertThrowsError(
+            try client.request(id: id, text: "batch", attachments: [
+                ChatUpload(name: "large-a.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes / 2 + 1)),
+                ChatUpload(name: "large-b.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes / 2 + 1)),
+            ])
+        )
     }
 
     func testOnlyMatchingNotSent503MarksSendAsUnsent() throws {

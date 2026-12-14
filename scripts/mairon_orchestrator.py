@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
+import hashlib
 import hmac
 import json
 import logging
@@ -20,8 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-MAX_BODY = 32768
+MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
+MAX_ATTACHMENTS = 10
+MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
 
 
 class AdapterError(Exception):
@@ -29,6 +34,10 @@ class AdapterError(Exception):
 
 
 class LaneUnavailable(AdapterError):
+    pass
+
+
+class UnsupportedAttachment(AdapterError):
     pass
 
 
@@ -110,7 +119,9 @@ class Ledger:
         if any(lane != scope["lane"] for lane in self.data["threads"]):
             raise AdapterError("orchestrator state contains context for another lane")
         if any(lane != scope["lane"] for lane in self.data["unavailable"]):
-            raise AdapterError("orchestrator state contains availability for another lane")
+            raise AdapterError(
+                "orchestrator state contains availability for another lane"
+            )
         # An interrupted request may already have reached the model. Never retry it.
         changed = False
         for item in self.data["turns"].values():
@@ -173,13 +184,17 @@ class Ledger:
         with self.lock:
             return lane in self.data["unavailable"]
 
-    def create(self, identifier, lane, text):
+    def create(self, identifier, lane, text, attachments):
         with self.lock:
             if lane != self.scope["lane"]:
                 raise ValueError("turn lane does not match the configured lane")
             old = self.data["turns"].get(identifier)
             if old:
-                if old["lane"] != lane or old["text"] != text:
+                if (
+                    old["lane"] != lane
+                    or old["text"] != text
+                    or old.get("attachments", []) != attachments
+                ):
                     raise ValueError("id already belongs to a different turn")
                 return dict(old), False
             if lane in self.data["unavailable"]:
@@ -193,6 +208,7 @@ class Ledger:
                 "state": "pending",
                 "reply": None,
                 "attempted": False,
+                "attachments": attachments,
             }
             self.data["turns"][identifier] = item
             self._save()
@@ -257,6 +273,7 @@ class Orchestrator:
         ):
             raise AdapterError("configured Codex executable is unavailable")
         self.codex = resolved
+        self.image_supported = False
         state_dir = self.state_file.parent / (
             "." + self.state_file.name + ".orchestrator"
         )
@@ -286,7 +303,30 @@ class Orchestrator:
     def ping(self):
         if self.ledger.unavailable(self.lane):
             return False
-        return self.login_status()
+        if not self.login_status():
+            return False
+        try:
+            help_result = self.run(
+                [self.codex, "exec", "--help"],
+                cwd=self.repo,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.image_supported = (
+                help_result.returncode == 0
+                and re.search(r"(?m)^\s+-i,\s+--image\b", help_result.stdout)
+                is not None
+            )
+        except (OSError, subprocess.SubprocessError):
+            self.image_supported = False
+        return {
+            "ok": True,
+            "attachments": self.image_supported,
+            "multiple_attachments": self.image_supported,
+            "attachment_kinds": ["image"] if self.image_supported else [],
+        }
 
     def login_status(self):
         try:
@@ -302,13 +342,132 @@ class Orchestrator:
             return False
         return result.returncode == 0
 
-    def submit(self, identifier, lane, text):
+    def _prepare_attachments(self, identifier, attachments):
+        if attachments is None:
+            return [], None
+        if (
+            not isinstance(attachments, list)
+            or not 1 <= len(attachments) <= MAX_ATTACHMENTS
+        ):
+            raise ValueError("attachments are invalid")
+        root = self.ledger.directory / "attachments"
+        if root.exists() and (root.is_symlink() or not root.is_dir()):
+            raise AdapterError("attachment storage is unsafe")
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
+        staging = Path(tempfile.mkdtemp(prefix=".upload-", dir=root))
+        os.chmod(staging, 0o700)
+        prepared = []
+        total = 0
+        try:
+            for index, value in enumerate(attachments):
+                if not isinstance(value, dict) or set(value) != {
+                    "name",
+                    "kind",
+                    "data",
+                }:
+                    raise ValueError("attachment is invalid")
+                name, kind, encoded = value["name"], value["kind"], value["data"]
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or name != name.strip()
+                    or len(name.encode("utf-8")) > 255
+                    or name in (".", "..")
+                    or "/" in name
+                    or "\\" in name
+                    or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                ):
+                    raise ValueError("attachment name is invalid")
+                if kind != "image":
+                    raise UnsupportedAttachment("Codex accepts image attachments only")
+                if not isinstance(encoded, str):
+                    raise TypeError("attachment data is invalid")
+                try:
+                    data = base64.b64decode(encoded, validate=True)
+                except (ValueError, binascii.Error) as exc:
+                    raise ValueError("attachment data is invalid") from exc
+                total += len(data)
+                if not data or total > MAX_ATTACHMENT_BYTES:
+                    raise ValueError("attachments exceed the size limit")
+                digest = hashlib.sha256(data).hexdigest()
+                path = staging / str(index)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(path, flags, 0o600)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                prepared.append(
+                    {
+                        "name": name,
+                        "kind": kind,
+                        "sha256": digest,
+                        "path": str(
+                            self.ledger.directory
+                            / "attachments"
+                            / identifier
+                            / str(index)
+                        ),
+                    }
+                )
+            return prepared, staging
+        except Exception:
+            self._remove_path(staging)
+            raise
+
+    @staticmethod
+    def _remove_path(directory):
+        if directory.is_symlink() or not directory.exists() or not directory.is_dir():
+            return
+        for path in directory.iterdir():
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
+    def submit(self, identifier, lane, text, attachments=None):
         if not self.dispatch:
             raise AdapterError("orchestrator dispatch is disabled")
-        item, created = self.ledger.create(identifier, lane, text)
-        if created:
-            self.jobs.put(identifier)
+        if attachments and not self.image_supported:
+            raise UnsupportedAttachment("Codex image input is unavailable")
+        with self.ledger.lock:
+            prepared, staging = self._prepare_attachments(identifier, attachments)
+            old = self.ledger.data["turns"].get(identifier)
+            if old:
+                if (
+                    old["lane"] != lane
+                    or old["text"] != text
+                    or old.get("attachments", []) != prepared
+                ):
+                    if staging:
+                        self._remove_path(staging)
+                    raise ValueError("id already belongs to a different turn")
+                if staging:
+                    self._remove_path(staging)
+                return self.response(dict(old))
+            final = self.ledger.directory / "attachments" / identifier
+            try:
+                if staging:
+                    if final.exists() or final.is_symlink():
+                        raise AdapterError("attachment storage is unsafe")
+                    os.replace(staging, final)
+                item, created = self.ledger.create(identifier, lane, text, prepared)
+            except Exception:
+                if staging:
+                    self._remove_path(staging)
+                self._remove_path(final)
+                raise
+            if created:
+                self.jobs.put(identifier)
         return self.response(item)
+
+    def _remove_attachments(self, identifier):
+        self._remove_path(self.ledger.directory / "attachments" / identifier)
 
     def clear_unavailable(self, requeue=True):
         if not self.login_status():
@@ -375,12 +534,36 @@ class Orchestrator:
             ]
         else:
             command = [self.codex, "exec", "--json", "-o", str(output), "-"]
+        attachments = item.get("attachments", [])
+        attachment_root = self.ledger.directory / "attachments" / identifier
+        for index, attachment in enumerate(attachments):
+            path = Path(attachment.get("path", ""))
+            expected = attachment_root / str(index)
+            if (
+                path != expected
+                or attachment_root.is_symlink()
+                or attachment_root.parent.is_symlink()
+                or path.is_symlink()
+                or not path.is_file()
+                or path.stat().st_size > MAX_ATTACHMENT_BYTES
+                or hashlib.sha256(path.read_bytes()).hexdigest()
+                != attachment.get("sha256")
+            ):
+                self.ledger.finish(identifier, "uncertain", None, thread_id)
+                self._remove_attachments(identifier)
+                return
+            command.extend(["--image", str(path)])
         observed_thread = None
         try:
             result = self.run(
                 command,
                 cwd=self.repo,
-                input=item["text"],
+                input=item["text"]
+                or (
+                    "Review the attached image and describe what it shows."
+                    if attachments
+                    else item["text"]
+                ),
                 capture_output=True,
                 text=True,
                 timeout=None,
@@ -427,6 +610,8 @@ class Orchestrator:
                 output.unlink()
             except FileNotFoundError:
                 pass
+            if attachments:
+                self._remove_attachments(identifier)
 
 
 def create_handler(orchestrator):
@@ -464,11 +649,12 @@ def create_handler(orchestrator):
                 if op == "ping":
                     if body.get("lane", orchestrator.lane) != orchestrator.lane:
                         return self.respond(409, {"error": "lane mismatch"})
-                    if not orchestrator.ping():
+                    capabilities = orchestrator.ping()
+                    if not capabilities:
                         return self.respond(
                             503, {"error": "configured Codex lane is unavailable"}
                         )
-                    return self.respond(200, {"ok": True})
+                    return self.respond(200, capabilities)
                 lane = body.get("lane")
                 if lane != orchestrator.lane:
                     return self.respond(409, {"error": "lane mismatch"})
@@ -479,15 +665,30 @@ def create_handler(orchestrator):
                     raise ValueError
                 if op == "send":
                     text = body.get("text")
+                    attachments = body.get("attachments")
+                    if attachments is None and "attachment" in body:
+                        attachments = [body["attachment"]]
                     if (
                         not isinstance(text, str)
-                        or not text.strip()
+                        or (not text.strip() and not attachments)
                         or len(text) > MAX_TEXT
                     ):
                         raise ValueError
-                    return self.respond(
-                        200, orchestrator.submit(identifier, lane, text)
-                    )
+                    try:
+                        result = orchestrator.submit(
+                            identifier, lane, text, attachments
+                        )
+                    except UnsupportedAttachment:
+                        return self.respond(
+                            422,
+                            {
+                                "not_sent": True,
+                                "id": identifier,
+                                "lane": lane,
+                                "error": "unsupported_attachment",
+                            },
+                        )
+                    return self.respond(200, result)
                 if op == "status":
                     result = orchestrator.status(identifier)
                     return (
@@ -500,6 +701,10 @@ def create_handler(orchestrator):
                 return self.respond(400, {"error": "invalid request"})
             except LaneUnavailable as exc:
                 return self.respond(503, {"error": str(exc)})
+            except AdapterError:
+                return self.respond(
+                    503, {"error": "configured Codex lane is unavailable"}
+                )
 
     return Handler
 

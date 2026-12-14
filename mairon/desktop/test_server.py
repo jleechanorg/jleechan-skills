@@ -368,6 +368,29 @@ class MaironDesktopServerTests(unittest.TestCase):
             self.request("POST", "/v1/chat", json.dumps(body).encode())[0], 400
         )
 
+    def test_mixed_reply_preserves_target_order_and_aggregate_limit(self):
+        target = {"lane": "studio", "kind": "reply_id", "id": "original-guid"}
+        body = {
+            "op": "send", "lane": "studio", "reply_to": target,
+            "id": "12345678-1234-4234-8234-123456789abc",
+            "attachments": [
+                {"kind": "video", "name": "clip.mp4", "data": "YWJj"},
+                {"kind": "image", "name": "photo.png", "data": "ZA=="},
+            ],
+        }
+        def submit(**updates):
+            return self.request("POST", "/v1/chat", json.dumps(dict(body, **updates)).encode())[0]
+
+        with patch("mairon.desktop.server.MAX_MEDIA_UPLOAD", 4):
+            self.assertEqual(submit(), 200)
+            self.assertEqual(FakeChat.requests[-1][2], dict(body, text=""))
+            self.assertEqual(submit(attachments=body["attachments"] * 2), 400)
+        self.assertEqual(submit(reply_to=dict(target, lane="other")), 400)
+        self.assertEqual(submit(reply_to=dict(target, id="")), 400)
+        self.assertEqual(submit(attachment=body["attachments"][0]), 400)
+        self.assertEqual(submit(attachments=body["attachments"] * 6), 400)
+        self.assertEqual(len(FakeChat.requests), 1)
+
     def test_attachment_size_ceiling_accepts_configured_boundary_and_rejects_overflow(
         self,
     ):

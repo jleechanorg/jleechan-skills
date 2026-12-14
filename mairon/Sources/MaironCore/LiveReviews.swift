@@ -76,9 +76,21 @@ extension InstinctChatClient {
                                   "number": card.number, "head": card.head, "workflow": card.workflow, "action": action.rawValue])
     }
 
-    public func decide(_ action: DecisionAction, card: LiveCard) async throws {
+    static func recordedDecision(_ data: Data) throws -> DecisionAction? {
+        struct Receipt: Decodable {
+            let ok: Bool
+            let already_recorded: Bool?
+            let decision: DecisionAction?
+        }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.ok else { throw InstinctClientError.invalidResponse }
+        guard receipt.already_recorded == true else { return nil }
+        guard let action = receipt.decision else { throw InstinctClientError.invalidResponse }
+        return action
+    }
+
+    public func decide(_ action: DecisionAction, card: LiveCard) async throws -> DecisionAction? {
         let data = try await fetch(decisionRequest(action, card: card))
-        guard try JSONDecoder().decode([String: Bool].self, from: data)["ok"] == true
-        else { throw InstinctClientError.invalidResponse }
+        return try Self.recordedDecision(data)
     }
 }

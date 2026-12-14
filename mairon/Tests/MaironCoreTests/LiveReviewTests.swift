@@ -23,6 +23,17 @@ final class LiveReviewTests: XCTestCase {
         XCTAssertThrowsError(try client.decisionRequest(.approve, card: card(head, enabled:false)))
     }
 
+    func testDuplicateDecisionShowsOriginalOutcomeAndRejectsMissingOrUnknownActions() throws {
+        let first = Data(#"{"ok":true}"#.utf8)
+        XCTAssertNil(try InstinctChatClient.recordedDecision(first))
+        let duplicate = Data(#"{"ok":true,"already_recorded":true,"decision":"request changes"}"#.utf8)
+        XCTAssertEqual(try InstinctChatClient.recordedDecision(duplicate), .requestChanges)
+        for response in [#"{"ok":true,"already_recorded":true}"#, #"{"ok":false}"#,
+                         #"{"ok":true,"already_recorded":true,"decision":"unknown"}"#] {
+            XCTAssertThrowsError(try InstinctChatClient.recordedDecision(Data(response.utf8)))
+        }
+    }
+
     func testNeedsDecisionIsExplicitAndLegacyCardsFailClosed() throws {
         let base: [String: Any] = ["title":"Review", "repository":"owner/repo", "number":77,
             "head":String(repeating: "a", count: 40), "url":"https://github.com/owner/repo/pull/77",

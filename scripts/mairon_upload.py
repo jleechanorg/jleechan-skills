@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
+MAX_ATTACHMENTS = 10
 MAX_ENCODED_BYTES = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
 _FILENAME = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,255}$")
 _KINDS = {"image", "video", "file"}
@@ -73,6 +74,23 @@ def decode_attachment(value: object) -> Upload:
     return Upload(name, kind, data, hashlib.sha256(data).hexdigest(), mime)
 
 
+def decode_attachments(values: object) -> list[Upload]:
+    """Validate one logical message's ordered attachment list and aggregate size."""
+    if not isinstance(values, list) or not 1 <= len(values) <= MAX_ATTACHMENTS:
+        raise UploadError("attachments must contain between 1 and 10 items")
+    uploads = [decode_attachment(value) for value in values]
+    if sum(len(upload.data) for upload in uploads) > MAX_ATTACHMENT_BYTES:
+        raise UploadError("combined attachment data exceeds 32 MiB")
+    return uploads
+
+
+def upload_signature(uploads: list[Upload]):
+    if not uploads:
+        return None
+    parts = [[upload.name, upload.kind, upload.sha256] for upload in uploads]
+    return parts[0] if len(parts) == 1 else parts
+
+
 @contextmanager
 def private_file(state: str | os.PathLike[str], upload: Upload):
     """Yield a mode-0600 file under a unique mode-0700 directory, then remove it."""
@@ -109,3 +127,24 @@ def private_file(state: str | os.PathLike[str], upload: Upload):
 def supports_attachments(ping_response: object) -> bool:
     """Accept only an explicit positive capability from a remote lane."""
     return isinstance(ping_response, dict) and ping_response.get("attachments") is True
+
+
+def supports_multiple_attachments(ping_response: object) -> bool:
+    return (
+        isinstance(ping_response, dict)
+        and ping_response.get("attachments") is True
+        and ping_response.get("multiple_attachments") is True
+    )
+
+
+def supports_attachment_kinds(ping_response: object, uploads: list[Upload]) -> bool:
+    if not isinstance(ping_response, dict):
+        return False
+    supported = ping_response.get("attachment_kinds")
+    if supported is None:
+        return ping_response.get("attachments") is True
+    return (
+        isinstance(supported, list)
+        and all(isinstance(kind, str) for kind in supported)
+        and all(upload.kind in supported for upload in uploads)
+    )

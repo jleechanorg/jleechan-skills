@@ -1,11 +1,16 @@
 """Synthetic Playwright coverage for desktop chat. Every /v1 request is intercepted."""
 
+import argparse
 import asyncio
 import base64
 import re
 from pathlib import Path
 
 from playwright.async_api import async_playwright
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, default=18799)
+BASE = f"http://127.0.0.1:{parser.parse_args().port}/"
 
 
 ROOT = Path(__file__).parent
@@ -52,6 +57,11 @@ async def run():
         send_counts = {}
         status_counts = {}
         media_requests = []
+        reply_targets = set()
+        media_fetch_started = asyncio.Event()
+        media_fetch_release = asyncio.Event()
+        slow_media_turns = set()
+        broken_video_sent = set()
         file_upload_sent = asyncio.Event()
         uncertain_dispatched = asyncio.Event()
 
@@ -75,9 +85,10 @@ async def run():
                 await request.fulfill(
                     json={
                         "lanes": [
-                            {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True},
-                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True},
-                            {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False},
+                            {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+                            {"id": "single", "name": "Single image", "kind": "https", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image"], "threaded_replies": False},
+                            {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False, "multiple_attachments": False, "attachment_kinds": [], "threaded_replies": False},
                         ]
                     }
                 )
@@ -93,23 +104,44 @@ async def run():
                 send_counts[identifier] = send_counts.get(identifier, 0) + 1
                 if send_counts[identifier] != 1:
                     violations.append("duplicate send: " + identifier)
-                if lane not in ("instinct", "mac", "linux"):
+                if lane not in ("instinct", "mac", "single", "linux"):
                     violations.append("unknown recipient lane")
                 if lane == "linux":
                     violations.append("offline lane received a send")
 
-                attachment = body.get("attachment")
-                if attachment:
+                if "attachment" in body and "attachments" in body:
+                    violations.append("send used both legacy and plural attachment fields")
+                attachments = body.get("attachments")
+                if attachments is None:
+                    attachments = [body["attachment"]] if body.get("attachment") else []
+                if len(attachments) > 1 and lane != "mac":
+                    violations.append("unsupported recipient received a multi-attachment send")
+                for attachment in attachments:
                     decoded = base64.b64decode(attachment["data"], validate=True)
                     expected = {
                         "portrait.png": (IMAGE, "image"),
                         "clip.webm": (VIDEO, "video"),
+                        "second.png": (IMAGE, "image"),
                         "notes.txt": (b"synthetic file", "file"),
                     }.get(attachment["name"])
                     if not expected or decoded != expected[0] or attachment["kind"] != expected[1]:
                         violations.append("outbound attachment bytes or kind mismatched")
                     if attachment["name"] == "notes.txt":
                         file_upload_sent.set()
+                reply_to = body.get("reply_to")
+                if reply_to is not None:
+                    expected_target = (
+                        reply_to.get("lane"),
+                        reply_to.get("kind"),
+                        reply_to.get("id"),
+                    )
+                    if lane != "mac" or expected_target not in reply_targets:
+                        violations.append("reply target was unsupported, unknown, or crossed lanes")
+                if body.get("text") == "Mixed reply":
+                    if lane != "mac" or len(attachments) != 2 or reply_to is None:
+                        violations.append("mixed reply was split or lost its native target")
+                    if [item["name"] for item in attachments] != ["portrait.png", "clip.webm"]:
+                        violations.append("mixed attachment selection order was not preserved")
 
                 if body.get("text") == "known not sent":
                     await request.fulfill(
@@ -124,6 +156,12 @@ async def run():
                     )
                     return
                 sent[identifier] = body
+                sent[identifier]["_message_id"] = "message-" + identifier
+                sent[identifier]["_reply_id"] = "reply-" + identifier
+                reply_targets.add((lane, "message_id", "message-" + identifier))
+                reply_targets.add((lane, "reply_id", "reply-" + identifier))
+                if body.get("text") == "Slow media switch":
+                    slow_media_turns.add(identifier)
                 if body.get("text") == "uncertain delivery":
                     uncertain_dispatched.set()
                     await request.fulfill(status=502, json={"error": "delivery unknown"})
@@ -136,6 +174,9 @@ async def run():
                         "reply": None,
                         "state": "pending",
                         "media": [],
+                        "message_id": "message-" + identifier,
+                        "reply_id": "reply-" + identifier,
+                        "reply_to": reply_to,
                     }
                 )
                 return
@@ -159,6 +200,9 @@ async def run():
                             "reply": None,
                             "state": "pending",
                             "media": [],
+                            "message_id": original["_message_id"],
+                            "reply_id": original["_reply_id"],
+                            "reply_to": original.get("reply_to"),
                         }
                     )
                 else:
@@ -170,6 +214,9 @@ async def run():
                             "reply": "Reply to " + lane + ": " + (original.get("text") or original.get("attachment", {}).get("name", "file")),
                             "state": "replied",
                             "media": received_media(lane, identifier),
+                            "message_id": original["_message_id"],
+                            "reply_id": original["_reply_id"],
+                            "reply_to": original.get("reply_to"),
                         }
                     )
                 return
@@ -183,6 +230,14 @@ async def run():
                     await request.fulfill(status=404, body=b"")
                     return
                 media_requests.append((lane, identifier, attachment_id))
+                if lane == "mac" and identifier in slow_media_turns:
+                    if attachment_id.endswith("-image"):
+                        media_fetch_started.set()
+                        await media_fetch_release.wait()
+                    if attachment_id.endswith("-video") and identifier not in broken_video_sent:
+                        broken_video_sent.add(identifier)
+                        await request.fulfill(body=b"not a video", content_type="video/webm")
+                        return
                 if attachment_id.endswith("-image"):
                     await request.fulfill(body=IMAGE, content_type="image/png")
                 elif attachment_id.endswith("-video"):
@@ -200,7 +255,7 @@ async def run():
             await request.fulfill(status=400, json={"error": "unexpected"})
 
         await page.route("**/v1/**", route)
-        await page.goto("http://127.0.0.1:18799/")
+        await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
         await page.get_by_role("tab", name=re.compile("^Instinct")).wait_for()
 
@@ -241,6 +296,7 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await page.get_by_text("Photo note", exact=True).wait_for()
         await page.get_by_text("Reply to instinct: Photo note", exact=True).wait_for()
+        assert await page.get_by_role("button", name="Reply to received message").count() == 0
 
         # The received photo and video render and the muted synthetic clip plays.
         photo = page.locator(".chat-media__image")
@@ -274,15 +330,76 @@ async def run():
         assert await page.locator(".chat-media__file pre").count() == 1
         assert await page.locator(".chat-media__file iframe, .chat-media__file object, .chat-media__file embed").count() == 0
 
-        # Switch lane and send a video. Replies and media must stay on that lane.
+        # A slow media request survives destination switches and turn updates.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
-        await box.fill("Video note")
-        await page.locator("input[type=file]").set_input_files(
-            {"name": "clip.webm", "mimeType": "video/webm", "buffer": VIDEO}
+        await box.fill("Slow media switch")
+        await page.locator(".chat-composer__send").click()
+        await page.get_by_text("Reply to mac: Slow media switch", exact=True).wait_for()
+        await asyncio.wait_for(media_fetch_started.wait(), timeout=8)
+        await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        assert await page.locator(".chat-media__image").count() == 1
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        media_fetch_release.set()
+        slow_image = page.locator(".chat-media__image")
+        await slow_image.wait_for(timeout=3000)
+        assert await slow_image.evaluate("(image) => image.naturalWidth === 64")
+
+        # A successful HTTP response with undecodable video is reported and retryable.
+        video_failure = page.locator(".chat-media__failure button")
+        await video_failure.wait_for()
+        await video_failure.click()
+        video = page.locator(".chat-media__video")
+        await video.wait_for()
+        await video.evaluate("""async (element) => {
+          element.muted = true;
+          await element.play();
+        }""")
+        assert await video.evaluate("(element) => !element.paused")
+
+        # Native reply targets stay attached to the exact original and recipient.
+        slow_turn = next(item for item in sent.values() if item.get("text") == "Slow media switch")
+        target_id = slow_turn["_reply_id"]
+        await page.get_by_role("button", name="Reply to received message").last.click()
+        await page.locator(".chat-quote__text").wait_for()
+        assert await page.locator(".chat-quote__text").inner_text() == (
+            "Reply to mac: Slow media switch"
         )
+        await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        assert await page.locator(".chat-quote").count() == 0
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        assert await page.locator(".chat-quote").count() == 1
+
+        # Mixed photo and video are one logical request and one exact native reply target.
+        photo_file = {"name": "portrait.png", "mimeType": "image/png", "buffer": IMAGE}
+        video_file = {"name": "clip.webm", "mimeType": "video/webm", "buffer": VIDEO}
+        await box.fill("Video note")
+        assert await page.locator("input[type=file]").evaluate("(input) => input.multiple")
+        await page.locator("input[type=file]").set_input_files([photo_file, video_file])
+        assert await page.locator(".chat-upload").count() == 2
+        await page.get_by_role("button", name="Remove attachment clip.webm").click()
+        assert await page.locator(".chat-upload").count() == 1
+        await page.locator("input[type=file]").set_input_files(video_file)
+        assert await page.locator(".chat-upload").count() == 2
         await page.locator(".chat-composer__send").click()
         await page.get_by_text("Video note", exact=True).wait_for()
         await page.get_by_text("Reply to mac: Video note", exact=True).wait_for()
+        mixed = next(item for item in sent.values() if item.get("text") == "Video note")
+        assert mixed["reply_to"] == {
+            "lane": "mac",
+            "kind": "reply_id",
+            "id": target_id,
+        }, mixed
+        assert [item["name"] for item in mixed["attachments"]] == [
+            "portrait.png",
+            "clip.webm",
+        ]
+        assert [item["kind"] for item in mixed["attachments"]] == ["image", "video"]
+
+        # A single-file lane advertises its restriction and never accepts a batch.
+        await page.get_by_role("tab", name=re.compile("^Single image")).click()
+        assert "One attachment per message" in await page.get_by_test_id("chat-attachment-capability").inner_text()
+        assert not await page.locator("input[type=file]").evaluate("(input) => input.multiple")
+
         # Send a file-only note with an empty body.
         await page.get_by_role("tab", name=re.compile("^Instinct")).click()
         await page.locator("input[type=file]").set_input_files(
@@ -291,9 +408,8 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await asyncio.wait_for(file_upload_sent.wait(), timeout=3)
         await page.get_by_text("Reply to instinct: notes.txt", exact=True).wait_for()
-        assert len(sent) == 3, list(sent.values())
+        assert len(sent) == 4
         assert {item["lane"] for item in sent.values()} == {"instinct", "mac"}
-        assert sorted(item["attachment"]["kind"] for item in sent.values()) == ["file", "image", "video"]
         file_note = next(item for item in sent.values() if item.get("attachment", {}).get("name") == "notes.txt")
         assert file_note["text"] == ""
         for lane_id, identifier, _ in media_requests:
@@ -327,7 +443,7 @@ async def run():
         )
         assert not violations, violations
         assert not page_errors, page_errors
-        assert len(sent) == 4
+        assert len(sent) == 5
         await browser.close()
 
 

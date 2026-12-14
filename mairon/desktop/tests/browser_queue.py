@@ -2,12 +2,17 @@
 
 All chat and work API calls are intercepted. No task reaches a real host.
 """
+import argparse
 import asyncio
 import json
 import re
+
 from playwright.async_api import async_playwright
 
-BASE = "http://127.0.0.1:18799/"
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, default=18799)
+BASE = f"http://127.0.0.1:{parser.parse_args().port}/"
+
 HEAD = "a" * 40
 
 
@@ -48,7 +53,7 @@ async def install_routes(page, *, jobs=None, cards=None, list_mode="ok", submit=
                 state["list_calls"] += 1
                 mode = list_mode(state["list_calls"]) if callable(list_mode) else list_mode
                 if mode == "hold":
-                    await request.route.continue_()
+                    await request.abort()
                 elif mode == "offline":
                     await request.fulfill(status=503, json={"error": "synthetic offline"})
                 else:
@@ -125,7 +130,7 @@ async def main():
                 await gate.wait()
                 await route.fulfill(json={"jobs": []})
             else:
-                await route.continue_()
+                await route.fallback()
         # Install a higher-priority route for this request only.
         await page.route("**/v1/work", hold_list)
         await page.goto(BASE)

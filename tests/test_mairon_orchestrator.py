@@ -1,3 +1,4 @@
+import base64
 import json
 import subprocess
 import tempfile
@@ -16,6 +17,16 @@ ID1 = "11111111-1111-4111-8111-111111111111"
 ID2 = "22222222-2222-4222-8222-222222222222"
 THREAD1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 THREAD2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+IMAGE1 = {
+    "name": "first.png",
+    "kind": "image",
+    "data": base64.b64encode(b"synthetic image one").decode(),
+}
+IMAGE2 = {
+    "name": "second.jpg",
+    "kind": "image",
+    "data": base64.b64encode(b"synthetic image two").decode(),
+}
 
 
 class FakeCodex:
@@ -28,17 +39,39 @@ class FakeCodex:
         self.release = threading.Event()
         self.block = False
         self.returncode = 0
+        self.images = []
 
     def __call__(self, command, **kwargs):
         with self.lock:
             self.calls.append((list(command), dict(kwargs)))
-            index = len([call for call in self.calls if "exec" in call[0]]) - 1
+            index = (
+                len(
+                    [
+                        call
+                        for call in self.calls
+                        if len(call[0]) > 2
+                        and call[0][1] == "exec"
+                        and call[0][2] != "--help"
+                    ]
+                )
+                - 1
+            )
         if command[1:3] == ["login", "status"]:
             return subprocess.CompletedProcess(command, self.returncode, "", "")
+        if command[1:3] == ["exec", "--help"]:
+            return subprocess.CompletedProcess(
+                command, self.returncode, "  -i, --image <FILE>\n", ""
+            )
         if self.block:
             self.started.set()
             self.release.wait(2)
         output = Path(command[command.index("-o") + 1])
+        image_paths = [
+            Path(command[index + 1])
+            for index, arg in enumerate(command[:-1])
+            if arg == "--image"
+        ]
+        self.images.append([path.read_bytes() for path in image_paths])
         output.write_text(self.replies[min(index, len(self.replies) - 1)])
         thread = self.threads[min(index, len(self.threads) - 1)]
         stdout = json.dumps({"type": "thread.started", "thread_id": thread}) + "\n"
@@ -100,9 +133,27 @@ class OrchestratorTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"turn {identifier} did not reach {state}")
 
+    def exec_calls(self):
+        return [
+            (command, kwargs)
+            for command, kwargs in self.fake.calls
+            if len(command) > 2 and command[1] == "exec" and command[2] != "--help"
+        ]
+
     def test_ping_authenticates_and_checks_the_configured_codex_login(self):
         self.assertEqual(self.post({"op": "ping", "lane": "mac"}, "wrong")[0], 401)
-        self.assertEqual(self.post({"op": "ping", "lane": "mac"}), (200, {"ok": True}))
+        self.assertEqual(
+            self.post({"op": "ping", "lane": "mac"}),
+            (
+                200,
+                {
+                    "ok": True,
+                    "attachments": True,
+                    "multiple_attachments": True,
+                    "attachment_kinds": ["image"],
+                },
+            ),
+        )
         command, kwargs = self.fake.calls[0]
         self.assertEqual(command, [str(self.codex_path.resolve()), "login", "status"])
         self.assertEqual(kwargs["cwd"], self.repo.resolve())
@@ -116,7 +167,7 @@ class OrchestratorTests(unittest.TestCase):
         done = self.wait_for_state(ID1, "replied")
         self.assertEqual(done["reply"], "answer one")
         self.assertEqual(self.post(first)[1], done)
-        self.assertEqual(len([c for c, _ in self.fake.calls if "exec" in c]), 1)
+        self.assertEqual(len(self.exec_calls()), 1)
 
         second = {"op": "send", "lane": "mac", "id": ID2, "text": "second prompt"}
         self.post(second)
@@ -138,6 +189,124 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(exec_calls[1][1]["input"], "second prompt")
         self.assertEqual(self.service.ledger.thread("mac"), THREAD2)
         self.assertEqual(self.service.ledger.thread("linux"), None)
+
+    def test_multiple_images_are_one_private_idempotent_codex_turn(self):
+        self.post({"op": "ping", "lane": "mac"})
+        request = {
+            "op": "send",
+            "lane": "mac",
+            "id": ID1,
+            "text": "Compare these",
+            "attachments": [IMAGE1, IMAGE2],
+        }
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["reply"], "answer one")
+        calls = self.exec_calls()
+        self.assertEqual(len(calls), 1)
+        command, kwargs = calls[0]
+        indices = [i for i, arg in enumerate(command) if arg == "--image"]
+        self.assertEqual(len(indices), 2)
+        self.assertTrue(
+            all(
+                Path(command[i + 1]).parent.parent.parent
+                == self.service.ledger.directory
+                for i in indices
+            )
+        )
+        self.assertEqual(kwargs["input"], "Compare these")
+        self.assertEqual(
+            self.fake.images[0], [b"synthetic image one", b"synthetic image two"]
+        )
+        deadline = time.monotonic() + 1
+        stored = self.service.ledger.directory / "attachments" / ID1
+        while time.monotonic() < deadline and stored.exists():
+            time.sleep(0.01)
+        self.assertFalse(stored.exists())
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(len(self.exec_calls()), 1)
+        changed = {**request, "attachments": [IMAGE2, IMAGE1]}
+        self.assertEqual(self.post(changed)[0], 400)
+
+    def test_attachment_only_image_turn_uses_one_image_input(self):
+        self.post({"op": "ping", "lane": "mac"})
+        request = {
+            "op": "send",
+            "lane": "mac",
+            "id": ID1,
+            "text": "",
+            "attachments": [IMAGE1],
+        }
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["state"], "replied")
+        call = self.exec_calls()[0]
+        self.assertEqual(
+            call[1]["input"], "Review the attached image and describe what it shows."
+        )
+        self.assertEqual(len(self.fake.images[0]), 1)
+
+    def test_video_or_file_fails_closed_before_codex_dispatch(self):
+        self.post({"op": "ping", "lane": "mac"})
+        for kind, name, identifier in (
+            ("video", "clip.mp4", ID1),
+            ("file", "notes.txt", ID2),
+        ):
+            upload = {"name": name, "kind": kind, "data": IMAGE1["data"]}
+            code, value = self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": identifier,
+                    "text": "Review",
+                    "attachments": [upload],
+                }
+            )
+            self.assertEqual(code, 422)
+            self.assertEqual(
+                value,
+                {
+                    "not_sent": True,
+                    "id": identifier,
+                    "lane": "mac",
+                    "error": "unsupported_attachment",
+                },
+            )
+        self.assertEqual(self.exec_calls(), [])
+        root = self.service.ledger.directory / "attachments"
+        self.assertFalse(root.exists() and list(root.iterdir()))
+
+    def test_attachment_name_and_total_size_are_validated_before_dispatch(self):
+        self.post({"op": "ping", "lane": "mac"})
+        bad_name = {**IMAGE1, "name": "../x.png"}
+        self.assertEqual(
+            self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": ID1,
+                    "text": "Review",
+                    "attachments": [bad_name],
+                }
+            )[0],
+            400,
+        )
+        large = {
+            "name": "large.png",
+            "kind": "image",
+            "data": base64.b64encode(b"x" * (32 * 1024 * 1024 + 1)).decode(),
+        }
+        self.assertEqual(
+            self.post(
+                {
+                    "op": "send",
+                    "lane": "mac",
+                    "id": ID2,
+                    "text": "Review",
+                    "attachments": [large],
+                }
+            )[0],
+            400,
+        )
+        self.assertEqual(self.exec_calls(), [])
 
     def test_same_id_with_different_text_and_unknown_status_fail_closed(self):
         self.post({"op": "send", "lane": "mac", "id": ID1, "text": "prompt"})
@@ -328,7 +497,9 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIsNone(maintenance.worker)
         self.assertFalse(maintenance.clear_unavailable(requeue=False))
         self.assertTrue(maintenance.ledger.unavailable("mac"))
-        self.assertEqual([command[1:] for command, _ in self.fake.calls], [["login", "status"]])
+        self.assertEqual(
+            [command[1:] for command, _ in self.fake.calls], [["login", "status"]]
+        )
 
     def test_bearer_file_must_be_owner_only_and_codex_must_exist(self):
         self.state.chmod(0o644)

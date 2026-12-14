@@ -25,6 +25,12 @@ private struct LegacyChatLine: Codable, Identifiable {
     let pending: Bool
 }
 
+private struct ReplyDraft: Codable {
+    let target: ChatReplyTarget
+    let label: String
+    let revision: String?
+}
+
 private struct LaneMessage: Codable, Identifiable {
     let id: UUID
     let laneID: String
@@ -36,6 +42,13 @@ private struct LaneMessage: Codable, Identifiable {
     var statusNote: String?
     var attachment: ThreadAttachment? = nil
     var revision: String? = nil
+    // Keep the original single-item field readable across upgrades.
+    var additionalAttachments: [ThreadAttachment]? = nil
+    var messageID: String?
+    var replyID: String?
+    var inReplyTo: ReplyDraft?
+    var files: [ThreadAttachment] { (attachment.map { [$0] } ?? []) + (additionalAttachments ?? []) }
+    var fileSummary: String { files.count > 1 ? "\(files.count) attachments" : attachment?.name ?? "Attachment" }
 }
 
 /// A native chat surface backed only by destinations returned from the paired host.
@@ -48,8 +61,31 @@ struct LaneThreads: View {
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
     @State private var draft = ""
+    @State private var replyDraft: ReplyDraft?
+    private var replyKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "reply") }
+    private func selectReply(_ value: ReplyDraft?) {
+        replyDraft = value
+        UserDefaults.standard.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: replyKey)
+    }
+
+    @ViewBuilder private func replyButton(_ message: LaneMessage, incoming: Bool) -> some View {
+        if let id = incoming ? message.replyID : message.messageID,
+           let lane = selectedLane, lane.threadedReplies == true,
+           message.revision == lane.revision, !id.isEmpty {
+            Button {
+                let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
+                let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
+                selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
+                composerFocused = true
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left").font(.caption)
+            }
+            .accessibilityIdentifier(incoming ? "reply-incoming" : "reply-outgoing")
+        }
+    }
     @State private var refreshing = false
     @State private var sendingIDs = Set<UUID>()
+    @State private var importing = Set<AttachmentScope>()
     @State private var attachmentTasks: [UUID: Task<Void, Never>] = [:]
     @State private var dispatchedAttachmentIDs = Set<UUID>()
     @State private var chooseLane = false
@@ -75,7 +111,7 @@ struct LaneThreads: View {
         })
     }
     private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct", draftAttachments.isEmpty else { return nil }
+        guard selectedLane?.id == "instinct", replyDraft == nil, draftAttachments.isEmpty else { return nil }
         return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
     }
 
@@ -199,6 +235,13 @@ struct LaneThreads: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .scrollBounceBehavior(.always)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+                let delta = gesture.translation
+                if composerFocused && delta.height > 64 && delta.height > abs(delta.width) {
+                    composerFocused = false
+                }
+            })
             .onChange(of: messages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
@@ -209,6 +252,10 @@ struct LaneThreads: View {
 
     @ViewBuilder private func messageRow(_ message: LaneMessage) -> some View {
         VStack(alignment: .trailing, spacing: 4) {
+            if let quoted = message.inReplyTo {
+                Label(quoted.label, systemImage: "arrow.turn.up.left")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
             if !message.text.isEmpty {
                 HStack {
                     Spacer(minLength: 40)
@@ -218,7 +265,7 @@ struct LaneThreads: View {
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                 }
             }
-            if let attachment = message.attachment {
+            ForEach(message.files) { attachment in
                 HStack(spacing: 9) {
                     AttachmentThumbnail(attachment: attachment,
                                         scope: AttachmentScope(origin: origin, laneID: message.laneID))
@@ -232,6 +279,7 @@ struct LaneThreads: View {
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }
             deliveryLabel(message)
+            replyButton(message, incoming: false)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
 
@@ -248,15 +296,17 @@ struct LaneThreads: View {
                 }
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.turn.up.left").font(.caption2)
-                    Text(message.text.isEmpty ? (message.attachment?.name ?? "Attachment") : message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    Text(message.text.isEmpty ? message.fileSummary : message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                 Text(reply).font(.body).textSelection(.enabled)
                 ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
+                replyButton(message, incoming: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4).padding(.trailing, 36)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
         } else if message.delivery == .waiting || message.delivery == .uncertain {
             HStack(spacing: 8) {
@@ -308,6 +358,38 @@ struct LaneThreads: View {
     private var composer: some View {
         VStack(spacing: 6) {
             Divider()
+            if let reply = replyDraft {
+                HStack {
+                    Label("Replying to \(reply.label)", systemImage: "arrow.turn.up.left")
+                        .font(.subheadline).lineLimit(2)
+                    Spacer()
+                    Button { selectReply(nil) } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("Cancel reply")
+                        .accessibilityIdentifier("cancel-reply")
+                }.padding(.horizontal, 16)
+            }
+            if let lane = selectedLane {
+                AttachmentComposer(
+                    scope: selectedScope,
+                    laneName: lane.name,
+                    supported: lane.attachments == true,
+                    attachments: draftAttachments,
+                    onAdd: addDraftAttachment,
+                    onRemove: removeDraftAttachment,
+                    onImporting: { scope, busy in
+                        if busy { importing.insert(scope) } else { importing.remove(scope) }
+                    },
+                    multiple: lane.multipleAttachments == true,
+                    allowedKinds: lane.attachmentKinds
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 5)
+            }
+            if let limit = batchLimit {
+                Text(limit).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("attachment-limit")
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
                           text: draftBinding, axis: .vertical)
@@ -327,18 +409,6 @@ struct LaneThreads: View {
             .padding(.horizontal, 15).padding(.vertical, 11)
             .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(.horizontal, 12).padding(.bottom, 6)
-            if let lane = selectedLane {
-                AttachmentComposer(
-                    scope: selectedScope,
-                    laneName: lane.name,
-                    supported: lane.attachments == true,
-                    attachments: draftAttachments,
-                    onAdd: addDraftAttachment,
-                    onRemove: removeDraftAttachment
-                )
-                .padding(.horizontal, 18)
-                .padding(.bottom, 5)
-            }
             if let notice = uploadNoticeByLane[selectedLaneID] {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -356,8 +426,21 @@ struct LaneThreads: View {
         }
     }
 
+    private var batchLimit: String? {
+        guard let lane = selectedLane else { return nil }
+        if let reply = replyDraft, lane.threadedReplies != true || reply.target.lane != lane.id || reply.revision != lane.revision {
+            return "This recipient can’t accept the selected reply. Cancel the reply to start a new message."
+        }
+        guard !draftAttachments.isEmpty else { return nil }
+        if lane.attachments != true || draftAttachments.contains(where: { lane.attachmentKinds?.contains($0.kind) == false }) {
+            return "Remove unsupported attachments to send to \(lane.name)."
+        }
+        guard draftAttachments.count > 1, lane.multipleAttachments != true else { return nil }
+        return "\(lane.name) accepts one attachment per message. Remove extra items to send."
+    }
+
     private var canSend: Bool {
-        selectedLane != nil &&
+        selectedLane != nil && batchLimit == nil && !importing.contains(selectedScope) &&
             (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty)
     }
 
@@ -387,7 +470,7 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, revision: $0.revision)
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies)
             }
             draft = ""
             for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
@@ -412,7 +495,7 @@ struct LaneThreads: View {
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, revision: $0.revision)
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
             persistMessages()
@@ -442,6 +525,7 @@ struct LaneThreads: View {
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        replyDraft = UserDefaults.standard.data(forKey: replyKey).flatMap { try? JSONDecoder().decode(ReplyDraft.self, from: $0) }
         restoreDraftAttachments(selectedScope)
     }
 
@@ -452,33 +536,32 @@ struct LaneThreads: View {
             attachmentsByDraftKey[key] = []
             return
         }
-        let valid = saved.prefix(1).filter { ThreadAttachmentStore.contains($0, scope: scope) }
-        attachmentsByDraftKey[key] = Array(valid)
+        attachmentsByDraftKey[key] = saved
+        if saved.contains(where: { !ThreadAttachmentStore.contains($0, scope: scope) }) {
+            uploadNoticeByLane[scope.laneID] = "A saved attachment is unavailable. Remove it and attach it again."
+        }
     }
 
     private func saveDraftAttachments(_ attachments: [ThreadAttachment], scope: AttachmentScope) {
         let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
-        attachmentsByDraftKey[key] = Array(attachments.prefix(1))
+        attachmentsByDraftKey[key] = attachments
         if let data = try? JSONEncoder().encode(attachmentsByDraftKey[key]) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
 
-    private func addDraftAttachment(_ scope: AttachmentScope, _ attachment: ThreadAttachment) {
-        guard origin == scope.origin,
-              lanes.first(where: { $0.id == scope.laneID })?.attachments == true else {
-            ThreadAttachmentStore.remove(attachment, scope: scope)
-            if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "This lane does not support attachments." }
-            return
-        }
+    private func addDraftAttachment(_ scope: AttachmentScope, _ batch: [ThreadAttachment]) {
         let key = ThreadAttachmentStore.metadataKey(scope: scope, purpose: "draft")
-        var current = attachmentsByDraftKey[key] ?? []
-        guard current.isEmpty else {
-            ThreadAttachmentStore.remove(attachment, scope: scope)
+        let current = attachmentsByDraftKey[key] ?? []
+        let next = current + batch
+        guard origin == scope.origin,
+              lanes.first(where: { $0.id == scope.laneID })?.attachments == true,
+              next.count <= 10 else {
+            for file in batch { ThreadAttachmentStore.remove(file, scope: scope) }
+            if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "Couldn’t add these attachments to this recipient." }
             return
         }
-        current.append(attachment)
-        saveDraftAttachments(current, scope: scope)
+        saveDraftAttachments(next, scope: scope)
         uploadNoticeByLane[scope.laneID] = nil
     }
 
@@ -580,7 +663,9 @@ struct LaneThreads: View {
                                   createdAt: Date(), delivery: .queued,
                                   reply: nil, replyMedia: [],
                                   statusNote: lane.online ? nil : "Queued · \(lane.name) is offline",
-                                  attachment: attachment, revision: lane.revision)
+                                  attachment: attachment, revision: lane.revision,
+                                  additionalAttachments: Array(draftAttachments.dropFirst()), inReplyTo: replyDraft)
+        selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
@@ -594,7 +679,7 @@ struct LaneThreads: View {
         mutateMessages(laneID: selectedLaneID) { values in
             values.removeAll { $0.id == id && $0.delivery == .queued }
         }
-        if let attachment = item.attachment {
+        for attachment in item.files {
             ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
         }
     }
@@ -605,7 +690,7 @@ struct LaneThreads: View {
               !dispatchedAttachmentIDs.contains(item.id) else { return }
         attachmentTasks[item.id]?.cancel()
         mutateMessages(laneID: item.laneID) { values in values.removeAll { $0.id == item.id } }
-        if let attachment = item.attachment {
+        for attachment in item.files {
             ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
         }
     }
@@ -613,7 +698,7 @@ struct LaneThreads: View {
     private func removeFailedMessage(_ item: LaneMessage) {
         guard item.delivery == .failed else { return }
         mutateMessages(laneID: item.laneID) { values in values.removeAll { $0.id == item.id } }
-        if let attachment = item.attachment {
+        for attachment in item.files {
             ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
         }
     }
@@ -647,37 +732,54 @@ struct LaneThreads: View {
                 dispatchedAttachmentIDs.remove(item.id)
                 if origin == expectedOrigin { flushQueuedMessages() }
             }
-            var upload: ChatUpload?
-            if let attachment = item.attachment {
+            if let target = item.inReplyTo,
+               target.target.lane != item.laneID || !lanes.contains(where: {
+                   $0.id == item.laneID && $0.threadedReplies == true && $0.revision == target.revision
+               }) {
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .failed
+                    $0.statusNote = "The selected reply target is unavailable. Nothing was sent."
+                }
+                return
+            }
+            var uploads: [ChatUpload] = []
+            if !item.files.isEmpty {
+                guard let lane = lanes.first(where: { $0.id == item.laneID }),
+                      lane.attachments == true, item.files.count == 1 || lane.multipleAttachments == true,
+                      item.files.allSatisfy({ lane.attachmentKinds?.contains($0.kind) != false }) else {
+                    update(item.id, laneID: item.laneID) {
+                        $0.delivery = .failed
+                        $0.statusNote = "This recipient no longer supports these attachments. Nothing was sent."
+                    }
+                    return
+                }
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
-                    $0.statusNote = "Preparing \(attachment.name)…"
+                    $0.statusNote = "Preparing \(item.fileSummary)…"
                 }
                 do {
-                    upload = try await Task.detached(priority: .userInitiated) {
-                        try ThreadAttachmentStore.upload(
-                            attachment,
-                            scope: AttachmentScope(origin: expectedOrigin, laneID: item.laneID)
-                        )
+                    uploads = try await Task.detached(priority: .userInitiated) {
+                        let scope = AttachmentScope(origin: expectedOrigin, laneID: item.laneID)
+                        return try ThreadAttachmentStore.uploads(item.files, scope: scope)
                     }.value
                 } catch {
                     if Task.isCancelled { return }
                     guard origin == expectedOrigin else { return }
                     update(item.id, laneID: item.laneID) {
                         $0.delivery = .failed
-                        $0.statusNote = "\(attachment.name) is unavailable. Remove it and attach it again."
+                        $0.statusNote = "An attachment is unavailable. Remove and attach again."
                     }
                     return
                 }
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
                 dispatchedAttachmentIDs.insert(item.id)
                 update(item.id, laneID: item.laneID) {
-                    $0.statusNote = "Uploading \(attachment.name)…"
+                    $0.statusNote = "Uploading \(item.fileSummary)…"
                 }
             }
             do {
                 let turn = try await client.send(id: item.id, text: item.text,
-                                                 lane: item.laneID, attachment: upload, revision: item.revision)
+                                                 lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
                 if turn.state != "replied" {
@@ -700,7 +802,7 @@ struct LaneThreads: View {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
                     $0.delivery = .failed
-                    $0.statusNote = "This assistant does not support this attachment. Nothing was sent."
+                    $0.statusNote = item.inReplyTo == nil ? "This assistant does not support this attachment. Nothing was sent." : "This recipient can’t accept that reply. Nothing was sent."
                 }
             } catch {
                 guard origin == expectedOrigin else { return }
@@ -771,6 +873,8 @@ struct LaneThreads: View {
         guard let existing, existing.text == turn.text else { return }
         update(turn.id, laneID: laneID) { message in
             guard message.delivery != .replied, message.text == turn.text else { return }
+            message.messageID = turn.messageID ?? message.messageID
+            message.replyID = turn.replyID ?? message.replyID
             switch turn.state {
             case "replied":
                 message.delivery = .replied
@@ -787,9 +891,10 @@ struct LaneThreads: View {
             default: break
             }
         }
-        if turn.state == "pending" || turn.state == "replied",
-           let attachment = existing.attachment {
-            ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: expectedOrigin, laneID: laneID))
+        if turn.state == "pending" || turn.state == "replied" {
+            for file in existing.files {
+                ThreadAttachmentStore.remove(file, scope: AttachmentScope(origin: expectedOrigin, laneID: laneID))
+            }
         }
     }
 
@@ -804,7 +909,7 @@ struct LaneThreads: View {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
-                                attachments: lanes[index].attachments, revision: lanes[index].revision)
+                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies)
     }
 }
 

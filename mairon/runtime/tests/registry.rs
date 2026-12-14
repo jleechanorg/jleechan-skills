@@ -388,6 +388,391 @@ fn optional_local_scenario_produces_read_only_placement_preview() {
     );
 }
 
+fn fallback_catalog() -> Value {
+    json!({
+        "version": 1,
+        "tools": [{"id":"example.reader","version":"v1","operations":["read"]}],
+        "assistants": [
+            {"id":"example.mac","account":"mac-account","adapter":"cli-v1","preferred":true,"machines":["machine.mac"],"tools":["example.reader"]},
+            {"id":"example.linux","account":"linux-account","adapter":"cli-v1","preferred":true,"machines":["machine.linux"],"tools":["example.reader"]},
+            {"id":"example.cmux","account":"cmux-account","adapter":"cli-v1","preferred":true,"machines":["machine.cmux"],"tools":["example.reader"]}
+        ],
+        "machines": [
+            {"id":"machine.mac","class":"personal","route":"mac-https"},
+            {"id":"machine.linux","class":"personal","route":"linux-https"},
+            {"id":"machine.cmux","class":"cmux_cloud","route":"cmux-rpc"}
+        ]
+    })
+}
+
+type FallbackRoute<'a> = (&'a str, &'a str, &'a str, &'a str, u64, u32, u16, u16);
+
+fn fallback_receipts(pin: &str, routes: &[FallbackRoute<'_>]) -> (Vec<Value>, Vec<Value>) {
+    let mut capabilities = Vec::new();
+    let mut rankings = Vec::new();
+    for (assistant, account, machine, route, cost, capacity, fit, reliability) in routes {
+        let digest = "a".repeat(64);
+        capabilities.push(json!({
+            "assistant":assistant,"account":account,"machine":machine,
+            "tool":"example.reader","operation":"read","resource":"repo:demo",
+            "route":route,"tool_version":"v1","catalog_sha":pin,
+            "outcome":"pass","receipt_verified":true,"identity_verified":true,
+            "authorization_verified":true,"independent":true,"evidence_sha256":digest,
+            "observed_at":90,"expires_at":200,"available":true,
+            "cost":{"assistant_micros":cost,"tool_micros":0,"host_micros":0}
+        }));
+        rankings.push(json!({
+            "assistant":assistant,"account":account,"machine":machine,"route":route,
+            "resource":"repo:demo","required_operations":["example.reader.read"],
+            "catalog_sha":pin,"task_fit_bps":fit,"available_capacity":capacity,
+            "reliability_bps":reliability,"available":*capacity > 0,
+            "receipt_verified":true,"identity_verified":true,"authorization_verified":true,
+            "evidence_sha256":digest,"observed_at":90,"expires_at":120
+        }));
+    }
+    (capabilities, rankings)
+}
+
+fn fallback_preview(routes: &[FallbackRoute<'_>], budget: Option<u64>) -> Value {
+    let repo = Repo::new();
+    repo.catalog(&fallback_catalog());
+    let pin = repo.commit();
+    let (capability_receipts, route_receipts) = fallback_receipts(&pin, routes);
+    let mut scenario = json!({
+        "now":100,"resource":"repo:demo","required_operations":["example.reader.read"],
+        "capability_receipts":capability_receipts,"route_receipts":route_receipts,
+        "required_capacity":1,"incumbent_route":"mac-https"
+    });
+    if let Some(value) = budget {
+        scenario["budget_micros"] = json!(value);
+    }
+    let scenario_path = repo.0.join("scenario.json");
+    fs::write(&scenario_path, scenario.to_string()).unwrap();
+    let output = invoke(&repo.0, &pin, Some(&scenario_path));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn receipt_ranked_free_fallback_avoids_saturated_personal_and_cmux_routes_and_supports_mac_only() {
+    // The Mac is saturated. cmux has the highest fit, but its paid price is
+    // over budget. The eligible free Linux route wins.
+    let personal_saturated = fallback_preview(
+        &[
+            (
+                "example.mac",
+                "mac-account",
+                "machine.mac",
+                "mac-https",
+                0,
+                0,
+                10_000,
+                10_000,
+            ),
+            (
+                "example.linux",
+                "linux-account",
+                "machine.linux",
+                "linux-https",
+                0,
+                6,
+                8_000,
+                8_500,
+            ),
+            (
+                "example.cmux",
+                "cmux-account",
+                "machine.cmux",
+                "cmux-rpc",
+                1,
+                9,
+                9_500,
+                9_500,
+            ),
+        ],
+        Some(0),
+    );
+    assert_eq!(personal_saturated["placement"]["dispatch"], false);
+    assert_eq!(
+        personal_saturated["placement"]["selected"]["machine"],
+        "machine.linux"
+    );
+    assert!(personal_saturated["placement"]["excluded"]
+        .to_string()
+        .contains("insufficient verified route capacity"));
+    assert!(personal_saturated["placement"]["excluded"]
+        .to_string()
+        .contains("route exceeds budget"));
+
+    // The cmux machine is saturated. Between equal-fit free personal routes,
+    // the Mac's larger verified capacity wins.
+    let cmux_saturated = fallback_preview(
+        &[
+            (
+                "example.mac",
+                "mac-account",
+                "machine.mac",
+                "mac-https",
+                0,
+                5,
+                9_000,
+                9_000,
+            ),
+            (
+                "example.linux",
+                "linux-account",
+                "machine.linux",
+                "linux-https",
+                0,
+                3,
+                9_000,
+                9_000,
+            ),
+            (
+                "example.cmux",
+                "cmux-account",
+                "machine.cmux",
+                "cmux-rpc",
+                0,
+                0,
+                10_000,
+                10_000,
+            ),
+        ],
+        Some(0),
+    );
+    assert_eq!(
+        cmux_saturated["placement"]["selected"]["machine"],
+        "machine.mac"
+    );
+
+    // An iOS-only task that can run only on the Mac keeps that Mac selected.
+    let mac_only = fallback_preview(
+        &[(
+            "example.mac",
+            "mac-account",
+            "machine.mac",
+            "mac-https",
+            0,
+            2,
+            8_000,
+            8_000,
+        )],
+        None,
+    );
+    assert_eq!(mac_only["placement"]["selected"]["machine"], "machine.mac");
+    assert_eq!(mac_only["placement"]["considered_candidates"], 1);
+}
+
+#[test]
+fn route_ranking_orders_fit_capacity_reliability_then_incumbent() {
+    let by_fit = fallback_preview(
+        &[
+            (
+                "example.mac",
+                "mac-account",
+                "machine.mac",
+                "mac-https",
+                0,
+                8,
+                8_000,
+                9_000,
+            ),
+            (
+                "example.linux",
+                "linux-account",
+                "machine.linux",
+                "linux-https",
+                0,
+                1,
+                9_000,
+                1_000,
+            ),
+        ],
+        Some(0),
+    );
+    assert_eq!(by_fit["placement"]["selected"]["machine"], "machine.linux");
+
+    // At equal fit, more capacity wins before a higher reliability score.
+    let by_capacity = fallback_preview(
+        &[
+            (
+                "example.mac",
+                "mac-account",
+                "machine.mac",
+                "mac-https",
+                0,
+                5,
+                9_000,
+                8_000,
+            ),
+            (
+                "example.linux",
+                "linux-account",
+                "machine.linux",
+                "linux-https",
+                0,
+                4,
+                9_000,
+                10_000,
+            ),
+        ],
+        Some(0),
+    );
+    assert_eq!(
+        by_capacity["placement"]["selected"]["machine"],
+        "machine.mac"
+    );
+
+    // At equal fit and capacity, recent reliability wins before incumbent.
+    let by_reliability = fallback_preview(
+        &[
+            (
+                "example.mac",
+                "mac-account",
+                "machine.mac",
+                "mac-https",
+                0,
+                5,
+                9_000,
+                8_000,
+            ),
+            (
+                "example.linux",
+                "linux-account",
+                "machine.linux",
+                "linux-https",
+                0,
+                5,
+                9_000,
+                9_000,
+            ),
+        ],
+        Some(0),
+    );
+    assert_eq!(
+        by_reliability["placement"]["selected"]["machine"],
+        "machine.linux"
+    );
+
+    // When all measured dimensions tie, the incumbent wins before stable IDs.
+    let repo = Repo::new();
+    repo.catalog(&fallback_catalog());
+    let pin = repo.commit();
+    let tied = [
+        (
+            "example.mac",
+            "mac-account",
+            "machine.mac",
+            "mac-https",
+            0,
+            5,
+            9_000,
+            9_000,
+        ),
+        (
+            "example.linux",
+            "linux-account",
+            "machine.linux",
+            "linux-https",
+            0,
+            5,
+            9_000,
+            9_000,
+        ),
+    ];
+    let (capability_receipts, route_receipts) = fallback_receipts(&pin, &tied);
+    let scenario_path = repo.0.join("scenario.json");
+    fs::write(
+        &scenario_path,
+        json!({
+            "now":100,"resource":"repo:demo","required_operations":["example.reader.read"],
+            "capability_receipts":capability_receipts,"route_receipts":route_receipts,
+            "incumbent_route":"linux-https"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = invoke(&repo.0, &pin, Some(&scenario_path));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["placement"]["selected"]["machine"], "machine.linux");
+    assert_eq!(
+        result["placement"]["selected"]["route_ranking"]["incumbent"],
+        true
+    );
+}
+
+#[test]
+fn stale_route_ranking_receipt_does_not_fall_back_to_legacy_machine_order() {
+    let repo = Repo::new();
+    repo.catalog(&fallback_catalog());
+    let pin = repo.commit();
+    let routes = [
+        (
+            "example.mac",
+            "mac-account",
+            "machine.mac",
+            "mac-https",
+            0,
+            3,
+            8_000,
+            8_000,
+        ),
+        (
+            "example.linux",
+            "linux-account",
+            "machine.linux",
+            "linux-https",
+            0,
+            6,
+            9_000,
+            9_000,
+        ),
+    ];
+    let (capability_receipts, mut route_receipts) = fallback_receipts(&pin, &routes);
+    for receipt in &mut route_receipts {
+        receipt["expires_at"] = json!(500);
+    }
+    let mut capability_receipts = capability_receipts;
+    for receipt in &mut capability_receipts {
+        receipt["expires_at"] = json!(500);
+    }
+    let scenario_path = repo.0.join("scenario.json");
+    fs::write(
+        &scenario_path,
+        json!({
+            "now":400,"resource":"repo:demo","required_operations":["example.reader.read"],
+            "capability_receipts":capability_receipts,"route_receipts":route_receipts
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = invoke(&repo.0, &pin, Some(&scenario_path));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(result["placement"]["selected"].is_null());
+    assert_eq!(result["placement"]["dispatch"], false);
+    assert!(result["placement"]["excluded"]
+        .to_string()
+        .contains("no fresh exact route-ranking receipt"));
+    assert!(result["placement"]["excluded"]
+        .to_string()
+        .contains("older than five minutes"));
+}
+
 #[test]
 fn rejects_non_commit_or_abbreviated_revision() {
     let repo = Repo::new();

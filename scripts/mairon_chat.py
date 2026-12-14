@@ -31,17 +31,23 @@ try:
     from .mairon_routing import SYSTEM_HEADER
     from .mairon_upload import (
         MAX_ENCODED_BYTES,
-        decode_attachment,
+        decode_attachments,
         private_file,
         supports_attachments,
+        supports_attachment_kinds,
+        supports_multiple_attachments,
+        upload_signature,
     )
 except ImportError:
     from mairon_routing import SYSTEM_HEADER
     from mairon_upload import (
         MAX_ENCODED_BYTES,
-        decode_attachment,
+        decode_attachments,
         private_file,
         supports_attachments,
+        supports_attachment_kinds,
+        supports_multiple_attachments,
+        upload_signature,
     )
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9._+@-]{3,254}$")
@@ -677,6 +683,7 @@ def create_handler(
     https_factory=None,
     background=False,
     attachment_root=None,
+    dot_factory=None,
 ):
     store = Store(state)
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
@@ -705,6 +712,8 @@ def create_handler(
         lane = destinations.lane(lane_id)
         if lane["kind"] not in ("https", "dot"):
             raise BridgeError("destination is unavailable")
+        if lane["kind"] == "dot" and dot_factory:
+            return lane, dot_factory(state, lane)
         return lane, destinations.client(lane, https_factory)
 
     def lane_revision(lane):
@@ -719,13 +728,28 @@ def create_handler(
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
+        multiple_attachments = False
+        threaded_replies = False
+        attachment_kinds = ["image", "video", "file"] if attachments else []
         try:
             if lane["kind"] == "imessage":
                 imsg.chat_id()
             else:
                 _, client = external_lane(lane_id)
                 capabilities = client.request({"op": "ping", "lane": lane_id})
+                if not isinstance(capabilities, dict):
+                    raise BridgeError("Destination capability response is invalid")
                 attachments = supports_attachments(capabilities)
+                multiple_attachments = supports_multiple_attachments(capabilities)
+                threaded_replies = capabilities.get("threaded_replies") is True
+                kinds = capabilities.get("attachment_kinds", [])
+                attachment_kinds = (
+                    [kind for kind in kinds if kind in ("image", "video", "file")]
+                    if isinstance(kinds, list)
+                    else (["image", "video", "file"] if attachments else [])
+                )
+                if kinds is None and attachments:
+                    attachment_kinds = ["image", "video", "file"]
                 if capabilities.get("ok") is not True:
                     raise BridgeError("Destination is offline")
             online = True
@@ -738,13 +762,16 @@ def create_handler(
             "online": online,
             "revision": lane_revision(lane),
             "attachments": attachments,
+            "multiple_attachments": multiple_attachments,
+            "attachment_kinds": attachment_kinds,
+            "threaded_replies": threaded_replies,
         }
 
     def public_turn(item):
         return {
             key: value
             for key, value in item.items()
-            if key not in ("lane_config", "upload")
+            if key not in ("lane_config", "upload", "reply_to")
         }
 
     class Handler(BaseHTTPRequestHandler):
@@ -806,10 +833,16 @@ def create_handler(
                     lane = destinations.lane(lane_id)
                     if lane["kind"] == "imessage":
                         imsg.chat_id()
+                        capabilities = {"ok": True}
                     else:
                         _, client = external_lane(lane_id)
-                        client.request({"op": "ping", "lane": lane_id})
-                    self.respond(200, {"ok": True})
+                        capabilities = client.request({"op": "ping", "lane": lane_id})
+                        if (
+                            not isinstance(capabilities, dict)
+                            or capabilities.get("ok") is not True
+                        ):
+                            raise BridgeError("Destination capability response is invalid")
+                    self.respond(200, capabilities)
                     return
                 if op == "media":
                     if not isinstance(body.get("id"), str):
@@ -872,14 +905,42 @@ def create_handler(
                 if not isinstance(body.get("id"), str):
                     raise TypeError
                 identifier = str(uuid.UUID(body["id"]))
-                upload = (
-                    decode_attachment(body["attachment"])
-                    if op == "send" and "attachment" in body
-                    else None
+                has_single = "attachment" in body
+                has_multiple = "attachments" in body
+                if has_single and has_multiple:
+                    raise ValueError
+                if op != "send" and (has_single or has_multiple):
+                    raise ValueError
+                upload_key = (
+                    "attachment" if has_single else
+                    "attachments" if has_multiple else None
                 )
-                signature = (
-                    [upload.name, upload.kind, upload.sha256] if upload else None
+                uploads = (
+                    decode_attachments(
+                        [body["attachment"]] if has_single else body["attachments"]
+                    )
+                    if upload_key
+                    else []
                 )
+                signature = upload_signature(uploads)
+                reply_to = body.get("reply_to")
+                if reply_to is not None:
+                    if (
+                        op != "send"
+                        or
+                        not isinstance(reply_to, dict)
+                        or set(reply_to) != {"lane", "kind", "id"}
+                        or reply_to.get("lane") != lane_id
+                        or reply_to.get("kind") not in ("reply_id", "message_id")
+                        or not isinstance(reply_to.get("id"), str)
+                        or not reply_to["id"].strip()
+                        or len(reply_to["id"]) > 512
+                    ):
+                        return self.respond(
+                            409,
+                            {"error": "Reply target is invalid or belongs to another lane",
+                             "not_sent": True, "id": identifier, "lane": lane_id},
+                        )
                 turn_key = lane_id + ":" + identifier
                 if background and lane_id == "instinct" and op == "status":
                     wait = body.get("wait_ms", 0)
@@ -896,6 +957,7 @@ def create_handler(
                         and (
                             item.get("upload") != signature
                             or item["text"] != body.get("text", "")
+                            or item.get("reply_to") != reply_to
                         )
                     ):
                         return self.respond(
@@ -905,6 +967,37 @@ def create_handler(
                             },
                         )
                     lane = destinations.lane(lane_id)
+                    # The installed imsg send interface has one --file and no parent GUID.
+                    # Refuse the whole turn before staging files or invoking Messages.
+                    if lane["kind"] == "imessage" and (reply_to is not None or len(uploads) > 1):
+                        reason = (
+                            "The current Mac sender cannot send native threaded replies."
+                            if reply_to is not None else
+                            "The current Mac sender accepts only one attachment per message."
+                        )
+                        return self.respond(
+                            422, {"error": reason, "not_sent": True,
+                                  "id": identifier, "lane": lane_id},
+                        )
+                    if reply_to is not None:
+                        originals = [
+                            turn for key, turn in ledger.items()
+                            if key.startswith(lane_id + ":")
+                            and isinstance(turn, dict)
+                            and turn.get(reply_to["kind"]) == reply_to["id"]
+                        ]
+                        if (
+                            len(originals) != 1
+                            or originals[0].get("lane_config") != {
+                                "kind": lane["kind"],
+                                "endpoint": lane.get("endpoint"),
+                            }
+                        ):
+                            return self.respond(
+                                409,
+                                {"error": "Reply target is not a server-issued message on this lane",
+                                 "not_sent": True, "id": identifier, "lane": lane_id},
+                            )
                     if "revision" in body and body["revision"] != lane_revision(lane):
                         return self.respond(
                             409, {"error": "Destination changed. Select it again."}
@@ -921,12 +1014,12 @@ def create_handler(
                     ):
                         return self.respond(200, public_turn(item))
                     if lane["kind"] in ("https", "dot"):
-                        remote = destinations.client(lane, https_factory)
+                        _, remote = external_lane(lane_id)
                         if op == "send":
                             text = body.get("text", "")
                             if (
                                 not isinstance(text, str)
-                                or (not text.strip() and upload is None)
+                                or (not text.strip() and not uploads)
                                 or len(text) > 12000
                             ):
                                 raise ValueError
@@ -945,15 +1038,41 @@ def create_handler(
                                     caps = remote.request(
                                         {"op": "ping", "lane": lane_id}
                                     )
-                                    if upload and not supports_attachments(caps):
-                                        return self.respond(
-                                            422,
-                                            {
-                                                "error": "Attachments unsupported for this destination"
-                                            },
+                                    if not isinstance(caps, dict):
+                                        raise BridgeError(
+                                            "Destination capability response is invalid"
                                         )
                                     if caps.get("ok") is not True:
                                         raise BridgeError("Destination is offline")
+                                    if uploads and not supports_attachments(caps):
+                                        return self.respond(
+                                            422,
+                                            {
+                                                "error": "Attachments unsupported for this destination",
+                                                "not_sent": True,
+                                                "id": identifier,
+                                                "state": "pending",
+                                                "lane": lane_id,
+                                            },
+                                        )
+                                    if uploads and not supports_attachment_kinds(caps, uploads):
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support these attachment types",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
+                                    if len(uploads) > 1 and not supports_multiple_attachments(caps):
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support multiple attachments in one message",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
+                                    if reply_to is not None and caps.get("threaded_replies") is not True:
+                                        return self.respond(
+                                            422,
+                                            {"error": "Destination does not support threaded replies",
+                                             "not_sent": True, "id": identifier, "lane": lane_id},
+                                        )
                                 except BridgeError:
                                     return self.respond(
                                         503,
@@ -978,6 +1097,7 @@ def create_handler(
                                     },
                                 }
                                 item["upload"] = signature
+                                item["reply_to"] = reply_to
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
                                 request = {
@@ -986,6 +1106,8 @@ def create_handler(
                                     "text": text,
                                     "lane": lane_id,
                                 }
+                                if reply_to is not None:
+                                    request["reply_to"] = reply_to
                         elif op == "status":
                             if not item:
                                 return self.respond(404, {"error": "message not found"})
@@ -998,8 +1120,8 @@ def create_handler(
                             return self.respond(400, {"error": "invalid operation"})
                         try:
                             if request["op"] == "send":
-                                if upload:
-                                    request["attachment"] = body["attachment"]
+                                if uploads:
+                                    request[upload_key] = body[upload_key]
                                 send_may_be_accepted = True
                             result = remote.request(request)
                         except BridgeError:
@@ -1031,6 +1153,15 @@ def create_handler(
                             raise BridgeError(
                                 "destination returned an invalid response"
                             )
+                        for id_field in ("message_id", "reply_id"):
+                            if id_field in result and result[id_field] is not None and (
+                                not isinstance(result[id_field], str)
+                                or not result[id_field].strip()
+                                or len(result[id_field]) > 512
+                            ):
+                                raise BridgeError(
+                                    "destination returned an invalid message identifier"
+                                )
                         if item and result["text"] != item["text"]:
                             raise BridgeError(
                                 "destination returned a different message"
@@ -1041,7 +1172,10 @@ def create_handler(
                             raise BridgeError("destination returned an invalid reply")
                         saved = {
                             key: result.get(key)
-                            for key in ("id", "text", "reply", "state", "media")
+                            for key in (
+                                "id", "text", "reply", "state", "media",
+                                "message_id", "reply_id",
+                            )
                         }
                         saved["lane"] = lane_id
                         saved["lane_config"] = {
@@ -1054,6 +1188,7 @@ def create_handler(
                             )
                         if op in ("send", "status"):
                             saved["upload"] = item.get("upload")
+                            saved["reply_to"] = item.get("reply_to")
                             if not saved["text"] and not saved["upload"]:
                                 raise BridgeError(
                                     "destination returned an invalid response"
@@ -1073,7 +1208,7 @@ def create_handler(
                         text = body.get("text", "")
                         if (
                             not isinstance(text, str)
-                            or (not text.strip() and upload is None)
+                                or (not text.strip() and not uploads)
                             or len(text) > 12000
                         ):
                             raise ValueError
@@ -1096,6 +1231,7 @@ def create_handler(
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
                         }
                         item["upload"] = signature
+                        item["reply_to"] = None
                         ledger[turn_key] = item
                         store.commit(turn_key, ledger)
                         available = ", ".join(
@@ -1114,8 +1250,8 @@ def create_handler(
                             + text.strip()
                         )
                         try:
-                            if upload:
-                                with private_file(state, upload) as path:
+                            if uploads:
+                                with private_file(state, uploads[0]) as path:
                                     imsg.send(outgoing, chat, path)
                             else:
                                 imsg.send(outgoing, chat)

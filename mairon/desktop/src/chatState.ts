@@ -25,12 +25,29 @@ export type ChatTurn = {
   createdAt: number;
   error?: string;
   attachmentName?: string;
+  attachmentNames?: string[];
+  replyTo?: ChatReplyTarget;
+  replyRevision?: string;
+  replyText?: string;
+  messageId?: string;
+  replyId?: string;
+  revision?: string;
+};
+
+export type ChatReplyTarget = {
+  lane: string;
+  kind: "reply_id" | "message_id";
+  id: string;
+};
+
+export type ReplyQuote = ChatReplyTarget & {
+  text: string;
   revision?: string;
 };
 
 export type LaneDraft = {
   text: string;
-  replyTo?: { id: string; text: string } | null;
+  replyTo?: ReplyQuote | null;
 };
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";
@@ -38,7 +55,7 @@ const COMPOSER_KEY = "mairon.desktop.composer.v1";
 
 export type ComposerState = {
   drafts: Record<string, LaneDraft>;
-  quotes: Record<string, { id: string; text: string } | null>;
+  quotes: Record<string, ReplyQuote | null>;
 };
 
 export function loadComposer(): ComposerState {

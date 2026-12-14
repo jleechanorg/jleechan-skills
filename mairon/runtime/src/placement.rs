@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+const ROUTE_RANKING_MAX_AGE_SECS: u64 = 300;
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Scenario {
@@ -15,8 +17,71 @@ pub(crate) struct Scenario {
     #[serde(default)]
     budget_micros: Option<u64>,
     capability_receipts: Vec<Receipt>,
+    /// Optional, pinned measurements used only after capability and cost
+    /// eligibility has been established. An empty list preserves the legacy
+    /// deterministic ordering for older scenario files.
+    #[serde(default)]
+    route_receipts: Vec<RouteReceipt>,
+    #[serde(default)]
+    incumbent_route: Option<String>,
+    #[serde(default = "default_required_capacity")]
+    required_capacity: u32,
     #[serde(default)]
     busy_machines: Vec<String>,
+}
+
+fn default_required_capacity() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RouteReceipt {
+    assistant: String,
+    account: String,
+    machine: String,
+    route: String,
+    resource: String,
+    required_operations: Vec<String>,
+    catalog_sha: String,
+    task_fit_bps: u16,
+    available_capacity: u32,
+    reliability_bps: u16,
+    available: bool,
+    receipt_verified: bool,
+    identity_verified: bool,
+    authorization_verified: bool,
+    evidence_sha256: String,
+    observed_at: u64,
+    expires_at: u64,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct RouteReceiptKey {
+    assistant: String,
+    account: String,
+    machine: String,
+    route: String,
+    resource: String,
+    required_operations: Vec<String>,
+    catalog_sha: String,
+}
+
+impl RouteReceipt {
+    fn key(&self) -> RouteReceiptKey {
+        let mut required_operations = self.required_operations.clone();
+        required_operations.sort();
+        required_operations.dedup();
+        RouteReceiptKey {
+            assistant: self.assistant.clone(),
+            account: self.account.clone(),
+            machine: self.machine.clone(),
+            route: self.route.clone(),
+            resource: self.resource.clone(),
+            required_operations,
+            catalog_sha: self.catalog_sha.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -104,6 +169,17 @@ struct Candidate {
     cost_micros: u64,
     preferred: bool,
     proofs: Vec<String>,
+    ranking: Option<RouteRanking>,
+    incumbent: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RouteRanking {
+    task_fit_bps: u16,
+    available_capacity: u32,
+    reliability_bps: u16,
+    observed_at: u64,
+    evidence_sha256: String,
 }
 
 fn valid_sha(value: &str) -> bool {
@@ -151,6 +227,16 @@ pub(crate) fn preview(
     if input.required_operations.is_empty() {
         return Err("required_operations must not be empty".into());
     }
+    if input.required_capacity == 0 {
+        return Err("required_capacity must be greater than zero".into());
+    }
+    if input
+        .incumbent_route
+        .as_ref()
+        .is_some_and(|route| route.trim().is_empty() || route.len() > 128 || route.trim() != route)
+    {
+        return Err("incumbent_route must be a non-empty route id".into());
+    }
 
     let mut requirements = BTreeSet::new();
     for requested in &input.required_operations {
@@ -164,6 +250,79 @@ pub(crate) fn preview(
             return Err(format!("operation is not registered: {requested}"));
         }
         requirements.insert((tool.to_owned(), operation.to_owned()));
+    }
+    let mut normalized_operations: Vec<String> = requirements
+        .iter()
+        .map(|(tool, operation)| format!("{tool}.{operation}"))
+        .collect();
+    normalized_operations.sort();
+
+    let route_ranking_requested = !input.route_receipts.is_empty();
+    let mut route_latest: BTreeMap<RouteReceiptKey, RouteReceipt> = BTreeMap::new();
+    let mut route_ambiguous = BTreeSet::new();
+    let mut invalid_routes = Vec::new();
+    for mut receipt in input.route_receipts {
+        receipt.catalog_sha.make_ascii_lowercase();
+        receipt.evidence_sha256.make_ascii_lowercase();
+        let key = receipt.key();
+        if receipt.task_fit_bps > 10_000
+            || receipt.reliability_bps > 10_000
+            || receipt.available_capacity > 1_000_000
+            || receipt.expires_at <= receipt.observed_at
+            || !valid_sha(&receipt.catalog_sha)
+            || !valid_digest(&receipt.evidence_sha256)
+        {
+            return Err("malformed route-ranking receipt".into());
+        }
+        let mut reasons = Vec::new();
+        if receipt.catalog_sha != catalog_sha {
+            reasons.push("catalog pin mismatch");
+        }
+        if receipt.resource != input.resource
+            || receipt.required_operations != normalized_operations
+        {
+            reasons.push("task scope mismatch");
+        }
+        if !receipt.receipt_verified
+            || !receipt.identity_verified
+            || !receipt.authorization_verified
+        {
+            reasons.push("receipt, identity, or authorization is unverified");
+        }
+        if receipt.observed_at > input.now {
+            reasons.push("future observation");
+        }
+        if receipt.expires_at <= input.now {
+            reasons.push("ranking receipt expired");
+        }
+        if receipt
+            .observed_at
+            .saturating_add(ROUTE_RANKING_MAX_AGE_SECS)
+            <= input.now
+        {
+            reasons.push("ranking receipt is older than five minutes");
+        }
+        if !reasons.is_empty() {
+            invalid_routes.push(json!({
+                "assistant":receipt.assistant,
+                "machine":receipt.machine,
+                "route":receipt.route,
+                "reasons":reasons,
+            }));
+            continue;
+        }
+        match route_latest.get(&key) {
+            Some(prior) if prior.observed_at > receipt.observed_at => {}
+            Some(prior) if prior.observed_at == receipt.observed_at => {
+                if prior != &receipt {
+                    route_ambiguous.insert(key);
+                }
+            }
+            _ => {
+                route_ambiguous.remove(&key);
+                route_latest.insert(key, receipt);
+            }
+        }
     }
 
     let mut latest: BTreeMap<ReceiptKey, Receipt> = BTreeMap::new();
@@ -224,6 +383,7 @@ pub(crate) fn preview(
 
     let mut candidates = Vec::new();
     let mut excluded = invalid;
+    excluded.extend(invalid_routes);
     for assistant in &catalog.assistants {
         if input.requester.as_ref().is_some_and(|r| {
             assistant.id == r.distinct_from
@@ -326,6 +486,44 @@ pub(crate) fn preview(
                 excluded.push(json!({"assistant":assistant.id,"machine":machine.id,"reason":"route exceeds budget"}));
                 continue;
             }
+            let ranking = if !route_ranking_requested {
+                None
+            } else {
+                let key = RouteReceiptKey {
+                    assistant: assistant.id.clone(),
+                    account: assistant.account.clone(),
+                    machine: machine.id.clone(),
+                    route: machine.route.clone(),
+                    resource: input.resource.clone(),
+                    required_operations: normalized_operations.clone(),
+                    catalog_sha: catalog_sha.to_owned(),
+                };
+                if route_ambiguous.contains(&key) {
+                    excluded.push(json!({"assistant":assistant.id,"machine":machine.id,"reason":"ambiguous route-ranking receipts"}));
+                    continue;
+                }
+                let Some(receipt) = route_latest.get(&key) else {
+                    excluded.push(json!({"assistant":assistant.id,"machine":machine.id,"reason":"no fresh exact route-ranking receipt"}));
+                    continue;
+                };
+                if !receipt.available || receipt.available_capacity < input.required_capacity {
+                    excluded.push(json!({
+                        "assistant":assistant.id,
+                        "machine":machine.id,
+                        "reason":"insufficient verified route capacity",
+                        "required_capacity":input.required_capacity,
+                        "available_capacity":receipt.available_capacity,
+                    }));
+                    continue;
+                }
+                Some(RouteRanking {
+                    task_fit_bps: receipt.task_fit_bps,
+                    available_capacity: receipt.available_capacity,
+                    reliability_bps: receipt.reliability_bps,
+                    observed_at: receipt.observed_at,
+                    evidence_sha256: receipt.evidence_sha256.clone(),
+                })
+            };
             candidates.push(Candidate {
                 assistant: assistant.id.clone(),
                 account: assistant.account.clone(),
@@ -335,6 +533,11 @@ pub(crate) fn preview(
                 cost_micros: total_cost,
                 preferred: assistant.preferred,
                 proofs: chosen_proofs,
+                ranking,
+                incumbent: input
+                    .incumbent_route
+                    .as_deref()
+                    .is_some_and(|route| route == machine.route),
             });
         }
     }
@@ -342,8 +545,18 @@ pub(crate) fn preview(
     candidates.sort_by(|a, b| {
         a.cost_micros
             .cmp(&b.cost_micros)
-            .then_with(|| b.preferred.cmp(&a.preferred))
-            .then_with(|| machine_rank(&a.class).cmp(&machine_rank(&b.class)))
+            .then_with(|| match (&a.ranking, &b.ranking) {
+                (Some(a_rank), Some(b_rank)) => b_rank
+                    .task_fit_bps
+                    .cmp(&a_rank.task_fit_bps)
+                    .then_with(|| b_rank.available_capacity.cmp(&a_rank.available_capacity))
+                    .then_with(|| b_rank.reliability_bps.cmp(&a_rank.reliability_bps))
+                    .then_with(|| b.incumbent.cmp(&a.incumbent)),
+                _ => b
+                    .preferred
+                    .cmp(&a.preferred)
+                    .then_with(|| machine_rank(&a.class).cmp(&machine_rank(&b.class))),
+            })
             .then_with(|| a.assistant.cmp(&b.assistant))
             .then_with(|| a.machine.cmp(&b.machine))
     });
@@ -356,6 +569,14 @@ pub(crate) fn preview(
             "route": candidate.route,
             "cost_micros": candidate.cost_micros,
             "evidence_sha256": candidate.proofs,
+            "route_ranking":candidate.ranking.as_ref().map(|rank| json!({
+                "task_fit_bps":rank.task_fit_bps,
+                "available_capacity":rank.available_capacity,
+                "reliability_bps":rank.reliability_bps,
+                "observed_at":rank.observed_at,
+                "evidence_sha256":rank.evidence_sha256,
+                "incumbent":candidate.incumbent,
+            })),
         })
     });
     Ok(json!({
@@ -363,7 +584,11 @@ pub(crate) fn preview(
         "catalog_sha":catalog_sha,
         "dispatch":false,
         "selected":selected,
-        "selection_order":["verified total cost ascending","assistant preference","assistant cloud","personal host","cmux cloud","stable IDs"],
+        "selection_order":if !route_ranking_requested {
+            vec!["verified total cost ascending","assistant preference","assistant cloud","personal host","cmux cloud","stable IDs"]
+        } else {
+            vec!["verified total cost ascending","current task fit descending","available capacity descending","recent reliability descending","incumbent route","stable IDs"]
+        },
         "considered_candidates":candidates.len(),
         "excluded":excluded,
     }))

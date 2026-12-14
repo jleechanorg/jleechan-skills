@@ -13,6 +13,13 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["supervisor-queue-state"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["new-work"].exists)
         XCTAssertEqual(tabs.buttons.count, 4)
+        let trackedTile = app.buttons["tracked-work-tile"]
+        XCTAssertTrue(trackedTile.waitForExistence(timeout: 5))
+        trackedTile.tap()
+        XCTAssertTrue(app.navigationBars["Tracked work"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["tracked-work-status"].exists)
+        XCTAssertTrue(app.buttons["refresh-tracked-work"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
         app.descendants(matching: .any)["catch-up"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Catch up"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
@@ -44,6 +51,12 @@ final class ConversationUITests: XCTestCase {
                         } else { app.buttons["Cancel"].tap() }
                     }
                 }
+            }
+            if title == "Cards" {
+                XCTAssertTrue(app.staticTexts["cards-load-status"].waitForExistence(timeout: 5))
+            }
+            if title == "History" {
+                XCTAssertTrue(app.staticTexts["review-history-status"].waitForExistence(timeout: 5))
             }
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = title
