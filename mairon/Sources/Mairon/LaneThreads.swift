@@ -2,6 +2,91 @@ import Foundation
 import MaironCore
 import SwiftUI
 
+// Keep links as distinct native controls, including for accessibility activation.
+private struct ChatLinkFlow: Layout {
+    private func plan(_ proposal: ProposedViewSize, _ views: Subviews) -> (CGSize, [(CGRect, ProposedViewSize)]) {
+        let limit = proposal.width ?? .greatestFiniteMagnitude
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, width: CGFloat = 0
+        var positions: [(CGRect, ProposedViewSize)] = []
+        for view in views {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > limit { size = view.sizeThatFits(ProposedViewSize(width: limit, height: nil)) }
+            if x > 0 && x + size.width > limit { y += row; x = 0; row = 0 }
+            let proposed = ProposedViewSize(width: size.width, height: size.height)
+            positions.append((CGRect(origin: CGPoint(x: x, y: y), size: size), proposed))
+            x += size.width
+            row = max(row, size.height)
+            width = max(width, x)
+        }
+        return (CGSize(width: width, height: y + row), positions)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        plan(proposal, subviews).0
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let positions = plan(ProposedViewSize(width: proposal.width ?? bounds.width, height: nil), subviews).1
+        for (view, position) in zip(subviews, positions) {
+            view.place(at: CGPoint(x: bounds.minX + position.0.minX, y: bounds.minY + position.0.minY),
+                       anchor: .topLeading, proposal: position.1)
+        }
+    }
+}
+
+private struct ChatLinkedMessage: View {
+    let message: String
+
+    var body: some View {
+        let lines = message.components(separatedBy: .newlines)
+        let hasLinks = ChatLinks.formatted(message).runs.contains { $0.link != nil }
+        if !hasLinks {
+            Text(message).textSelection(.enabled)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(lines.indices, id: \.self) { index in
+                    line(lines[index])
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    @ViewBuilder private func line(_ text: String) -> some View {
+        let formatted = ChatLinks.formatted(text)
+        if formatted.runs.allSatisfy({ $0.link == nil }) {
+            Text(text.isEmpty ? " " : text)
+        } else {
+            let parts = formatted.runs.flatMap { run -> [(String, URL?)] in
+                let text = String(formatted[run.range].characters)
+                if let link = run.link { return [(text, link)] }
+                // Break at whitespace without dropping the original punctuation or spaces.
+                var parts: [(String, URL?)] = []
+                var current = ""
+                for character in text {
+                    current.append(character)
+                    if character.isWhitespace { parts.append((current, nil)); current = "" }
+                }
+                if !current.isEmpty { parts.append((current, nil)) }
+                return parts
+            }
+            ChatLinkFlow {
+                ForEach(parts.indices, id: \.self) { index in
+                    let (label, url) = parts[index]
+                    if let url {
+                        Link(destination: url) { Text(label).underline() }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(.isLink)
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
 private enum LaneDelivery: String, Codable {
     case queued
     case sending
@@ -54,6 +139,8 @@ private struct LaneMessage: Codable, Identifiable {
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var systemOpenURL
+    @State private var fixtureOpenReceipt: String?
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
@@ -107,6 +194,25 @@ struct LaneThreads: View {
         ]
     }
 
+    private var linkOpener: OpenURLAction {
+        OpenURLAction { url in
+            if Self.chatLinkFixture {
+                guard ["https://example.invalid/message", "https://example.invalid/reply"].contains(url.absoluteString)
+                else { return .discarded }
+                fixtureOpenReceipt = url.absoluteString
+                return .handled
+            }
+            guard url.scheme?.lowercased() == "https", url.host != nil,
+                  url.user == nil, url.password == nil else { return .discarded }
+            systemOpenURL(url)
+            return .handled
+        }
+    }
+
+    private static var chatLinkFixture: Bool {
+        uiFixtureLanes != nil && ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1"
+    }
+
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
     private var messages: [LaneMessage] { messagesByLane[selectedLaneID] ?? [] }
     private var selectedScope: AttachmentScope { AttachmentScope(origin: origin, laneID: selectedLaneID) }
@@ -150,6 +256,10 @@ struct LaneThreads: View {
                         .frame(maxHeight: .infinity)
                 }
                 transcript
+                if Self.chatLinkFixture {
+                    Text(fixtureOpenReceipt ?? "No link opened")
+                        .accessibilityIdentifier("chat-link-open-receipt")
+                }
                 composer
             }
             .navigationTitle("Chat")
@@ -271,7 +381,8 @@ struct LaneThreads: View {
             if !message.text.isEmpty {
                 HStack {
                     Spacer(minLength: 40)
-                    Text(ChatLinks.formatted(message.text))
+                    ChatLinkedMessage(message: message.text)
+                        .environment(\.openURL, linkOpener)
                         .font(.body).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.vertical, 10)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
@@ -312,7 +423,8 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                Text(ChatLinks.formatted(reply)).font(.body).textSelection(.enabled)
+                ChatLinkedMessage(message: reply)
+                    .environment(\.openURL, linkOpener).font(.body)
                 ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
                 replyButton(message, incoming: true)
             }
@@ -472,15 +584,13 @@ struct LaneThreads: View {
             if origin.isEmpty {
                 origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
                 for lane in fixture { messagesByLane[lane.id] = [] }
-                #if DEBUG
-                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1" {
+                if Self.chatLinkFixture {
                     messagesByLane["instinct"] = [LaneMessage(
                         id: UUID(), laneID: "instinct", text: "Read (https://example.invalid/message).",
                         createdAt: Date(), delivery: .replied,
                         reply: "See https://example.invalid/reply! Leave file:///tmp/demo as text.", replyMedia: []
                     )]
                 }
-                #endif
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
