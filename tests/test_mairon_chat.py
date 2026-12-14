@@ -12,7 +12,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
-from mairon_chat import BridgeError, Imessage, Store, create_handler
+from mairon_chat import REPLY, BridgeError, Imessage, Store, create_handler
 
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
@@ -972,7 +972,11 @@ class BridgeTests(unittest.TestCase):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)
         self.assertEqual(result["state"], "pending")
-        self.assertIn("Answer as Instinct", self.runner.sent[0])
+        header = self.runner.sent[0].split("\n\n", 1)[0]
+        self.assertTrue(header.startswith(f"MAIRON {MESSAGE_ID}\n"))
+        wire = next(l for l in header.splitlines() if l.endswith("| <your reply>"))
+        match = REPLY.match(wire[wire.index("MAIRON "):].replace("<your reply>", "ok"))
+        self.assertEqual(match.groups(), (MESSAGE_ID, "ok"))
         self.assertIn("Hello?", self.runner.sent[0])
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)

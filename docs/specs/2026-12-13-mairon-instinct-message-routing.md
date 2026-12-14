@@ -22,10 +22,10 @@ authorized host work.
   marker.
 - The first line is `MAIRON <id>` and the reply marker is
   `MAIRON <id> | <your reply>`.
-- The boilerplate tells the recipient to act on the requested outcome now and ask only for a decision or action only the user can take (the autonomy line).
-- The boilerplate asks for authenticated, host-specific Tailscale HTTPS and the
-  applicable `AGENTS.md` only for host work, and gives explicit user requests
-  precedence.
+- The header is minimal: the `MAIRON <id>` line, links to the Dot `AGENTS.md`
+  `#act-dont-ask` section, the Dot handbook and `mairon/SOUL.md`, and the single
+  reply-format line. Guidance lives in those documents, not inline, and the
+  header carries no host diagnostics.
 - IDs containing a line break, control character, or `|` are rejected.
 - Existing recipient validation and URL encoding remain covered by the Swift
   tests.
