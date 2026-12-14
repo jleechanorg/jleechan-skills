@@ -33,6 +33,15 @@ class DecisionDeliveryError(RuntimeError):
     """The local delivery journal cannot be safely read or written."""
 
 
+def channel_status(transports: dict[str, Transport] | None = None) -> dict[str, str]:
+    """Report each channel as ``configured`` or an explicit ``unconfigured``."""
+    transports = transports or {}
+    return {
+        channel: "configured" if channel in transports else "unconfigured"
+        for channel in CHANNELS
+    }
+
+
 def decision_id(repository: str, number: int, head: str) -> str:
     """Stable identifier for one repository, PR, and exact revision."""
     return str(uuid.uuid5(_NAMESPACE, f"{repository}#{number}@{head.lower()}"))
