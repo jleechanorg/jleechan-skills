@@ -19,6 +19,8 @@ authorized host work.
 - Every outgoing header links to the [Dot handbook](https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md) and the
   [Dot AGENTS.md in Git](https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md).
 
+- Every outgoing header gives a quick Tailscale proof command (`tailscale status && tailscale ping --c 1 --timeout 5s <peer>`) and tells the recipient to get Tailscale working and follow the handbook if it fails.
+- The boilerplate tells the recipient to act on the requested outcome now and ask only for a decision or action only the user can take (the autonomy line).
 - A free-form draft includes a generated correlation ID and the complete
   operator message.
 - A job-status draft uses that job's stable ID in both the request and reply

@@ -594,6 +594,9 @@ class BridgeTests(unittest.TestCase):
         ):
             self.assertEqual(self.runner.sent[0].count(url), 1)
             self.assertLess(self.runner.sent[0].index(url), self.runner.sent[0].index("Hello?"))
+        self.assertIn("tailscale ping --c 1 --timeout 5s <peer>", self.runner.sent[0])
+        self.assertIn("get Tailscale working and follow the instructions", self.runner.sent[0])
+        self.assertIn("Act on the requested outcome now", self.runner.sent[0])
         self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(len(self.runner.sent), 1)
         code, result = self.post({"op": "status", "id": MESSAGE_ID})
