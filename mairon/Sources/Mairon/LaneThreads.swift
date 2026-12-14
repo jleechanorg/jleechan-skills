@@ -204,7 +204,9 @@ struct LaneThreads: View {
                     Button {
                         selectLane(lane.id)
                     } label: {
-                        Text("\(lane.name) · \(lane.online ? "online" : "offline")")
+                        Text([lane.name, lane.accountLabel, lane.online ? "online" : "offline"]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .lineLimit(1).truncationMode(.tail)
                     }
                 }
                 Button("Refresh destinations") { Task { await refreshLanes() } }
@@ -393,6 +395,12 @@ struct LaneThreads: View {
                     Text(selectedLane?.name ?? "Select a recipient")
                         .font(.headline).foregroundStyle(.primary)
                         .accessibilityIdentifier("lane-recipient")
+                    if let account = selectedLane?.accountLabel {
+                        Text(account)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                            .accessibilityIdentifier("lane-account")
+                    }
                     Text(selectedLane.map { "\($0.kind) · \($0.online ? "available" : "offline")" }
                          ?? connectionStatus)
                         .font(.caption).foregroundStyle(.secondary)
@@ -686,7 +694,8 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies)
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             draft = ""
             for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
@@ -711,7 +720,8 @@ struct LaneThreads: View {
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies)
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
             persistMessages()
@@ -1127,7 +1137,8 @@ struct LaneThreads: View {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
-                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies)
+                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies,
+                                accountName: lanes[index].accountName, accountEmail: lanes[index].accountEmail)
     }
 }
 

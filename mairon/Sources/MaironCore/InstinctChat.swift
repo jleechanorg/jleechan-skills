@@ -10,12 +10,23 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let revision: String?
     public let attachmentKinds: [String]?
     public let threadedReplies: Bool?
+    /// Display name and email from the relay's machine-local destinations.json; absent when unset.
+    public let accountName: String?
+    public let accountEmail: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, online, attachments, revision
         case multipleAttachments = "multiple_attachments"
         case attachmentKinds = "attachment_kinds"
         case threadedReplies = "threaded_replies"
+        case accountName = "account_name"
+        case accountEmail = "account_email"
+    }
+
+    /// "name · email", either part alone, or nil when neither is set.
+    public var accountLabel: String? {
+        let parts = [accountName, accountEmail].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     public init(
@@ -27,7 +38,9 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         multipleAttachments: Bool? = nil,
         revision: String? = nil,
         attachmentKinds: [String]? = nil,
-        threadedReplies: Bool? = nil
+        threadedReplies: Bool? = nil,
+        accountName: String? = nil,
+        accountEmail: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -38,6 +51,8 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         self.revision = revision
         self.attachmentKinds = attachmentKinds
         self.threadedReplies = threadedReplies
+        self.accountName = accountName
+        self.accountEmail = accountEmail
     }
 }
 

@@ -59,6 +59,8 @@ type Lane = {
   multiple_attachments?: boolean;
   attachment_kinds?: string[];
   threaded_replies?: boolean;
+  account_name?: string;
+  account_email?: string;
 };
 type TurnResponse = {
   id: string;
@@ -1053,6 +1055,13 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                     ? "Browser"
                     : "Secure chat"}
               </Text>
+              {(item.account_name || item.account_email) && (
+                <Text className="chat-lane__account">
+                  {[item.account_name, item.account_email]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              )}
             </View>
             <View
               className={

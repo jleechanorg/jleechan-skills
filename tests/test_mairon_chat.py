@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -1158,6 +1159,63 @@ class BridgeTests(unittest.TestCase):
         code, result = self.post_at(url, {"op": "lanes"})
         self.assertEqual(code, 200)
         self.assertEqual((result["lanes"][1]["online"], result["lanes"][1]["busy"]), (True, True))
+
+    def test_lanes_report_account_name_and_email_only_from_destinations(self):
+        state = Path(self.tmp.name)
+        config = state / "dot-config.json"
+        config.write_text(json.dumps({"accounts": {"acct": {"name": "Config Dot"}}, "aliases": {"cfg@example.invalid": "acct"}}))
+        (state / "destinations.json").write_text(
+            json.dumps(
+                {
+                    "labeled": {
+                        "name": "Labeled",
+                        "kind": "dot",
+                        "account": "other",
+                        "account_name": "Example Dot",
+                        "account_email": "dot@example.invalid",
+                    },
+                    "assistant": {
+                        "name": "Assistant",
+                        "kind": "https",
+                        "endpoint": "https://assistant.example",
+                        "credential": "assistant.token",
+                        "account_name": "Example Assistant",
+                    },
+                    "unlabeled": {"name": "Unlabeled", "kind": "dot", "account": "acct"},
+                    "bad": {
+                        "name": "Bad",
+                        "kind": "dot",
+                        "account": "nobody",
+                        "account_name": "Evil\x1b[31m",
+                        "account_email": "x" * 500,
+                    },
+                }
+            )
+        )
+        (state / "assistant.token").write_text("t")
+        url = self.start_additional(lambda endpoint, token: FakeHTTPS(), peer="")
+        with mock.patch.dict("os.environ", {"DOT_CONFIG_FILE": str(config)}):
+            code, result = self.post_at(url, {"op": "lanes"})
+        self.assertEqual(code, 200)
+        lanes = {lane["id"]: lane for lane in result["lanes"]}
+        self.assertEqual(
+            (lanes["labeled"]["account_name"], lanes["labeled"]["account_email"]),
+            ("Example Dot", "dot@example.invalid"),
+        )
+        self.assertEqual(lanes["assistant"]["account_name"], "Example Assistant")
+        self.assertNotIn("account_email", lanes["assistant"])
+        # The Dot config is never a label source, even when it names the account.
+        for lane_id in ("unlabeled", "bad", "instinct"):
+            self.assertNotIn("account_name", lanes[lane_id])
+            self.assertNotIn("account_email", lanes[lane_id])
+        # Labels are display-only: changing them keeps the lane revision.
+        destinations = json.loads((state / "destinations.json").read_text())
+        destinations["labeled"]["account_name"] = "Renamed Dot"
+        (state / "destinations.json").write_text(json.dumps(destinations))
+        code, again = self.post_at(url, {"op": "lanes"})
+        relabeled = {lane["id"]: lane for lane in again["lanes"]}["labeled"]
+        self.assertEqual(relabeled["account_name"], "Renamed Dot")
+        self.assertEqual(relabeled["revision"], lanes["labeled"]["revision"])
 
     def test_media_is_bound_to_a_replied_turn_and_attachment_id(self):
         state = Path(self.tmp.name)
