@@ -631,7 +631,7 @@ async def run_thread():
             thread_item("g-sent-1", base_ts + 500_000, "Please summarize the thread", from_me=True, origin="mairon",
                         turn={"id": turn_id, "state": "pending", "answers": None}),
             thread_item("g-answer-1", base_ts + 510_000, "Summary: all quiet.",
-                        turn={"id": turn_id, "state": "replied", "answers": turn_id}),
+                        turn={"id": None, "state": "replied", "answers": turn_id}),
         ], "v3:45:0a1b"))
         await page.get_by_text("Summary: all quiet.", exact=True).wait_for()
         await asyncio.sleep(0.8)

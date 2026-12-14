@@ -187,7 +187,7 @@ export function ThreadMessages({
             <div className="chat-message__meta">
               <span>{formatStamp(item.ts)}</span>
               {item.edited && !item.retracted && <span>Edited</span>}
-              {item.turn && !item.turn.answers && (
+              {item.turn?.id && !item.turn.answers && (
                 <span className={"chat-state chat-state--" + (answered.has(item.turn.id) ? "replied" : item.turn.state)}>
                   {TURN_LABEL[answered.has(item.turn.id) ? "replied" : item.turn.state]}
                 </span>

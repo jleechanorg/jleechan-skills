@@ -157,7 +157,8 @@ test("the same guid delivered twice is one item, and a turn row and its answer s
   let state = mergeThread(emptyThread(), page, "newest");
   state = mergeThread(state, page, "after");
   assert.equal(threadList(state).length, golden.items.length);
-  const ids = threadList(state).filter((entry) => entry.turn?.id === golden.items[1].turn.id);
+  const turnId = golden.items[1].turn.id;
+  const ids = threadList(state).filter((entry) => entry.turn?.id === turnId || entry.turn?.answers === turnId);
   assert.deepEqual(guids(ids), ["g-turn-1", "g-reply-1"]);
 });
 
@@ -214,4 +215,18 @@ test("a page that breaks the contract is rejected", () => {
   assert.doesNotThrow(
     bad({ items: [{ ...golden.items[1], reactions: [{ type: "novel", emoji: "?", from_me: false, ts: 1 }] }] }),
   );
+});
+
+test("the desktop parser accepts the relay's own golden thread page", () => {
+  // tests/fixtures/thread_page_golden.json is pinned by tests/test_mairon_thread.py against
+  // scripts/mairon_thread.py; answer rows there carry turn.id null.
+  const relayPage = JSON.parse(
+    readFileSync(new URL("../../../tests/fixtures/thread_page_golden.json", import.meta.url), "utf8"),
+  );
+  const page = parseThreadPage(relayPage);
+  const answer = page.items.find((item) => item.turn?.answers);
+  assert.ok(answer, "golden page has an answer row");
+  assert.equal(answer.turn?.id, null);
+  const sent = page.items.find((item) => item.turn && !item.turn.answers);
+  assert.equal(typeof sent?.turn?.id, "string");
 });
