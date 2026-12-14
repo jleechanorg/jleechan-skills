@@ -652,14 +652,18 @@ class ImportTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
         import mairon_chat_replay
 
-        names = ("mairon_chat", "mairon_poll", "mairon_routing", "mairon_upload")
+        names = ("mairon_chat", "mairon_poll", "mairon_routing", "mairon_upload", "mairon_thread")
         saved = {name: sys.modules.get(name) for name in names}
         stale = types.ModuleType("mairon_poll")
         stale.PollSchedule = object()
         sys.modules["mairon_poll"] = stale
+        # Each replayed revision must also get its own thread reader.
+        stale_thread = types.ModuleType("mairon_thread")
+        sys.modules["mairon_thread"] = stale_thread
         try:
             module = mairon_chat_replay.load(Path(__file__).parents[1] / "scripts")
             self.assertIsNot(module.PollSchedule, stale.PollSchedule)
+            self.assertIsNot(sys.modules.get("mairon_thread"), stale_thread)
         finally:
             for name, original in saved.items():
                 if original is None:

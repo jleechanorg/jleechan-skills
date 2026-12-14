@@ -13,6 +13,22 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+# Module level so a missing install fails here, not as an unbound name in an except clause.
+try:
+    from .mairon_decision_delivery import (
+        DecisionDeliveryError,
+        pending_decisions,
+        resolve,
+        synchronize,
+    )
+except ImportError:
+    from mairon_decision_delivery import (
+        DecisionDeliveryError,
+        pending_decisions,
+        resolve,
+        synchronize,
+    )
+
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _FULL_SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 _MEDIA_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}\Z")
@@ -520,10 +536,6 @@ def _reviews(
     # refresh must not create an alert from stale or ambiguous request state.
     try:
         if not errors:
-            try:
-                from .mairon_decision_delivery import DecisionDeliveryError, synchronize
-            except ImportError:
-                from mairon_decision_delivery import DecisionDeliveryError, synchronize
             open_decisions = [
                 {
                     "repository": card["repository"],
@@ -539,16 +551,6 @@ def _reviews(
             ]
             pending = synchronize(root, open_decisions, decision_transports)
         else:
-            try:
-                from .mairon_decision_delivery import (
-                    DecisionDeliveryError,
-                    pending_decisions,
-                )
-            except ImportError:
-                from mairon_decision_delivery import (
-                    DecisionDeliveryError,
-                    pending_decisions,
-                )
             pending = pending_decisions(root)
     except (DecisionDeliveryError, OSError, ValueError):
         # Delivery bookkeeping must never hide review cards or mark a decision
@@ -699,10 +701,6 @@ def _decide(
     # The decision is already durably recorded. Closing the alert record is
     # best-effort so a damaged notification journal cannot undo the decision.
     try:
-        try:
-            from .mairon_decision_delivery import DecisionDeliveryError, resolve
-        except ImportError:
-            from mairon_decision_delivery import DecisionDeliveryError, resolve
         resolve(root, repository, number, head)
     except (DecisionDeliveryError, OSError):
         pass
