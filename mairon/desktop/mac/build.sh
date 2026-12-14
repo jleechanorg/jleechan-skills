@@ -9,9 +9,9 @@ CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
 SERVER="$DESKTOP_DIR/server.py"
 DIST="$DESKTOP_DIR/dist"
-ICON_SOURCE="$MAIRON_DIR/Assets.xcassets/AppIcon.appiconset/Icon.png"
+PORTRAIT="$MAIRON_DIR/Assets.xcassets/MaironPortrait.imageset/Portrait.png"
 
-for required in "$SERVER" "$DIST" "$ICON_SOURCE" "$SCRIPT_DIR/Mairon.swift"; do
+for required in "$SERVER" "$DIST" "$PORTRAIT" "$SCRIPT_DIR/Mairon.swift"; do
   if [[ ! -e "$required" ]]; then
     echo "Missing required desktop bundle input: $required" >&2
     exit 1
@@ -33,7 +33,7 @@ trap 'rm -rf "$ICON_WORK"' EXIT
 ICONSET="$ICON_WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 64 128 256 512 1024; do
-  sips -s format png -z "$size" "$size" "$ICON_SOURCE" --out "$ICON_WORK/icon-$size.png" >/dev/null
+  sips -s format png -z "$size" "$size" "$PORTRAIT" --out "$ICON_WORK/icon-$size.png" >/dev/null
 done
 cp "$ICON_WORK/icon-16.png" "$ICONSET/icon_16x16.png"
 cp "$ICON_WORK/icon-32.png" "$ICONSET/icon_16x16@2x.png"
