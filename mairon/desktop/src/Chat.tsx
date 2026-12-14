@@ -22,6 +22,7 @@ import {
 } from "react";
 import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
+import { ChatLinkText } from "./ChatLinkText";
 import { ThreadMessages } from "./ThreadMessages";
 import {
   ChatReplyTarget,
@@ -1168,7 +1169,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                         <Text>{turn.replyText}</Text>
                       </div>
                     )}
-                    <Text className="chat-message__text">{turn.text}</Text>
+                    <Text className="chat-message__text"><ChatLinkText text={turn.text} /></Text>
                     {(turn.attachmentNames ??
                       (turn.attachmentName ? [turn.attachmentName] : [])
                     ).map((name) => (
@@ -1218,7 +1219,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
                         </View>
                         <Text>{lane?.name ?? "Reply"}</Text>
                       </View>
-                      <Text className="chat-message__text">{turn.reply}</Text>
+                      <Text className="chat-message__text"><ChatLinkText text={turn.reply} /></Text>
                       {(turn.media ?? []).map((item) => {
                         const key =
                           selectedLane + ":" + turn.id + ":" + item.id;
