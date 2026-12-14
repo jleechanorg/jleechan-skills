@@ -198,6 +198,11 @@ const composer = {
     return composerVisible;
   },
   first() { return this; },
+  // The fixture page is static, so a composer that is absent now never mounts:
+  // reject at once instead of sleeping out the caller's timeout.
+  async waitFor() {
+    if (!(composerAvailable && composerVisible)) throw new Error("waitFor timeout");
+  },
   async innerText() {
     state.composer_reads += 1;
     save();
