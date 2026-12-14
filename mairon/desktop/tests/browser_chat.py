@@ -490,8 +490,20 @@ async def run_thread():
     sent_turn = {}
     closed = asyncio.Event()
     older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
-    newest = copy.deepcopy(GOLDEN)
-    newest.update(has_earlier=True, prev_before="v3:5:0")
+    current = copy.deepcopy(GOLDEN["items"])
+
+    def key(item):
+        turn = item["turn"]
+        return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
+
+    async def push(page):
+        for item in page["items"]:
+            current[:] = [other for other in current if key(other) != key(item) and other["guid"] != item["guid"]]
+            current.append(item)
+        await pushed.put(page)
+
+    def newest():
+        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
 
     async def route(request):
         body = request.request.post_data_json
@@ -507,7 +519,7 @@ async def run_thread():
             if body.get("before"):
                 await request.fulfill(json=thread_page([older], "v3:5:0", earlier=False))
             elif "after" not in body:
-                await request.fulfill(json=newest)
+                await request.fulfill(json=newest())
             else:
                 if body.get("wait_ms") != 6000:
                     violations.append("incremental thread poll did not long-poll")
@@ -576,7 +588,7 @@ async def run_thread():
         assert thread_requests[-1]["before"] == "v3:5:0"
 
         # A message typed elsewhere appears without a reload, with an image through the guid media op.
-        await pushed.put(thread_page(
+        await push(thread_page(
             [thread_item("g-ext-2", base_ts + 400_000, "Typed on my laptop", attachments=[{"id": "att-2", "kind": "image", "name": "photo.png", "mime": "image/png", "size": len(IMAGE)}])],
             "v3:42:0a1b", more=True))
         await page.get_by_text("Typed on my laptop", exact=True).wait_for()
@@ -587,7 +599,7 @@ async def run_thread():
         # carries the real row for the placeholder turn (same turn id), so nothing duplicates.
         real = copy.deepcopy(GOLDEN["items"][-1])
         real["guid"] = "g-real-2"
-        await pushed.put(thread_page([real], "v3:43:0a1b"))
+        await push(thread_page([real], "v3:43:0a1b"))
         await page.locator('[data-guid="g-real-2"]').wait_for()
         assert await page.get_by_text("Follow up on the relay failures", exact=True).count() == 1
         afters = [request["after"] for request in thread_requests if "after" in request]
@@ -599,7 +611,7 @@ async def run_thread():
         await page.get_by_text("Please summarize the thread", exact=True).wait_for()
         await asyncio.sleep(0.6)
         turn_id = sends[0]["id"]
-        await pushed.put(thread_page([
+        await push(thread_page([
             thread_item("g-sent-1", base_ts + 500_000, "Please summarize the thread", from_me=True, origin="mairon",
                         turn={"id": turn_id, "state": "pending", "answers": None}),
             thread_item("g-answer-1", base_ts + 510_000, "Summary: all quiet.",
@@ -617,7 +629,8 @@ async def run_thread():
         await second.get_by_role("button", name="Chat").click()
         await second.locator('[data-guid="g-ext-1"]').wait_for()
         second_order = await second.get_by_test_id("thread-item").evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
-        assert set(second_order) <= set(await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)"))
+        first_order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
+        assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
         assert len(second_order) == len(set(second_order))
         await second.close()
 
