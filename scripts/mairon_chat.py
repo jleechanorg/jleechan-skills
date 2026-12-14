@@ -1136,9 +1136,11 @@ def create_handler(
                                  "not_sent": True, "id": identifier, "lane": lane_id},
                             )
                     if "revision" in body and body["revision"] != lane_revision(lane):
-                        return self.respond(
-                            409, {"error": "Destination changed. Select it again."}
-                        )
+                        refused = {"error": "Destination changed. Select it again."}
+                        if op == "send" and not item:
+                            # Refused before any ledger write or dispatch: safe to report not sent.
+                            refused.update(not_sent=True, id=identifier, lane=lane_id)
+                        return self.respond(409, refused)
                     if item and item.get("lane_config") != {
                         "kind": lane["kind"],
                         "endpoint": lane.get("endpoint"),

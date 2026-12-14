@@ -948,8 +948,22 @@ class BridgeTests(unittest.TestCase):
             "lane": "instinct",
             "revision": "stale",
         }
-        self.assertEqual(self.post(request)[0], 409)
+        code, result = self.post(request)
+        self.assertEqual(code, 409)
         self.assertEqual(self.runner.sent, [])
+        self.assertEqual(
+            (result.get("not_sent"), result.get("id"), result.get("lane")),
+            (True, MESSAGE_ID, "instinct"),
+        )
+
+    def test_stale_revision_after_a_send_never_claims_not_sent(self):
+        self.assertEqual(self.post({"op": "send", "id": MESSAGE_ID, "text": "sample"})[0], 200)
+        code, result = self.post(
+            {"op": "send", "id": MESSAGE_ID, "text": "sample", "lane": "instinct", "revision": "stale"}
+        )
+        self.assertEqual(code, 409)
+        self.assertNotIn("not_sent", result)
+        self.assertEqual(len(self.runner.sent), 1)
 
     def test_greeting_sends_once_and_reply_matches_exact_id_and_peer(self):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})

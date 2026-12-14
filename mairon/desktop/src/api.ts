@@ -21,7 +21,7 @@ async function post(
   const info = await response.json().catch(() => ({}));
   const req = body as Request;
   const notSent =
-    response.status === 503 &&
+    (response.status === 503 || response.status === 409) &&
     req.op === "send" &&
     info.not_sent === true &&
     !!req.id &&
@@ -29,13 +29,15 @@ async function post(
     info.id === req.id &&
     info.lane === req.lane;
   const message =
-    response.status === 409
-      ? "The revision changed. Refresh to review the latest commit."
-      : response.status === 422
-        ? "Attachments unavailable for this destination."
-        : notSent
-          ? "Offline · not sent"
-          : "Could not confirm the response (" + response.status + ").";
+    response.status === 409 && notSent
+      ? typeof info.error === "string" ? info.error : "Not sent"
+      : response.status === 409
+        ? "The revision changed. Refresh to review the latest commit."
+        : response.status === 422
+          ? "Attachments unavailable for this destination."
+          : notSent
+            ? "Offline · not sent"
+            : "Could not confirm the response (" + response.status + ").";
   throw Object.assign(new Error(message), {
     status: response.status,
     notSent,
