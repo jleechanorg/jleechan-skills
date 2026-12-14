@@ -1167,7 +1167,7 @@ class BridgeTests(unittest.TestCase):
             json.dumps(
                 {
                     "accounts": {"acct": {"name": "Config Dot"}},
-                    "aliases": {"dot-alias": "acct", "cfg@example.invalid": "acct"},
+                    "aliases": {"dot-alias": "acct", "cfg@example.invalid": "acct", "broken": ["acct"]},
                 }
             )
         )
@@ -1183,6 +1183,7 @@ class BridgeTests(unittest.TestCase):
                     },
                     "fromconfig": {"name": "FromConfig", "kind": "dot", "account": "dot-alias"},
                     "bare": {"name": "Bare", "kind": "dot", "account": "nobody"},
+                    "malformed": {"name": "Malformed", "kind": "dot", "account": "broken"},
                     "bad": {
                         "name": "Bad",
                         "kind": "dot",
@@ -1206,7 +1207,7 @@ class BridgeTests(unittest.TestCase):
             (lanes["fromconfig"]["account_name"], lanes["fromconfig"]["account_email"]),
             ("Config Dot", "cfg@example.invalid"),
         )
-        for lane_id in ("bare", "bad", "instinct"):
+        for lane_id in ("bare", "bad", "malformed", "instinct"):
             self.assertNotIn("account_name", lanes[lane_id])
             self.assertNotIn("account_email", lanes[lane_id])
 

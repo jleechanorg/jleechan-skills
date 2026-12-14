@@ -315,6 +315,7 @@ class Destinations:
             accounts = config.get("accounts")
             aliases = aliases if isinstance(aliases, dict) else {}
             account = aliases.get(lane["account"], lane["account"])
+            account = account if isinstance(account, str) else lane["account"]
             entry = accounts.get(account) if isinstance(accounts, dict) else None
             emails = [
                 k for k, v in aliases.items() if v == account and isinstance(k, str) and "@" in k
