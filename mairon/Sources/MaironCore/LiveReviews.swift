@@ -1,0 +1,63 @@
+import Foundation
+
+public struct ReviewMedia: Decodable, Sendable {
+    public let lane: String
+    public let turnID: UUID
+    public let attachments: [ChatMedia]
+}
+
+public struct LiveCard: Decodable, Identifiable, Sendable {
+    public let repository, title, head, url, workflow: String
+    public let number: Int
+    public let decisions: Bool
+    public let decision: String?
+    public let evidence: [String]
+    public let media: [ReviewMedia]?
+    public var id: String { "\(repository)#\(number)@\(head)" }
+    public var pullRequest: URL? {
+        guard url == "https://github.com/\(repository)/pull/\(number)",
+              repository.range(of: #"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"#, options: .regularExpression) != nil
+        else { return nil }
+        return URL(string: url)
+    }
+}
+
+public struct RecordedReview: Decodable, Sendable {
+    public let repository, head, action: String
+    public let number, at: Int
+}
+
+public struct ReviewSnapshot: Decodable, Sendable {
+    public let cards: [LiveCard]
+    public let history: [RecordedReview]
+    public let errors: [String]
+}
+
+extension InstinctChatClient {
+    private func reviewRequest(_ fields: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: endpoint.appending(path: "v1/chat"), timeoutInterval: 45)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        return request
+    }
+
+    public func reviews() async throws -> ReviewSnapshot {
+        let data = try await fetch(reviewRequest(["op": "reviews"]))
+        return try JSONDecoder().decode(ReviewSnapshot.self, from: data)
+    }
+
+    func decisionRequest(_ action: DecisionAction, card: LiveCard) throws -> URLRequest {
+        guard card.decisions, card.pullRequest != nil, card.number > 0,
+              card.head.range(of: #"^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$"#, options: .regularExpression) != nil
+        else { throw InstinctClientError.invalidResponse }
+        return try reviewRequest(["op": "decide", "repository": card.repository,
+                                  "number": card.number, "head": card.head, "action": action.rawValue])
+    }
+
+    public func decide(_ action: DecisionAction, card: LiveCard) async throws {
+        let data = try await fetch(decisionRequest(action, card: card))
+        guard try JSONDecoder().decode([String: Bool].self, from: data)["ok"] == true
+        else { throw InstinctClientError.invalidResponse }
+    }
+}

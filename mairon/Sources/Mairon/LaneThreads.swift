@@ -1,0 +1,614 @@
+import Foundation
+import MaironCore
+import SwiftUI
+
+private enum LaneDelivery: String, Codable {
+    case queued
+    case sending
+    case waiting
+    case replied
+    case uncertain
+}
+
+private struct LegacyChatLine: Codable, Identifiable {
+    let id: UUID
+    let turnID: UUID
+    let isUser: Bool
+    let text: String
+    let pending: Bool
+}
+
+private struct LaneMessage: Codable, Identifiable {
+    let id: UUID
+    let laneID: String
+    let text: String
+    let createdAt: Date
+    var delivery: LaneDelivery
+    var reply: String?
+    var replyMedia: [ChatMedia]
+    var statusNote: String?
+}
+
+/// A native chat surface backed only by destinations returned from the paired host.
+struct LaneThreads: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var client: InstinctChatClient?
+    @State private var lanes: [ChatLane] = []
+    @State private var selectedLaneID = "instinct"
+    @State private var messagesByLane: [String: [LaneMessage]] = [:]
+    @State private var draft = ""
+    @State private var refreshing = false
+    @State private var sendingIDs = Set<UUID>()
+    @State private var chooseLane = false
+    @State private var connectionStatus = "Connecting to your assistants…"
+    @State private var origin = ""
+    @State private var polling = Set<UUID>()
+    @AppStorage("instinctMessagesContact") private var instinctContact = ""
+    @FocusState private var composerFocused: Bool
+
+    private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
+    private var messages: [LaneMessage] { messagesByLane[selectedLaneID] ?? [] }
+    private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
+    private var draftBinding: Binding<String> {
+        Binding(get: { draft }, set: { value in
+            draft = value
+            guard !origin.isEmpty else { return }
+            UserDefaults.standard.set(value, forKey: draftKey)
+        })
+    }
+    private var messagesURL: URL? {
+        guard selectedLane?.id == "instinct" else { return nil }
+        return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                recipientHeader
+                if let lane = selectedLane, !lane.online {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wifi.slash")
+                        Text("\(lane.name) is offline. Messages stay queued here.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Retry") { Task { await refreshLanes() } }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(.quaternary)
+                    .accessibilityIdentifier("lane-offline")
+                } else if selectedLane == nil {
+                    ContentUnavailableView("No destination selected",
+                                           systemImage: "bubble.left.and.bubble.right",
+                                           description: Text(connectionStatus))
+                        .frame(maxHeight: .infinity)
+                }
+                transcript
+                composer
+            }
+            .navigationTitle("Chat")
+            .navigationBarTitleDisplayModeIfAvailable()
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    Button("Lanes", systemImage: "person.2") { chooseLane = true }
+                        .labelStyle(.titleAndIcon)
+                        .overlay(alignment: .topTrailing) {
+                            if refreshing { ProgressView().controlSize(.mini).offset(x: 8, y: -7) }
+                        }
+                        .accessibilityLabel("Lanes")
+                        .accessibilityIdentifier("lane-choose-recipient")
+                }
+            }
+            .confirmationDialog("Lanes · Choose a recipient", isPresented: $chooseLane, titleVisibility: .visible) {
+                ForEach(lanes) { lane in
+                    Button {
+                        selectLane(lane.id)
+                    } label: {
+                        Text("\(lane.name) · \(lane.online ? "online" : "offline")")
+                    }
+                }
+                Button("Refresh destinations") { Task { await refreshLanes() } }
+            }
+            .task {
+                await refreshLanes()
+                await reconnectWhileQueued()
+            }
+            .refreshable { await refreshLanes() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await refreshLanes() } }
+            }
+            .onChange(of: selectedLaneID) { _, _ in
+                restoreLaneMessages()
+                recheckPendingMessages()
+                flushQueuedMessages()
+            }
+            .background(Color.clear)
+        }
+    }
+
+    private var recipientHeader: some View {
+        Button { chooseLane = true } label: {
+            HStack(spacing: 10) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image("MaironPortrait").resizable().scaledToFill()
+                        .frame(width: 38, height: 38).clipShape(Circle())
+                    Circle().fill(selectedLane?.online == true ? .green : .orange)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(selectedLane?.name ?? "Select a recipient")
+                        .font(.headline).foregroundStyle(.primary)
+                        .accessibilityIdentifier("lane-recipient")
+                    Text(selectedLane.map { "\($0.kind) · \($0.online ? "available" : "offline")" }
+                         ?? connectionStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("lane-recipient-header")
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if selectedLane != nil && messages.isEmpty {
+                        VStack(spacing: 10) {
+                            Image("MaironPortrait").resizable().scaledToFill()
+                                .frame(width: 56, height: 56).clipShape(Circle())
+                            Text("Message \(selectedLane?.name ?? "your assistant")")
+                                .font(.title3.weight(.semibold))
+                            Text("Your message goes directly to this recipient.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 340)
+                        .accessibilityIdentifier("lane-empty-thread")
+                    }
+                    ForEach(messages) { message in
+                        messageRow(message)
+                            .id(message.id)
+                    }
+                    Color.clear.frame(height: 1).id("lane-bottom")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 18)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: messages.count) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("lane-bottom", anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func messageRow(_ message: LaneMessage) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack {
+                Spacer(minLength: 40)
+                Text(message.text)
+                    .font(.body).foregroundStyle(.white)
+                    .padding(.horizontal, 15).padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+            }
+            deliveryLabel(message)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+
+        if let reply = message.reply {
+            VStack(alignment: .leading, spacing: 8) {
+                if let lane = selectedLane {
+                    HStack(spacing: 7) {
+                        Image("MaironPortrait").resizable().scaledToFill()
+                            .frame(width: 24, height: 24).clipShape(Circle())
+                        Text(lane.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text("replied").font(.caption).foregroundStyle(.tertiary)
+                        Spacer()
+                    }
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.turn.up.left").font(.caption2)
+                    Text(message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                Text(reply).font(.body).textSelection(.enabled)
+                ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 4).padding(.trailing, 36)
+            .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
+        } else if message.delivery == .waiting || message.delivery == .uncertain {
+            HStack(spacing: 8) {
+                if message.delivery == .waiting { ProgressView().controlSize(.mini) }
+                Text(message.statusNote ?? (message.delivery == .waiting
+                     ? "Waiting for reply…" : "Delivery status needs checking."))
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Check") { Task { await checkStatus(for: message.id, laneID: message.laneID) } }
+                    .font(.caption)
+                    .accessibilityIdentifier("lane-check-\(message.id.uuidString)")
+            }
+            .padding(.leading, 34).padding(.trailing, 4)
+        }
+    }
+
+    @ViewBuilder private func deliveryLabel(_ message: LaneMessage) -> some View {
+        switch message.delivery {
+        case .queued:
+            HStack(spacing: 12) {
+                Text(message.statusNote ?? "Queued for \(selectedLane?.name ?? "recipient")")
+                Button("Cancel") { cancelQueued(message.id) }
+                    .accessibilityIdentifier("lane-cancel-\(message.id.uuidString)")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        case .sending: Text("Sending…").font(.caption).foregroundStyle(.secondary)
+        case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
+        case .replied: EmptyView()
+        case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 6) {
+            Divider()
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField(selectedLane == nil ? "Choose a recipient" : "iMessage",
+                          text: draftBinding, axis: .vertical)
+                    .lineLimit(1...6).textFieldStyle(.plain)
+                    .focused($composerFocused)
+                    .disabled(selectedLane == nil)
+                    .accessibilityIdentifier("lane-composer")
+                    .onSubmit(sendDraft)
+                Button(action: sendDraft) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+                }
+                .accessibilityLabel("Send message to \(selectedLane?.name ?? "recipient")")
+                .accessibilityIdentifier("lane-send")
+                .disabled(!canSend)
+            }
+            .padding(.horizontal, 15).padding(.vertical, 11)
+            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 12).padding(.bottom, 6)
+            if let messagesURL {
+                Link(destination: messagesURL) {
+                    Label("Open in Messages", systemImage: "arrow.up.right.message")
+                        .font(.caption)
+                }
+                .accessibilityIdentifier("lane-messages-fallback")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 20).padding(.bottom, 5)
+            }
+        }
+    }
+
+    private var canSend: Bool {
+        selectedLane != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var composerBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemBackground)
+        #else
+        Color(nsColor: .underPageBackgroundColor)
+        #endif
+    }
+
+    private func refreshLanes() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        guard let next = InstinctChatClient.paired() else {
+            client = nil
+            lanes = []
+            connectionStatus = "Pair this device to see available assistants."
+            return
+        }
+        let nextOrigin = next.origin
+        if origin != nextOrigin {
+            origin = nextOrigin
+            messagesByLane = [:]
+            let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
+            let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
+            lanes = prior.map { ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false) }
+            draft = ""
+            restoreLaneMessages()
+        }
+        do {
+            let available = try await next.lanes()
+            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            client = next
+            lanes = available
+            UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
+            for lane in available where messagesByLane[lane.id] == nil {
+                messagesByLane[lane.id] = loadMessages(laneID: lane.id)
+            }
+            connectionStatus = "Connected"
+            restoreLaneMessages()
+            migrateLegacyInstinctHistory()
+            recheckPendingMessages()
+            flushQueuedMessages()
+        } catch {
+            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            client = next
+            lanes = lanes.map { ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false) }
+            connectionStatus = "Offline. Messages remain queued for their selected recipient."
+            persistMessages()
+        }
+    }
+
+    private func reconnectWhileQueued() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(15)) }
+            catch { return }
+            guard messagesByLane.values.contains(where: { $0.contains(where: { $0.delivery == .queued }) }) else {
+                continue
+            }
+            await refreshLanes()
+        }
+    }
+
+    private func selectLane(_ laneID: String) {
+        guard lanes.contains(where: { $0.id == laneID }) else { return }
+        UserDefaults.standard.set(draft, forKey: draftKey)
+        selectedLaneID = laneID
+        restoreLaneMessages()
+    }
+
+    private func restoreLaneMessages() {
+        guard !origin.isEmpty else { draft = ""; return }
+        if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
+        persistMessages(messages, laneID: selectedLaneID)
+        draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
+    }
+
+    private func migrateLegacyInstinctHistory() {
+        guard !origin.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        let marker = "mairon.threads.legacyImported.\(origin)"
+        guard !defaults.bool(forKey: marker) else { return }
+        let legacyKey = "mairon.chat.\(origin)"
+        guard let data = defaults.data(forKey: legacyKey) else {
+            defaults.set(true, forKey: marker)
+            return
+        }
+        guard let legacy = try? JSONDecoder().decode([LegacyChatLine].self, from: data) else { return }
+        let threadKey = persistenceKey(for: "instinct")
+        if let stored = defaults.data(forKey: threadKey),
+           (try? JSONDecoder().decode([LaneMessage].self, from: stored)) == nil { return }
+        var imported = loadMessages(laneID: "instinct")
+        var known = Set(imported.map(\.id))
+        let byTurn = Dictionary(grouping: legacy.filter { !$0.isUser }, by: \.turnID)
+        let baseTime = Date().addingTimeInterval(-Double(legacy.count))
+        for (index, userLine) in legacy.enumerated() where userLine.isUser {
+            guard known.insert(userLine.turnID).inserted else { continue }
+            let answer = byTurn[userLine.turnID]?.last
+            let answerText = answer?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let oldUncertain = answerText.localizedCaseInsensitiveContains("delivery status is uncertain")
+            let hasReply = !answerText.isEmpty && !oldUncertain
+            let uncertain = !hasReply
+            imported.append(LaneMessage(
+                id: userLine.turnID,
+                laneID: "instinct",
+                text: userLine.text,
+                createdAt: baseTime.addingTimeInterval(Double(index) * 0.001),
+                delivery: hasReply ? .replied : .uncertain,
+                reply: hasReply ? answerText : nil,
+                replyMedia: [],
+                statusNote: uncertain
+                    ? "Earlier chat may have been sent. Check its status before retrying."
+                    : nil
+            ))
+        }
+        imported.sort { $0.createdAt < $1.createdAt }
+        messagesByLane["instinct"] = imported
+        persistMessages(imported, laneID: "instinct")
+        defaults.set(true, forKey: marker)
+    }
+
+    private func loadMessages(laneID: String) -> [LaneMessage] {
+        guard let data = UserDefaults.standard.data(forKey: persistenceKey(for: laneID)),
+              let saved = try? JSONDecoder().decode([LaneMessage].self, from: data) else { return [] }
+        return saved.map { item in
+            guard item.delivery == .sending else { return item }
+            var recovered = item
+            recovered.delivery = .uncertain
+            recovered.statusNote = "App closed while sending. Check delivery before retrying."
+            return recovered
+        }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    private func persistMessages() {
+        persistMessages(messages, laneID: selectedLaneID)
+    }
+
+    private func persistenceKey(for laneID: String) -> String {
+        "mairon.threads.\(origin).\(laneID)"
+    }
+
+    private func persistMessages(_ value: [LaneMessage], laneID: String) {
+        guard !origin.isEmpty,
+              let data = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(data, forKey: persistenceKey(for: laneID))
+    }
+
+    private func mutateMessages(laneID: String, _ change: (inout [LaneMessage]) -> Void) {
+        var values = messagesByLane[laneID] ?? loadMessages(laneID: laneID)
+        change(&values)
+        messagesByLane[laneID] = values
+        persistMessages(values, laneID: laneID)
+    }
+
+    private func sendDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSend, let lane = selectedLane else { return }
+        draft = ""
+        UserDefaults.standard.set("", forKey: draftKey)
+        let message = LaneMessage(id: UUID(), laneID: lane.id, text: text,
+                                  createdAt: Date(), delivery: .queued,
+                                  reply: nil, replyMedia: [],
+                                  statusNote: lane.online ? nil : "Queued · \(lane.name) is offline")
+        mutateMessages(laneID: lane.id) { $0.append(message) }
+        persistMessages()
+        composerFocused = true
+        if lane.online { flushQueuedMessages() }
+    }
+
+    private func cancelQueued(_ id: UUID) {
+        mutateMessages(laneID: selectedLaneID) { values in
+            values.removeAll { $0.id == id && $0.delivery == .queued }
+        }
+    }
+
+    private func flushQueuedMessages() {
+        guard let client else { return }
+        for lane in lanes where lane.online {
+            let laneMessages = messagesByLane[lane.id] ?? loadMessages(laneID: lane.id)
+            if messagesByLane[lane.id] == nil {
+                messagesByLane[lane.id] = laneMessages
+                persistMessages(laneMessages, laneID: lane.id)
+            }
+            let queued = laneMessages.filter { $0.laneID == lane.id && $0.delivery == .queued }
+            guard !laneMessages.contains(where: { $0.delivery == .sending }) else { continue }
+            for item in queued.prefix(1) where sendingIDs.insert(item.id).inserted {
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .sending
+                    $0.statusNote = nil
+                }
+                send(item, using: client, expectedOrigin: origin, laneName: lane.name)
+            }
+        }
+    }
+
+    private func send(_ item: LaneMessage, using client: InstinctChatClient,
+                      expectedOrigin: String, laneName: String) {
+        Task {
+            defer {
+                sendingIDs.remove(item.id)
+                if origin == expectedOrigin { flushQueuedMessages() }
+            }
+            do {
+                let turn = try await client.send(id: item.id, text: item.text, lane: item.laneID)
+                guard origin == expectedOrigin else { return }
+                apply(turn, laneID: item.laneID, origin: expectedOrigin)
+                if turn.state == "pending" {
+                    startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
+                }
+            } catch InstinctClientError.server(503) {
+                guard origin == expectedOrigin else { return }
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .queued
+                    $0.statusNote = "Queued · \(laneName) is offline"
+                }
+                setLaneOnline(laneID: item.laneID, online: false)
+            } catch {
+                guard origin == expectedOrigin else { return }
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .uncertain
+                    $0.statusNote = "Delivery uncertain. Check status before retrying."
+                }
+                startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
+            }
+        }
+    }
+
+    private func recheckPendingMessages() {
+        guard let client else { return }
+        let expectedOrigin = origin
+        for message in messages where message.delivery == .waiting || message.delivery == .uncertain {
+            if message.delivery == .waiting {
+                startPolling(id: message.id, laneID: message.laneID,
+                             client: client, origin: expectedOrigin)
+            } else {
+                Task { await checkStatus(for: message.id, laneID: message.laneID) }
+            }
+        }
+    }
+
+    private func startPolling(id: UUID, laneID: String, client: InstinctChatClient,
+                              origin expectedOrigin: String) {
+        guard !polling.contains(id) else { return }
+        polling.insert(id)
+        Task {
+            defer { polling.remove(id) }
+            for _ in 0..<20 {
+                guard origin == expectedOrigin else { return }
+                try? await Task.sleep(for: .seconds(3))
+                do {
+                    let turn = try await client.status(id: id, lane: laneID)
+                    guard origin == expectedOrigin else { return }
+                    apply(turn, laneID: laneID, origin: expectedOrigin)
+                    if turn.state != "pending" { return }
+                } catch { return }
+            }
+        }
+    }
+
+    private func checkStatus(for id: UUID, laneID: String) async {
+        guard let client else { return }
+        let expectedOrigin = origin
+        do {
+            let turn = try await client.status(id: id, lane: laneID)
+            guard origin == expectedOrigin else { return }
+            apply(turn, laneID: laneID, origin: expectedOrigin)
+            if turn.state == "pending" {
+                startPolling(id: id, laneID: laneID, client: client, origin: expectedOrigin)
+            }
+        } catch {
+            guard origin == expectedOrigin else { return }
+            update(id, laneID: laneID) { $0.statusNote = "Could not check delivery. Your message was not resent." }
+        }
+    }
+
+    private func apply(_ turn: ChatTurn, laneID: String, origin expectedOrigin: String) {
+        guard origin == expectedOrigin, turn.lane == nil || turn.lane == laneID else { return }
+        update(turn.id, laneID: laneID) { message in
+            guard message.delivery != .replied, message.text == turn.text else { return }
+            switch turn.state {
+            case "replied":
+                message.delivery = .replied
+                message.reply = turn.reply
+                message.replyMedia = turn.media ?? []
+                message.statusNote = nil
+            case "pending":
+                message.delivery = .waiting
+                message.statusNote = nil
+            case "uncertain":
+                message.delivery = .uncertain
+                message.statusNote = "Delivery uncertain. Check status before retrying."
+            default: break
+            }
+        }
+    }
+
+    private func update(_ id: UUID, laneID: String, change: (inout LaneMessage) -> Void) {
+        mutateMessages(laneID: laneID) { values in
+            guard let index = values.firstIndex(where: { $0.id == id }) else { return }
+            change(&values[index])
+        }
+    }
+
+    private func setLaneOnline(laneID: String, online: Bool) {
+        guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
+        lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
+                                kind: lanes[index].kind, online: online)
+    }
+}
+
+private extension View {
+    @ViewBuilder func navigationBarTitleDisplayModeIfAvailable() -> some View {
+        #if os(iOS)
+        self.navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+}

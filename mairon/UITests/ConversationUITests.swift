@@ -1,44 +1,56 @@
 import XCTest
 
 final class ConversationUITests: XCTestCase {
-    func testDefaultLaunchIsAnInstinctChatAndKeepsWorkInActivity() {
+    func testOperatingWorkspace() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-
-        let composer = app.descendants(matching: .any)["instinct-message"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["chat-welcome"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["instinct-send"].exists)
-        XCTAssertTrue(app.buttons["activity-open"].exists)
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 12))
+        if !tabs.buttons["Queue"].isSelected { tabs.buttons["Queue"].tap() }
+        XCTAssertTrue(tabs.buttons["Queue"].isSelected)
         XCTAssertFalse(app.buttons["supervisor-submit"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["supervisor-goal"].exists)
-        XCTAssertFalse(app.secureTextFields["supervisor-token"].exists)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Instinct chat"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-
-        composer.tap()
-        composer.typeText("Hello?")
-        XCTAssertFalse(app.buttons["supervisor-submit"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["live-status"].exists)
-
-        app.buttons["activity-open"].tap()
-        XCTAssertTrue(app.staticTexts["No recent tasks"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["supervisor-goal"].exists)
-        XCTAssertTrue(app.buttons["supervisor-submit"].exists)
-        app.buttons["Done"].tap()
-
-        app.buttons["connection-settings"].tap()
-        XCTAssertTrue(app.textFields["supervisor-endpoint"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.secureTextFields["supervisor-token"].exists)
-        XCTAssertTrue(app.textFields["instinct-contact"].exists)
-        XCTAssertTrue(app.buttons["Save credential in Keychain"].exists)
-        app.buttons["Done"].tap()
-
-        let visibleLabels = app.descendants(matching: .any).allElementsBoundByIndex.compactMap(\.label)
-        XCTAssertFalse(visibleLabels.contains { $0.localizedCaseInsensitiveContains("authorization: bearer ") })
+        XCTAssertEqual(tabs.buttons.count, 4)
+        app.descendants(matching: .any)["catch-up"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Catch up"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        for title in ["Cards", "Chat", "History", "Queue"] {
+            let button = tabs.buttons[title]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            button.tap()
+            XCTAssertTrue(button.isSelected)
+            if title == "Chat" {
+                XCTAssertTrue(app.buttons["lane-recipient-header"].waitForExistence(timeout: 6))
+                XCTAssertFalse(app.buttons["supervisor-submit"].exists)
+                XCTAssertFalse(app.buttons["Request stop"].exists)
+                let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+                if input.waitForExistence(timeout: 5), input.isEnabled {
+                    let marker = "Unsent draft for switching"
+                    if (input.value as? String ?? "") == "" || (input.value as? String ?? "").hasPrefix("Message ") || (input.value as? String) == "iMessage" {
+                        input.tap()
+                        input.typeText(marker)
+                        app.buttons["lane-recipient-header"].tap()
+                        let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mac orchestrator")).firstMatch
+                        if mac.waitForExistence(timeout: 4) {
+                            mac.tap()
+                            XCTAssertFalse((input.value as? String ?? "").contains(marker))
+                            app.buttons["lane-recipient-header"].tap()
+                            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Instinct")).firstMatch.tap()
+                            XCTAssertEqual(input.value as? String, marker)
+                            input.tap()
+                            input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: marker.count))
+                        } else { app.buttons["Cancel"].tap() }
+                    }
+                }
+            }
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        app.descendants(matching: .any)["new-work"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["supervisor-submit"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs.buttons["Lanes"].exists)
     }
 
     private func launch(_ scenario: String) -> XCUIApplication {

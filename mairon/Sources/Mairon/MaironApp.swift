@@ -2,14 +2,6 @@ import Foundation
 import MaironCore
 import SwiftUI
 
-private struct ChatLine: Codable, Identifiable {
-    let id: UUID
-    let turnID: UUID
-    let isUser: Bool
-    var text: String
-    var pending: Bool
-}
-
 @main
 struct MaironApp: App {
     @StateObject private var reviews = FixtureReviews()
@@ -146,7 +138,6 @@ private struct ConversationWorkspace: View {
     @State private var connected: Bool
     @AppStorage("supervisorEndpoint") private var supervisorEndpoint = ""
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
-    @AppStorage("mairon.instinctMessageDraft") private var instinctMessageDraft = ""
     @AppStorage("mairon.pendingWorkSubmission") private var pendingSubmissionData = ""
     @State private var bearerDraft = ""
     @State private var supervisorJobs: [WorkItem] = []
@@ -156,15 +147,6 @@ private struct ConversationWorkspace: View {
     @State private var liveKind = "check"
     @State private var pendingLiveSubmission: PendingWorkSubmission?
     @State private var liveSubmitting = false
-    @State private var chatClient: InstinctChatClient?
-    @State private var chatOrigin = ""
-    @State private var chatLines: [ChatLine] = []
-    @State private var chatDraft = ""
-    @State private var chatSending = false
-    @State private var chatStatus = "Connecting to Instinct…"
-    @State private var activityOpen = false
-    @FocusState private var chatFocused: Bool
-
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
         var fixture = Conversation()
@@ -192,311 +174,267 @@ private struct ConversationWorkspace: View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
             fixtureChat
         } else {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    chatTranscript
-                    chatComposer
-                }
-                .background(systemBackgroundColor)
-                .navigationTitle("Mairon")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        HStack(spacing: 8) {
-                            Image("MaironPortrait")
-                                .resizable().scaledToFill()
-                                .frame(width: 32, height: 32)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(.primary.opacity(0.08), lineWidth: 1))
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("Mairon").font(.headline)
-                                Text("Instinct")
-                                    .font(.caption2).foregroundStyle(.secondary)
+            TabView {
+                NavigationStack {
+                    List {
+                        Section {
+                            HStack(spacing: 16) {
+                                metric(active.count, "Running", "waveform.path.ecg")
+                                Divider()
+                                metric(awaiting.count, "Decisions", "checkmark.circle")
+                                Divider()
+                                metric(queued.count, "Queued", "clock")
+                            }.padding(.vertical, 6)
+                        }
+                        Section("Running now") {
+                            if active.isEmpty { Text("Nothing running").foregroundStyle(.secondary) }
+                            workRows(active)
+                        }
+                        if !queued.isEmpty { Section("Up next") { workRows(queued) } }
+                        Section {
+                            NavigationLink { catchUp } label: { Label("Catch up", systemImage: "text.badge.star") }
+                                .accessibilityIdentifier("catch-up")
+                            NavigationLink { workForm } label: { Label("Run a task", systemImage: "plus.circle.fill") }
+                                .accessibilityIdentifier("new-work")
+                        }
+                        if !awaiting.isEmpty {
+                            Section("Needs your decision") {
+                                cardRows(Array(awaiting.prefix(3)))
+                                if awaiting.count > 3 {
+                                    NavigationLink("All \(awaiting.count) decisions") {
+                                        List { cardRows(awaiting) }.navigationTitle("Decisions")
+                                    }
+                                }
                             }
                         }
-                        .accessibilityElement(children: .combine)
+                        Section { connectionFooter.font(.footnote).foregroundStyle(.secondary) }
                     }
-                    ToolbarItemGroup(placement: .automatic) {
-                        Button("Activity", systemImage: "tray") { activityOpen = true }
-                            .accessibilityIdentifier("activity-open")
-                    Button("Settings", systemImage: "gearshape") { settingsOpen = true }
-                        .accessibilityIdentifier("connection-settings")
+                    .navigationTitle("Queue")
+                    .toolbar {
+                        Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }
+                        Button("Settings", systemImage: "gearshape") { settingsOpen = true }
+                            .accessibilityIdentifier("connection-settings")
                     }
+                    .refreshable { await loadReviews(); refreshLiveWork() }
                 }
-                .sheet(isPresented: $settingsOpen) { settings }
-                .sheet(isPresented: $activityOpen) { activity }
-                .task {
-                    Task { _ = await importPairing() }
-                    await connectChat()
-                }
-                .onChange(of: supervisorEndpoint) { _, newValue in
-                    if loadedOrigin != newValue {
-                        supervisorJobs = []
-                        loadedOrigin = ""
-                        liveStatus = "Refresh work to check this connection."
-                    }
-                }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await connectChat() }; resumeLiveWork() }
-                }
-            }
-        }
-    }
-
-    private var chatTranscript: some View {
-        ScrollViewReader { proxy in
-            GeometryReader { geometry in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        if chatLines.isEmpty {
-                            chatWelcome
-                                .frame(minHeight: geometry.size.height, alignment: .center)
-                                .accessibilityIdentifier("chat-welcome")
+                .tabItem { Label("Queue", systemImage: "tray.full") }
+                LaneThreads().tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                NavigationStack {
+                    List {
+                        Section("Pull requests") {
+                            if cards.isEmpty { Text(reviewNotice ?? "No open pull requests") }
+                            cardRows(cards)
                         }
-                        ForEach(chatLines) { line in
-                            chatBubble(line).id(line.id)
-                        }
-                        if chatSending { ProgressView().controlSize(.small).padding(.leading, 4) }
-                        Color.clear.frame(height: 1).id("chat-bottom")
+                        Section("Work") { workRows(ordered) }
                     }
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 18)
-                    .frame(maxWidth: .infinity)
+                    .navigationTitle("All Cards")
+                    .refreshable { await loadReviews(); refreshLiveWork() }
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .refreshable { await connectChat() }
-                .onChange(of: chatLines.count) { _, _ in
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-            }
-        }
-    }
-
-    private var chatWelcome: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Image("MaironPortrait")
-                .resizable().scaledToFill()
-                .frame(width: 58, height: 58).clipShape(Circle())
-                .overlay(Circle().stroke(.primary.opacity(0.08), lineWidth: 1))
-            Text("How can I help?")
-                .font(.system(.title, design: .rounded).weight(.semibold))
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private var systemBackgroundColor: Color {
-        #if os(iOS)
-        Color(uiColor: .systemBackground)
-        #else
-        Color(nsColor: .windowBackgroundColor)
-        #endif
-    }
-
-    private var secondaryBackgroundColor: Color {
-        #if os(iOS)
-        Color(uiColor: .secondarySystemBackground)
-        #else
-        Color(nsColor: .underPageBackgroundColor)
-        #endif
-    }
-
-
-    @ViewBuilder private func chatBubble(_ line: ChatLine) -> some View {
-        if line.isUser {
-            Text(line.text)
-                .font(.body)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                .foregroundStyle(.white)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .frame(maxWidth: 560, alignment: .trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-            HStack(alignment: .top, spacing: 10) {
-                Image("MaironPortrait").resizable().scaledToFill()
-                    .frame(width: 28, height: 28).clipShape(Circle())
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(line.text).font(.body).textSelection(.enabled)
-                    if line.pending { Text("Waiting for Instinct…").font(.caption).foregroundStyle(.secondary) }
-                }
-                .frame(maxWidth: 540, alignment: .leading)
-                Spacer(minLength: 20)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var chatComposer: some View {
-        VStack(spacing: 8) {
-            if !chatStatus.isEmpty {
-                Text(chatStatus).font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: 700, alignment: .leading)
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Message Instinct", text: $chatDraft, axis: .vertical)
-                    .lineLimit(1...6).textFieldStyle(.plain)
-                    .focused($chatFocused)
-                    .accessibilityIdentifier("instinct-message")
-                    .onSubmit { sendChat() }
-                Button(action: sendChat) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
-                }
-                .accessibilityLabel("Send to Instinct")
-                .accessibilityIdentifier("instinct-send")
-                .disabled(chatSending || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chatClient == nil)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(secondaryBackgroundColor, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).stroke(.primary.opacity(0.05), lineWidth: 1))
-            HStack(spacing: 16) {
-                if let url = messagesURL {
-                    Link(destination: url) {
-                        Label("Open in Messages", systemImage: "message").font(.caption)
-                    }
-                    .accessibilityIdentifier("messages-fallback")
-                }
-                Spacer()
-                Text("Instinct via Messages").font(.caption2).foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: 700)
-        }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
-        .background(.bar)
-    }
-
-    private var activity: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HStack {
-                    Text(liveStatus).font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Refresh", systemImage: "arrow.clockwise", action: refreshLiveWork)
-                        .labelStyle(.iconOnly)
-                }.padding()
-                List {
-                    Section("New task") {
-                        Picker("Worker", selection: $liveHost) {
-                            Text("Linux").tag("linux")
-                            Text("Mac").tag("mac")
+                .tabItem { Label("Cards", systemImage: "rectangle.stack") }
+                NavigationStack {
+                    List {
+                        Section("Review decisions") {
+                            if records.isEmpty { Text(reviewNotice ?? "No recorded decisions") }
+                            ForEach(Array(records.enumerated()), id: \.offset) { _, record in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("\(record.repository) #\(record.number)").font(.headline)
+                                    Text(record.action == "approve" ? "Approved" : "Changes requested")
+                                    Text(record.head).font(.caption.monospaced()).textSelection(.enabled)
+                                    Text(Date(timeIntervalSince1970: Double(record.at)), style: .date)
+                                        .foregroundStyle(.secondary).font(.caption)
+                                }
+                            }
                         }
-                        Picker("Action", selection: $liveKind) {
-                            Text("Check").tag("check")
-                            Text("Recovery").tag("recovery")
-                            Text("Agent analysis").tag("agent")
-                        }
-                        TextField("Describe the work", text: $livePayload, axis: .vertical)
-                            .accessibilityIdentifier("supervisor-goal")
-                            .disabled(liveSubmitting || pendingLiveSubmission != nil)
-                        Button(pendingLiveSubmission == nil ? "Start task" : "Retry saved task", action: submitLiveWork)
-                            .accessibilityIdentifier("supervisor-submit")
-                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Section("Past work") { workRows(ordered.filter { !isActive($0) && $0.status != "queued" }) }
                     }
-                    Section("Recent work") {
-                        if supervisorJobs.isEmpty { Text("No recent tasks") }
-                        ForEach(supervisorJobs.sorted { $0.updatedAt > $1.updatedAt }) { job in
-                            VStack(alignment: .leading, spacing: 12) { workExchange(job) }
-                        }
-                    }
+                    .navigationTitle("History")
+                    .refreshable { await loadReviews(); refreshLiveWork() }
                 }
-                #if os(iOS)
-                .listStyle(.insetGrouped)
-                #endif
+                .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
             }
-            .navigationTitle("Activity")
-            .toolbar { ToolbarItem(placement: .automatic) { Button("Done") { activityOpen = false } } }
-            .task { await importPairing(); resumeLiveWork() }
+            .tint(Color(red: 0.015, green: 0.50, blue: 0.48))
+            .sheet(isPresented: $settingsOpen) { settings }
+            .task {
+                if !(await importPairing()) { resumeLiveWork() }
+                if let bridge = InstinctChatClient.paired() { Task { try? await bridge.ping() } }
+                await loadReviews()
+            }
+            .onChange(of: supervisorEndpoint) { _, value in
+                if loadedOrigin != value { supervisorJobs = []; loadedOrigin = "" }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refreshAll() }
+            }
         }
     }
 
-    private func connectChat() async {
-        guard let next = InstinctChatClient.paired() else {
-            chatClient = nil
-            chatStatus = "Waiting for your phone to pair with Instinct."
+    private var catchUp: some View {
+        List {
+            Section("Needs your decision") {
+                if awaiting.isEmpty { Text(reviewNotice ?? "No decisions waiting") }
+                cardRows(awaiting)
+            }
+            Section("Updates since last review") {
+                let updates = ordered.filter { $0.updatedAt > lastSeen }
+                if updates.isEmpty { Text("You’re caught up").foregroundStyle(.secondary) }
+                workRows(updates)
+                if let newest = updates.first {
+                    Button("Mark updates as read") { lastSeen = Int(newest.updatedAt) }
+                }
+            }
+        }
+        .navigationTitle("Catch up")
+        .refreshable { await loadReviews(); refreshLiveWork() }
+    }
+
+    @State private var cards: [LiveCard] = []
+    @State private var records: [RecordedReview] = []
+    @State private var reviewNotice: String? = "Checking for decisions…"
+    @State private var reviewOrigin = ""
+    @State private var reloadID = UUID()
+    @State private var deciding = false
+    @State private var decidingID = ""
+    @State private var decisionNotice = ""
+    @AppStorage("mairon.lastSeenWork") private var lastSeen: Int = 0
+    private var ordered: [WorkItem] { supervisorJobs.sorted { $0.updatedAt > $1.updatedAt } }
+    private func isActive(_ job: WorkItem) -> Bool { ["claimed", "running", "stop_requested"].contains(job.status) }
+    private var active: [WorkItem] { ordered.filter(isActive) }
+    private var queued: [WorkItem] { ordered.filter { $0.status == "queued" } }
+    private var awaiting: [LiveCard] { cards.filter { $0.decisions && $0.decision == nil } }
+
+    private func metric(_ count: Int, _ title: String, _ icon: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).foregroundStyle(.teal)
+            Text(count, format: .number).font(.title.bold()).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var connectionFooter: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(liveStatus)
+            if let reviewNotice { Text(reviewNotice) }
+        }
+    }
+
+    private func refreshAll() {
+        refreshLiveWork()
+        Task { await loadReviews() }
+    }
+
+    private func loadReviews() async {
+        let current = UUID()
+        reloadID = current
+        guard let bridge = InstinctChatClient.paired() else {
+            cards = []; records = []; reviewOrigin = ""
+            reviewNotice = "Waiting for the paired Mac."
             return
         }
-        if chatOrigin != next.origin {
-            chatOrigin = next.origin
-            chatLines = []
-            let key = "mairon.chat.\(next.origin)"
-            if let data = UserDefaults.standard.data(forKey: key),
-               let saved = try? JSONDecoder().decode([ChatLine].self, from: data) {
-                chatLines = saved
-            }
-        }
+        if bridge.origin != reviewOrigin { cards = []; records = []; reviewOrigin = bridge.origin }
         do {
-            try await next.ping()
+            let snapshot = try await bridge.reviews()
+            guard current == reloadID else { return }
+            cards = snapshot.cards
+            records = snapshot.history
+            reviewNotice = snapshot.errors.isEmpty ? nil : snapshot.errors.joined(separator: "\n")
         } catch {
-            chatClient = nil
-            chatStatus = "Instinct is unreachable. Check that Tailscale is connected."
-            return
-        }
-        chatClient = next
-        chatStatus = "Connected to Instinct"
-        for pending in chatLines.filter({ !$0.isUser && $0.pending }) {
-            do {
-                let turn = try await next.status(id: pending.turnID)
-                apply(turn, origin: next.origin)
-            } catch { chatStatus = "Waiting for an Instinct reply. Your message was sent once." }
+            guard current == reloadID else { return }
+            reviewNotice = "Couldn’t update reviews. Pull down to retry."
         }
     }
 
-    private func sendChat() {
-        let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !chatSending, let chatClient else { return }
-        let turnID = UUID()
-        let user = ChatLine(id: UUID(), turnID: turnID, isUser: true, text: message, pending: false)
-        let assistant = ChatLine(id: UUID(), turnID: turnID, isUser: false, text: "", pending: true)
-        chatLines.append(contentsOf: [user, assistant])
-        chatDraft = ""
-        persistChat(origin: chatClient.origin)
-        chatSending = true
-        chatStatus = "Sending to Instinct…"
-        let origin = chatClient.origin
-        Task {
-            defer { chatSending = false }
-            do {
-                let turn = try await chatClient.send(id: turnID, text: message)
-                guard self.chatOrigin == origin else { return }
-                apply(turn, origin: origin)
-                for _ in 0..<12 {
-                    guard turn.state == "pending" else { break }
-                    try await Task.sleep(for: .seconds(3))
-                    let update = try await chatClient.status(id: turnID)
-                    guard self.chatOrigin == origin else { return }
-                    apply(update, origin: origin)
-                    if update.state != "pending" { break }
-                }
-                if self.chatOrigin == origin && chatLines.contains(where: { $0.turnID == turnID && $0.pending }) {
-                    chatStatus = "Still waiting for Instinct. Your message was sent once."
-                }
-            } catch {
-                guard self.chatOrigin == origin else { return }
-                chatStatus = "Could not reach Instinct. Your message was not retried."
+    private func cardRows(_ items: [LiveCard]) -> some View {
+        ForEach(items) { card in
+            NavigationLink {
+                reviewDetail(card)
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(card.repository)  #\(card.number)").font(.caption).foregroundStyle(.secondary)
+                    Text(card.title).font(.headline).lineLimit(3)
+                    Text(card.decision ?? (card.decisions ? "Review requested" : "Read only"))
+                        .font(.caption.weight(.medium)).foregroundStyle(.teal)
+                }.padding(.vertical, 5)
             }
         }
     }
 
-    private func apply(_ turn: ChatTurn, origin: String) {
-        guard chatOrigin == origin else { return }
-        guard let index = chatLines.firstIndex(where: { !$0.isUser && $0.turnID == turn.id }) else { return }
-        if let reply = turn.reply {
-            chatLines[index].text = reply
-            chatLines[index].pending = false
-            chatStatus = "Instinct replied"
-        } else if turn.state == "uncertain" {
-            chatLines[index].text = "Delivery status is uncertain. Check Instinct before sending again."
-            chatLines[index].pending = false
-            chatStatus = "Check the Instinct conversation before retrying."
-        }
-        persistChat(origin: origin)
+    private func reviewDetail(_ card: LiveCard) -> some View {
+        List {
+            Section {
+                Text(card.title).font(.title3.bold())
+                if let url = card.pullRequest { Link("\(card.repository) #\(card.number)", destination: url) }
+                Text(card.head).font(.caption.monospaced()).textSelection(.enabled)
+                Label(card.workflow, systemImage: "list.bullet.clipboard")
+            }
+            Section("Evidence") {
+                ForEach(Array(card.evidence.enumerated()), id: \.offset) { _, item in
+                    Text(item).font(.callout).textSelection(.enabled)
+                }
+                ForEach(Array((card.media ?? []).enumerated()), id: \.offset) { _, group in
+                    ThreadMedia(lane: group.lane, turnID: group.turnID, attachments: group.attachments)
+                }
+            }
+            Section {
+                if let current = cards.first(where: { $0.id == card.id }), current.decisions {
+                    if let result = current.decision { Text("Recorded · \(result)") }
+                    Button("Approve this revision") { decide(.approve, card) }.disabled(deciding)
+                    Button("Request changes") { decide(.requestChanges, card) }.disabled(deciding)
+                } else { Text("No decision available for this revision.") }
+                if decidingID == card.id && !decisionNotice.isEmpty { Text(decisionNotice).foregroundStyle(.secondary) }
+            } header: { Text("Decision") }
+              footer: { Text("Recorded on the paired Mac for this commit only. This does not merge or post to GitHub.") }
+        }.navigationTitle("Review").onAppear { decisionNotice = "" }
     }
 
-    private func persistChat(origin: String) {
-        guard let data = try? JSONEncoder().encode(chatLines) else { return }
-        UserDefaults.standard.set(data, forKey: "mairon.chat.\(origin)")
+    private func decide(_ action: DecisionAction, _ card: LiveCard) {
+        guard !deciding, let bridge = InstinctChatClient.paired(), bridge.origin == reviewOrigin else { return }
+        deciding = true
+        decidingID = card.id
+        Task {
+            defer { deciding = false }
+            do {
+                try await bridge.decide(action, card: card)
+                decisionNotice = "Recorded for \(card.head.prefix(12))."
+            } catch InstinctClientError.server(409) {
+                decisionNotice = "Revision changed. Review the updated card."
+            } catch { decisionNotice = "Couldn’t confirm this decision. Check History before retrying." }
+            await loadReviews()
+        }
+    }
+
+    private func workRows(_ jobs: [WorkItem]) -> some View {
+        ForEach(jobs) { job in
+            NavigationLink { List { workExchange(job) }.navigationTitle("Work details") } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(job.host.capitalized) · \(job.kind.capitalized)").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(job.payload).lineLimit(2)
+                    Text(job.displayStatus.capitalized).font(.caption).foregroundStyle(.teal)
+                }.padding(.vertical, 4)
+            }
+        }
+    }
+
+    private var workForm: some View {
+        Form {
+            Section("New task") {
+                Picker("Worker", selection: $liveHost) {
+                    Text("Linux").tag("linux")
+                    Text("Mac").tag("mac")
+                }
+                Picker("Action", selection: $liveKind) {
+                    Text("Check").tag("check")
+                    Text("Recovery").tag("recovery")
+                    Text("Agent analysis").tag("agent")
+                }
+                TextField("Describe the work", text: $livePayload, axis: .vertical)
+                    .accessibilityIdentifier("supervisor-goal")
+                    .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                Button(pendingLiveSubmission == nil ? "Start task" : "Retry saved task", action: submitLiveWork)
+                    .accessibilityIdentifier("supervisor-submit")
+                    .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(liveStatus).font(.footnote)
+        }.navigationTitle("Run a task")
     }
 
     private func importPairing() async -> Bool {
@@ -540,11 +478,9 @@ private struct ConversationWorkspace: View {
 
     private func workExchange(_ job: WorkItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(job.payload).textSelection(.enabled).padding(12)
-                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            Label("Mairon · \(job.host) · \(job.kind)", systemImage: "bubble.left.fill")
+            Label("\(job.host.capitalized) · \(job.kind.capitalized)", systemImage: "terminal")
                 .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+            Text(job.payload).textSelection(.enabled)
             Text(job.displayStatus).font(.headline)
             if let note = job.instinctNote { Text("Instinct · \(note)").textSelection(.enabled) }
             if let last = job.evidence?.last, case .object(let fields) = last.value,
@@ -674,10 +610,6 @@ private struct ConversationWorkspace: View {
         }
     }
 
-    private var messagesURL: URL? {
-        InstinctMessageHandoff.url(contact: instinctContact, message: chatDraft)
-    }
-
     private func saveCredential() {
         do {
             guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
@@ -697,7 +629,7 @@ private struct ConversationWorkspace: View {
     private func configuredClient() -> InstinctClient? {
         guard let address = PendingWorkSubmission.validatedEndpoint(supervisorEndpoint),
               let url = URL(string: address) else {
-            liveStatus = "Enter the HTTPS supervisor address provided by your administrator."
+            liveStatus = "Waiting for the paired supervisor."
             return nil
         }
         return InstinctClient(endpoint: url)
