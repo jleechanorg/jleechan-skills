@@ -247,31 +247,21 @@ private struct ConversationWorkspace: View {
                     .navigationTitle("Queue")
                     .toolbar {
                         Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }.disabled(!startedWork)
+                        Button("New task", systemImage: "plus.circle.fill") { taskFormOpen = true }
+                            .accessibilityIdentifier("new-work")
                         Button("Settings", systemImage: "gearshape") { settingsOpen = true }
                             .accessibilityIdentifier("connection-settings")
                     }
                     .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
-                }
-                .tabItem { Label("Queue", systemImage: "tray.full") }
-                LaneThreads()
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Button { taskFormOpen = true } label: {
-                                Label("Start tracked task", systemImage: "plus.circle.fill")
-                            }
-                            .accessibilityIdentifier("start-tracked-task")
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 7)
-                        .background(.bar)
-                    }
                     .sheet(isPresented: $taskFormOpen) {
                         NavigationStack {
                             workForm
                                 .toolbar { Button("Done") { taskFormOpen = false } }
                         }
                     }
+                }
+                .tabItem { Label("Queue", systemImage: "tray.full") }
+                LaneThreads()
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
