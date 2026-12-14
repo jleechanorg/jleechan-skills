@@ -8,7 +8,6 @@ import {
   Inbox,
   ArrowUpRight,
   RefreshCw,
-  Plus,
   ChevronRight,
   Check,
   GitPullRequest,
@@ -27,6 +26,7 @@ import {
   active,
   cardKey,
   decisionPayload,
+  requiresHumanDecision,
   type Job,
   type Card,
   type Snapshot,
@@ -147,6 +147,10 @@ function App() {
       errors: [],
     }),
     [jobs, list] = useState<Job[]>([]);
+  const [jobState, setJobState] = useState<"loading" | "ready" | "stale" | "offline">("loading");
+  const hasJobSnapshot = useRef(false);
+  const [cardState, setCardState] = useState<"loading" | "ready" | "partial" | "stale" | "offline">("loading");
+  const hasCardSnapshot = useRef(false);
   const [sync, setSync] = useState(false),
     [err, warn] = useState(""),
     [query, filter] = useState(""),
@@ -177,14 +181,22 @@ function App() {
         .then((r) => {
           if (t === clock.current) {
             set(r);
+            hasCardSnapshot.current = true;
+            setCardState(r.errors.length ? "partial" : "ready");
             errors.push(...r.errors);
           }
         })
-        .catch(() => errors.push("Reviews are unavailable.")),
+        .catch(() => {
+          if (t !== clock.current) return;
+          setCardState(hasCardSnapshot.current ? "stale" : "offline");
+          errors.push("Reviews are unavailable.");
+        }),
       work<{ jobs: Job[] }>({ op: "list" })
         .then((r) => {
           if (t !== clock.current) return;
           list([...r.jobs].sort((a, b) => b.updated_at - a.updated_at));
+          hasJobSnapshot.current = true;
+          setJobState("ready");
           const previous = JSON.parse(
             localStorage.getItem("mairon.pendingWork") || "null",
           );
@@ -202,7 +214,11 @@ function App() {
             pin(null);
           }
         })
-        .catch(() => errors.push("The work supervisor is offline.")),
+        .catch(() => {
+          if (t !== clock.current) return;
+          setJobState(hasJobSnapshot.current ? "stale" : "offline");
+          errors.push("The work supervisor is offline.");
+        }),
     ]);
     if (t === clock.current) {
       warn(errors.join(" "));
@@ -217,7 +233,7 @@ function App() {
     }, 45000);
     return () => clearInterval(timer);
   }, []);
-  const pending = data.cards.filter((c) => c.decisions && !c.decision);
+  const pending = cardState === "ready" ? data.cards.filter(requiresHumanDecision) : [];
   const live = jobs.filter(active),
     queued = jobs.filter((j) => j.status === "queued"),
     past = jobs.filter((j) => !active(j) && j.status !== "queued");
@@ -305,7 +321,7 @@ function App() {
           </small>
         </span>
         <span className="badge sand">
-          {c.decision || (c.decisions ? "Review" : "Read only")}
+          {c.decision || (c.needsDecision ? "Decision requested" : c.decisions ? "Available in Cards" : "Read only")}
         </span>
         <ChevronRight size={15} />
       </button>
@@ -318,7 +334,7 @@ function App() {
   const detail =
     selected === "create" ? (
       <>
-        <h2>Run a task</h2>
+        <h2>Start a tracked task</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -399,9 +415,9 @@ function App() {
             ))}
           </div>
         ))}
-        {selected.decisions && (
+        {pending.some((c) => c.repository === selected.repository && c.number === selected.number && c.head === selected.head && c.workflow === selected.workflow) && (
           <>
-            <h3>Decision</h3>
+            <h3>Requested decision</h3>
             <p>
               Recorded on this Mac for the displayed commit. No GitHub vote or
               merge.
@@ -534,7 +550,7 @@ function App() {
       </aside>
       <main className="workspace">
         <div className="chatMount" hidden={page !== "Chat"}>
-          <Chat icon={icon.src} />
+          <Chat icon={icon.src} onStartTask={() => open("create")} />
         </div>
         {page !== "Chat" && (
           <div className="scroll">
@@ -555,12 +571,6 @@ function App() {
               </div>
               <div className="bar heading">
                 <h1>{brief ? "Catch up" : page}</h1>
-                {page === "Queue" && !brief && (
-                  <button className="primary" onClick={() => open("create")}>
-                    <Plus size={18} />
-                    Run a task
-                  </button>
-                )}
                 {brief && (
                   <button className="neutral" onClick={() => catchUp(false)}>
                     <ArrowLeft size={15} />
@@ -575,6 +585,7 @@ function App() {
               )}
               {page === "Queue" && !brief && (
                 <>
+                  <p className="muted" role="status">Supervisor-tracked jobs only. Chat conversations and work outside this supervisor are not counted here.</p>
                   <View
                     style={{ flexDirection: "row", gap: 12, marginBottom: 24 }}
                   >
@@ -613,7 +624,9 @@ function App() {
                             color: "#132e2b",
                           }}
                         >
-                          {sync && !jobs.length && !data.cards.length ? "–" : n}
+                          {i === 1
+                            ? cardState === "ready" ? n : cardState === "loading" ? "…" : "?"
+                            : jobState !== "ready" && !hasJobSnapshot.current ? jobState === "loading" ? "…" : "?" : jobState === "stale" ? `${n}*` : n}
                         </Text>
                       </View>
                     ))}
@@ -625,23 +638,25 @@ function App() {
                     <ChevronRight size={16} />
                   </button>
                   <h2>Running now</h2>
+                  {jobState === "stale" && <p className="alert" role="status">Showing the last verified supervisor snapshot. It may be out of date.</p>}
+                  {jobState === "offline" && <p className="alert" role="status">Supervisor status is unavailable. No empty state can be verified yet.</p>}
                   <div className="rows">
                     {live.length ? (
                       category(live)
                     ) : (
                       <p className="empty">
-                        {sync ? "Checking workers…" : "No work running"}
+                        {jobState === "loading" ? "Loading supervisor-tracked jobs…" : jobState === "ready" ? "Supervisor confirms no tracked jobs are running." : jobState === "stale" ? "No running jobs in the last verified snapshot." : "Running jobs could not be checked."}
                       </p>
                     )}
                   </div>
-                  {queued.length > 0 && (
+                  {jobState === "ready" && queued.length > 0 && (
                     <>
                       <h2>Up next</h2>
                       <div className="rows">{category(queued)}</div>
                     </>
                   )}
                   <div className="bar">
-                    <h2>Needs your decision</h2>
+                    <h2>Explicit decisions requested</h2>
                     <button className="link" onClick={() => navigate("Cards")}>
                       View all <ChevronRight size={14} />
                     </button>
@@ -650,7 +665,7 @@ function App() {
                     {pending.length ? (
                       pending.slice(0, 6).map(cardRow)
                     ) : (
-                      <p className="empty">No decisions waiting</p>
+                      <p className="empty">{cardState === "loading" ? "Loading explicit decision requests…" : cardState === "offline" ? "Decision requests are unavailable." : cardState === "stale" ? "Current decisions could not be verified. Refresh to check again." : cardState === "partial" ? "Some repositories could not be checked for explicit human decisions." : "No explicit human decisions are waiting on the current pull request revisions."}</p>
                     )}
                   </div>
                 </>
@@ -684,7 +699,7 @@ function App() {
                       <p className="empty">You’re caught up.</p>
                     )}
                   </div>
-                  <h2>Decisions</h2>
+                  <h2>Explicit human decisions</h2>
                   <div className="rows">{pending.map(cardRow)}</div>
                 </>
               )}
@@ -698,7 +713,7 @@ function App() {
                       onChange={(e) => filter(e.target.value)}
                     />
                   </label>
-                  <h2>Pull requests</h2>
+                  <h2>All pull requests</h2>
                   <div className="rows">
                     {data.cards
                       .filter((c) =>

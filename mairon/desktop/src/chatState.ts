@@ -8,8 +8,11 @@ export type TurnState =
 
 export type ChatMedia = {
   id: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "file";
   label?: string | null;
+  name?: string;
+  mime?: string;
+  size?: number;
 };
 
 export type ChatTurn = {

@@ -25,6 +25,8 @@ WORK_ORIGIN = "https://work.example.test:8443"
 class FakeChat:
     requests: ClassVar[list] = []
     redirect = False
+    media_content = b"fake-image-bytes"
+    media_type = "image/png"
 
     @classmethod
     def handler(cls):
@@ -36,7 +38,12 @@ class FakeChat:
                 raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 body = json.loads(raw)
                 FakeChat.requests.append(
-                    (self.path, self.headers.get("Authorization"), body)
+                    (
+                        self.path,
+                        self.headers.get("Authorization"),
+                        body,
+                        self.headers.get("Accept"),
+                    )
                 )
                 if body.get("op") == "send" and body.get("text") == "offline":
                     result = {
@@ -60,9 +67,9 @@ class FakeChat:
                     self.end_headers()
                     return
                 if body.get("op") == "media":
-                    data = b"fake-image-bytes"
+                    data = FakeChat.media_content
                     self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Type", FakeChat.media_type)
                     self.send_header("Content-Length", str(len(data)))
                     self.send_header("Set-Cookie", "upstream=secret")
                     self.end_headers()
@@ -102,6 +109,8 @@ class MaironDesktopServerTests(unittest.TestCase):
     def setUp(self):
         FakeChat.requests = []
         FakeChat.redirect = False
+        FakeChat.media_content = b"fake-image-bytes"
+        FakeChat.media_type = "image/png"
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
@@ -292,6 +301,40 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertEqual(json.loads(body), {"error": "upstream redirect refused"})
         self.assertNotIn("Location", headers)
         self.assertNotIn("Set-Cookie", headers)
+
+    def test_chat_media_relays_octet_stream_for_inert_file_previews(self):
+        FakeChat.media_content = b"plain text <script>never execute</script>"
+        FakeChat.media_type = "application/octet-stream"
+        request = {
+            "op": "media",
+            "id": "12345678-1234-4234-8234-123456789abc",
+            "attachment": "asset-file",
+        }
+        status, headers, body = self.request(
+            "POST", "/v1/chat", json.dumps(request).encode()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, FakeChat.media_content)
+        self.assertEqual(headers["Content-Type"], "application/octet-stream")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertIn("application/octet-stream", FakeChat.requests[-1][3])
+
+        FakeChat.media_content = b"\x00\x01\x7f\x80\xff"
+        status, headers, body = self.request(
+            "POST", "/v1/chat", json.dumps(request).encode()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, FakeChat.media_content)
+        self.assertEqual(headers["Content-Type"], "application/octet-stream")
+
+        FakeChat.media_type = "text/html"
+        status, headers, body = self.request(
+            "POST", "/v1/chat", json.dumps(request).encode()
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(json.loads(body), {"error": "upstream media type refused"})
 
     def test_request_uploads_are_bounded_before_upstream_dispatch(self):
         status, _, _ = self.request(

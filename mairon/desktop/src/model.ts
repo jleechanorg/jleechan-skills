@@ -21,6 +21,7 @@ export type Card = {
   url: string;
   number: number;
   decisions: boolean;
+  needsDecision?: boolean;
   decision?: string;
   workflow: string;
   evidence: string[];
@@ -33,6 +34,8 @@ export type Decision = Pick<Card, "repository" | "number" | "head"> & {
 export type Snapshot = { cards: Card[]; history: Decision[]; errors: string[] };
 export const cardKey = (c: Pick<Card, "repository" | "number" | "head">) =>
   c.repository + "#" + c.number + "@" + c.head;
+export const requiresHumanDecision = (c: Card) =>
+  c.needsDecision === true && c.decisions && !c.decision;
 export const active = (j: Job) =>
   ["running", "claimed", "stop_requested"].includes(j.status);
 export const decisionPayload = (

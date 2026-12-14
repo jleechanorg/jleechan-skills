@@ -467,7 +467,7 @@ def create_handler(
                         headers={
                             "Authorization": "Bearer " + token,
                             "Content-Type": "application/json",
-                            "Accept": "application/json, image/*, video/*",
+                            "Accept": "application/json, image/*, video/*, application/octet-stream",
                         },
                     )
                     response = connection.getresponse()
@@ -479,7 +479,10 @@ def create_handler(
                         response.getheader("Content-Type", "").split(";", 1)[0].lower()
                     )
                     if is_chat and op == "media" and response.status == 200:
-                        if not content_type.startswith(("image/", "video/")):
+                        if not (
+                            content_type.startswith(("image/", "video/"))
+                            or content_type == "application/octet-stream"
+                        ):
                             return self.respond_json(
                                 502, {"error": "upstream media type refused"}
                             )

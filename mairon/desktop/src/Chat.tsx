@@ -53,8 +53,10 @@ type TurnResponse = {
 type AttachmentInput = { kind: string; name: string; data: string };
 type DeliveryError = Error & { notSent?: boolean };
 type Upload = { file: File; preview?: string };
+type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
+const TEXT_PREVIEW_LIMIT = 12_000;
 const POLL_MIN = 500;
 const POLL_MAX = 30000;
 const POLL_ERROR_MIN = 2000;
@@ -224,6 +226,37 @@ function attachmentKind(file: File): string {
   return "file";
 }
 
+async function inspectTextFile(blob: Blob): Promise<{ text: string | null; truncated: boolean }> {
+  if (blob.type.toLowerCase() !== "application/octet-stream")
+    return { text: null, truncated: false };
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+      await blob.arrayBuffer(),
+    );
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(decoded))
+      return { text: null, truncated: false };
+    return {
+      text: decoded.slice(0, TEXT_PREVIEW_LIMIT),
+      truncated: decoded.length > TEXT_PREVIEW_LIMIT,
+    };
+  } catch {
+    return { text: null, truncated: false };
+  }
+}
+
+function formatFileSize(size: number): string {
+  if (size < 1024) return `${size} bytes`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function safeMimeType(value?: unknown): string {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return normalized && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(normalized)
+    ? normalized
+    : "application/octet-stream";
+}
+
 function formatTime(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
@@ -231,7 +264,7 @@ function formatTime(timestamp: number): string {
   }).format(timestamp);
 }
 
-export default function Chat({ icon }: { icon: string }) {
+export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?: () => void }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
@@ -245,6 +278,7 @@ export default function Chat({ icon }: { icon: string }) {
   >(() => loadComposer().quotes);
   const [uploads, setUploads] = useState<Record<string, Upload | null>>({});
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
+  const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
   const [loadingLanes, setLoadingLanes] = useState(true);
   const [laneError, setLaneError] = useState("");
@@ -253,6 +287,7 @@ export default function Chat({ icon }: { icon: string }) {
 
   const turnsRef = useRef(turns);
   const mediaUrlsRef = useRef(mediaUrls);
+  const filePreviewsRef = useRef(filePreviews);
   const mediaInflightRef = useRef(new Set<string>());
   const objectUrlsRef = useRef(new Set<string>());
   const scrollRef = useRef<ScrollHandle>(null);
@@ -283,6 +318,9 @@ export default function Chat({ icon }: { icon: string }) {
   useEffect(() => {
     mediaUrlsRef.current = mediaUrls;
   }, [mediaUrls]);
+  useEffect(() => {
+    filePreviewsRef.current = filePreviews;
+  }, [filePreviews]);
   useEffect(() => {
     saveTurns(turns);
   }, [turns]);
@@ -414,14 +452,34 @@ export default function Chat({ icon }: { icon: string }) {
           const key = laneId + ":" + turn.id + ":" + item.id;
           if (
             mediaUrlsRef.current[key] ||
+            filePreviewsRef.current[key] ||
             mediaInflightRef.current.has(key) ||
             mediaErrors[key]
           )
             continue;
           mediaInflightRef.current.add(key);
           void media(laneId, turn.id, item.id)
-            .then((blob) => {
+            .then(async (blob) => {
               if (cancelled) return;
+              if (item.kind === "file") {
+                const preview = await inspectTextFile(blob);
+                if (cancelled) return;
+                const reportedSize = item.size;
+                const info = {
+                  mime: safeMimeType(item.mime || blob.type),
+                  size:
+                    Number.isSafeInteger(reportedSize) && (reportedSize ?? -1) >= 0
+                      ? reportedSize!
+                      : blob.size,
+                  ...preview,
+                };
+                filePreviewsRef.current = {
+                  ...filePreviewsRef.current,
+                  [key]: info,
+                };
+                setFilePreviews((value) => ({ ...value, [key]: info }));
+                return;
+              }
               const url = URL.createObjectURL(blob);
               objectUrlsRef.current.add(url);
               setMediaUrls((value) => ({ ...value, [key]: url }));
@@ -632,6 +690,9 @@ export default function Chat({ icon }: { icon: string }) {
           </View>
         </View>
         <View className="chat-topbar__actions">
+          {onStartTask && (
+            <button className="primary" onClick={onStartTask}>Start tracked task</button>
+          )}
           <Text className="chat-secure">
             <span className="chat-secure__dot" /> Private workspace
           </Text>
@@ -792,6 +853,17 @@ export default function Chat({ icon }: { icon: string }) {
                         const key =
                           selectedLane + ":" + turn.id + ":" + item.id;
                         const url = mediaUrls[key];
+                        const filePreview = filePreviews[key];
+                        const fileName =
+                          (typeof item.name === "string" && item.name.trim()) ||
+                          "Received file";
+                        const fileMime = filePreview?.mime ?? safeMimeType(item.mime);
+                        const reportedSize = item.size;
+                        const fileSize =
+                          filePreview?.size ??
+                          (Number.isSafeInteger(reportedSize) && (reportedSize ?? -1) >= 0
+                            ? reportedSize
+                            : undefined);
                         return (
                           <View key={item.id} className="chat-media">
                             {url && item.kind === "image" && (
@@ -812,12 +884,59 @@ export default function Chat({ icon }: { icon: string }) {
                                 controls
                               />
                             )}
-                            {!url && mediaErrors[key] && (
+                            {item.kind === "file" && (
+                              <div className="chat-media__file">
+                                <div
+                                  className="chat-media__file-metadata"
+                                  data-testid="chat-file-metadata"
+                                >
+                                  <Paperclip size={16} aria-hidden="true" />
+                                  <span className="chat-media__file-details">
+                                    <strong className="chat-media__file-name">
+                                      {fileName}
+                                    </strong>
+                                    <span className="chat-media__file-info">
+                                      {fileMime}
+                                      {fileSize !== undefined
+                                        ? ` · ${formatFileSize(fileSize)}`
+                                        : ""}
+                                    </span>
+                                  </span>
+                                </div>
+                                {filePreview?.text !== null &&
+                                  filePreview?.text !== undefined && (
+                                    <pre
+                                      className="chat-media__file-text"
+                                      data-testid="chat-file-text-preview"
+                                      aria-label={`Text preview of ${fileName}`}
+                                    >
+                                      {filePreview.text || "(Empty text file)"}
+                                    </pre>
+                                  )}
+                                {filePreview?.truncated && (
+                                  <Text className="chat-media__file-truncated">
+                                    Preview truncated
+                                  </Text>
+                                )}
+                                {!filePreview && !mediaErrors[key] && (
+                                  <View className="chat-media__loading">
+                                    <LoaderCircle size={15} />
+                                    <Text>Loading file preview</Text>
+                                  </View>
+                                )}
+                                {mediaErrors[key] && (
+                                  <Text className="chat-media__error">
+                                    File contents unavailable
+                                  </Text>
+                                )}
+                              </div>
+                            )}
+                            {item.kind !== "file" && !url && mediaErrors[key] && (
                               <Text className="chat-media__error">
                                 Attachment unavailable
                               </Text>
                             )}
-                            {!url && !mediaErrors[key] && (
+                            {item.kind !== "file" && !url && !mediaErrors[key] && (
                               <View className="chat-media__loading">
                                 <LoaderCircle size={15} />
                                 <Text>Loading attachment</Text>

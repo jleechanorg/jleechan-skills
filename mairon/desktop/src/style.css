@@ -321,6 +321,11 @@ a:focus-visible {
   color: #88561d;
   font-size: 13px;
 }
+.muted {
+  color: #69766f;
+  font-size: 13px;
+  margin: -12px 0 18px;
+}
 .search {
   background: white;
   border-radius: 12px;
