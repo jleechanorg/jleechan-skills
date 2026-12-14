@@ -22,6 +22,7 @@ authorized host work.
   marker.
 - The first line is `MAIRON <id>` and the reply marker is
   `MAIRON <id> | <your reply>`.
+- The boilerplate tells the recipient to act on the requested outcome now and ask only for a decision or action only the user can take (the autonomy line).
 - The boilerplate asks for authenticated, host-specific Tailscale HTTPS and the
   applicable `AGENTS.md` only for host work, and gives explicit user requests
   precedence.
