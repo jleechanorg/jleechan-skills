@@ -276,7 +276,7 @@ def _get_remote_pair(host: str):
     return endpoint, bearer, jobs
 
 
-def _copy_to(device: str, source: Path, runner=_run):
+def _copy_to(device: str, source: Path, runner=_run, *, target=PAIR_PATH):
     runner(
         [
             "xcrun",
@@ -289,7 +289,7 @@ def _copy_to(device: str, source: Path, runner=_run):
             "--source",
             str(source),
             "--destination",
-            PAIR_PATH,
+            target,
             "--domain-type",
             "appDataContainer",
             "--domain-identifier",
@@ -320,7 +320,7 @@ def _launch(device: str, runner=_run):
     )
 
 
-def _read_result(device: str, destination: Path, runner=_run):
+def _read_result(device: str, destination: Path, runner=_run, *, source=RESULT_PATH):
     try:
         raw = runner(
             [
@@ -332,7 +332,7 @@ def _read_result(device: str, destination: Path, runner=_run):
                 "--device",
                 device,
                 "--source",
-                RESULT_PATH,
+                source,
                 "--destination",
                 str(destination),
                 "--domain-type",
@@ -360,6 +360,7 @@ def pair(
     launch=_launch,
     read_result=_read_result,
     check_unlocked=device_is_unlocked,
+    parse_result=parse_phone_receipt,
     clock=time.time,
     sleeper=time.sleep,
 ):
@@ -423,7 +424,7 @@ def pair(
                 result = None
             if result is not None and result_path.is_file():
                 try:
-                    jobs = parse_phone_receipt(result_path.read_text(), staged_nonce)
+                    jobs = parse_result(result_path.read_text(), staged_nonce)
                     return jobs
                 except StalePairingReceipt:
                     pass

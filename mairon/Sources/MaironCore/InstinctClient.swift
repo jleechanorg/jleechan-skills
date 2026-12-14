@@ -316,7 +316,7 @@ public protocol CredentialStore: Sendable {
     func save(_ value: String) throws
 }
 
-private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,

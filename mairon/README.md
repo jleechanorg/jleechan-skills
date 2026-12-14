@@ -1,6 +1,6 @@
 # Mairon
 
-Mairon lets you submit a job from an iPhone or Mac, choose a Mac or Linux
+Mairon opens a conversation with Instinct. Activity lets you choose a Mac or Linux
 worker, inspect its result and request a stop. The Linux host keeps the
 queue. A worker can run the bundled recovery exercise, run the installed
 Rust tests or use a one-call grant for read-only analysis or a local patch
@@ -8,24 +8,27 @@ proposal.
 
 **Developer preview.** The queue and worker commands are real. Review cards
 and example conversations use fixtures. The assistant catalog ranks simulated
-placements without dispatching them. Instinct receives a draft through
-Messages after you send it. The app does not merge PRs, deploy code or
+placements without dispatching them. Chat uses Mac Messages. The separate iPhone Messages option opens a draft for review. The app does not merge PRs, deploy code or
 automatically apply a proposal.
 
 ```mermaid
 flowchart LR
-    App[iPhone or Mac] -->|private HTTPS| Queue[Linux queue]
+    App[iPhone] -->|Activity only, private HTTPS| Queue[Linux queue]
     Linux[Linux worker] <-->|local| Queue
     Mac[Mac worker] <-->|SSH| Queue
-    App -->|user sends draft| Instinct
-    Instinct -->|verified reply via coordinator| Queue
+    App <-->|Chat over private HTTPS| Bridge[Paired Mac]
+    Bridge <-->|iMessage with conversation ID| Instinct
+    App -->|Optional Messages draft| Instinct
 ```
 
 See [the system diagram and acceptance criteria](REPAIR-AND-CHAT.md).
-The app opens on Instinct. Use paired setup or add a recipient in Settings and review each
-draft in Messages. Switch to Supervisor to choose a worker, submit work
-or refresh results. The destinations keep separate drafts. The review
-fixtures are available only in fixture scenarios.
+Typing a greeting in chat never runs a worker action. Send delivers the message
+to the configured Instinct conversation through the paired Mac. The header
+requests Instinct-only inference, authenticated Tailscale HTTPS and the applicable
+AGENTS.md for authorized work. The app cannot attest which model the peer uses.
+Only a reply from the fixed peer with a matching message ID appears in chat.
+Pull down to check for late replies. Open in Messages is an explicit fallback.
+Replies to that draft stay in Messages. Activity holds work, evidence and stop controls.
 
 ## Try it without installing a service
 
@@ -83,7 +86,40 @@ and credential in the app. Keychain entries are scoped to that origin.
 The bearer authorizes the whole single-user queue. No merge or deployment
 operation is exposed.
 
-### Set up a development phone from the Mac
+### Pair chat from the Mac
+
+Use the Mac account that already has the one-to-one Instinct iMessage thread.
+The account needs Messages access in the launching terminal, an existing
+`~/.config/instinct/config.json` with one `imsg_contact`, and `imsg` on PATH.
+The following first-run commands create private state and start the bridge
+in that terminal. Keep the Mac awake and the process running. After restart,
+run the last command again with the same state. Never reuse the queue credential.
+
+```sh
+state="$HOME/.local/share/mairon/chat"
+umask 077
+mkdir -p "$state"
+if test ! -e "$state/bearer"; then openssl rand -hex 32 > "$state/bearer"; fi
+if test ! -e "$state/peer"; then jq -er .imsg_contact "$HOME/.config/instinct/config.json" > "$state/peer"; fi
+python3 scripts/mairon_chat.py --state "$state"
+```
+
+In a second terminal, use a dedicated private Serve port. Check that 10000
+is unused before first setup. Keep Funnel disabled for this port. Install the
+signed development app, unlock the paired phone and run the installer.
+
+```sh
+tailscale serve --bg --https=10000 http://127.0.0.1:18796
+python3 scripts/mairon_pair_chat.py --device "$device"
+```
+
+A successful receipt verifies the phone can reach the Mac and read the
+configured thread metadata. It sends no test message. The chat token permits
+sending to that one peer. Protect the Mac ledger and phone history, which
+contain message text. The installed imsg client passes outgoing text in process
+arguments. To revoke access, stop the bridge, rotate the token, and pair again.
+
+### Pair Activity from the Mac
 
 Install the signed app on an already paired development iPhone. Unlock the
 phone and connect it to the private network. From the repository root on

@@ -2,6 +2,14 @@ import Foundation
 import MaironCore
 import SwiftUI
 
+private struct ChatLine: Codable, Identifiable {
+    let id: UUID
+    let turnID: UUID
+    let isUser: Bool
+    var text: String
+    var pending: Bool
+}
+
 @main
 struct MaironApp: App {
     @StateObject private var reviews = FixtureReviews()
@@ -148,6 +156,14 @@ private struct ConversationWorkspace: View {
     @State private var liveKind = "check"
     @State private var pendingLiveSubmission: PendingWorkSubmission?
     @State private var liveSubmitting = false
+    @State private var chatClient: InstinctChatClient?
+    @State private var chatOrigin = ""
+    @State private var chatLines: [ChatLine] = []
+    @State private var chatDraft = ""
+    @State private var chatSending = false
+    @State private var chatStatus = "Connecting to Instinct…"
+    @State private var activityOpen = false
+    @FocusState private var chatFocused: Bool
 
     init() {
         let scenario = ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"]
@@ -171,7 +187,6 @@ private struct ConversationWorkspace: View {
 
     @State private var loadedOrigin = ""
     @State private var settingsOpen = false
-    @State private var talkingToInstinct = true
 
     var body: some View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
@@ -179,56 +194,42 @@ private struct ConversationWorkspace: View {
         } else {
             NavigationStack {
                 VStack(spacing: 0) {
-                    Picker("Destination", selection: $talkingToInstinct) {
-                        Text("Instinct").tag(true)
-                        Text("Supervisor").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
-
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            if talkingToInstinct {
-                                introduction("Instinct", "What would you like me to work on?",
-                                             "Review and send in Messages. Replies arrive there. Mairon requests Instinct inference only.")
-                                if instinctContact.isEmpty {
-                                    Button("Add Instinct contact") { settingsOpen = true }
-                                        .buttonStyle(.bordered)
-                                } else if !instinctMessageDraft.isEmpty && messagesURL == nil {
-                                    Text("Enter one Instinct address in Settings.").foregroundStyle(.secondary)
-                                }
-                            } else {
-                                if supervisorJobs.isEmpty {
-                                    introduction("Mairon", "What should I run?",
-                                                 "Choose a worker and a task below. Agent analysis needs a separate grant.")
-                                }
-                                Text(liveStatus).foregroundStyle(.secondary).font(.footnote)
-                                    .accessibilityIdentifier("live-status")
-                                ForEach(supervisorJobs.sorted { $0.updatedAt > $1.updatedAt }) { job in
-                                    workExchange(job)
-                                }
+                    chatTranscript
+                    chatComposer
+                }
+                .background(systemBackgroundColor)
+                .navigationTitle("Mairon")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        HStack(spacing: 8) {
+                            Image("MaironPortrait")
+                                .resizable().scaledToFill()
+                                .frame(width: 32, height: 32)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(.primary.opacity(0.08), lineWidth: 1))
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("Mairon").font(.headline)
+                                Text("Instinct")
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                         }
-                        .frame(maxWidth: 680, alignment: .leading)
-                        .padding()
+                        .accessibilityElement(children: .combine)
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    composer
-                }
-                .navigationTitle("Mairon")
-                .toolbar {
-                    if !talkingToInstinct {
-                        Button("Refresh work", systemImage: "arrow.clockwise", action: refreshLiveWork)
-                    }
+                    ToolbarItemGroup(placement: .automatic) {
+                        Button("Activity", systemImage: "tray") { activityOpen = true }
+                            .accessibilityIdentifier("activity-open")
                     Button("Settings", systemImage: "gearshape") { settingsOpen = true }
                         .accessibilityIdentifier("connection-settings")
+                    }
                 }
                 .sheet(isPresented: $settingsOpen) { settings }
+                .sheet(isPresented: $activityOpen) { activity }
                 .task {
-                    if await importPairing() { return }
-                    if pendingLiveSubmission != nil { talkingToInstinct = false }
-                    else if !supervisorEndpoint.isEmpty { liveStatus = "Ready to refresh work." }
+                    Task { _ = await importPairing() }
+                    await connectChat()
                 }
                 .onChange(of: supervisorEndpoint) { _, newValue in
                     if loadedOrigin != newValue {
@@ -237,14 +238,265 @@ private struct ConversationWorkspace: View {
                         liveStatus = "Refresh work to check this connection."
                     }
                 }
-                .onChange(of: talkingToInstinct) { _, instinct in
-                    if !instinct { resumeLiveWork() }
-                }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active && !talkingToInstinct { resumeLiveWork() }
+                    if phase == .active { Task { await connectChat() }; resumeLiveWork() }
                 }
             }
         }
+    }
+
+    private var chatTranscript: some View {
+        ScrollViewReader { proxy in
+            GeometryReader { geometry in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 22) {
+                        if chatLines.isEmpty {
+                            chatWelcome
+                                .frame(minHeight: geometry.size.height, alignment: .center)
+                                .accessibilityIdentifier("chat-welcome")
+                        }
+                        ForEach(chatLines) { line in
+                            chatBubble(line).id(line.id)
+                        }
+                        if chatSending { ProgressView().controlSize(.small).padding(.leading, 4) }
+                        Color.clear.frame(height: 1).id("chat-bottom")
+                    }
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await connectChat() }
+                .onChange(of: chatLines.count) { _, _ in
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+            }
+        }
+    }
+
+    private var chatWelcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Image("MaironPortrait")
+                .resizable().scaledToFill()
+                .frame(width: 58, height: 58).clipShape(Circle())
+                .overlay(Circle().stroke(.primary.opacity(0.08), lineWidth: 1))
+            Text("How can I help?")
+                .font(.system(.title, design: .rounded).weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var systemBackgroundColor: Color {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
+    private var secondaryBackgroundColor: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemBackground)
+        #else
+        Color(nsColor: .underPageBackgroundColor)
+        #endif
+    }
+
+
+    @ViewBuilder private func chatBubble(_ line: ChatLine) -> some View {
+        if line.isUser {
+            Text(line.text)
+                .font(.body)
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .foregroundStyle(.white)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .frame(maxWidth: 560, alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                Image("MaironPortrait").resizable().scaledToFill()
+                    .frame(width: 28, height: 28).clipShape(Circle())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(line.text).font(.body).textSelection(.enabled)
+                    if line.pending { Text("Waiting for Instinct…").font(.caption).foregroundStyle(.secondary) }
+                }
+                .frame(maxWidth: 540, alignment: .leading)
+                Spacer(minLength: 20)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var chatComposer: some View {
+        VStack(spacing: 8) {
+            if !chatStatus.isEmpty {
+                Text(chatStatus).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: 700, alignment: .leading)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Message Instinct", text: $chatDraft, axis: .vertical)
+                    .lineLimit(1...6).textFieldStyle(.plain)
+                    .focused($chatFocused)
+                    .accessibilityIdentifier("instinct-message")
+                    .onSubmit { sendChat() }
+                Button(action: sendChat) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                }
+                .accessibilityLabel("Send to Instinct")
+                .accessibilityIdentifier("instinct-send")
+                .disabled(chatSending || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chatClient == nil)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .background(secondaryBackgroundColor, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).stroke(.primary.opacity(0.05), lineWidth: 1))
+            HStack(spacing: 16) {
+                if let url = messagesURL {
+                    Link(destination: url) {
+                        Label("Open in Messages", systemImage: "message").font(.caption)
+                    }
+                    .accessibilityIdentifier("messages-fallback")
+                }
+                Spacer()
+                Text("Instinct inference only").font(.caption2).foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: 700)
+        }
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+        .background(.bar)
+    }
+
+    private var activity: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(liveStatus).font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Refresh", systemImage: "arrow.clockwise", action: refreshLiveWork)
+                        .labelStyle(.iconOnly)
+                }.padding()
+                List {
+                    Section("New task") {
+                        Picker("Worker", selection: $liveHost) {
+                            Text("Linux").tag("linux")
+                            Text("Mac").tag("mac")
+                        }
+                        Picker("Action", selection: $liveKind) {
+                            Text("Check").tag("check")
+                            Text("Recovery").tag("recovery")
+                            Text("Agent analysis").tag("agent")
+                        }
+                        TextField("Describe the work", text: $livePayload, axis: .vertical)
+                            .accessibilityIdentifier("supervisor-goal")
+                            .disabled(liveSubmitting || pendingLiveSubmission != nil)
+                        Button(pendingLiveSubmission == nil ? "Start task" : "Retry saved task", action: submitLiveWork)
+                            .accessibilityIdentifier("supervisor-submit")
+                            .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    Section("Recent work") {
+                        if supervisorJobs.isEmpty { Text("No recent tasks") }
+                        ForEach(supervisorJobs.sorted { $0.updatedAt > $1.updatedAt }) { job in
+                            VStack(alignment: .leading, spacing: 12) { workExchange(job) }
+                        }
+                    }
+                }
+                #if os(iOS)
+                .listStyle(.insetGrouped)
+                #endif
+            }
+            .navigationTitle("Activity")
+            .toolbar { ToolbarItem(placement: .automatic) { Button("Done") { activityOpen = false } } }
+            .task { await importPairing(); resumeLiveWork() }
+        }
+    }
+
+    private func connectChat() async {
+        guard let next = InstinctChatClient.paired() else {
+            chatClient = nil
+            chatStatus = "Waiting for your phone to pair with Instinct."
+            return
+        }
+        if chatOrigin != next.origin {
+            chatOrigin = next.origin
+            chatLines = []
+            let key = "mairon.chat.\(next.origin)"
+            if let data = UserDefaults.standard.data(forKey: key),
+               let saved = try? JSONDecoder().decode([ChatLine].self, from: data) {
+                chatLines = saved
+            }
+        }
+        do {
+            try await next.ping()
+        } catch {
+            chatClient = nil
+            chatStatus = "Instinct is unreachable. Check that Tailscale is connected."
+            return
+        }
+        chatClient = next
+        chatStatus = "Connected to Instinct"
+        for pending in chatLines.filter({ !$0.isUser && $0.pending }) {
+            do {
+                let turn = try await next.status(id: pending.turnID)
+                apply(turn, origin: next.origin)
+            } catch { chatStatus = "Waiting for an Instinct reply. Your message was sent once." }
+        }
+    }
+
+    private func sendChat() {
+        let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !chatSending, let chatClient else { return }
+        let turnID = UUID()
+        let user = ChatLine(id: UUID(), turnID: turnID, isUser: true, text: message, pending: false)
+        let assistant = ChatLine(id: UUID(), turnID: turnID, isUser: false, text: "", pending: true)
+        chatLines.append(contentsOf: [user, assistant])
+        chatDraft = ""
+        persistChat(origin: chatClient.origin)
+        chatSending = true
+        chatStatus = "Sending to Instinct…"
+        let origin = chatClient.origin
+        Task {
+            defer { chatSending = false }
+            do {
+                let turn = try await chatClient.send(id: turnID, text: message)
+                guard self.chatOrigin == origin else { return }
+                apply(turn, origin: origin)
+                for _ in 0..<12 {
+                    guard turn.state == "pending" else { break }
+                    try await Task.sleep(for: .seconds(3))
+                    let update = try await chatClient.status(id: turnID)
+                    guard self.chatOrigin == origin else { return }
+                    apply(update, origin: origin)
+                    if update.state != "pending" { break }
+                }
+                if self.chatOrigin == origin && chatLines.contains(where: { $0.turnID == turnID && $0.pending }) {
+                    chatStatus = "Still waiting for Instinct. Your message was sent once."
+                }
+            } catch {
+                guard self.chatOrigin == origin else { return }
+                chatStatus = "Could not reach Instinct. Your message was not retried."
+            }
+        }
+    }
+
+    private func apply(_ turn: ChatTurn, origin: String) {
+        guard chatOrigin == origin else { return }
+        guard let index = chatLines.firstIndex(where: { !$0.isUser && $0.turnID == turn.id }) else { return }
+        if let reply = turn.reply {
+            chatLines[index].text = reply
+            chatLines[index].pending = false
+            chatStatus = "Instinct replied"
+        } else if turn.state == "uncertain" {
+            chatLines[index].text = "Delivery status is uncertain. Check Instinct before sending again."
+            chatLines[index].pending = false
+            chatStatus = "Check the Instinct conversation before retrying."
+        }
+        persistChat(origin: origin)
+    }
+
+    private func persistChat(origin: String) {
+        guard let data = try? JSONEncoder().encode(chatLines) else { return }
+        UserDefaults.standard.set(data, forKey: "mairon.chat.\(origin)")
     }
 
     private func importPairing() async -> Bool {
@@ -284,67 +536,6 @@ private struct ConversationWorkspace: View {
         let active = jobs.filter { ["claimed", "running", "stop_requested"].contains($0.status) }.count
         let queued = jobs.filter { $0.status == "queued" }.count
         return "\(active) in progress · \(queued) queued · \(jobs.count) total"
-    }
-
-    private func introduction(_ name: String, _ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(name, systemImage: "bubble.left.fill").font(.headline).foregroundStyle(.teal)
-            Text(title).font(.title2.weight(.semibold))
-            Text(subtitle).foregroundStyle(.secondary)
-        }
-        .padding(.top, 20)
-    }
-
-    private var composer: some View {
-        VStack(spacing: 10) {
-            Divider()
-            if !talkingToInstinct {
-                HStack {
-                    Picker("Host", selection: $liveHost) {
-                        Text("Linux").tag("linux")
-                        Text("Mac").tag("mac")
-                    }
-                    Picker("Work type", selection: $liveKind) {
-                        Text("Check").tag("check")
-                        Text("Recovery").tag("recovery")
-                        Text("Agent analysis").tag("agent")
-                    }
-                }
-                .disabled(liveSubmitting || pendingLiveSubmission != nil)
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                if talkingToInstinct {
-                    TextField("Message Instinct", text: $instinctMessageDraft, axis: .vertical)
-                        .accessibilityIdentifier("instinct-message")
-                    if let url = messagesURL {
-                        Link(destination: url) {
-                            Image(systemName: "arrow.up.circle.fill").font(.title)
-                        }
-                        .accessibilityLabel("Review in Messages")
-                    } else {
-                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(.tertiary)
-                    }
-                } else {
-                    TextField("Describe the task", text: $livePayload, axis: .vertical)
-                        .accessibilityIdentifier("supervisor-goal")
-                        .disabled(liveSubmitting || pendingLiveSubmission != nil)
-                    Button(action: submitLiveWork) {
-                        Image(systemName: pendingLiveSubmission == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
-                            .font(.title)
-                    }
-                    .accessibilityLabel(pendingLiveSubmission == nil ? "Submit to supervisor" : "Retry saved request")
-                    .accessibilityIdentifier("supervisor-submit")
-                    .disabled(liveSubmitting || livePayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .lineLimit(1...6)
-            .textFieldStyle(.plain)
-            .padding(12)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 22))
-            .padding(.horizontal)
-            .padding(.bottom, 10)
-        }
-        .frame(maxWidth: 720)
     }
 
     private func workExchange(_ job: WorkItem) -> some View {
@@ -484,7 +675,7 @@ private struct ConversationWorkspace: View {
     }
 
     private var messagesURL: URL? {
-        InstinctMessageHandoff.url(contact: instinctContact, message: instinctMessageDraft)
+        InstinctMessageHandoff.url(contact: instinctContact, message: chatDraft)
     }
 
     private func saveCredential() {
