@@ -52,7 +52,7 @@ extension InstinctChatClient {
               card.head.range(of: #"^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$"#, options: .regularExpression) != nil
         else { throw InstinctClientError.invalidResponse }
         return try reviewRequest(["op": "decide", "repository": card.repository,
-                                  "number": card.number, "head": card.head, "action": action.rawValue])
+                                  "number": card.number, "head": card.head, "workflow": card.workflow, "action": action.rawValue])
     }
 
     public func decide(_ action: DecisionAction, card: LiveCard) async throws {

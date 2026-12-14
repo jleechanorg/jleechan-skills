@@ -382,7 +382,7 @@ def _reviews(
         latest.setdefault((entry["repository"], entry["number"], entry["head"]), entry)
     for card in cards:
         entry = latest.get((card["repository"], card["number"], card["head"]))
-        if entry:
+        if entry and entry.get("workflow", card["workflow"]) == card["workflow"]:
             card["decision"] = entry["action"]
     return {"cards": cards, "history": history[:100], "errors": errors}
 
@@ -412,6 +412,10 @@ def _decide(
         or action not in ("approve", "request changes")
     ):
         raise ReviewError(400, "Review decision fields are invalid")
+    if "workflow" in body and body["workflow"] != _safe_text(
+        repositories[repository]["workflow"], 120
+    ):
+        raise ReviewError(409, "Workflow changed. Refresh the review card.")
     try:
         pr = _run_gh("api", f"repos/{repository}/pulls/{number}")
     except ReviewError as exc:
@@ -430,6 +434,10 @@ def _decide(
     with lock_path.open("a") as lock:
         os.chmod(lock_path, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if _repositories(state).get(repository) != repositories[repository]:
+            raise ReviewError(
+                409, "Repository rules changed while checking the revision"
+            )
         history = _read_history(history_path)
         history.append(
             {
@@ -437,6 +445,7 @@ def _decide(
                 "number": number,
                 "head": head,
                 "action": action,
+                "workflow": _safe_text(repositories[repository]["workflow"], 120),
                 "at": int(time.time()),
             }
         )
@@ -457,7 +466,13 @@ def handle(state: Path, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
                 raise ReviewError(400, "Unexpected review request fields")
             return 200, _reviews(Path(state), root, repositories)
         if operation == "decide":
-            if set(body) != {"op", "repository", "number", "head", "action"}:
+            if set(body) - {"workflow"} != {
+                "op",
+                "repository",
+                "number",
+                "head",
+                "action",
+            }:
                 raise ReviewError(400, "Unexpected review decision fields")
             return _decide(Path(state), root, repositories, body)
         raise ReviewError(400, "Unsupported review operation")

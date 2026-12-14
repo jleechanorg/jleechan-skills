@@ -92,6 +92,13 @@ def _response_headers(handler: BaseHTTPRequestHandler, content_type: str, length
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("X-Frame-Options", "DENY")
+    handler.send_header(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' blob: data:; media-src 'self' blob:; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'; object-src 'none'",
+    )
 
 
 def _safe_json(value, secrets: tuple[str, ...]):
@@ -118,7 +125,7 @@ def _validate_chat(body: dict) -> tuple[str, int]:
             raise ValueError
         return op, 200
     if op == "decide":
-        if set(body) != {"op", "repository", "number", "head", "action"}:
+        if set(body) - {"workflow"} != {"op", "repository", "number", "head", "action"}:
             raise ValueError
         if (
             not isinstance(body["repository"], str)
@@ -141,7 +148,7 @@ def _validate_chat(body: dict) -> tuple[str, int]:
     elif op in ("send", "status", "media"):
         allowed = {"op", "id", "lane"}
         if op == "send":
-            allowed.update(("text", "attachment"))
+            allowed.update(("text", "attachment", "revision"))
         elif op == "media":
             allowed.add("attachment")
         if op == "status":

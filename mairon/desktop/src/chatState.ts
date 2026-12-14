@@ -22,6 +22,7 @@ export type ChatTurn = {
   createdAt: number;
   error?: string;
   attachmentName?: string;
+  revision?: string;
 };
 
 export type LaneDraft = {
@@ -107,11 +108,12 @@ export function loadTurns(): Record<string, ChatTurn[]> {
   }
 }
 
-export function saveTurns(turns: Record<string, ChatTurn[]>): void {
+export function saveTurns(turns: Record<string, ChatTurn[]>): boolean {
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(turns));
+    return true;
   } catch {
-    // The conversation remains usable for this session if browser storage is full.
+    return false;
   }
 }
 

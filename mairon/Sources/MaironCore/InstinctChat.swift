@@ -6,13 +6,15 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let kind: String
     public let online: Bool
     public let attachments: Bool?
+    public let revision: String?
 
-    public init(id: String, name: String, kind: String, online: Bool, attachments: Bool? = nil) {
+    public init(id: String, name: String, kind: String, online: Bool, attachments: Bool? = nil, revision: String? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
         self.online = online
         self.attachments = attachments
+        self.revision = revision
     }
 }
 
@@ -86,8 +88,8 @@ public struct InstinctChatClient: Sendable {
         return try Self.decodeLanes(data)
     }
 
-    public func send(id: UUID, text: String, lane: String = "instinct", attachment: ChatUpload? = nil) async throws -> ChatTurn {
-        try await perform(id: id, text: text, lane: lane, attachment: attachment)
+    public func send(id: UUID, text: String, lane: String = "instinct", attachment: ChatUpload? = nil, revision: String? = nil) async throws -> ChatTurn {
+        try await perform(id: id, text: text, lane: lane, attachment: attachment, revision: revision)
     }
 
     public func status(id: UUID, lane: String = "instinct") async throws -> ChatTurn {
@@ -99,7 +101,7 @@ public struct InstinctChatClient: Sendable {
         return try await fetchMedia(request, kind: attachment.kind)
     }
 
-    func request(id: UUID, text: String?, lane: String = "instinct", attachment: ChatUpload? = nil) throws -> URLRequest {
+    func request(id: UUID, text: String?, lane: String = "instinct", attachment: ChatUpload? = nil, revision: String? = nil) throws -> URLRequest {
         try Self.validateLane(lane)
         if text == nil && attachment != nil { throw InstinctClientError.invalidResponse }
         if let text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachment == nil {
@@ -111,6 +113,7 @@ public struct InstinctChatClient: Sendable {
         if let attachment { try Self.validate(attachment) }
         var body: [String: Any] = ["op": text == nil ? "status" : "send", "id": id.uuidString.lowercased()]
         body["lane"] = lane
+        if let revision { body["revision"] = revision }
         if text == nil && lane == "instinct" { body["wait_ms"] = 6000 }
         body["text"] = text
         if let attachment {
@@ -242,8 +245,8 @@ public struct InstinctChatClient: Sendable {
         }
     }
 
-    private func perform(id: UUID, text: String?, lane: String, attachment: ChatUpload? = nil) async throws -> ChatTurn {
-        let req = try request(id: id, text: text, lane: lane, attachment: attachment)
+    private func perform(id: UUID, text: String?, lane: String, attachment: ChatUpload? = nil, revision: String? = nil) async throws -> ChatTurn {
+        let req = try request(id: id, text: text, lane: lane, attachment: attachment, revision: revision)
         let (data, response) = try await fetchResponse(req)
         if text != nil {
             try Self.validateSendStatus(response.statusCode, data: data, id: id, lane: lane)

@@ -67,10 +67,33 @@ class MaironReviewTests(unittest.TestCase):
         self.assertIn("Stage 4 review is ready.", evidence[0])
         self.assertIn("Evidence: 18 tests pass.", evidence[0])
         self.assertFalse(any("secret-value" in item for item in evidence))
-        self.assertTrue(any(f"contract-tests: success (at {self.head})" in item for item in evidence))
-        self.assertTrue(any(f"stale: failure (at different revision {'b' * 40})" in item for item in evidence))
+        self.assertTrue(
+            any(
+                f"contract-tests: success (at {self.head})" in item for item in evidence
+            )
+        )
+        self.assertTrue(
+            any(
+                f"stale: failure (at different revision {'b' * 40})" in item
+                for item in evidence
+            )
+        )
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(args[0] == "pr" for args in calls))
+
+    def test_different_workflow_on_same_head_does_not_record_decision(self):
+        request = {
+            "op": "decide",
+            "repository": "example-org/mairon",
+            "number": 12,
+            "head": self.head,
+            "action": "approve",
+            "workflow": "old policy",
+        }
+        with patch("scripts.mairon_reviews._run_gh") as call:
+            self.assertEqual(handle(self.state, request)[0], 409)
+            call.assert_not_called()
+        self.assertFalse((self.state / "reviews/history.json").exists())
 
     def test_decision_records_locally_after_live_open_head_check(self):
         calls = []
@@ -355,7 +378,11 @@ class MaironReviewTests(unittest.TestCase):
         ]
         checks.extend(
             [
-                {"name": "late-failure", "status": "completed", "conclusion": "failure"},
+                {
+                    "name": "late-failure",
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
                 {
                     "headSha": "b" * 40,
                     "name": "other-revision-failure",
@@ -383,10 +410,24 @@ class MaironReviewTests(unittest.TestCase):
             status, response = handle(self.state, {"op": "reviews"})
         self.assertEqual(status, 200)
         evidence = response["cards"][0]["evidence"]
-        self.assertTrue(any("late-failure: failure (revision unverified)" in item for item in evidence))
-        self.assertTrue(any("other-revision-failure: failure (at different revision" in item for item in evidence))
-        self.assertTrue(any("Coverage note: 2 additional non-failing" in item for item in evidence))
-        self.assertTrue(any("Coverage incomplete: 1 malformed" in item for item in evidence))
+        self.assertTrue(
+            any(
+                "late-failure: failure (revision unverified)" in item
+                for item in evidence
+            )
+        )
+        self.assertTrue(
+            any(
+                "other-revision-failure: failure (at different revision" in item
+                for item in evidence
+            )
+        )
+        self.assertTrue(
+            any("Coverage note: 2 additional non-failing" in item for item in evidence)
+        )
+        self.assertTrue(
+            any("Coverage incomplete: 1 malformed" in item for item in evidence)
+        )
         self.assertFalse(any("passing-31" in item for item in evidence))
 
     def test_card_decision_uses_history_older_than_display_page(self):

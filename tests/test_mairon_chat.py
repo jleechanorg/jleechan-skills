@@ -446,6 +446,17 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(done.wait(1))
         poll.join()
 
+    def test_stale_destination_revision_never_dispatches(self):
+        request = {
+            "op": "send",
+            "id": MESSAGE_ID,
+            "text": "sample",
+            "lane": "instinct",
+            "revision": "stale",
+        }
+        self.assertEqual(self.post(request)[0], 409)
+        self.assertEqual(self.runner.sent, [])
+
     def test_greeting_sends_once_and_reply_matches_exact_id_and_peer(self):
         code, result = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
         self.assertEqual(code, 200)

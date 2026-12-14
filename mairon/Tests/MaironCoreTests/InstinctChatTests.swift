@@ -18,8 +18,9 @@ final class InstinctChatTests: XCTestCase {
             XCTAssertNil(json["kind"])
             XCTAssertNil(json["host"])
         }
-        let custom = try client.request(id: id, text: "Morning", lane: "review")
+        let custom = try client.request(id: id, text: "Morning", lane: "review", revision: "snapshot")
         let customBody = try JSONDecoder().decode([String:String].self, from: XCTUnwrap(custom.httpBody))
+        XCTAssertEqual(customBody["revision"], "snapshot")
         XCTAssertEqual(customBody["lane"], "review")
         let laneRequest = try client.lanesRequest()
         XCTAssertEqual(try JSONDecoder().decode([String:String].self, from: XCTUnwrap(laneRequest.httpBody)), ["op":"lanes"])

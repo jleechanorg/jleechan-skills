@@ -1,6 +1,7 @@
 export type Job = {
   id: string;
   host: string;
+  submitted_host?: string;
   kind: string;
   status: string;
   payload: string;
@@ -42,6 +43,7 @@ export const decisionPayload = (
     throw new Error("A current full revision is required.");
   return {
     op: "decide",
+    workflow: c.workflow,
     repository: c.repository,
     number: c.number,
     head: c.head,

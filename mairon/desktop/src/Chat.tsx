@@ -35,6 +35,7 @@ import {
 import "./chat.css";
 
 type Lane = {
+  revision?: string;
   id: string;
   name: string;
   kind: string;
@@ -501,8 +502,21 @@ export default function Chat({ icon }: { icon: string }) {
       });
       return;
     }
+    // Save the exact ID and recipient before the adapter can see any bytes.
+    const snapshot = turnsRef.current;
+    const reserved = {
+      ...snapshot,
+      [laneId]: (snapshot[laneId] ?? []).map((t) =>
+        t.id === id ? { ...t, state: "sending" as const } : t,
+      ),
+    };
+    if (!reserved[laneId].some((t) => t.id === id) || !saveTurns(reserved)) {
+      setSendError("Couldn’t save the message ID. Nothing was sent.");
+      return;
+    }
+    turnsRef.current = reserved;
+    setTurns(reserved);
     dispatching.current.add(id);
-    updateTurn(laneId, id, { state: "sending" });
     let submitted = false;
     try {
       const attachment = file
@@ -515,6 +529,7 @@ export default function Chat({ icon }: { icon: string }) {
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
+        revision: turn.revision,
         lane: laneId,
         id,
         text,
@@ -554,14 +569,22 @@ export default function Chat({ icon }: { icon: string }) {
       lane: lane.id,
       text: messageText,
       state: "queued",
+      revision: lane.revision,
       createdAt: Date.now(),
       attachmentName: upload?.file.name,
     };
     if (upload) queuedFiles.current.set(turn.id, upload.file);
-    setTurns((current) => ({
-      ...current,
-      [lane.id]: [...(current[lane.id] ?? []), turn],
-    }));
+    const queued = {
+      ...turnsRef.current,
+      [lane.id]: [...(turnsRef.current[lane.id] ?? []), turn],
+    };
+    if (!saveTurns(queued)) {
+      queuedFiles.current.delete(turn.id);
+      setSendError("Couldn’t save the draft. Nothing was sent.");
+      return;
+    }
+    turnsRef.current = queued;
+    setTurns(queued);
     cancelDraft();
     if (lane.online) void dispatch(turn);
     requestAnimationFrame(() =>

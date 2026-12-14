@@ -191,6 +191,7 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Mairon", body.decode())
         self.assertNotIn("Access-Control-Allow-Origin", headers)
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertEqual(self.request("GET", "/assets/")[0], 404)

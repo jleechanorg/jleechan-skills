@@ -663,6 +663,15 @@ def create_handler(
             raise BridgeError("destination is unavailable")
         return lane, destinations.client(lane, https_factory)
 
+    def lane_revision(lane):
+        # Bind the displayed address/profile without disclosing it to a client.
+        identity = dict(lane)
+        if lane["kind"] == "imessage":
+            identity["peer"] = imsg.peer
+        return hmac.digest(
+            bearer.encode(), json.dumps(identity, sort_keys=True).encode(), "sha256"
+        ).hex()
+
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
@@ -683,6 +692,7 @@ def create_handler(
             "name": lane["name"],
             "kind": lane["kind"],
             "online": online,
+            "revision": lane_revision(lane),
             "attachments": attachments,
         }
 
@@ -841,6 +851,10 @@ def create_handler(
                             },
                         )
                     lane = destinations.lane(lane_id)
+                    if "revision" in body and body["revision"] != lane_revision(lane):
+                        return self.respond(
+                            409, {"error": "Destination changed. Select it again."}
+                        )
                     if item and item.get("lane_config") != {
                         "kind": lane["kind"],
                         "endpoint": lane.get("endpoint"),
@@ -853,7 +867,7 @@ def create_handler(
                     ):
                         return self.respond(200, public_turn(item))
                     if lane["kind"] in ("https", "dot"):
-                        _, remote = external_lane(lane_id)
+                        remote = destinations.client(lane, https_factory)
                         if op == "send":
                             text = body.get("text", "")
                             if (

@@ -12,6 +12,7 @@ test("approval retains the full displayed revision", () => {
     workflow: "review",
     evidence: [],
   };
+  assert.equal(decisionPayload(card, "approve").workflow, card.workflow);
   assert.equal(decisionPayload(card, "approve").head, card.head);
   assert.notEqual(cardKey(card), cardKey({ ...card, head: "b".repeat(40) }));
   assert.throws(() =>

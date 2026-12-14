@@ -35,6 +35,7 @@ private struct LaneMessage: Codable, Identifiable {
     var replyMedia: [ChatMedia]
     var statusNote: String?
     var attachment: ThreadAttachment? = nil
+    var revision: String? = nil
 }
 
 /// A native chat surface backed only by destinations returned from the paired host.
@@ -386,7 +387,7 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments)
+                         attachments: $0.attachments, revision: $0.revision)
             }
             draft = ""
             for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
@@ -411,7 +412,7 @@ struct LaneThreads: View {
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments)
+                         attachments: $0.attachments, revision: $0.revision)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
             persistMessages()
@@ -579,7 +580,7 @@ struct LaneThreads: View {
                                   createdAt: Date(), delivery: .queued,
                                   reply: nil, replyMedia: [],
                                   statusNote: lane.online ? nil : "Queued · \(lane.name) is offline",
-                                  attachment: attachment)
+                                  attachment: attachment, revision: lane.revision)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
@@ -675,11 +676,17 @@ struct LaneThreads: View {
             }
             do {
                 let turn = try await client.send(id: item.id, text: item.text,
-                                                 lane: item.laneID, attachment: upload)
+                                                 lane: item.laneID, attachment: upload, revision: item.revision)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
+                }
+            } catch InstinctClientError.server(409) {
+                guard origin == expectedOrigin else { return }
+                update(item.id, laneID: item.laneID) {
+                    $0.delivery = .failed
+                    $0.statusNote = "Recipient or request changed. Review the destination before sending."
                 }
             } catch InstinctClientError.notSent {
                 guard origin == expectedOrigin else { return }
@@ -796,7 +803,7 @@ struct LaneThreads: View {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
-                                attachments: lanes[index].attachments)
+                                attachments: lanes[index].attachments, revision: lanes[index].revision)
     }
 }
 

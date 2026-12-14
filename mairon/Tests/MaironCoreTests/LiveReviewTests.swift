@@ -14,6 +14,7 @@ final class LiveReviewTests: XCTestCase {
         let head = String(repeating: "f", count: 40)
         let req = try client.decisionRequest(.approve, card: card(head))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String:Any])
+        XCTAssertEqual(json["workflow"] as? String, "custom")
         XCTAssertEqual(json["head"] as? String, head)
         XCTAssertEqual(json["number"] as? Int, 77)
         XCTAssertEqual(json["repository"] as? String, "owner/repo")

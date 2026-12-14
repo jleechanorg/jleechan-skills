@@ -155,7 +155,9 @@ function App() {
     [input, edit] = useState("");
   const [working, busy] = useState(false),
     [notice, report] = useState(""),
-    [last, seen] = useState(Number(localStorage.getItem("mairon.read") || 0));
+    [last, seen] = useState<Record<string, string>>(() =>
+      JSON.parse(localStorage.getItem("mairon.read.byJob") || "{}"),
+    );
   const clock = useRef(0),
     [ok, online] = useState(false);
   const [pinned, pin] = useState<{
@@ -181,8 +183,24 @@ function App() {
         .catch(() => errors.push("Reviews are unavailable.")),
       work<{ jobs: Job[] }>({ op: "list" })
         .then((r) => {
-          if (t === clock.current)
-            list([...r.jobs].sort((a, b) => b.updated_at - a.updated_at));
+          if (t !== clock.current) return;
+          list([...r.jobs].sort((a, b) => b.updated_at - a.updated_at));
+          const previous = JSON.parse(
+            localStorage.getItem("mairon.pendingWork") || "null",
+          );
+          if (
+            previous &&
+            r.jobs.some(
+              (j) =>
+                j.id === previous.id &&
+                j.kind === previous.kind &&
+                j.payload === previous.payload &&
+                (j.submitted_host || j.host) === previous.host,
+            )
+          ) {
+            localStorage.removeItem("mairon.pendingWork");
+            pin(null);
+          }
         })
         .catch(() => errors.push("The work supervisor is offline.")),
     ]);
@@ -203,7 +221,9 @@ function App() {
   const live = jobs.filter(active),
     queued = jobs.filter((j) => j.status === "queued"),
     past = jobs.filter((j) => !active(j) && j.status !== "queued");
-  const updates = jobs.filter((j) => j.updated_at > last);
+  const version = (j: Job) =>
+    [j.updated_at, j.status, j.evidence?.length ?? 0].join(":");
+  const updates = jobs.filter((j) => version(j) !== last[j.id]);
   function open(d?: Display) {
     select(d);
     report("");
@@ -643,11 +663,14 @@ function App() {
                       <button
                         className="link"
                         onClick={() => {
-                          seen(updates[0].updated_at);
-                          localStorage.setItem(
-                            "mairon.read",
-                            String(updates[0].updated_at),
+                          const acknowledged = Object.fromEntries(
+                            jobs.map((j) => [j.id, version(j)]),
                           );
+                          localStorage.setItem(
+                            "mairon.read.byJob",
+                            JSON.stringify(acknowledged),
+                          );
+                          seen(acknowledged);
                         }}
                       >
                         Mark as read
