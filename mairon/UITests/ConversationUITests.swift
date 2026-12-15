@@ -540,7 +540,14 @@ final class ConversationUITests: XCTestCase {
         expectation(for: restored, evaluatedWith: input)
         waitForExpectations(timeout: 8)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb retry text")).count, 0,
+                       "one recoverable copy only: the failed bubble is removed")
         snap("notsent-draft-restored")
+        chooseLane(app, "Mac orchestrator")
+        chooseLane(app, "Instinct")
+        let back = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.value as? String, "kb retry text", "restored draft is persisted across lane switch")
     }
 
     func testDelayedReceiptDoesNotBlurOrClearNewerDraft() {
@@ -559,6 +566,8 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "uncertain")).firstMatch.waitForExistence(timeout: 8))
         let input = app.descendants(matching: .any)["lane-composer"].firstMatch
         XCTAssertNotEqual(input.value as? String, "kb uncertain text")
+        sleep(1)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "an uncertain receipt must not dismiss the keyboard")
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb uncertain text")).count, 1)
     }
 

@@ -1360,10 +1360,24 @@ struct LaneThreads: View {
         }
     }
 
-    /// A definite not-sent failure puts the text back in an empty composer with the keyboard open.
+    /// Only an accepted turn (pending/replied) dismisses the keyboard, and never over a newer draft.
+    private func dismissKeyboardIfAccepted(state: String, laneID: String) {
+        guard state == "pending" || state == "replied", laneID == selectedLaneID, draft.isEmpty else { return }
+        composerFocused = false
+    }
+
+    /// A definite not-sent failure moves the message back into an idle composer (text, attachments,
+    /// reply target) and removes the failed bubble, so exactly one recoverable copy exists and it is
+    /// persisted. If the composer is already in use, the failed bubble stays as the durable record.
     private func recoverFailedSend(_ item: LaneMessage) {
-        guard item.laneID == selectedLaneID, draft.isEmpty, item.files.isEmpty, !item.text.isEmpty else { return }
+        guard item.laneID == selectedLaneID, draft.isEmpty, draftAttachments.isEmpty, replyDraft == nil,
+              !item.text.isEmpty || !item.files.isEmpty else { return }
+        mutateMessages(laneID: item.laneID) { $0.removeAll { $0.id == item.id } }
+        persistMessages()
         draft = item.text
+        UserDefaults.standard.set(item.text, forKey: draftKey)
+        selectReply(item.inReplyTo)
+        if !item.files.isEmpty { saveDraftAttachments(item.files, scope: selectedScope) }
         composerFocused = true
     }
 
@@ -1464,7 +1478,8 @@ struct LaneThreads: View {
                         $0.statusNote = "Recipient or request changed. Review the destination before sending."
                     }
                 }
-                if mode == "accept" || mode == "delayed", item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
+                // Same shared decision as the real relay receipt; "uncertain" models a 200 state=uncertain.
+                dismissKeyboardIfAccepted(state: mode == "uncertain" ? "uncertain" : "pending", laneID: item.laneID)
                 if mode == "notsent" { recoverFailedSend(item) }
                 return
             }
@@ -1476,7 +1491,7 @@ struct LaneThreads: View {
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
                 // A late receipt must not blur or clear a newer draft the user is typing.
-                if turn.state != "uncertain", item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
+                dismissKeyboardIfAccepted(state: turn.state, laneID: item.laneID)
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
