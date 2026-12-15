@@ -62,6 +62,16 @@ This does not authorize merges, deployments, waivers, spending, credential or
 access changes, unrelated messages, or sharing with a new or wider audience.
 Verify new authority rather than relying on a relay or expanding an approval.
 
+## Standing approvals for reversible work
+
+Reversible actions within assigned work need no owner approval: branches,
+draft or ready PRs and their descriptions, CI reruns, status posts in the
+operator's own coordination channels, and roadmap docs. Do the work and
+report the receipt. Ask only for owner-only gates: merges outside the
+standing grants, force-push, deletions, spending, credential creation or
+rotation, production deploys, and messages to other people. Batch those
+questions into one message per round.
+
 ## Where the rules live
 
 The standing autonomy rules are in the Dot `AGENTS.md` section
