@@ -197,6 +197,7 @@ struct LaneThreads: View {
     @State private var attachmentTasks: [UUID: Task<Void, Never>] = [:]
     @State private var dispatchedAttachmentIDs = Set<UUID>()
     @State private var chooseLane = false
+    @State private var showWebShortcuts = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
     @State private var polling = Set<UUID>()
@@ -457,7 +458,9 @@ struct LaneThreads: View {
                     }
                 }
                 Button("Refresh destinations") { Task { await refreshLanes() } }
+                Button("Browser shortcuts…") { showWebShortcuts = true }
             }
+            .sheet(isPresented: $showWebShortcuts) { BrowserShortcutsSheet() }
             .task {
                 await refreshLanes()
                 await reconnectWhileQueued()
@@ -1558,5 +1561,83 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+
+/// Separate from LaneThreads state: no relay client, transcript, draft, or selected lane.
+private struct BrowserShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("mairon.browser-shortcuts.v1") private var saved = Data()
+    @State private var name = ""
+    @State private var address = ""
+    @State private var browserCouldNotOpen = false
+
+    private var shortcuts: [WebChatShortcut] {
+        (try? JSONDecoder().decode([WebChatShortcut].self, from: saved)) ?? []
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Open web chat") {
+                    Text("Browser shortcuts only. Mairon does not send or sync messages through them.")
+                        .foregroundStyle(.secondary)
+                    ForEach(shortcuts) { shortcut in
+                        if let url = shortcut.url {
+                            HStack {
+                                Button {
+                                    openURL(url) { accepted in browserCouldNotOpen = !accepted }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Label(shortcut.name, systemImage: "arrow.up.right.square")
+                                        Text(url.host ?? "").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.borderless)
+                                Spacer()
+                                Button(role: .destructive) { save(shortcuts.filter { $0.id != shortcut.id }) } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove \(shortcut.name)")
+                            }
+                        }
+                    }
+                }
+                Section("Add on this device") {
+                    TextField("Name", text: $name)
+                    TextField("HTTPS address", text: $address)
+                        .autocorrectionDisabled()
+                    Text("Use a browser chat link without credentials, query parameters, or a fragment.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Add shortcut") {
+                        guard let shortcut = WebChatShortcut(name: name, address: address),
+                              shortcuts.count < 20, !shortcuts.contains(where: { $0.url == shortcut.url }) else { return }
+                        save(shortcuts + [shortcut])
+                        name = ""
+                        address = ""
+                    }
+                    .disabled(!canAdd)
+                }
+            }
+            .navigationTitle("Browser shortcuts")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Couldn't open this link", isPresented: $browserCouldNotOpen) {
+                Button("OK", role: .cancel) {}
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 330)
+        #endif
+    }
+
+    private var canAdd: Bool {
+        guard let shortcut = WebChatShortcut(name: name, address: address) else { return false }
+        return shortcuts.count < 20 && !shortcuts.contains { $0.url == shortcut.url }
+    }
+
+    private func save(_ shortcuts: [WebChatShortcut]) {
+        if let data = try? JSONEncoder().encode(shortcuts) { saved = data }
     }
 }
