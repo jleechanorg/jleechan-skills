@@ -1,0 +1,9 @@
+Exit status: 65
+mairon/UITests/ConversationUITests.swift:529: error: -[MaironUITests.ConversationUITests testCorrelatedPendingRetractionDoesNotShowSentFooter] : XCTAssertEqual failed: ("1") is not equal to ("0") - correlated tombstone has no pending delivery footer
+Test Case '-[MaironUITests.ConversationUITests testCorrelatedPendingRetractionDoesNotShowSentFooter]' failed (15.162 seconds).
+mairon/UITests/ConversationUITests.swift:529: error: -[MaironUITests.ConversationUITests testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain] : XCTAssertEqual failed: ("1") is not equal to ("0") - correlated tombstone has no uncertain delivery footer
+Test Case '-[MaironUITests.ConversationUITests testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain]' failed (15.004 seconds).
+	 Executed 2 tests, with 2 failures (0 unexpected) in 30.166 (30.167) seconds
+	 Executed 2 tests, with 2 failures (0 unexpected) in 30.166 (30.168) seconds
+	 Executed 2 tests, with 2 failures (0 unexpected) in 30.166 (30.169) seconds
+** TEST FAILED **
