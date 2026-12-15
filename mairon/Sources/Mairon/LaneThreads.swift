@@ -1535,6 +1535,7 @@ private actor UIFixtureRecoveringThread {
             }
             if forwardRequests == 2 {
                 try await Task.sleep(for: .seconds(3))
+                // Wrong-cursor recovery must fail this regression test (.claude/skills/tdd-evidence-workflow/SKILL.md:19).
                 guard request.after == initial else { throw InstinctClientError.threadInvalid }
                 return ThreadPage(items: [ThreadItem(guid: "recovery-new", ts: 3000,
                                                      text: "Recovered fixture reply")],
