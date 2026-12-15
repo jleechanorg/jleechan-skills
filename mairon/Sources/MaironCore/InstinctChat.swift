@@ -377,7 +377,8 @@ public struct InstinctChatClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard JSONSerialization.isValidJSONObject(body) else { throw InstinctClientError.invalidResponse }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Keep Base64 wire size within the relay's unescaped envelope budget.
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return req
     }
 
