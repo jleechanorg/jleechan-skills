@@ -36,15 +36,17 @@ messages can be canceled. Confirm Send now when a destination comes back.
 An uncertain message is checked by ID without being sent again. A selected
 file stays in memory until sent or removed. Reattach it if the page reloads.
 The browser and WKWebView have separate local storage.
+Browser shortcuts in the Chat header open HTTPS bookmarks outside Mairon;
+they do not select a chat recipient, send messages, or sync between stores.
 
 ## Shared code
 
 Chat and Queue screens are built from React Native Web `View`, `Text` and
 `Pressable` components. `src/model.ts` (review cards and decisions) and
 `src/chatState.ts` (turn states and merge rules) are plain TypeScript with no
-component code, so they are not moved into components. Only `chatState.ts` touches
-the browser (`localStorage` for drafts and history); a native client would reuse
-both modules by supplying its own storage. The earlier plan to move this state
+component code, so they are not moved into components. `chatState.ts` uses browser `localStorage` for drafts and history; a native
+client would reuse both modules by supplying its own storage. Browser shortcut
+bookmarks use a separate `localStorage` key through `webShortcuts.ts`. The earlier plan to move this state
 into React Native Web components is dropped because components cannot own state
 that another client must share.
 

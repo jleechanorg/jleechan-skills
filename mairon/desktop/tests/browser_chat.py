@@ -14,6 +14,8 @@ from playwright.async_api import async_playwright
 parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, default=18799)
 parser.add_argument("--screenshot", help="write a screenshot of the merged thread here")
+parser.add_argument("--shortcut-screenshot", help="write the browser shortcut panel here")
+parser.add_argument("--browser-channel", default="chrome")
 ARGS = parser.parse_args()
 BASE = os.environ.get("MAIRON_TEST_BASE", f"http://127.0.0.1:{ARGS.port}/")
 
@@ -49,7 +51,7 @@ def received_media(lane, turn_id):
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            channel="chrome", headless=True, args=["--disable-gpu"]
+            channel=ARGS.browser_channel, headless=True, args=["--disable-gpu"]
         )
         page = await browser.new_page(
             service_workers="block", viewport={"width": 1280, "height": 900}
@@ -288,6 +290,51 @@ async def run():
         assert await box.input_value() == ""
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
         assert await box.input_value() == "Mac private draft"
+        await box.fill("")
+
+        # Browser bookmarks never select a recipient or send the unsent draft.
+        shortcut_url = "https://example.invalid/bot/fixture-42"
+        shortcut_hits = []
+
+        async def route_shortcut(route):
+            shortcut_hits.append((route.request.url, route.request.headers.get("referer")))
+            await route.fulfill(body="synthetic external destination")
+
+        await page.context.route("https://example.invalid/**", route_shortcut)
+        await box.fill("Unsaved private draft stays in Mairon")
+        await page.get_by_text("Browser shortcuts", exact=True).click()
+        await page.get_by_label("Name", exact=True).fill("Browser bot fixture")
+        await page.get_by_label("HTTPS address").fill("https://example.invalid/?credential=fixture")
+        add = page.get_by_role("button", name="Add shortcut")
+        assert await add.is_disabled()
+        await page.get_by_label("HTTPS address").fill(shortcut_url)
+        await add.click()
+        assert not shortcut_hits and not send_requests
+        assert await box.input_value() == "Unsaved private draft stays in Mairon"
+        await page.reload()
+        await page.get_by_role("button", name="Chat").click()
+        await page.get_by_role("tab", name=re.compile("^Mac")).click()
+        assert await box.input_value() == "Unsaved private draft stays in Mairon"
+        await page.get_by_text("Browser shortcuts", exact=True).click()
+        link = page.get_by_role("link", name=re.compile("^Browser bot fixture"))
+        assert await link.get_attribute("href") == shortcut_url
+        assert not shortcut_hits
+        if ARGS.shortcut_screenshot:
+            await page.screenshot(path=ARGS.shortcut_screenshot)
+        async with page.expect_popup() as popup_info:
+            await link.click()
+        popup = await popup_info.value
+        await popup.wait_for_load_state()
+        assert popup.url == shortcut_url
+        assert shortcut_hits == [(shortcut_url, None)], shortcut_hits
+        assert await popup.evaluate("window.opener === null")
+        await popup.close()
+        assert await box.input_value() == "Unsaved private draft stays in Mairon"
+        assert await page.get_by_role("tab", name=re.compile("^Mac")).get_attribute("aria-selected") == "true"
+        assert not send_requests
+        await page.get_by_role("button", name="Remove Browser bot fixture").click()
+        assert not await link.count()
+        await page.get_by_text("Browser shortcuts", exact=True).click()
         await box.fill("")
 
         # An offline recipient keeps a local queued draft that can be canceled.
