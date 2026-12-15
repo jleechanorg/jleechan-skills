@@ -609,49 +609,6 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
     }
 
-    func testAgentRequestsCollapseByDefaultAndStayReachable() {
-        let app = fixtureApp("populated", lanes: true, thread: true)
-        openTab(app, "Chat")
-        let toggle = app.buttons["thread-agent-request-toggle-fx-agent-request"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Typed directly in Messages"].firstMatch.exists, "owner messages stay visible")
-        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["Answer from Instinct"].firstMatch.exists, "direct answers stay visible")
-        XCTAssertFalse(app.buttons["thread-agent-request-toggle-fx-owner-copy"].exists,
-                       "identical owner-typed copy gets no collapse control")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists,
-                      "unprovenanced copy keeps its full text visible")
-        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].exists,
-                       "confirmed agent request body hidden while collapsed")
-        snap("agent-request-collapsed")
-        toggle.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].waitForExistence(timeout: 5))
-        app.swipeDown()
-        let revealed = app.buttons["thread-agent-request-toggle-fx-agent-request"]
-        XCTAssertTrue(revealed.isHittable, "expand/collapse control fully revealed above the open body")
-        snap("agent-request-expanded")
-        revealed.tap()
-        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].exists)
-        snap("agent-request-recollapsed")
-    }
-
-    func testAgentRequestToggleReachableAfterScrollingLongRequest() {
-        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_THREAD": "agent-long"])
-        openTab(app, "Chat")
-        let toggle = app.buttons["thread-agent-request-toggle-fx-agent-long"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        toggle.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-long"].waitForExistence(timeout: 5))
-        var tries = 0
-        while !toggle.isHittable, tries < 10 {
-            app.swipeDown()
-            tries += 1
-        }
-        XCTAssertTrue(toggle.isHittable, "toggle stays reachable after scrolling the expanded long request")
-        toggle.tap()
-        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-long"].exists)
-    }
-
     func testSyncedInstinctReplyGroupsUnderOriginalTurn() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
@@ -664,6 +621,23 @@ final class ConversationUITests: XCTestCase {
         let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
         XCTAssertLessThan(question, answer, "reply renders under its original turn")
         XCTAssertLessThan(answer, between, "reply moves ahead of the later unrelated message")
+    }
+
+    func testSyncedReplyGroupingSurvivesRelaunch() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists, "grouping persists across relaunch")
+        let question = app.staticTexts["Question sent by Mairon"].firstMatch.frame.minY
+        let answer = app.staticTexts["Answer from Instinct"].firstMatch.frame.minY
+        let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
+        XCTAssertLessThan(question, answer, "reply stays under its original after relaunch")
+        XCTAssertLessThan(answer, between, "reply stays ahead of the later unrelated message after relaunch")
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {

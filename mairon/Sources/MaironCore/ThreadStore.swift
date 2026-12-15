@@ -431,20 +431,3 @@ public struct ThreadBackoff: Sendable, Equatable {
     public mutating func succeeded(empty: Bool) { delay = empty ? idle : 0 }
     public mutating func failed() { delay = min(maximum, max(base, delay * 2)) }
 }
-
-extension ThreadItem {
-    /// A request the relay positively identified from the local turn ledger (origin "agent-request").
-    /// Text shape alone never collapses a row: owner-typed copies and unknown legacy rows stay visible.
-    public var isAgentRequest: Bool {
-        origin == "agent-request" && !retracted && text?.isEmpty == false
-    }
-
-    /// The last paragraph of an agent request, which is the actual ask after the standard boilerplate.
-    public var agentRequestPreview: String {
-        guard let text else { return "" }
-        let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let last = paragraphs.last { !$0.isEmpty } ?? ""
-        let single = last.replacingOccurrences(of: "\n", with: " ")
-        return single.count > 140 ? String(single.prefix(140)) + "…" : single
-    }
-}

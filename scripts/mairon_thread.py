@@ -177,25 +177,23 @@ class Index:
 
 def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
-    # Physical header rows are never bound to turns: the transport returns no
-    # dispatch identity, and any text/watermark correlation can pin an owner
-    # message. header_of stays empty; every synced row renders in full.
-    header_of, reply_of, answers, turns_by_uuid = {}, {}, {}, {}
+    header_of, reply_of, answers = {}, {}, {}
     for key, turn in ledger.items():
-        if not isinstance(turn, dict) or ":" not in key:
+        if not key.startswith("instinct:") or not isinstance(turn, dict):
             continue
-        lane, uuid = key.split(":", 1)
-        turns_by_uuid.setdefault(uuid, (key, turn))
-        # Replies are peer-authored protocol rows that name their own turn id, so
-        # they associate to that turn for every lane without guessing.
+        uuid = key[len("instinct:") :]
+        headers = index.headers.get(uuid, [])
+        stored = turn.get("message_guid")
+        pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
+        if pick:
+            header_of[pick[1]] = uuid
         replies = index.replies.get(uuid, [])
         stored = turn.get("reply_guid")
-        pick = next((r for r in replies if stored and r[1] == stored), None) or min(replies, default=None)
-        if pick and pick[1] not in reply_of:
+        pick = next((r for r in replies if r[1] == stored), None) or min(replies, default=None)
+        if pick:
             reply_of[pick[1]] = uuid
             answers[pick[1]] = pick[3]
-    return {"header_of": header_of, "reply_of": reply_of, "answers": answers,
-            "turns_by_uuid": turns_by_uuid}
+    return {"header_of": header_of, "reply_of": reply_of, "answers": answers}
 
 
 def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
@@ -222,12 +220,20 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
         }
         if row["truncated"]:
             item["truncated"] = True
+        uuid = canon["header_of"].get(guid)
         reply_uuid = canon["reply_of"].get(guid)
-        if reply_uuid and not row["from_me"] and row["peer"] and reply_uuid in canon["turns_by_uuid"]:
-            key, turn = canon["turns_by_uuid"][reply_uuid]
+        if uuid and row["from_me"] and ("instinct:" + uuid) in ledger:
+            turn = ledger["instinct:" + uuid]
+            item["origin"] = "mairon"
+            item["text"] = None if row["retracted"] else turn.get("text")
+            item["attachments"] = item["attachments"] + follow.get(guid, [])
+            item["turn"] = {"id": uuid, "state": turn.get("state"), "answers": None}
+            updates.setdefault("instinct:" + uuid, {})["message_guid"] = guid
+        elif reply_uuid and not row["from_me"] and row["peer"] and ("instinct:" + reply_uuid) in ledger:
+            turn = ledger["instinct:" + reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
             item["turn"] = {"id": None, "state": turn.get("state"), "answers": reply_uuid}
-            updates.setdefault(key, {})["reply_guid"] = guid
+            updates.setdefault("instinct:" + reply_uuid, {})["reply_guid"] = guid
         if row["orig"] and row["orig"] in origins:
             item["reply_to"] = {"guid": row["orig"], "excerpt": origins[row["orig"]]}
         items.append(item)
@@ -235,7 +241,7 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
     return items, updates
 
 
-def placeholder(uuid, turn, origin="mairon"):
+def placeholder(uuid, turn):
     timeline = turn.get("timeline") or {}
     stamp = timeline.get("dispatch") or timeline.get("accepted") or time.time()
     return {
@@ -248,7 +254,7 @@ def placeholder(uuid, turn, origin="mairon"):
         "attachments": [],
         "edited": False,
         "retracted": False,
-        "origin": origin,
+        "origin": "mairon",
         "turn": {"id": uuid, "state": turn.get("state"), "answers": None},
     }
 
@@ -573,20 +579,14 @@ class ThreadReader:
             if newest_mode or cursor:
                 resolved = {i["turn"]["id"] for i in items if i["turn"] and i["turn"]["id"]}
                 for key, turn in ledger.items():
-                    if not isinstance(turn, dict) or ":" not in key:
-                        continue
-                    lane, uuid = key.split(":", 1)
-                    # Relay-minted, ledger-authoritative record of an open turn, shown
-                    # only before any header row exists for it. Once Messages journals
-                    # anything, the physical rows speak for themselves in full.
+                    uuid = key[len("instinct:") :]
                     if (
-                        isinstance(turn, dict)
-                        and turn.get("state") in ("pending", "uncertain")
+                        key.startswith("instinct:")
+                        and isinstance(turn, dict)
                         and uuid not in resolved
                         and uuid not in self.index.headers
                     ):
-                        origin = "mairon" if lane == "instinct" else "agent-request"
-                        items.append(placeholder(uuid, turn, origin))
+                        items.append(placeholder(uuid, turn))
                 items.sort(key=lambda value: (value["ts"], value["guid"]))
             rowids = [n["rowid"] for n in normal if n["guid"] in kept]
             earliest = min(rowids, default=None)

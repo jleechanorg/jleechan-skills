@@ -257,7 +257,7 @@ struct LaneThreads: View {
             }
         }
         #endif
-        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain", includeLong: fixture == "agent-long") }
+        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
     }
 
     // Disposable, explicitly flagged XCUITest transport. It never creates a network client.
@@ -577,9 +577,7 @@ struct LaneThreads: View {
     /// even when other messages arrived between them. Orphans keep their flat position.
     private func historyLayout(_ rows: [ThreadItem], anchors: [String: LaneMessage]) -> [HistoryEntry] {
         var parentIndex: [String: Int] = [:]
-        // Relay-minted turn rows (origin mairon or agent-request) are the only parents:
-        // they are ledger-authoritative, never a text-matched physical row.
-        for (index, row) in rows.enumerated() where row.fromMe && row.turn?.id != nil {
+        for (index, row) in rows.enumerated() where row.fromMe && row.origin == "mairon" {
             if let id = row.turn?.id { parentIndex[id] = index }
         }
         var childrenOf: [Int: [ThreadItem]] = [:]
@@ -1698,12 +1696,6 @@ private enum UIFixtureThread {
     ]
 
     private static let latest = [
-        // Relay-minted record of an open request (placeholder shape): the only collapsible row.
-        ThreadItem(guid: "fx-agent-request", ts: base + 9_000, fromMe: true, text: "Synthetic agent ask",
-                   origin: "agent-request", turn: ThreadTurnRef(id: "11111111-2222-4333-8444-555555555555", state: "pending")),
-        // Identical text with no relay provenance: an owner-typed copy or legacy row. Never collapsed.
-        ThreadItem(guid: "fx-owner-copy", ts: base + 9_500, fromMe: true,
-                   text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"),
         ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
         ThreadItem(guid: "fx-between", ts: base + 10_500, text: "Between note typed in Messages"),
@@ -1727,13 +1719,7 @@ private enum UIFixtureThread {
         origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
     )
 
-    private static let longAgentRequest = ThreadItem(
-        guid: "fx-agent-long", ts: base + 17_000, fromMe: true,
-        text: (1...40).map { "Long request line \($0)" }.joined(separator: "\n") + "\n\nLong synthetic agent ask",
-        origin: "agent-request", turn: ThreadTurnRef(id: "33333333-3333-4333-8333-333333333333", state: "pending")
-    )
-
-    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool, includeLong: Bool = false) -> ThreadPage {
+    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1741,7 +1727,7 @@ private enum UIFixtureThread {
         case .after:
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
-            let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : []) + (includeLong ? [longAgentRequest] : [])
+            let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : [])
             return ThreadPage(items: items, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }
