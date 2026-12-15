@@ -3,6 +3,28 @@ import XCTest
 @testable import MaironCore
 
 final class InstinctChatTests: XCTestCase {
+    func testFreshAppLinkPageExposesMetadataWithoutPersistingOrBindingRows() throws {
+        let parent = "11111111-1111-4111-8111-111111111111"
+        let child = "22222222-2222-4222-8222-222222222222"
+        let body = Data("""
+        {"epoch":"test","items":[{"guid":"external","ts":1000,"text":"Same words"}],
+         "app_reply_links":{"revision":"paired","edges":[{"child_id":"\(child)","parent_id":"\(parent)","parent_kind":"message_id"}]}}
+        """.utf8)
+        let first = try InstinctChatClient.decodeThread(body)
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: "paired").map(\.parentID), [parent])
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: nil), [])
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: "different"), [])
+        XCTAssertNil(first.items.first?.turn)
+        XCTAssertNil(first.items.first?.replyTo)
+        var store = ThreadStore()
+        store.apply(first, kind: .newest)
+        let persisted = try JSONEncoder().encode(store.persisted())
+        let raw = try XCTUnwrap(String(data: persisted, encoding: .utf8))
+        XCTAssertFalse(raw.contains(parent))
+        XCTAssertFalse(raw.contains(child))
+        XCTAssertEqual(try InstinctChatClient.decodeThread(body).appReplyLinks, first.appReplyLinks)
+    }
+
     func testGreetingAndPollingNeverSubmitWork() throws {
         let id = UUID()
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)

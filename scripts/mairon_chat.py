@@ -812,7 +812,12 @@ def create_handler(
                 ):
                     return 200, hit[2]
                 generation = current[0]
-                response, updates = reader.page(store.snapshot(), after, before, limit)
+                snapshot = store.snapshot()
+                response, updates = reader.page(snapshot, after, before, limit)
+                if before is None and not response["stale"] and not response["reset"]:
+                    links = logical_reply_snapshot(snapshot, destinations.lane("instinct"))
+                    if links["edges"]:
+                        response["app_reply_links"] = links
                 for turn_key, fields in updates.items():
                     with store.turn_lock(turn_key):
                         ledger = store.snapshot()
@@ -921,6 +926,45 @@ def create_handler(
         else:
             result.pop("reply_id", None)
         return result
+
+    def logical_reply_snapshot(ledger, lane):
+        """Accepted app relationships, never physical identity or transcript contents."""
+        revision = lane_revision(lane)
+        accepted = {}
+        for key, turn in ledger.items():
+            if not isinstance(turn, dict) or turn.get("lane") != "instinct":
+                continue
+            ident = turn.get("id")
+            if not isinstance(ident, str) or key != "instinct:" + ident:
+                continue
+            if (turn.get("lane_config") != {"kind": "imessage", "endpoint": None}
+                    or turn.get("reply_revision") != revision):
+                continue
+            issued = turn_ids(turn, lane)
+            if issued.get("message_id") == ident:
+                accepted[ident] = issued
+        edges = []
+        for child, turn in accepted.items():
+            target = turn.get("reply_to")
+            if not isinstance(target, dict) or target.get("lane") != "instinct":
+                continue
+            kind, target_id = target.get("kind"), target.get("id")
+            if kind not in ("message_id", "reply_id") or not isinstance(target_id, str):
+                continue
+            parent_id = target_id.removesuffix(":reply") if kind == "reply_id" else target_id
+            parent = accepted.get(parent_id)
+            if parent_id == child or parent is None or parent.get(kind) != target_id:
+                continue
+            started = parent["timeline"]["accepted"]
+            followed = turn["timeline"]["accepted"]
+            if type(started) not in (int, float) or type(followed) not in (int, float) or started > followed:
+                continue
+            edges.append((followed, child, parent_id, kind))
+        edges.sort(reverse=True)
+        return {"revision": revision, "edges": [
+            {"child_id": child, "parent_id": parent, "parent_kind": kind}
+            for _, child, parent, kind in edges[:50]
+        ]}
 
     def public_turn(item, lane):
         item = turn_ids(item, lane)

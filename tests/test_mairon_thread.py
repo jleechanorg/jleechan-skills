@@ -242,6 +242,34 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_fresh_and_resumed_read_discover_only_saved_app_links(self):
+        self.serve()
+        for child, text, target in [(T1, "Original", None), (
+            T2, "Follow up", {"lane": "instinct", "kind": "message_id", "id": T1}
+        )]:
+            send = {"op": "send", "id": child, "text": text}
+            if target is not None:
+                send["reply_to"] = target
+            code, accepted = self.post(send)
+            self.assertEqual((code, accepted["message_id"]), (200, child))
+        _, external = self.chat.msg("Original", me=True)
+        _, external_copy = self.chat.msg("Original", me=True)
+        fresh = self.thread()
+        expected = [{"parent_id": T1, "child_id": T2, "parent_kind": "message_id"}]
+        self.assertEqual(fresh["app_reply_links"]["edges"], expected)
+        self.assertEqual(set(fresh["app_reply_links"]), {"edges", "revision"})
+        copies = [i for i in fresh["items"] if i["guid"] in (external, external_copy)]
+        self.assertEqual(len(copies), 2)
+        self.assertTrue(all(i["origin"] == "external" and i["turn"] is None for i in copies))
+        self.assertTrue(all(i["reply_to"] is None for i in fresh["items"]))
+        self.assertEqual(self.thread(after=fresh["next_after"])["app_reply_links"]["edges"], expected)
+        self.assertEqual(self.runner.calls.count("send"), 2)
+        self.assertEqual(self.post({"op": "thread"}, token="unpaired")[0], 401)
+        self.ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.serve()
+        self.assertEqual(self.thread()["app_reply_links"]["edges"], expected)
+        self.assertEqual(self.runner.calls.count("send"), 2)
+
     def test_stored_outbound_identity_never_rebinds_to_another_row(self):
         index = Index()
         original = (10, "original", 1)

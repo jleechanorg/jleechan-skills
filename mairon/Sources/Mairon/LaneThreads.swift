@@ -199,6 +199,7 @@ struct LaneThreads: View {
     @State private var origin = ""
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
+    @State private var appReplyLinks: AppReplyLinkSnapshot?
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
@@ -513,6 +514,22 @@ struct LaneThreads: View {
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
+        let links = client?.origin == origin ? appReplyLinks?.visibleEdges(for: selectedLane?.revision) ?? [] : []
+        if !links.isEmpty {
+            DisclosureGroup("Saved Mairon reply links") {
+                Text("These links are separate from the Messages transcript.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(links) { link in
+                    let child = String(link.childID.prefix(8))
+                    let parent = String(link.parentID.prefix(8))
+                    let target = link.parentKind == "reply_id" ? "answer to" : "message"
+                    Text("Message \(child) replies to \(target) \(parent)")
+                        .font(.caption.monospaced())
+                        .accessibilityLabel("Mairon message \(link.childID) replies to \(target) \(link.parentID)")
+                }
+            }
+            .font(.caption)
+        }
         if threadStore.canLoadEarlier {
             Button {
                 loadEarlier()
@@ -607,6 +624,9 @@ struct LaneThreads: View {
     }
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
+        if kind != .before {
+            appReplyLinks = page.stale || page.reset ? nil : page.appReplyLinks
+        }
         var next = threadStore
         next.apply(page, kind: kind)
         threadLastSync = Date()
@@ -656,6 +676,7 @@ struct LaneThreads: View {
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
+                appReplyLinks = nil
                 var next = threadStore
                 next.invalidateCursors()
                 threadStore = next
@@ -663,6 +684,7 @@ struct LaneThreads: View {
                 backoff.failed()
             } catch {
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
+                appReplyLinks = nil
                 threadSyncFailing = true
                 backoff.failed()
             }
@@ -1136,6 +1158,7 @@ struct LaneThreads: View {
         }
         guard let next = InstinctChatClient.paired() else {
             client = nil
+            appReplyLinks = nil
             lanes = []
             connectionStatus = "Pair this device to see available assistants."
             return
@@ -1145,6 +1168,7 @@ struct LaneThreads: View {
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
+            appReplyLinks = nil
             threadLoadedOrigin = ""
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []

@@ -126,6 +126,33 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// In-memory, exact-pairing metadata only. These IDs cannot address a Messages row.
+public struct AppReplyLinkSnapshot: Codable, Sendable, Equatable {
+    public struct Edge: Codable, Sendable, Equatable, Identifiable {
+        public let childID: String
+        public let parentID: String
+        public let parentKind: String
+        public var id: String { childID }
+        private enum CodingKeys: String, CodingKey {
+            case childID = "child_id"
+            case parentID = "parent_id"
+            case parentKind = "parent_kind"
+        }
+    }
+    public let revision: String
+    public let edges: [Edge]
+
+    public func visibleEdges(for pairedRevision: String?) -> [Edge] {
+        guard pairedRevision == revision, !revision.isEmpty, revision.utf8.count <= 128,
+              edges.count <= 50, Set(edges.map(\.childID)).count == edges.count,
+              edges.allSatisfy({ edge in
+                  UUID(uuidString: edge.childID) != nil && UUID(uuidString: edge.parentID) != nil
+                    && edge.childID != edge.parentID && ["message_id", "reply_id"].contains(edge.parentKind)
+              }) else { return [] }
+        return edges
+    }
+}
+
 public struct ThreadPage: Codable, Sendable, Equatable {
     public let items: [ThreadItem]
     public let nextAfter: String?
@@ -135,9 +162,11 @@ public struct ThreadPage: Codable, Sendable, Equatable {
     public let stale: Bool
     public let reset: Bool
     public let epoch: String
+    public let appReplyLinks: AppReplyLinkSnapshot?
 
     private enum CodingKeys: String, CodingKey {
         case items, stale, reset, epoch
+        case appReplyLinks = "app_reply_links"
         case nextAfter = "next_after"
         case prevBefore = "prev_before"
         case hasEarlier = "has_earlier"
@@ -152,8 +181,10 @@ public struct ThreadPage: Codable, Sendable, Equatable {
         hasMore: Bool = false,
         stale: Bool = false,
         reset: Bool = false,
-        epoch: String
+        epoch: String,
+        appReplyLinks: AppReplyLinkSnapshot? = nil
     ) {
+        self.appReplyLinks = appReplyLinks
         self.items = items
         self.nextAfter = nextAfter
         self.prevBefore = prevBefore
@@ -166,6 +197,7 @@ public struct ThreadPage: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        appReplyLinks = try? values.decodeIfPresent(AppReplyLinkSnapshot.self, forKey: .appReplyLinks)
         items = try values.decode([ThreadItem].self, forKey: .items)
         nextAfter = try values.decodeIfPresent(String.self, forKey: .nextAfter)
         prevBefore = try values.decodeIfPresent(String.self, forKey: .prevBefore)
