@@ -111,6 +111,27 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await nested.wait_for(timeout=26000)
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
 
+        async def offline_lane(route):
+            args = route.request.post_data_json or {}
+            if args.get("op") == "lanes":
+                response = await route.fetch()
+                assert response.status == 200
+                lanes = await response.json()
+                for lane in lanes["lanes"]:
+                    if lane["id"] == "instinct": lane["online"] = False
+                await route.fulfill(response=response, json=lanes)
+            else:
+                await route.continue_()
+        await second.route("**/v1/chat", offline_lane)
+        await second.get_by_text("Needs a connection to show saved Mairon history.", exact=True).wait_for(timeout=25000)
+        assert await second.get_by_test_id("app-history-turn").count() == 0
+        assert await second.get_by_role("button", name="Send in Mairon").is_disabled()
+        assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
+        await second.unroute("**/v1/chat", offline_lane)
+        await nested.wait_for(timeout=26000)
+        assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
+        print("Automatic poll: 503 relay loss and 200/offline lane both clear history, preserve draft and recover.", flush=True)
+
         await first.get_by_role("button", name="Remove message: Synthetic parent to remove", exact=True).click()
         dialog = first.get_by_role("alertdialog", name="Remove from Mairon?")
         await dialog.get_by_role("button", name="Cancel", exact=True).click()

@@ -1077,7 +1077,7 @@ export default function Chat({ icon }: { icon: string }) {
         <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
         <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
       </div>}
-      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
+      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
       {!savedOpen && <><View className="chat-thread">
         {laneError && (
           <View className="chat-banner chat-banner--error">
