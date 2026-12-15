@@ -706,6 +706,21 @@ def stamp(item, stage):
     item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
 
 
+def accept_reply(item, result):
+    if not result or item["state"] not in ("pending", "uncertain"):
+        return False
+    if item.get("app_history"):
+        try:
+            if len(result["reply"].encode("utf-8")) > 64 * 1024:
+                return False
+        except UnicodeEncodeError:
+            return False
+        stamp(item, "accepted")  # A verified peer answer can resolve uncertainty.
+    item.update(result, state="replied")
+    stamp(item, "replied")
+    return True
+
+
 def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
@@ -728,9 +743,7 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
         with store.turn_lock(key):
             ledger = store.snapshot()
             item = ledger.get(key)
-            if item and item["state"] in ("pending", "uncertain"):
-                item.update(reply, state="replied")
-                stamp(item, "replied")
+            if item and accept_reply(item, reply):
                 store.commit(key, ledger)
                 count += 1
     return count
@@ -908,6 +921,7 @@ def create_handler(
             "multiple_attachments": multiple_attachments,
             "attachment_kinds": attachment_kinds,
             "threaded_replies": threaded_replies,
+            **({"app_history": True} if lane_id == "instinct" else {}),
             **destinations.account_label(lane),
         }
 
@@ -973,9 +987,24 @@ def create_handler(
             for key, value in item.items()
             if key
             not in (
-                "lane_config", "upload", "reply_to", "reply_revision", "timeline", "message_guid", "reply_guid"
+                "lane_config", "upload", "reply_to", "reply_revision", "timeline", "message_guid", "reply_guid", "app_history"
             )
         }
+
+    def app_parent_matches(ledger, child, target, lane):
+        if target is None:
+            return True
+        kind, supplied = target["kind"], target["id"]
+        ident = supplied.removesuffix(":reply") if kind == "reply_id" else supplied
+        parent = ledger.get("instinct:" + ident)
+        return (ident != child and isinstance(parent, dict) and parent.get("id") == ident
+                and parent.get("app_history") is True and turn_ids(parent, lane).get(kind) == supplied)
+
+    def send_receipt(item, lane, app_send):
+        if app_send:
+            return {"id": item["id"], "lane": "instinct", "revision": item["reply_revision"],
+                    "state": item["state"]}
+        return public_turn(item, lane)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironChat/1"
@@ -1007,6 +1036,8 @@ def create_handler(
             if not auth.isascii() or not hmac.compare_digest(auth, "Bearer " + bearer):
                 return self.respond(401, {"error": "unauthorized"})
             send_may_be_accepted = False
+            body = None
+            identifier = None
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 2 or length > MAX_ENCODED_BYTES + 65536:
@@ -1015,6 +1046,14 @@ def create_handler(
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                app_send = op == "app_send"
+                if app_send:
+                    if (set(body) - {"op", "lane", "revision", "id", "text", "reply_to"}
+                            or body.get("lane") != "instinct" or not isinstance(body.get("revision"), str)
+                            or not isinstance(body.get("text"), str)):
+                        raise ValueError
+                    body["text"].encode("utf-8")
+                    op = "send"
                 if op in ("reviews", "decide"):
                     try:
                         from .mairon_reviews import handle
@@ -1182,8 +1221,10 @@ def create_handler(
                         op == "send"
                         and item
                         and (
-                            item.get("upload") != signature
-                            or item["text"] != body.get("text", "")
+                            bool(item.get("app_history")) != app_send
+                            or (app_send and item.get("reply_revision") != body["revision"])
+                            or item.get("upload") != signature
+                            or item.get("text") != body.get("text", "")
                             or item.get("reply_to") != reply_to
                         )
                     ):
@@ -1203,7 +1244,7 @@ def create_handler(
                             422, {"error": "The current Mac sender accepts only one attachment per message.",
                                   "not_sent": True, "id": identifier, "lane": lane_id},
                         )
-                    if reply_to is not None:
+                    if reply_to is not None and not app_send:
                         originals = [
                             turn for key, turn in ledger.items()
                             if key.startswith(lane_id + ":")
@@ -1442,12 +1483,14 @@ def create_handler(
                             or len(text) > 12000
                         ):
                             raise ValueError
+                        if app_send and not app_parent_matches(ledger, identifier, reply_to, lane):
+                            return self.respond(409, {"error": "Reply target unavailable", "not_sent": True})
                         if item:
                             if item["text"] != text:
                                 raise BridgeError(
                                     "message ID already belongs to different text"
                                 )
-                            return self.respond(200, public_turn(item, lane))
+                            return self.respond(200, send_receipt(item, lane, app_send))
                         chat = imsg.chat_id()
                         # Persist before sending. A crash or delivery error remains uncertain,
                         # and repeated requests never send the same message twice.
@@ -1463,8 +1506,18 @@ def create_handler(
                         }
                         item["upload"] = signature
                         item["reply_to"] = reply_to
-                        ledger[turn_key] = item
-                        store.commit(turn_key, ledger)
+                        if app_send:
+                            item["app_history"] = True
+                            with store.lock:
+                                ledger = store.read()
+                                if not app_parent_matches(ledger, identifier, reply_to, lane):
+                                    return self.respond(409, {"error": "Reply target unavailable", "not_sent": True})
+                                ledger[turn_key] = item
+                                store.commit(turn_key, ledger)
+                            send_may_be_accepted = True
+                        else:
+                            ledger[turn_key] = item
+                            store.commit(turn_key, ledger)
                         available = ", ".join(
                             f"{entry['id']} ({entry['name']})"
                             for entry in destinations.load().values()
@@ -1497,7 +1550,7 @@ def create_handler(
                         finally:
                             # The send was dispatched: poll on the fast ladder.
                             schedule.kick()
-                        return self.respond(200, public_turn(item, lane))
+                        return self.respond(200, send_receipt(item, lane, app_send))
                     if op == "status":
                         if not item:
                             return self.respond(404, {"error": "message not found"})
@@ -1506,13 +1559,7 @@ def create_handler(
                                 answer = imsg.matched_message(identifier)
                             except BridgeError:
                                 answer = None
-                            if answer:
-                                item["reply"], item["media"], item["state"] = (
-                                    answer["reply"],
-                                    answer["media"],
-                                    "replied",
-                                )
-                                stamp(item, "replied")
+                            accept_reply(item, answer)
                             item["lane"] = lane_id
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
@@ -1531,7 +1578,7 @@ def create_handler(
                             "lane": body.get("lane", "instinct"),
                         },
                     )
-                if isinstance(body, dict) and body.get("op") == "send":
+                if isinstance(body, dict) and body.get("op") in ("send", "app_send"):
                     return self.respond(
                         503,
                         {

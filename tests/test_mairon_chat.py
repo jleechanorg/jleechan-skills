@@ -889,6 +889,33 @@ class BridgeTests(unittest.TestCase):
                                  "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
         self.assertEqual(code, 409)
 
+    def test_app_send_reserves_exact_history_parent_and_never_falls_back(self):
+        _, result = self.post({"op": "lanes"})
+        lane = next(item for item in result["lanes"] if item["id"] == "instinct")
+        parent = {"op": "app_send", "lane": "instinct", "revision": lane["revision"],
+                  "id": MESSAGE_ID, "text": "One exact parent"}
+        code, receipt = self.post(parent)
+        self.assertEqual(code, 200, receipt)
+        self.assertTrue(lane["app_history"])
+        self.assertEqual(receipt["revision"], lane["revision"])
+        self.assertEqual(receipt["state"], "pending")
+        self.assertEqual(self.post({**parent, "op": "send"})[0], 409)
+        child = {**parent, "id": UPLOAD_IDS[0], "text": "Intentional child",
+                 "reply_to": {"lane": "instinct", "kind": "reply_id", "id": MESSAGE_ID + ":reply"}}
+        self.assertEqual(self.post(child)[0], 409)
+        self.runner.reply_ready = True
+        self.assertEqual(self.post({"op": "status", "id": MESSAGE_ID})[1]["reply_id"], MESSAGE_ID + ":reply")
+        self.assertEqual(self.post({**child, "revision": "old"})[0], 409)
+        self.assertEqual(self.post(child)[0], 200)
+        self.assertEqual(self.post(child)[0], 200)
+        self.assertEqual(self.post({**child, "text": "different"})[0], 409)
+        ledger = json.loads((Path(self.tmp.name) / "chat-ledger.json").read_text())
+        saved = ledger["instinct:" + child["id"]]
+        self.assertTrue(saved["app_history"])
+        self.assertEqual(saved["reply_to"], child["reply_to"])
+        self.assertEqual(len(self.runner.sent), 2)
+        self.assertNotIn("app_history", self.runner.sent[-1])
+
     def test_imessage_uncertain_app_turn_cannot_be_a_reply_parent(self):
         def uncertain_runner(command, **kwargs):
             if command[1] == "send":
