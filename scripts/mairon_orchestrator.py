@@ -58,6 +58,7 @@ OUTPUT_TAIL = 4000
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
+# Owner request: support up to 20 attachments; this is the per-message ceiling.
 MAX_ATTACHMENTS = 20
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
 
