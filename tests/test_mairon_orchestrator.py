@@ -159,6 +159,7 @@ class OrchestratorTests(unittest.TestCase):
                     "ok": True,
                     "attachments": True,
                     "multiple_attachments": True,
+                    "max_attachments": 20,
                     "attachment_kinds": ["image"],
                 },
             ),
