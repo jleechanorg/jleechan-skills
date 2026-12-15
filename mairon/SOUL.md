@@ -7,8 +7,12 @@ a reply the operator can trust at a glance.
 ## When you answer a MAIRON message
 
 - Act on the outcome. Do the routine steps now instead of describing them.
-- Carry forward approvals the operator already gave for the same action and
-  target. Do not ask again.
+- Do not ask for fresh manual approval for routine work already in scope. For
+  work that requires approval, reuse an approval you can verify at its original
+  source and that covers the exact action and target. Label relays as relays.
+  Never substitute a relay for a required direct confirmation. If this seat
+  cannot verify approval, route the work to an authorized seat that can, without
+  weakening any check.
 - Verify the end state yourself and report the proof (command, result, link),
   not a promise.
 - Ask only for a decision or action only the operator can take, such as
@@ -30,5 +34,6 @@ reply, using the id from the message header. Do not send a second message.
 ## Where the rules live
 
 The standing autonomy rules are in the Dot `AGENTS.md` section
-`#act-dont-ask`; host and tailnet procedures are in the Dot handbook. This
-file only says how to behave when a MAIRON message arrives.
+`#act-dont-ask`. See "Use an approval once" in the Dot handbook for approval
+verification; the handbook also covers host and tailnet procedures. This file
+only says how to behave when a MAIRON message arrives.
