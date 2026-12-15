@@ -1,0 +1,14 @@
+Retained source: GREEN.log
+Full original SHA-256 (not published): afb74d143de7c507e8d758e814589b9f1fb6811b83ef228a60ec0da323c548b0
+exit = 0
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+    /Applications/Xcode-26.6.app/Contents/Developer/usr/bin/xcodebuild test -project $Q/source/mairon/Mairon.xcodeproj -scheme Mairon -destination id=$SIM -derivedDataPath $Q/dd -resultBundlePath $Q/GREEN.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES "-only-testing:MaironUITests/ConversationUITests/testRelayDowngradeKeepsLatestSyncedConversation" "-only-testing:MaironUITests/ConversationUITests/testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier"
+Test Case '-[MaironUITests.ConversationUITests testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier]' started.
+Test Case '-[MaironUITests.ConversationUITests testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier]' passed (13.443 seconds).
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' started.
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' passed (24.172 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 37.615 (37.619) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 37.615 (37.621) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 37.615 (37.622) seconds
+** TEST SUCCEEDED **

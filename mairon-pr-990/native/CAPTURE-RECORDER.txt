@@ -1,0 +1,7 @@
+Retained source: video-record.log
+Full original SHA-256 (not published): 18e2181a1fb9a2de7b47709326d6f195095028d30ad8f9fc6f7e5994693021ec
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+Recording started
+Recording completed. Writing to disk.
+Wrote video to: $Q/recovery-continuous.mp4

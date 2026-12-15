@@ -1,0 +1,161 @@
+Retained source: history-swift-final.log
+Full original SHA-256 (not published): 0a5826a8ab080809209e45b9d6a0e8c48f2b2fcead1ef6f758f88c454f144b2e
+exit = 0
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+Build complete! (9.60s)
+Test Case '-[MaironCoreTests.AttentionTests testSharedAttentionScenarios]' started.
+Test Case '-[MaironCoreTests.AttentionTests testSharedAttentionScenarios]' passed (0.003 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Case '-[MaironCoreTests.ChatLinksTests testPreservesTextAndLinksOnlyExpectedRanges]' started.
+Test Case '-[MaironCoreTests.ChatLinksTests testPreservesTextAndLinksOnlyExpectedRanges]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.ChatLinksTests testUnsafeAndMalformedDestinationsArePlainText]' started.
+Test Case '-[MaironCoreTests.ChatLinksTests testUnsafeAndMalformedDestinationsArePlainText]' passed (0.000 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Case '-[MaironCoreTests.ConversationTests testAmbiguityAndDeniedHaveExplicitRecoveryAndEmptyIsNotOffline]' started.
+Test Case '-[MaironCoreTests.ConversationTests testAmbiguityAndDeniedHaveExplicitRecoveryAndEmptyIsNotOffline]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testCreateChoiceAndStopRequireExplicitActionAndConfirmation]' started.
+Test Case '-[MaironCoreTests.ConversationTests testCreateChoiceAndStopRequireExplicitActionAndConfirmation]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testDuplicateCommandStaysOneRowUntilAccepted]' started.
+Test Case '-[MaironCoreTests.ConversationTests testDuplicateCommandStaysOneRowUntilAccepted]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testFixtureClientSuppressesDuplicateSubmissionAndOfflineStaysPending]' started.
+Test Case '-[MaironCoreTests.ConversationTests testFixtureClientSuppressesDuplicateSubmissionAndOfflineStaysPending]' passed (0.004 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty]' started.
+Test Case '-[MaironCoreTests.ConversationTests testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testInstinctHandoffsRequestLiveProofAndPreserveMessage]' started.
+Test Case '-[MaironCoreTests.ConversationTests testInstinctHandoffsRequestLiveProofAndPreserveMessage]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testLaneDecodesOptionalAccountNameAndEmail]' started.
+Test Case '-[MaironCoreTests.ConversationTests testLaneDecodesOptionalAccountNameAndEmail]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testLiveRequestsUseTheSupervisorContractAndIdempotentCommandIDs]' started.
+Test Case '-[MaironCoreTests.ConversationTests testLiveRequestsUseTheSupervisorContractAndIdempotentCommandIDs]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testPendingLiveSubmissionRoundTripsImmutableRetryIdentityAndBody]' started.
+Test Case '-[MaironCoreTests.ConversationTests testPendingLiveSubmissionRoundTripsImmutableRetryIdentityAndBody]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testSendsGoThroughTheRelayWheneverItIsReachable]' started.
+Test Case '-[MaironCoreTests.ConversationTests testSendsGoThroughTheRelayWheneverItIsReachable]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testWorkProposalDisplaysVerifiedStatusOnlyForMatchingEvidence]' started.
+Test Case '-[MaironCoreTests.ConversationTests testWorkProposalDisplaysVerifiedStatusOnlyForMatchingEvidence]' passed (0.000 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.010 (0.012) seconds
+Test Case '-[MaironCoreTests.InstinctChatTests testConcurrentSendAndTransientStatusErrorStillReachReply]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testConcurrentSendAndTransientStatusErrorStillReachReply]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testGreetingAndPollingNeverSubmitWork]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testGreetingAndPollingNeverSubmitWork]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testLaneListValidationAndIdentity]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testLaneListValidationAndIdentity]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMediaRequestAndResponseValidation]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testMediaRequestAndResponseValidation]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMismatchedOrEmptyRepliesNeverAppearAsInstinct]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testMismatchedOrEmptyRepliesNeverAppearAsInstinct]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMixedMultiUploadEncodingAndLimits]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testMixedMultiUploadEncodingAndLimits]' passed (0.003 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testOnlyMatchingNotSent503MarksSendAsUnsent]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testOnlyMatchingNotSent503MarksSendAsUnsent]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testOutboundAttachmentEncodingAndValidation]' started.
+Test Case '-[MaironCoreTests.InstinctChatTests testOutboundAttachmentEncodingAndValidation]' passed (0.003 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Case '-[MaironCoreTests.LiveReviewTests testDecisionUsesOnlyDisplayedRepositoryNumberAndFullHead]' started.
+Test Case '-[MaironCoreTests.LiveReviewTests testDecisionUsesOnlyDisplayedRepositoryNumberAndFullHead]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.LiveReviewTests testDuplicateDecisionShowsOriginalOutcomeAndRejectsMissingOrUnknownActions]' started.
+Test Case '-[MaironCoreTests.LiveReviewTests testDuplicateDecisionShowsOriginalOutcomeAndRejectsMissingOrUnknownActions]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.LiveReviewTests testNeedsDecisionIsExplicitAndLegacyCardsFailClosed]' started.
+Test Case '-[MaironCoreTests.LiveReviewTests testNeedsDecisionIsExplicitAndLegacyCardsFailClosed]' passed (0.000 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[MaironCoreTests.MorningBriefTests testCurrentBriefIncludesOnlyExplicitRequestsCompletedWorkAndLocalDecisions]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testCurrentBriefIncludesOnlyExplicitRequestsCompletedWorkAndLocalDecisions]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testIndependentReadCursorsDoNotHideOtherOriginOrOpenRequests]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testIndependentReadCursorsDoNotHideOtherOriginOrOpenRequests]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testLastConfirmedDataIsMarkedStaleAndNotChangedIntoAnEmptyResult]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testLastConfirmedDataIsMarkedStaleAndNotChangedIntoAnEmptyResult]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testLoadingUnavailableAndVerifiedEmptyRemainDistinct]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testLoadingUnavailableAndVerifiedEmptyRemainDistinct]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testSectionsCapRowsAndReportAdditionalCount]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testSectionsCapRowsAndReportAdditionalCount]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testWorkAndReviewAcknowledgementsUseIndependentCursors]' started.
+Test Case '-[MaironCoreTests.MorningBriefTests testWorkAndReviewAcknowledgementsUseIndependentCursors]' passed (0.000 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Case '-[MaironCoreTests.PairingTests testPairingChecksOnlyListAndDistinguishesEmptyFromFailure]' started.
+Test Case '-[MaironCoreTests.PairingTests testPairingChecksOnlyListAndDistinguishesEmptyFromFailure]' passed (0.007 seconds).
+Test Case '-[MaironCoreTests.PairingTests testPairingConsumesOnceAndRejectsExpiredOrInvalidSetup]' started.
+Test Case '-[MaironCoreTests.PairingTests testPairingConsumesOnceAndRejectsExpiredOrInvalidSetup]' passed (0.002 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.009 (0.009) seconds
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTapDoesNotBindToNewHead]' started.
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTapDoesNotBindToNewHead]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTypedDecisionDoesNotBindToNewHead]' started.
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTypedDecisionDoesNotBindToNewHead]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testTapRecordsDisplayedRevision]' started.
+Test Case '-[MaironCoreTests.ReviewQueueTests testTapRecordsDisplayedRevision]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testTypedActionRecordsDisplayedRevision]' started.
+Test Case '-[MaironCoreTests.ReviewQueueTests testTypedActionRecordsDisplayedRevision]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testUnrecognizedTextDoesNotRecordADecision]' started.
+Test Case '-[MaironCoreTests.ReviewQueueTests testUnrecognizedTextDoesNotRecordADecision]' passed (0.000 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnAnswerArrivingLaterLeavesTheSentItemStaleButAnswered]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnAnswerArrivingLaterLeavesTheSentItemStaleButAnswered]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnsweredNeedsTheReplyItemNotJustTheSentTurn]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnsweredNeedsTheReplyItemNotJustTheSentTurn]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testBackoffGrowsOnFailureAndResetsOnSuccess]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testBackoffGrowsOnFailureAndResetsOnSuccess]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testBeforePagingFromTheNewestPageReachesTheOldestWithNoGapOrRepeat]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testBeforePagingFromTheNewestPageReachesTheOldestWithNoGapOrRepeat]' passed (0.005 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testCorrelatedOutgoingNeedsVisibleContentOrAnAuthoritativeRetraction]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testCorrelatedOutgoingNeedsVisibleContentOrAnAuthoritativeRetraction]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testCursorAheadOfTheRelayResetsTheCache]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testCursorAheadOfTheRelayResetsTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testDecodeRejectsMalformedPages]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testDecodeRejectsMalformedPages]' passed (0.006 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEarlierPagesPrependWithoutTouchingTheNewCursorOrOverwritingFresherItems]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testEarlierPagesPrependWithoutTouchingTheNewCursorOrOverwritingFresherItems]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeDropsTheCacheAndReloadsFromTheNewestPage]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeDropsTheCacheAndReloadsFromTheNewestPage]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeOnANewestPageReplacesTheCache]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeOnANewestPageReplacesTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testGoldenPageDecodesEveryItemShape]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testGoldenPageDecodesEveryItemShape]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testHandedOffDraftIsCoveredByItsRealHeaderRow]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testHandedOffDraftIsCoveredByItsRealHeaderRow]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testLateEditOnAnOldRowIsDeliveredWithoutNewRows]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testLateEditOnAnOldRowIsDeliveredWithoutNewRows]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testLocalTurnIsCoveredOnceTheServerHasIt]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testLocalTurnIsCoveredOnceTheServerHasIt]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testNewerPagesDoNotChangeWhetherEarlierHistoryExists]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testNewerPagesDoNotChangeWhetherEarlierHistoryExists]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyAnOldRelaysInvalidOperationFallsBack]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyAnOldRelaysInvalidOperationFallsBack]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyVisibleCorrelatedIncomingAnswerReplacesCachedContent]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyVisibleCorrelatedIncomingAnswerReplacesCachedContent]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOrderIsTimestampThenGUID]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testOrderIsTimestampThenGUID]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testPersistenceKeepsTheNewest500AndReanchorsOlderHistory]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testPersistenceKeepsTheNewest500AndReanchorsOlderHistory]' passed (0.009 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testPlaceholderIsReplacedByTheRealItemInEitherOrder]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testPlaceholderIsReplacedByTheRealItemInEitherOrder]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testReactionsFollowTheReEmittedTarget]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testReactionsFollowTheReEmittedTarget]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testReEmittedItemReplacesEditsAndTombstones]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testReEmittedItemReplacesEditsAndTombstones]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRelayRestartWithANewEpochReloadsInsteadOfMixingConversations]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testRelayRestartWithANewEpochReloadsInsteadOfMixingConversations]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRequestsFollowTheCursorsAndDrainAHasMoreBacklogFirst]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testRequestsFollowTheCursorsAndDrainAHasMoreBacklogFirst]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testResetPageReplacesTheCache]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testResetPageReplacesTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRestartConvergesToTheFreshLoad]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testRestartConvergesToTheFreshLoad]' passed (0.004 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testSamePageTwiceAndOverlappingPagesNeverDuplicate]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testSamePageTwiceAndOverlappingPagesNeverDuplicate]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testStaleFlagFollowsTheLatestForwardPage]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testStaleFlagFollowsTheLatestForwardPage]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadMediaRequestUsesTheItemGUID]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadMediaRequestUsesTheItemGUID]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadRequestBody]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadRequestBody]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testTwoStoresWithDifferentPageSizesEqualTheSinglePassResult]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testTwoStoresWithDifferentPageSizesEqualTheSinglePassResult]' passed (0.066 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testUncorrelatedTombstoneKeepsOnlySameEpochOutgoingGUIDIdentity]' started.
+Test Case '-[MaironCoreTests.ThreadStoreTests testUncorrelatedTombstoneKeepsOnlySameEpochOutgoingGUIDIdentity]' passed (0.000 seconds).
+	 Executed 34 tests, with 0 failures (0 unexpected) in 0.101 (0.107) seconds
+	 Executed 72 tests, with 0 failures (0 unexpected) in 0.138 (0.150) seconds
+	 Executed 72 tests, with 0 failures (0 unexpected) in 0.138 (0.151) seconds

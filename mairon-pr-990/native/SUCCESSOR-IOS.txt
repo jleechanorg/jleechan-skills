@@ -1,0 +1,14 @@
+Retained source: RECOVERY.log
+Full original SHA-256 (not published): d3ca20e204200285a0aee2d7b35386e7c7bc9f8589005c0d0f168cefebd7e624
+exit = 0
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+    /Applications/Xcode-26.6.app/Contents/Developer/usr/bin/xcodebuild test -project $Q/source/mairon/Mairon.xcodeproj -scheme Mairon -destination id=$SIM -derivedDataPath $Q/dd -resultBundlePath $Q/RECOVERY.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES "-only-testing:MaironUITests/ConversationUITests/testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier" "-only-testing:MaironUITests/ConversationUITests/testRelayDowngradeKeepsLatestSyncedConversation"
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' started.
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' passed (29.039 seconds).
+Test Case '-[MaironUITests.ConversationUITests testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier]' started.
+Test Case '-[MaironUITests.ConversationUITests testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier]' passed (18.663 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 47.702 (47.705) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 47.702 (47.706) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 47.702 (47.707) seconds
+** TEST SUCCEEDED **

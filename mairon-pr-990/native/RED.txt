@@ -1,0 +1,10 @@
+Retained source: RED3.log
+Full original SHA-256 (not published): 4174f4ffefc45eab286ce2d79da8dc6e18edc7bc9b193fde961c14a9080f7357
+exit = 65
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+    /Applications/Xcode-26.6.app/Contents/Developer/usr/bin/xcodebuild test -project $Q/source/mairon/Mairon.xcodeproj -scheme Mairon -destination id=$SIM -derivedDataPath $Q/dd -resultBundlePath $Q/RED3.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES "-only-testing:MaironUITests/ConversationUITests/testRelayDowngradeKeepsLatestSyncedConversation"
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' started.
+$Q/source/mairon/UITests/ConversationUITests.swift:332: error: -[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation] : XCTAssertEqual failed: ("XCTWaiterResult(rawValue: 1)") is not equal to ("XCTWaiterResult(rawValue: 2)") - An unsupported history response must not drop already-synced rows and fall back to old local turns
+Test Case '-[MaironUITests.ConversationUITests testRelayDowngradeKeepsLatestSyncedConversation]' failed (16.697 seconds).
+** TEST FAILED **

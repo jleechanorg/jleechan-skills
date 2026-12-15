@@ -1,0 +1,12 @@
+Retained source: VIDEO.log
+Full original SHA-256 (not published): 4bc6b69cf13266e3f38add441212435918b89544bbba91dc9edc83e3e43f368d
+exit = 0
+Exact selected log lines; scratch path and simulator ID replaced by $Q and $SIM. Unrelated log lines omitted.
+
+    /Applications/Xcode-26.6.app/Contents/Developer/usr/bin/xcodebuild test -project $Q/source/mairon/Mairon.xcodeproj -scheme Mairon -destination id=$SIM -derivedDataPath $Q/dd -resultBundlePath $Q/VIDEO.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES "-only-testing:MaironUITests/ConversationUITests/testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier"
+Test Case '-[MaironUITests.ConversationUITests testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier]' started.
+Test Case '-[MaironUITests.ConversationUITests testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier]' passed (17.889 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 17.889 (17.890) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 17.889 (17.891) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 17.889 (17.891) seconds
+** TEST SUCCEEDED **
