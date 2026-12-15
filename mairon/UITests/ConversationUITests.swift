@@ -118,12 +118,13 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false, thread: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
         if chatLinks { app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1" }
+        if thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "1" }
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -184,8 +185,24 @@ final class ConversationUITests: XCTestCase {
         }
     }
 
+    func testChatIsFirstAndSelectedOnLaunch() {
+        let app = fixtureApp("populated", lanes: true)
+        let tabs = app.tabBars.firstMatch.buttons
+        XCTAssertEqual(tabs.allElementsBoundByIndex.map(\.label), ["Chat", "Queue", "Cards", "History"])
+        XCTAssertTrue(tabs["Chat"].isSelected)
+        XCTAssertTrue(app.buttons["lane-recipient-header"].waitForExistence(timeout: 5))
+        snap("chat-first-launch")
+        openTab(app, "Queue")
+        XCTAssertTrue(tabs["Queue"].isSelected)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tabs["Chat"].waitForExistence(timeout: 10))
+        XCTAssertTrue(tabs["Chat"].isSelected)
+    }
+
     func testQueueCountsOnlyExplicitHumanDecisions() {
         let app = fixtureApp("populated")
+        openTab(app, "Queue")
         let header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (1)")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Needs your decision (2)")).firstMatch.exists)
@@ -195,6 +212,7 @@ final class ConversationUITests: XCTestCase {
     func testTrackedTileOpensListInPopulatedAndEmptyStates() {
         for state in ["populated", "empty", "offline", "stale"] {
             let app = fixtureApp(state)
+            openTab(app, "Queue")
             let tile = app.buttons["tracked-work-tile"]
             XCTAssertTrue(tile.waitForExistence(timeout: 5), state)
             tile.tap()
@@ -248,6 +266,23 @@ final class ConversationUITests: XCTestCase {
         snap("chat-tappable-links")
     }
 
+    func testSyncedChatLinkOpensOnlyWhenTapped() {
+        let app = fixtureApp("populated", lanes: true, chatLinks: true, thread: true)
+        openTab(app, "Chat")
+        let syncedRow = app.descendants(matching: .any)["thread-item-fx-link-reply"].firstMatch
+        let reply = syncedRow.buttons["https://example.invalid/reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let truncated = app.staticTexts["Truncated https://example.invalid/truncated"].firstMatch
+        XCTAssertTrue(truncated.exists)
+        XCTAssertFalse(app.buttons["https://example.invalid/truncated"].exists)
+        let receipt = app.staticTexts["chat-link-open-receipt"]
+        XCTAssertEqual(receipt.label, "No link opened")
+        reply.tap()
+        expectation(for: NSPredicate(format: "label == %@", "https://example.invalid/reply"), evaluatedWith: receipt)
+        waitForExpectations(timeout: 5)
+        snap("chat-synced-tappable-link")
+    }
+
     func testStartTrackedTaskWorkerSelectionAndStatus() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
@@ -268,6 +303,32 @@ final class ConversationUITests: XCTestCase {
         snap("tracked-task-form")
         submit.tap()
         XCTAssertTrue(label(app, "supervisor-submit-status").contains("HTTPS origin"))
+    }
+
+    func testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        func text(_ value: String) -> XCUIElement { app.staticTexts[value].firstMatch }
+        XCTAssertTrue(text("Typed directly in Messages").waitForExistence(timeout: 10))
+        XCTAssertTrue(text("Sent from another device").exists)
+        XCTAssertTrue(text("Question sent by Mairon").exists)
+        XCTAssertTrue(text("Answer from Instinct").exists)
+        XCTAssertTrue(text("Message unsent").exists)
+        XCTAssertTrue(text("Edited").exists)
+        let chips = app.descendants(matching: .any)["thread-reactions-fx-external"].firstMatch
+        XCTAssertTrue(chips.exists)
+        XCTAssertTrue(chips.label.contains("2"), chips.label)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Typed directly in Messages")).count, 1)
+        XCTAssertFalse(text("Earlier note typed on my phone").exists)
+        snap("thread-newest")
+        let earlier = app.buttons["thread-load-earlier"]
+        XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+        earlier.tap()
+        XCTAssertTrue(text("Earlier note typed on my phone").waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Earlier message from my watch").exists)
+        XCTAssertFalse(app.buttons["thread-load-earlier"].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Typed directly in Messages")).count, 1)
+        snap("thread-earlier")
     }
 
     private func openPlus(_ app: XCUIApplication) {

@@ -9,7 +9,7 @@ CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
 SERVER="$DESKTOP_DIR/server.py"
 DIST="$DESKTOP_DIR/dist"
-PORTRAIT="$MAIRON_DIR/Assets.xcassets/MaironPortrait.imageset/Portrait.png"
+PORTRAIT="$MAIRON_DIR/Assets.xcassets/AppIcon.appiconset/Icon.png"
 
 for required in "$SERVER" "$DIST" "$PORTRAIT" "$SCRIPT_DIR/Mairon.swift"; do
   if [[ ! -e "$required" ]]; then

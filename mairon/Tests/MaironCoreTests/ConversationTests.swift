@@ -3,6 +3,36 @@ import XCTest
 @testable import MaironCore
 
 final class ConversationTests: XCTestCase {
+    func testLaneDecodesOptionalAccountNameAndEmail() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["lanes": [
+            ["id": "dot", "name": "Dot", "kind": "dot", "online": true,
+             "account_name": "Example Dot", "account_email": "dot@example.invalid"],
+            ["id": "assistant", "name": "Assistant", "kind": "https", "online": true,
+             "account_name": "Example Assistant"],
+            ["id": "linux", "name": "Linux", "kind": "https", "online": false]
+        ]])
+        let lanes = try InstinctChatClient.decodeLanes(data)
+        XCTAssertEqual(lanes[0].accountName, "Example Dot")
+        XCTAssertEqual(lanes[0].accountEmail, "dot@example.invalid")
+        XCTAssertEqual(lanes[0].accountLabel, "Example Dot · dot@example.invalid")
+        XCTAssertEqual(lanes[1].accountLabel, "Example Assistant")
+        XCTAssertNil(lanes[1].accountEmail)
+        XCTAssertNil(lanes[2].accountName)
+        XCTAssertNil(lanes[2].accountEmail)
+        XCTAssertNil(lanes[2].accountLabel)
+        // The cached destination list keeps the labels across launches.
+        let cached = try JSONDecoder().decode([ChatLane].self, from: JSONEncoder().encode(lanes))
+        XCTAssertEqual(cached, lanes)
+    }
+
+    func testSendsGoThroughTheRelayWheneverItIsReachable() {
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: false, hasAttachments: false), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: true, hasReply: true, hasAttachments: true), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: false, hasAttachments: false), .messagesHandoff)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: true, hasAttachments: false), .relay)
+        XCTAssertEqual(InstinctMessageHandoff.route(relayOnline: false, hasReply: false, hasAttachments: true), .relay)
+    }
+
     func testDuplicateCommandStaysOneRowUntilAccepted() {
         var chat = Conversation()
         chat.enqueue(id: "command-1", text: "Run fixtures")
@@ -134,6 +164,8 @@ final class ConversationTests: XCTestCase {
             let body = try XCTUnwrap(parts.queryItems?.first(where: { $0.name == "body" })?.value)
             XCTAssertEqual(body.components(separatedBy: "\n").first, "MAIRON \(id)")
             XCTAssertTrue(body.contains("MAIRON \(id) | <your reply>"))
+            XCTAssertEqual(body.components(separatedBy: "\n").count, 7, "five-line header, blank line, then the message")
+            XCTAssertTrue(body.hasSuffix("\n\nStatus?"))
         }
         for id in ["id\nother", "id\rother", "id\u{0085}other", "id\u{2028}other",
                    "id\u{2029}other", "id|other", "id\u{0001}other"] {

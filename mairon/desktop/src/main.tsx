@@ -21,7 +21,13 @@ import {
   PanelLeft,
   AlertCircle,
 } from "lucide-react";
-import { chat, media, work } from "./api";
+import {
+  chat,
+  cmuxWorkspaces,
+  media,
+  saveCmuxWorkspaces,
+  work,
+} from "./api";
 import {
   active,
   cardKey,
@@ -32,12 +38,13 @@ import {
   type Snapshot,
   type Attachment,
 } from "./model";
+import type { CmuxWorkspace, CmuxWorkspaceSnapshot } from "./api";
 import Chat from "./Chat";
 import "./style.css";
 
 const nav = [
-  { name: "Queue", icon: Inbox },
   { name: "Chat", icon: MessageCircle },
+  { name: "Queue", icon: Inbox },
   { name: "Cards", icon: Layers3 },
   { name: "History", icon: History },
 ] as const;
@@ -56,6 +63,184 @@ const when = (at: number) =>
     hour: "numeric",
     minute: "2-digit",
   });
+
+const unavailableStatus = (reason: CmuxWorkspace["reason"]) =>
+  reason === "timeout"
+    ? "Status unavailable · cmux did not respond"
+    : reason === "unsupported_response"
+      ? "Status unavailable · cmux returned an unsupported status"
+      : reason === "busy"
+        ? "Status unavailable · too many cmux refreshes are running"
+        : "Status unavailable · cmux is unreachable";
+
+function CmuxWorkspaceSection({
+  snapshot,
+  onSave,
+}: {
+  snapshot: CmuxWorkspaceSnapshot;
+  onSave: (items: Array<{ id: string; label: string }>, revision: number) => Promise<boolean>;
+}) {
+  const [managing, setManaging] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [label, setLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [clockNow, setClockNow] = useState(Date.now());
+  const settingsBlocked = snapshot.config_state === "error" ||
+    snapshot.state === "config_error" || snapshot.state === "authorization_changed";
+  const rows = snapshot.workspaces ?? [];
+  const nextFreshExpiry = rows.reduce((earliest, row) => {
+    if (row.status_state !== "fresh" || row.status_observed_at === null) return earliest;
+    const expiresAt = (row.status_observed_at + 30) * 1000;
+    return expiresAt > clockNow ? Math.min(earliest, expiresAt) : earliest;
+  }, Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    if (!Number.isFinite(nextFreshExpiry)) return;
+    const timer = window.setTimeout(
+      () => setClockNow(Date.now()),
+      Math.max(0, nextFreshExpiry - Date.now() + 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextFreshExpiry]);
+
+  async function replace(items: Array<{ id: string; label: string }>) {
+    if (settingsBlocked || snapshot.config_revision === null || saving) return false;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const result = await saveCmuxWorkspaces(snapshot.config_revision, items);
+      if (result.error === "configuration_changed") {
+        setSaveError("Authorization changed elsewhere. Refresh cmux status before editing.");
+        return false;
+      }
+      if (result.config_state !== "ready") throw new Error("Configuration could not be saved.");
+      return await onSave(
+        result.workspaces ?? items,
+        result.config_revision ?? (snapshot.config_revision ?? 0) + 1,
+      );
+    } catch (error) {
+      setSaveError((error as Error).message || "Configuration could not be saved.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addWorkspace() {
+    const id = workspaceId.trim().toLowerCase();
+    const name = label.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) || !name) {
+      setSaveError("Enter a cmux workspace UUID and a label.");
+      return;
+    }
+    if (rows.some((row) => row.id === id)) {
+      setSaveError("That workspace is already authorized.");
+      return;
+    }
+    if (rows.length >= 16) {
+      setSaveError("Mairon can authorize up to 16 cmux workspaces.");
+      return;
+    }
+    if (await replace([...rows.map(({ id, label }) => ({ id, label })), { id, label: name }])) {
+      setWorkspaceId("");
+      setLabel("");
+    }
+  }
+
+  async function removeWorkspace(id: string) {
+    await replace(rows.filter((row) => row.id !== id).map(({ id: rowId, label: name }) => ({ id: rowId, label: name })));
+  }
+
+  return (
+    <section className="cmux-section" aria-labelledby="cmux-workspaces-heading">
+      <div className="cmux-heading">
+        <div>
+          <h2 id="cmux-workspaces-heading">cmux workspaces</h2>
+          <p className="muted">Workspace names are stored locally for work you explicitly authorize. Read-only activity only: branch, latest activity and whether it needs attention. No terminal text or commands. This is separate from supervisor jobs and human decisions.</p>
+        </div>
+        <button
+          className="link"
+          aria-label="Manage cmux workspace access"
+          aria-expanded={managing}
+          aria-controls="cmux-workspace-settings"
+          disabled={settingsBlocked}
+          onClick={() => { setManaging(!managing); setSaveError(""); }}
+        >
+          {managing ? "Done" : "Manage access"}
+        </button>
+      </div>
+
+      {snapshot.state === "loading" && <p role="status">Loading cmux workspace status…</p>}
+      {snapshot.state === "offline" && <p role="status" className="alert">cmux status could not be refreshed. Previously verified rows are marked stale.</p>}
+      {snapshot.state === "authorization_changed" && <p role="status" className="alert">Workspace authorization changed during refresh. Refresh status before continuing.</p>}
+      {(snapshot.config_state === "error" || snapshot.state === "config_error") && <p role="status" className="alert">Local cmux authorization settings could not be read. Reload Mairon before editing this list.</p>}
+      {!settingsBlocked && (snapshot.state === "unconfigured" || (snapshot.state === "empty" && rows.length === 0)) && (
+        <p className="empty">No cmux workspaces are authorized.</p>
+      )}
+
+      {rows.length > 0 && (
+        <div className="cmux-workspace-list">
+          {rows.map((row) => {
+            const expired = row.status_state === "fresh" && row.status_observed_at !== null &&
+              clockNow / 1000 - row.status_observed_at > 30;
+            const stateText = row.status_state === "fresh" && !expired
+              ? `CMUX status · ${row.status ?? "unavailable"}`
+              : row.status_state === "stale" && row.status
+                ? `Stale · last status ${row.status} · refresh failed`
+                : expired && row.status
+                  ? `Stale · last status ${row.status} · refresh required`
+                  : unavailableStatus(row.reason);
+            const checkedAt = row.status_observed_at === null
+              ? ""
+              : ` Last successful status check ${when(row.status_observed_at)}.`;
+            return (
+              <article className="cmux-workspace" key={row.id} aria-label={`CMUX workspace ${row.label}`}>
+                <div className="cmux-workspace__main">
+                  <strong>{row.label}</strong>
+                  <small>{row.id}</small>
+                  <span role="status" aria-label={`CMUX workspace ${row.label}. ${stateText}.${checkedAt}`}>
+                    {stateText}
+                  </span>
+                  {row.status_state !== "unavailable" && (
+                    <small>
+                      Branch {row.branch ?? "unknown"} · Latest activity{" "}
+                      {row.latest_activity_at ? when(row.latest_activity_at) : "unknown"}
+                    </small>
+                  )}
+                  {row.status_observed_at !== null && (
+                    <small>Last successful status check {when(row.status_observed_at)}</small>
+                  )}
+                </div>
+                {managing && !settingsBlocked && (
+                  <button className="link" aria-label={`Remove ${row.label}`} disabled={saving} onClick={() => void removeWorkspace(row.id)}>
+                    Remove
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {managing && !settingsBlocked && (
+        <div id="cmux-workspace-settings" className="cmux-settings">
+          <label>
+            Workspace ID
+            <input aria-label="cmux workspace ID" value={workspaceId} onChange={(event) => setWorkspaceId(event.currentTarget.value)} placeholder="cmux workspace UUID" autoComplete="off" />
+          </label>
+          <label>
+            Display label
+            <input aria-label="Workspace label" value={label} onChange={(event) => setLabel(event.currentTarget.value)} placeholder="Build workspace" maxLength={80} />
+          </label>
+          <button className="primary" disabled={saving} onClick={() => void addWorkspace()}>
+            {saving ? "Saving…" : "Authorize workspace"}
+          </button>
+          {saveError && <p role="alert" className="alert">{saveError}</p>}
+        </div>
+      )}
+    </section>
+  );
+}
 function Preview({
   lane,
   id,
@@ -110,10 +295,10 @@ function Preview({
   );
 }
 const choices = [
+  { label: "Portrait", src: "/portrait.png" },
   { label: "Ribbon", src: "/icons/ribbon.png" },
   { label: "Forged M", src: "/icons/forge.png" },
   { label: "Decision Stack", src: "/icons/stack.png" },
-  { label: "Portrait", src: "/portrait.png" },
 ];
 function App() {
   const [icon, setIcon] = useState(
@@ -138,7 +323,7 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const [page, go] = useState<Page>("Queue"),
+  const [page, go] = useState<Page>(nav[0].name),
     [selected, select] = useState<Display>(),
     [brief, catchUp] = useState(false);
   const [data, set] = useState<Snapshot>({
@@ -147,6 +332,13 @@ function App() {
       errors: [],
     }),
     [jobs, list] = useState<Job[]>([]);
+  const [cmuxSnapshot, setCmuxSnapshot] = useState<CmuxWorkspaceSnapshot>({
+    config_state: "unconfigured",
+    state: "loading",
+    config_revision: 0,
+    observed_at: 0,
+    workspaces: [],
+  });
   const [jobState, setJobState] = useState<"loading" | "ready" | "stale" | "offline">("loading");
   const hasJobSnapshot = useRef(false);
   const [cardState, setCardState] = useState<"loading" | "ready" | "partial" | "stale" | "offline">("loading");
@@ -163,6 +355,7 @@ function App() {
       JSON.parse(localStorage.getItem("mairon.read.byJob") || "{}"),
     );
   const clock = useRef(0),
+    cmuxClock = useRef(0),
     [ok, online] = useState(false);
   const [pinned, pin] = useState<{
     id: string;
@@ -174,6 +367,7 @@ function App() {
   );
   async function refresh() {
     const t = ++clock.current;
+    const cmuxRequest = ++cmuxClock.current;
     setSync(true);
     const errors: string[] = [];
     await Promise.all([
@@ -218,6 +412,22 @@ function App() {
           if (t !== clock.current) return;
           setJobState(hasJobSnapshot.current ? "stale" : "offline");
           errors.push("The work supervisor is offline.");
+        }),
+      cmuxWorkspaces(true)
+        .then((snapshot) => {
+          if (t === clock.current && cmuxRequest === cmuxClock.current) setCmuxSnapshot(snapshot);
+        })
+        .catch(() => {
+          if (t !== clock.current || cmuxRequest !== cmuxClock.current) return;
+          setCmuxSnapshot((previous) => ({
+            ...previous,
+            state: "offline",
+            workspaces: previous.workspaces.map((row) => ({
+              ...row,
+              status_state: row.status === null ? "unavailable" : "stale",
+              reason: "cmux_unavailable",
+            })),
+          }));
         }),
     ]);
     if (t === clock.current) {
@@ -278,6 +488,46 @@ function App() {
       report("Acceptance unconfirmed. Retry uses the same saved request ID.");
     } finally {
       busy(false);
+    }
+  }
+  async function reloadCmuxAfterAuthorization(items: Array<{ id: string; label: string }>, revision: number) {
+    const request = ++cmuxClock.current;
+    const previousRows = new Map(cmuxSnapshot.workspaces.map((row) => [row.id, row]));
+    const savedRows = items.map((item) => {
+      const previous = previousRows.get(item.id);
+      return previous ? { ...previous, label: item.label } : {
+        ...item,
+        status: null,
+        status_state: "unavailable" as const,
+        status_observed_at: null,
+        reason: "cmux_unavailable" as const,
+      };
+    });
+    setCmuxSnapshot((previous) => ({
+      ...previous,
+      config_state: "ready",
+      state: "loading",
+      config_revision: revision,
+      workspaces: savedRows,
+    }));
+    try {
+      const snapshot = await cmuxWorkspaces(true);
+      if (request !== cmuxClock.current) return false;
+      setCmuxSnapshot(snapshot);
+      return snapshot.config_state === "ready" && snapshot.state !== "authorization_changed";
+    } catch {
+      if (request === cmuxClock.current) {
+        setCmuxSnapshot((previous) => ({
+          ...previous,
+          state: "offline",
+          workspaces: previous.workspaces.map((row) => ({
+            ...row,
+            status_state: row.status === null ? "unavailable" : "stale",
+            reason: "cmux_unavailable",
+          })),
+        }));
+      }
+      return false;
     }
   }
   async function decide(card: Card, a: "approve" | "request changes") {
@@ -535,6 +785,7 @@ function App() {
             <button
               key={name}
               aria-label={name}
+              aria-current={page === name ? "page" : undefined}
               onClick={() => navigate(name)}
               style={{
                 borderRadius: 12,
@@ -639,6 +890,10 @@ function App() {
                       </View>
                     ))}
                   </View>
+                  <CmuxWorkspaceSection
+                    snapshot={cmuxSnapshot}
+                    onSave={reloadCmuxAfterAuthorization}
+                  />
                   <button className="catchup" onClick={() => catchUp(true)}>
                     <Clock3 size={17} />
                     <b>Catch up</b>

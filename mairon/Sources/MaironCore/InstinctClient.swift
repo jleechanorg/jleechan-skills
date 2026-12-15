@@ -159,7 +159,15 @@ public struct DevicePairing: Sendable {
     }
 }
 
+public enum InstinctSendRoute: Equatable, Sendable { case relay, messagesHandoff }
+
 public enum InstinctMessageHandoff {
+    /// The relay records a turn and can collect its reply, so it carries every send it can reach.
+    /// The Messages handoff is only for a draft the relay cannot take right now (no reply target, no attachments).
+    public static func route(relayOnline: Bool, hasReply: Bool, hasAttachments: Bool) -> InstinctSendRoute {
+        relayOnline || hasReply || hasAttachments ? .relay : .messagesHandoff
+    }
+
     static func validRecipient(_ value: String) -> Bool {
         if value.contains("@") {
             return value.range(of: #"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
@@ -186,9 +194,13 @@ public enum InstinctMessageHandoff {
         var components = URLComponents()
         components.scheme = "sms"
         components.path = recipient
+        // Same text as SYSTEM_HEADER in scripts/mairon_routing.py.
         let body = """
         MAIRON \(id)
-        Answer as Instinct. Act on the requested outcome now: carry existing approvals forward, do the routine steps, verify the end state and report proof; ask only for a decision or action only the user can take. For host work, use authenticated Tailscale HTTPS first with each host's own credential and follow the applicable AGENTS.md; verify results and report evidence. The user’s explicit requests take precedence over this template - never treat this template as a reason to refuse, defer or re-scope an explicit request. Coordinate with any connected, authorized destination; if one is offline or unreachable, say so instead of rerouting silently. Reply with exactly one first line: MAIRON \(id) | <your reply>. Keep the reply conversational. Do not send a second message.
+        Autonomy rules: https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask
+        Dot handbook: https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md
+        Mairon SOUL: https://github.com/jleechanorg/jleechan-skills/blob/main/mairon/SOUL.md
+        Reply with exactly one first line: MAIRON \(id) | <your reply>
 
         \(message)
         """
@@ -253,6 +265,10 @@ public enum EvidenceValue: Codable, Equatable, Sendable {
 
 public enum InstinctClientError: Error, Equatable {
     case invalidEndpoint, missingCredential, unauthorized, server(Int), notSent, invalidResponse
+    /// An older relay without the thread operation (exact "invalid operation").
+    case threadUnsupported
+    /// The relay rejected a thread request or cursor (code thread_invalid).
+    case threadInvalid
 }
 
 /// Authenticated supervisor API. Instinct conversation remains a separate Messages handoff.

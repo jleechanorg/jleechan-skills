@@ -164,6 +164,14 @@
   color: var(--chat-muted);
   font-size: 11px;
 }
+.chat-lane__account {
+  color: var(--chat-muted);
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat-presence {
   align-self: flex-end;
   color: #718079;

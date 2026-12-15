@@ -12,15 +12,20 @@ from unittest.mock import patch
 
 from mairon.desktop.server import (
     MAX_CHAT_REQUEST,
+    CmuxReadError,
+    CmuxWorkspaceStore,
     MAX_MEDIA_UPLOAD,
     ServerConfigurationError,
     create_handler,
+    cmux_read_argv,
+    read_cmux_activity,
     read_private_value,
 )
 
 CHAT_BEARER = "c" * 40
 WORK_BEARER = "w" * 40
 WORK_ORIGIN = "https://work.example.test:8443"
+OTHER_WORKSPACE = "00000000-0000-4000-8000-0000000000ff"
 
 
 class FakeChat:
@@ -241,6 +246,8 @@ class MaironDesktopServerTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(raw), {"ok": True, "echo": "[redacted]"})
         self.assertNotIn("Set-Cookie", headers)
+
+
         self.assertNotIn("Cookie", headers)
         self.assertNotIn("Access-Control-Allow-Origin", headers)
 
@@ -567,6 +574,275 @@ class MaironDesktopServerTests(unittest.TestCase):
         origin.chmod(0o600)
         with self.assertRaises(ServerConfigurationError):
             read_private_value(origin, kind="origin")
+
+
+class MaironCmuxWorkspaceTests(unittest.TestCase):
+    cmux_error = None
+
+    def cmux_activity(self, ids):
+        if self.cmux_error:
+            raise CmuxReadError(self.cmux_error)
+        return {
+            item: {"branch": "feature/x", "latest_activity_at": 1700000000, "attention": "needs_attention"}
+            for item in ids
+        } | {OTHER_WORKSPACE: {"branch": "other", "latest_activity_at": 1, "attention": "clear"}}
+
+    def setUp(self):
+        self.cmux_error = None
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.dist = root / "dist"
+        self.dist.mkdir()
+        (self.dist / "index.html").write_text("Mairon")
+        self.config = root / "private" / "workspaces.json"
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(
+                self.dist,
+                CHAT_BEARER,
+                WORK_ORIGIN,
+                WORK_BEARER,
+                cmux_config_path=self.config,
+                cmux_reader=lambda ids: self.cmux_activity(ids),
+            ),
+        )
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    @property
+    def port(self):
+        return self.server.server_port
+
+    def request(self, method, path, body=None, *, origin=True, fetch_site="same-origin", client_header=True):
+        connection = http.client.HTTPConnection("localhost", self.port, timeout=4)
+        headers = {"Host": f"localhost:{self.port}"}
+        if origin:
+            headers["Origin"] = f"http://localhost:{self.port}"
+        if method == "GET" and path.startswith("/v1/cmux"):
+            if fetch_site is not None:
+                headers["Sec-Fetch-Site"] = fetch_site
+            if client_header:
+                headers["X-Mairon-Client"] = "desktop"
+        if method == "POST":
+            headers.update(
+                {
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(body or b"{}")),
+                    "X-Mairon-Client": "desktop",
+                    "Sec-Fetch-Site": "same-origin",
+                }
+            )
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        value = response.read()
+        headers = dict(response.getheaders())
+        status = response.status
+        connection.close()
+        return status, headers, value
+
+    def authorize(self, entries, expected_revision=0, *, origin=True):
+        body = json.dumps(
+            {
+                "op": "authorize",
+                "expected_revision": expected_revision,
+                "workspaces": entries,
+            }
+        ).encode()
+        return self.request("POST", "/v1/cmux", body, origin=origin)
+
+    def read_status(self, *, force=True):
+        suffix = "?refresh=1" if force else ""
+        return self.request("GET", "/v1/cmux" + suffix)
+
+    def test_unconfigured_and_valid_empty_are_distinct_and_no_cmux_call_occurs(self):
+        status, headers, body = self.read_status()
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "unconfigured")
+        self.assertEqual(result["state"], "unconfigured")
+        self.assertEqual(result["workspaces"], [])
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        status, _, body = self.authorize([])
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_revision"], 1)
+        status, _, body = self.read_status()
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "ready")
+        self.assertEqual(result["state"], "empty")
+        self.assertEqual(result["workspaces"], [])
+
+    def test_config_authorization_and_status_are_scoped_and_no_store(self):
+        authorized = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        status, _, body = self.authorize([authorized])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["config_revision"], 1)
+        status, headers, body = self.read_status()
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        result = json.loads(body)
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(len(result["workspaces"]), 1)
+        row = result["workspaces"][0]
+        self.assertEqual((row["id"], row["label"]), (authorized["id"], "Build"))
+        self.assertEqual(row["status_state"], "fresh")
+        self.assertEqual((row["branch"], row["attention"]), ("feature/x", "needs_attention"))
+        self.assertEqual(row["latest_activity_at"], 1700000000)
+        self.assertIsNone(row["reason"])
+        self.assertIsInstance(result["observed_at"], int)
+        self.assertEqual(row["status_observed_at"], result["observed_at"])
+        self.assertNotIn(OTHER_WORKSPACE, body.decode())
+        self.assertNotIn(str(self.config), body.decode())
+        self.assertNotIn("terminal", body.decode().lower())
+
+    def test_cmux_read_failure_marks_rows_unavailable_without_losing_authorization(self):
+        authorized = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        self.authorize([authorized])
+        self.cmux_error = "timeout"
+        result = json.loads(self.read_status()[2])
+        self.assertEqual(result["state"], "partial")
+        row = result["workspaces"][0]
+        self.assertEqual((row["label"], row["status_state"], row["reason"]), ("Build", "unavailable", "timeout"))
+        self.assertIsNone(row["branch"])
+
+    def test_cmux_feed_runs_only_allowlisted_read_commands_and_returns_only_activity_fields(self):
+        wanted = "00000000-0000-4000-8000-000000000001"
+        calls = []
+
+        def spy(argv):
+            calls.append(list(argv))
+            if argv == cmux_read_argv("workspace-list"):
+                return json.dumps({"workspaces": [
+                    {"id": wanted.upper(), "title": "TITLE-LEAK", "latest_conversation_message": "TEXT-LEAK",
+                     "latest_submitted_message": "TEXT-LEAK", "latest_submitted_at": "2026-12-14T18:32:03.756Z"},
+                    {"id": OTHER_WORKSPACE, "title": "other", "latest_submitted_at": "2026-12-14T18:32:03Z"},
+                ]})
+            if argv == cmux_read_argv("list-notifications"):
+                return json.dumps([
+                    {"workspace_id": wanted.upper(), "is_read": True, "body": "BODY-LEAK"},
+                    {"workspace_id": OTHER_WORKSPACE, "is_read": False, "body": "BODY-LEAK"},
+                ])
+            return "tab=x\ngit_branch=main\nstatus_count=1\n  claude_code=TEXT-LEAK\nlog_count=0\n"
+
+        result = read_cmux_activity([wanted], spy)
+        self.assertEqual(list(result), [wanted])
+        self.assertEqual(result[wanted]["attention"], "clear")
+        self.assertEqual(result[wanted]["branch"], "main")
+        self.assertNotIn("LEAK", json.dumps(result))
+        allowed = {
+            ("--json", "workspace", "list"),
+            ("--json", "list-notifications"),
+            ("sidebar-state", "--workspace", wanted),
+        }
+        self.assertEqual({tuple(call) for call in calls}, allowed)
+        mutating = {"set-status", "clear-status", "status", "notify", "rpc", "workspace.status.get", "send", "close"}
+        self.assertFalse(mutating & {token for call in calls for token in call})
+
+    def test_cmux_read_argv_refuses_anything_outside_the_allowlist(self):
+        for command, identifier in (("set-status", ""), ("rpc", ""), ("sidebar-state", "not-a-uuid"), ("sidebar-state", "--x")):
+            with self.assertRaises(CmuxReadError):
+                cmux_read_argv(command, identifier)
+
+    def test_cmux_feed_rejects_unexpected_shapes(self):
+        with self.assertRaises(CmuxReadError):
+            read_cmux_activity(["00000000-0000-4000-8000-000000000001"], lambda _argv: "[]")
+        with self.assertRaises(CmuxReadError):
+            read_cmux_activity(["00000000-0000-4000-8000-000000000001"], lambda _argv: "not json")
+
+    def test_cmux_status_read_rejects_cross_site_or_unmarked_gets(self):
+        self.assertEqual(
+            self.request("GET", "/v1/cmux?refresh=1", origin=False,
+                         fetch_site="cross-site", client_header=False)[0],
+            403,
+        )
+        self.assertEqual(
+            self.request("GET", "/v1/cmux?refresh=1", client_header=False)[0],
+            403,
+        )
+        self.assertEqual(self.request("GET", "/v1/cmux?refresh=1", fetch_site="cross-site")[0], 403)
+        # macOS 13's WKWebView may omit Fetch Metadata; loopback Origin and the
+        # custom client header remain required in that compatibility case.
+        self.assertEqual(
+            self.request("GET", "/v1/cmux?refresh=1", fetch_site=None, client_header=True)[0],
+            200,
+        )
+
+    def test_configuration_revision_is_serialized_across_store_instances(self):
+        first = CmuxWorkspaceStore(self.config)
+        second = CmuxWorkspaceStore(self.config)
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def replace(store, label):
+            barrier.wait()
+            try:
+                store.replace(0, [{"id": "00000000-0000-4000-8000-000000000001", "label": label}])
+                outcomes.append((label, "saved"))
+            except Exception as error:
+                outcomes.append((label, type(error).__name__))
+
+        threads = [
+            threading.Thread(target=replace, args=(first, "First")),
+            threading.Thread(target=replace, args=(second, "Second")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=3)
+            self.assertFalse(thread.is_alive())
+        self.assertCountEqual([outcome for _, outcome in outcomes], ["saved", "CmuxRevisionConflict"])
+        result = CmuxWorkspaceStore(self.config).snapshot()
+        self.assertEqual(result["workspaces"][0]["label"], next(label for label, state in outcomes if state == "saved"))
+
+    def test_second_store_observes_revocation_before_returning_rows(self):
+        first = CmuxWorkspaceStore(self.config)
+        second = CmuxWorkspaceStore(self.config)
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        first.replace(0, [entry])
+        self.assertEqual(second.snapshot()["workspaces"][0]["id"], entry["id"])
+        first.replace(1, [])
+        self.assertEqual(second.snapshot()["workspaces"], [])
+
+    def test_config_revision_prevents_stale_settings_write_and_bad_origin(self):
+        entry = {"id": "00000000-0000-4000-8000-000000000001", "label": "Build"}
+        status, _, _ = self.authorize([entry])
+        self.assertEqual(status, 200)
+        status, _, _ = self.authorize([], expected_revision=0)
+        self.assertEqual(status, 409)
+        status, _, _ = self.authorize([], expected_revision=1, origin=False)
+        self.assertEqual(status, 403)
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["workspaces"][0]["id"], entry["id"])
+
+    def test_configuration_error_cannot_be_replaced_from_partial_state(self):
+        self.config.parent.mkdir(mode=0o700)
+        self.config.write_text("not json")
+        self.config.chmod(0o600)
+        status, _, body = self.read_status()
+        result = json.loads(body)
+        self.assertEqual(result["config_state"], "error")
+        self.assertEqual(result["state"], "config_error")
+        status, _, _ = self.authorize([], expected_revision=0)
+        self.assertEqual(status, 409)
+
+    def test_symlink_allowlist_fails_closed(self):
+        self.config.parent.mkdir(mode=0o700)
+        target = self.config.parent / "target.json"
+        target.write_text('{"revision":1,"workspaces":[]}')
+        target.chmod(0o600)
+        self.config.symlink_to(target)
+        status, _, body = self.read_status()
+        self.assertEqual(json.loads(body)["config_state"], "error")
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":

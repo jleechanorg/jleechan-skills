@@ -291,6 +291,25 @@ class Destinations:
         except KeyError as exc:
             raise BridgeError("requested destination is not configured") from exc
 
+    def account_label(self, lane):
+        """Optional display name/email, read only from machine-local destinations.json."""
+
+        def clean(value, limit):
+            if isinstance(value, str) and 0 < len(value.strip()) <= limit:
+                return value.strip() if value.strip().isprintable() else None
+
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        raw = data.get(lane["id"]) if isinstance(data, dict) else None
+        raw = raw if isinstance(raw, dict) else {}
+        label = {
+            "account_name": clean(raw.get("account_name"), 120),
+            "account_email": clean(raw.get("account_email"), 254),
+        }
+        return {k: v for k, v in label.items() if v}
+
     def client(self, lane, factory=None):
         if lane["kind"] == "dot":
             return DotLane(self.state, lane)
@@ -883,6 +902,7 @@ def create_handler(
             "multiple_attachments": multiple_attachments,
             "attachment_kinds": attachment_kinds,
             "threaded_replies": threaded_replies,
+            **destinations.account_label(lane),
         }
 
     def public_turn(item):
