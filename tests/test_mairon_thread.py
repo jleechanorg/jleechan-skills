@@ -242,6 +242,38 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_duplicate_dispatch_candidates_mark_the_turn_ambiguous(self):
+        self.turn(T1, "Deploy the release")
+        self.header_row(T1, text="Deploy the release")
+        self.header_row(T1, text="Deploy the release")
+        self.chat.msg(f"MAIRON {T1} | the answer")
+        self.serve()
+        items = self.thread()["items"]
+        bound = next(i for i in items if i["turn"] and i["turn"].get("id") == T1)
+        self.assertTrue(bound["turn"].get("ambiguous"), "two indistinguishable candidates: parent is ambiguous")
+        twin = next(i for i in items if i["origin"] == "external")
+        self.assertIsNone(twin["turn"], "the other candidate stays fully visible and flat")
+        answer = next(i for i in items if i["turn"] and i["turn"].get("answers") == T1)
+        self.assertEqual(answer["text"], "the answer", "reply association is unaffected")
+
+    def test_single_candidate_parent_is_not_marked_ambiguous(self):
+        self.turn(T1, "Deploy the release")
+        self.header_row(T1, text="Deploy the release")
+        self.serve()
+        bound = next(i for i in self.thread()["items"] if i["turn"] and i["turn"].get("id") == T1)
+        self.assertNotIn("ambiguous", bound["turn"])
+
+    def test_remembered_guid_pick_is_marked_ambiguous_when_candidates_differ(self):
+        self.turn(T1, "Deploy the release")
+        self.header_row(T1, text="Deploy the release")
+        _, second = self.header_row(T1, text="Deploy the release")
+        self.ledger["instinct:" + T1]["message_guid"] = second
+        self.serve()
+        bound = next(i for i in self.thread()["items"] if i["turn"] and i["turn"].get("id") == T1)
+        self.assertEqual(bound["guid"], second)
+        self.assertTrue(bound["turn"].get("ambiguous"),
+                        "a remembered pick among duplicates is not an unambiguous parent")
+
     def test_unknown_header_and_retried_send_stay_external_and_unstripped(self):
         self.turn(T1, "hi")
         self.header_row(T1)

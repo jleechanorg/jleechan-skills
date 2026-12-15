@@ -15,6 +15,17 @@ final class ThreadStoreTests: XCTestCase {
                    stale: stale, reset: reset, epoch: epoch)
     }
 
+    func testAmbiguousTurnFlagDecodesAndDefaultsOff() throws {
+        let json = """
+        {"guid":"g","ts":1700000000000,"from_me":true,"text":"x","reply_to":null,"reactions":[],
+         "attachments":[],"edited":false,"retracted":false,"origin":"mairon",
+         "turn":{"id":"0a1b2c3d-0000-4000-8000-000000000009","state":"replied","answers":null,"ambiguous":true}}
+        """
+        let item = try JSONDecoder().decode(ThreadItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.turn?.ambiguous, true)
+        XCTAssertNil(self.item("g2", 2, origin: "mairon", turn: ThreadTurnRef(id: "t", state: "replied")).turn?.ambiguous)
+    }
+
     func testGoldenPageDecodesEveryItemShape() throws {
         let json = """
         {"epoch":"abc123","next_after":"v3:42:00112233445566ff","prev_before":"v3:3:00112233445566ff",

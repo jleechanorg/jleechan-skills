@@ -177,7 +177,7 @@ class Index:
 
 def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
-    header_of, reply_of, answers = {}, {}, {}
+    header_of, reply_of, answers, ambiguous = {}, {}, {}, set()
     for key, turn in ledger.items():
         if not key.startswith("instinct:") or not isinstance(turn, dict):
             continue
@@ -187,13 +187,19 @@ def correlate(index, ledger):
         pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
         if pick:
             header_of[pick[1]] = uuid
+            # Grouping needs an independently unambiguous parent: exactly one
+            # candidate and the bound row is it. Duplicates or a remembered pick
+            # among several stay marked so the client leaves the reply flat.
+            if not (len(headers) == 1 and headers[0][1] == pick[1]):
+                ambiguous.add(uuid)
         replies = index.replies.get(uuid, [])
         stored = turn.get("reply_guid")
         pick = next((r for r in replies if r[1] == stored), None) or min(replies, default=None)
         if pick:
             reply_of[pick[1]] = uuid
             answers[pick[1]] = pick[3]
-    return {"header_of": header_of, "reply_of": reply_of, "answers": answers}
+    return {"header_of": header_of, "reply_of": reply_of, "answers": answers,
+            "ambiguous": ambiguous}
 
 
 def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
@@ -228,6 +234,8 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
             item["text"] = None if row["retracted"] else turn.get("text")
             item["attachments"] = item["attachments"] + follow.get(guid, [])
             item["turn"] = {"id": uuid, "state": turn.get("state"), "answers": None}
+            if uuid in canon["ambiguous"]:
+                item["turn"]["ambiguous"] = True
             updates.setdefault("instinct:" + uuid, {})["message_guid"] = guid
         elif reply_uuid and not row["from_me"] and row["peer"] and ("instinct:" + reply_uuid) in ledger:
             turn = ledger["instinct:" + reply_uuid]

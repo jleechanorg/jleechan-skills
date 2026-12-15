@@ -609,6 +609,27 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
     }
 
+    func testOwnerReplyAssociationSurvivesRelaunchAndReadback() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept",
+                                                                  "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString.lowercased()])
+        openTab(app, "Chat")
+        let reply = app.buttons["reply-incoming"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        reply.tap()
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("answer in thread")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 10),
+                      "owner reply survives relaunch")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2,
+                       "owner reply stays nested under its original after synced readback")
+    }
+
     func testSyncedInstinctReplyGroupsUnderOriginalTurn() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
@@ -638,6 +659,18 @@ final class ConversationUITests: XCTestCase {
         let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
         XCTAssertLessThan(question, answer, "reply stays under its original after relaunch")
         XCTAssertLessThan(answer, between, "reply stays ahead of the later unrelated message after relaunch")
+    }
+
+    func testAmbiguousParentKeepsReplyFlatAndVisible() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_THREAD": "ambiguous-parent"])
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Answer to the twin"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Question with twin"].exists, "ambiguous parent stays visible")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "2 replies in thread")).count, 0)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "1 reply in thread")).count, 1,
+                       "only the unambiguous pair groups")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "thread-history-child").count, 1,
+                       "the ambiguous answer is not nested")
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {

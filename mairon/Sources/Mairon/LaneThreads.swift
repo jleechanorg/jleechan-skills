@@ -257,7 +257,7 @@ struct LaneThreads: View {
             }
         }
         #endif
-        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
+        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain", includeAmbiguous: fixture == "ambiguous-parent") }
     }
 
     // Disposable, explicitly flagged XCUITest transport. It never creates a network client.
@@ -577,13 +577,25 @@ struct LaneThreads: View {
     /// even when other messages arrived between them. Orphans keep their flat position.
     private func historyLayout(_ rows: [ThreadItem], anchors: [String: LaneMessage]) -> [HistoryEntry] {
         var parentIndex: [String: Int] = [:]
+        var ambiguousParents: Set<String> = []
         for (index, row) in rows.enumerated() where row.fromMe && row.origin == "mairon" {
-            if let id = row.turn?.id { parentIndex[id] = index }
+            guard let id = row.turn?.id, row.turn?.ambiguous != true else {
+                if let id = row.turn?.id { ambiguousParents.insert(id) }
+                continue
+            }
+            if parentIndex[id] != nil {
+                // Duplicate turn id: no unambiguous parent, so nothing groups under it.
+                ambiguousParents.insert(id)
+                parentIndex[id] = nil
+            } else {
+                parentIndex[id] = index
+            }
         }
         var childrenOf: [Int: [ThreadItem]] = [:]
         var childGUIDs: Set<String> = []
         for (index, row) in rows.enumerated() where !row.fromMe {
-            guard let answers = row.turn?.answers, let parent = parentIndex[answers], parent != index else { continue }
+            guard let answers = row.turn?.answers, !ambiguousParents.contains(answers),
+                  let parent = parentIndex[answers], parent != index else { continue }
             childrenOf[parent, default: []].append(row)
             childGUIDs.insert(row.guid)
         }
@@ -1122,7 +1134,8 @@ struct LaneThreads: View {
         defer { refreshing = false }
         if let fixture = Self.uiFixtureLanes {
             if origin.isEmpty {
-                origin = "https://ui-fixture-\(Self.outgoingRegressionRun ?? UUID().uuidString.lowercased()).invalid"
+                let fixtureSession = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SESSION"]
+                origin = "https://ui-fixture-\(Self.outgoingRegressionRun ?? fixtureSession ?? UUID().uuidString.lowercased()).invalid"
                 for lane in fixture {
                     messagesByLane[lane.id] = Self.outgoingRegressionRun == nil ? [] : loadMessages(laneID: lane.id)
                 }
@@ -1133,7 +1146,7 @@ struct LaneThreads: View {
                 }
                 if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_REPLY_THREAD"] == "1" {
                     let target = ChatReplyTarget(lane: "instinct", kind: "reply_id", id: "fixture-reply-1")
-                    messagesByLane["instinct"] = [
+                    let replySeed: [LaneMessage] = [
                         LaneMessage(id: UUID(), laneID: "instinct", text: "Parent question", createdAt: Date(timeIntervalSinceNow: -60),
                                     delivery: .replied, reply: "Parent answer", replyMedia: [],
                                     messageID: "fixture-msg-1", replyID: "fixture-reply-1"),
@@ -1145,6 +1158,11 @@ struct LaneThreads: View {
                                     messageID: "fixture-msg-3", replyID: nil,
                                     inReplyTo: ReplyDraft(target: target, label: "Parent answer", revision: nil))
                     ]
+                    // Merge persisted session sends so a fixture relaunch keeps them, like the real store.
+                    let seededMsgIDs = Set(replySeed.compactMap(\.messageID))
+                    messagesByLane["instinct"] = replySeed + loadMessages(laneID: "instinct").filter {
+                        $0.messageID.map { !seededMsgIDs.contains($0) } ?? true
+                    }
                 }
                 if Self.chatLinkFixture {
                     messagesByLane["instinct"] = [LaneMessage(
@@ -1719,7 +1737,17 @@ private enum UIFixtureThread {
         origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
     )
 
-    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool) -> ThreadPage {
+    // A parent the relay marked ambiguous, plus its answer: must render flat, never nested.
+    private static let ambiguousParent = ThreadItem(guid: "fx-ambig-parent", ts: base + 16_500, fromMe: true,
+                                                    text: "Question with twin", origin: "mairon",
+                                                    turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000009",
+                                                                        state: "replied", ambiguous: true))
+    private static let ambiguousAnswer = ThreadItem(guid: "fx-ambig-answer", ts: base + 16_600,
+                                                    text: "Answer to the twin",
+                                                    turn: ThreadTurnRef(state: "replied",
+                                                                        answers: "0a1b2c3d-0000-4000-8000-000000000009"))
+
+    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool, includeAmbiguous: Bool = false) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1728,6 +1756,7 @@ private enum UIFixtureThread {
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
             let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : [])
+                + (includeAmbiguous ? [ambiguousParent, ambiguousAnswer] : [])
             return ThreadPage(items: items, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }
