@@ -449,4 +449,202 @@ final class ConversationUITests: XCTestCase {
         chooseLane(app, "Linux orchestrator")
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
     }
+
+    func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
+        checkOutgoingBubble(mixed: false)
+    }
+
+    func testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent() {
+        checkOutgoingBubble(mixed: true)
+    }
+
+    func testUncorrelatedRetractionRemovesMixedOutgoingBubbleAcrossRelaunch() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-retract-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let text = "Disposable outgoing visibility fixture"
+        let bubbles = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText(text)
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(bubbles.firstMatch.waitForExistence(timeout: 5))
+        step.tap()
+        step.tap()
+        XCTAssertEqual(bubbles.count, 1, "incomplete matching row leaves local attachment bubble")
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertEqual(bubbles.count, 0, "same-GUID retraction removes local fallback")
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "unsent row must not claim it is awaiting reply")
+        snap("uncorrelated-retraction")
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertEqual(bubbles.count, 0, "relaunch cannot resurrect unsent text")
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "unsent row must not claim it is awaiting reply")
+        snap("uncorrelated-retraction-relaunch")
+    }
+
+    func testCorrelatedPendingRetractionDoesNotShowSentFooter() {
+        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Sent · awaiting reply")
+    }
+
+    func testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain() {
+        checkCorrelatedLedgerRetraction(state: "uncertain", forbidden: "Delivery uncertain")
+    }
+
+    private func checkCorrelatedLedgerRetraction(state: String, forbidden: String) {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-\(state)-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let body = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable outgoing visibility fixture"))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(body.firstMatch.waitForExistence(timeout: 5))
+        step.tap()
+        step.tap()
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists, "correlated tombstone is shown")
+        XCTAssertEqual(body.count, 0, "unsent body stays hidden")
+        snap("correlated-\(state)-tombstone")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", forbidden)).count, 0,
+                       "correlated tombstone has no \(state) delivery footer")
+    }
+
+    func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
+        checkIndependentReplyVisibility(retainsAfterRetraction: false)
+    }
+
+    func testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer() {
+        checkIndependentReplyVisibility(retainsAfterRetraction: true)
+    }
+
+    private func checkIndependentReplyVisibility(retainsAfterRetraction: Bool) {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased()
+            + (retainsAfterRetraction ? "-retain-reply-mixed" : "-dupe-reply-mixed")
+        app.launch()
+        openTab(app, "Chat")
+        let step = app.buttons["outgoing-fixture-step"]
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let reply = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable reply"))
+        let oldText = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable outgoing visibility fixture"))
+        let localMedia = app.staticTexts.matching(NSPredicate(format: "label == %@", "Fixture Reply Attachment"))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        step.tap()
+        XCTAssertEqual(reply.count, 1, "cached reply first")
+        XCTAssertEqual(localMedia.count, 1, "cached reply owns its attachment metadata")
+        snap("reply-01-local-fallback")
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 2 · sends 1")
+        if retainsAfterRetraction {
+            XCTAssertEqual(oldText.count, 0, "unsent content and its old quote are both hidden")
+            XCTAssertEqual(reply.count, 1, "outgoing unsend cannot remove the cached incoming reply")
+            XCTAssertEqual(localMedia.count, 1, "outgoing unsend keeps cached incoming reply media")
+            snap("reply-02-after-tombstone")
+            app.terminate()
+            app.launch()
+            openTab(app, "Chat")
+            XCTAssertTrue(step.waitForExistence(timeout: 5))
+            XCTAssertEqual(oldText.count, 0, "relaunch cannot restore a quote of unsent text")
+            XCTAssertEqual(reply.count, 1, "cached incoming reply survives relaunch")
+            XCTAssertEqual(localMedia.count, 1, "cached incoming reply media survives relaunch")
+            snap("reply-03-relaunch")
+            step.tap()
+            XCTAssertEqual(reply.count, 1, "canonical incoming answer replaces the fallback exactly once")
+            XCTAssertEqual(localMedia.count, 0, "canonical replacement removes cached media duplicate")
+            XCTAssertEqual(oldText.count, 0, "canonical answer does not restore unsent content")
+            XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+            snap("reply-04-canonical-only")
+        } else {
+            XCTAssertEqual(reply.count, 1, "canonical incoming reply must not duplicate the local one")
+            XCTAssertEqual(localMedia.count, 0, "complete canonical reply supersedes local reply attachment")
+            XCTAssertGreaterThan(oldText.count, 0, "outgoing attachment fallback stays independently visible")
+            let outgoingFile = app.staticTexts["fixture.txt"]
+            XCTAssertTrue(outgoingFile.exists, "outgoing local file remains visible")
+            XCTAssertLessThan(outgoingFile.frame.midY, reply.firstMatch.frame.midY,
+                              "the outgoing message must precede its canonical answer")
+            snap("reply-02-no-duplicate")
+        }
+    }
+
+    private func checkOutgoingBubble(mixed: Bool) {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + (mixed ? "-mixed" : "")
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let text = "Disposable outgoing visibility fixture"
+        let priorIncoming = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable incoming before reset"))
+        let resumedIncoming = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable incoming after resume"))
+        let bubbles = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText(text)
+        app.buttons["lane-send"].tap()
+        func check(_ label: String, _ stage: Int) {
+            XCTAssertEqual(step.label, "Fixture stage \(stage) · sends 1", "no resend: \(label)")
+            snap("outgoing-\(label)")
+            XCTAssertEqual(bubbles.count, 1, "one visible outgoing bubble: \(label)")
+            if stage >= 3 { XCTAssertEqual(priorIncoming.count, 1, "same-chat incoming history survives: \(label)") }
+            if stage == 5 { XCTAssertEqual(resumedIncoming.count, 1, "new incoming on resume appears exactly once") }
+        }
+        XCTAssertTrue(bubbles.firstMatch.waitForExistence(timeout: 5), "optimistic row before refresh")
+        check("01-ack", 0)
+        step.tap()
+        check("02-empty-stale", 1)
+        step.tap()
+        check("03-matching-uuid-blank", 2)
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "blank relay row does not duplicate delivery status")
+        step.tap()
+        check("04-canonical-and-answer", 3)
+        step.tap()
+        check("05-same-epoch-reset-empty", 4)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        check("06-relaunch-before-rehydrate", 4)
+        step.tap()
+        check("07-rehydrated-no-duplicate", 5)
+        step.tap()
+        check("08-delayed-incomplete-canonical-row", 6)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        check("09-relaunch-after-delayed-incomplete-canonical-row", 6)
+    }
 }

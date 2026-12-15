@@ -189,6 +189,106 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertFalse(onlyReply.covers(turn: id), "an answer alone does not stand in for the sent turn")
     }
 
+    func testCorrelatedOutgoingNeedsVisibleContentOrAnAuthoritativeRetraction() {
+        let id = UUID()
+        let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "pending")
+        var store = ThreadStore()
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, origin: "mairon", turn: turn)]), kind: .newest)
+        XCTAssertTrue(store.covers(turn: id))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, text: "Sent", origin: "mairon", turn: turn)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 1))
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, retracted: true, origin: "mairon", turn: turn)]), kind: .after)
+        XCTAssertTrue(store.retractedOutgoing(turn: id))
+        XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 1))
+    }
+
+    func testUncorrelatedTombstoneKeepsOnlySameEpochOutgoingGUIDIdentity() throws {
+        let id = UUID()
+        let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "pending")
+        let partial = ThreadItem(guid: "out", ts: 1, fromMe: true, text: "Header", origin: "mairon", turn: turn)
+        let tombstone = ThreadItem(guid: "out", ts: 1, fromMe: true, retracted: true)
+        var seed = ThreadStore()
+        seed.apply(page([partial]), kind: .newest)
+        XCTAssertFalse(seed.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 1))
+        var unrelated = seed
+        unrelated.apply(page([ThreadItem(guid: "other", ts: 1, fromMe: true, retracted: true)]), kind: .after)
+        XCTAssertFalse(unrelated.retractedOutgoing(turn: id))
+        var inbound = seed
+        inbound.apply(page([ThreadItem(guid: "out", ts: 1, retracted: true)]), kind: .after)
+        XCTAssertFalse(inbound.retractedOutgoing(turn: id))
+        var crossEpoch = seed
+        crossEpoch.apply(page([tombstone], epoch: "different"), kind: .newest)
+        XCTAssertFalse(crossEpoch.retractedOutgoing(turn: id))
+        for reset in [false, true] {
+            var store = seed
+            store.apply(page([tombstone], reset: reset), kind: .after)
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "same-GUID authoritative retraction")
+            XCTAssertNil(store.items.first?.text, "must not restore the unsent body")
+            XCTAssertNil(store.items.first?.turn?.state, "must not copy the prior delivery status")
+            store = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "persisted authoritative retraction")
+            store.apply(page([partial]), kind: .after)
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "delayed page must not undo unsend")
+        }
+    }
+
+    func testOnlyVisibleCorrelatedIncomingAnswerReplacesCachedContent() {
+        let id = UUID()
+        let answer = ThreadTurnRef(answers: id.uuidString.lowercased())
+        var store = ThreadStore()
+        store.apply(page([ThreadItem(guid: "not-answer", ts: 1, fromMe: true, text: "outgoing", turn: answer),
+                          ThreadItem(guid: "in", ts: 2, turn: answer)]), kind: .newest)
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        store.apply(page([ThreadItem(guid: "in", ts: 2, text: "reply", turn: answer)]), kind: .after)
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        let file = ThreadItemAttachment(id: "reply-file", kind: "file", name: "reply.txt")
+        store.apply(page([ThreadItem(guid: "in", ts: 2, text: "reply", attachments: [file], turn: answer)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: UUID(), hasText: true, attachmentCount: 1))
+        store.apply(page([ThreadItem(guid: "in", ts: 2, retracted: true, turn: answer)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1), "do not resurrect a retracted incoming answer")
+    }
+
+    func testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments() throws {
+        let id = UUID()
+        let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "replied")
+        let attachment = ThreadItemAttachment(id: "file", kind: "file", name: "fixture.txt")
+        var store = ThreadStore()
+        let complete = ThreadItem(guid: "out", ts: 1, fromMe: true, text: "Settled", attachments: [attachment], origin: "mairon", turn: turn)
+        let partial = ThreadItem(guid: "out", ts: 1, fromMe: true, origin: "mairon", turn: turn)
+        store.apply(page([complete]), kind: .newest)
+        store.apply(page([partial]), kind: .after)
+        XCTAssertEqual(store.items, [complete])
+        store.apply(page([partial], reset: true), kind: .after)
+        XCTAssertEqual(store.items, [complete])
+        store = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+        XCTAssertEqual(store.items, [complete])
+        let tombstone = ThreadItem(guid: "out", ts: 1, fromMe: true, retracted: true, origin: "mairon", turn: turn)
+        store.apply(page([tombstone]), kind: .after)
+        store.apply(page([complete]), kind: .after)
+        XCTAssertEqual(store.items, [tombstone])
+        store.apply(page([partial], epoch: "different"), kind: .newest)
+        XCTAssertEqual(store.items, [partial], "no carryover across relay identity")
+    }
+
+    func testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors() throws {
+        var store = ThreadStore()
+        let own = item("out", 100)
+        let incoming = ThreadItem(guid: "in", ts: 200, text: "Reply")
+        store.apply(page([own, incoming], after: "v3:20:0011223344556677"), kind: .newest)
+        XCTAssertEqual(store.apply(page([], reset: true), kind: .after), .restarted)
+        let restored = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+        XCTAssertEqual(restored.items, [own, incoming])
+        XCTAssertEqual(restored.nextRequest().kind, .newest)
+        var next = restored
+        next.apply(page([ThreadItem(guid: "new", ts: 300, text: "New reply")]), kind: .newest)
+        XCTAssertEqual(next.items.map(\.guid), ["out", "in", "new"])
+        next.apply(page([], epoch: "different"), kind: .after)
+        XCTAssertTrue(next.isEmpty)
+    }
+
     func testAnsweredNeedsTheReplyItemNotJustTheSentTurn() {
         let id = UUID()
         let key = id.uuidString.lowercased()

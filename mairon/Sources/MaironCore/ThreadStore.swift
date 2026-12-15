@@ -226,11 +226,46 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     public var isEmpty: Bool { byGUID.isEmpty }
 
-    /// True when the store holds an item for the Mairon turn, so a local copy of that turn is redundant.
+    /// Correlation alone does not mean the relay has enough information to render a bubble.
     public func covers(turn id: UUID) -> Bool {
         let key = id.uuidString.lowercased()
         return byGUID.values.contains { $0.turn?.id?.lowercased() == key }
     }
+
+    /// Only a visible outgoing row can replace the optimistic bubble. A retraction is an
+    /// authoritative replacement, so the old text must not reappear in its place.
+    public func coversVisibleOutgoing(turn id: UUID, hasText: Bool, attachmentCount: Int) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { item in
+            guard item.fromMe, item.origin == "mairon", item.turn?.id?.lowercased() == key else { return false }
+            if item.retracted { return true }
+            let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (!hasText || !text.isEmpty) && item.attachments.count >= attachmentCount
+                && (!text.isEmpty || !item.attachments.isEmpty)
+        }
+    }
+
+    /// An explicit outgoing tombstone must remove any local text, even if its reply isn't cached.
+    public func retractedOutgoing(turn id: UUID) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains {
+            $0.fromMe && $0.origin == "mairon" && $0.retracted && $0.turn?.id?.lowercased() == key
+        }
+    }
+
+    /// An incoming relay answer replaces cached text/media only when it can render them.
+    public func coversVisibleIncomingAnswer(turn id: UUID, hasText: Bool, attachmentCount: Int) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { item in
+            guard !item.fromMe, item.turn?.answers?.lowercased() == key else { return false }
+            if item.retracted { return true }
+            let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (!hasText || !text.isEmpty) && item.attachments.count >= attachmentCount
+                && (!text.isEmpty || !item.attachments.isEmpty)
+        }
+    }
+
+    public func isRetracted(guid: String) -> Bool { byGUID[guid]?.retracted == true }
 
     /// True when the store holds a message, without sorting the whole conversation.
     public func contains(guid: String) -> Bool { byGUID[guid] != nil }
@@ -277,11 +312,19 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind) -> ThreadApplyResult {
         var kind = kind
+        // A same-chat populated reset can reissue an incomplete representation of a
+        // previously rendered row. Preserve matching known fields, not old missing rows.
+        let resetSnapshot = page.reset && kind == .after && epoch == page.epoch ? byGUID : [:]
         if let epoch, epoch != page.epoch {
             clear()
             guard kind == .newest else { return .restarted }
         }
         if page.reset && kind == .after {
+            if page.items.isEmpty, epoch == page.epoch {
+                // No replacement snapshot yet. Restart the cursor, not the visible conversation.
+                invalidateCursors()
+                return .restarted
+            }
             clear()
             kind = .newest
         }
@@ -289,7 +332,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         for item in page.items {
             // An older page never overwrites what a later delivery already updated.
             if kind == .before, byGUID[item.guid] != nil { continue }
-            byGUID[item.guid] = item
+            let key = (item.turn?.id?.lowercased()).map { Self.placeholderPrefix + $0 }
+            let previous = byGUID[item.guid] ?? resetSnapshot[item.guid]
+                ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
+            byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
         }
         dropSettledPlaceholders()
         switch kind {
@@ -310,7 +356,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return .applied
     }
 
-    /// Forget everything cached, e.g. after the relay rejects a cursor.
+    /// A rejected cursor is not a new conversation. Keep what was displayed until identity
+    /// is confirmed or replaced by the next newest page.
+    public mutating func invalidateCursors() {
+        after = nil
+        before = nil
+        hasEarlier = false
+        moreWaiting = false
+        stale = true
+    }
+
+    /// A different epoch is a different conversation: don't carry the old cache across.
     public mutating func clear() {
         self = ThreadStore()
     }
@@ -323,6 +379,31 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         copy.before = nil
         copy.hasEarlier = true
         return copy
+    }
+
+    private static func preserveKnownOutgoingContent(_ item: ThreadItem, from previous: ThreadItem?) -> ThreadItem {
+        guard let previous, item.fromMe, previous.fromMe, previous.origin == "mairon",
+              let previousID = previous.turn?.id else { return item }
+        // A real relay tombstone can lose the header that established its turn ID.
+        // Carry forward only verified same-GUID identity from this epoch, never the unsent body.
+        if item.retracted, item.origin == "external", item.turn == nil,
+           item.guid == previous.guid, !item.isPlaceholder, UUID(uuidString: previousID) != nil {
+            return ThreadItem(guid: item.guid, ts: item.ts, fromMe: true, text: item.text,
+                              replyTo: item.replyTo, reactions: item.reactions, attachments: item.attachments,
+                              edited: item.edited, retracted: true, origin: "mairon", turn: ThreadTurnRef(id: previousID),
+                              truncated: item.truncated)
+        }
+        guard item.origin == "mairon", item.turn?.id?.lowercased() == previousID.lowercased() else { return item }
+        if item.retracted { return item }
+        // A delayed same-epoch snapshot is not an undo of an authoritative unsend.
+        if previous.retracted { return previous }
+        let hasText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let text = hasText ? item.text : previous.text
+        let attachments = item.attachments.count >= previous.attachments.count ? item.attachments : previous.attachments
+        guard text != item.text || attachments != item.attachments else { return item }
+        return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: text,
+                          replyTo: item.replyTo, reactions: item.reactions, attachments: attachments,
+                          edited: item.edited, origin: item.origin, turn: item.turn, truncated: item.truncated)
     }
 
     private mutating func dropSettledPlaceholders() {
