@@ -107,6 +107,14 @@ final class AttentionDeviceAdaptersTests: XCTestCase {
         let binding = UUID()
         let original = try await store.activate(binding: binding)
         var current = try await store.activate(binding: binding)
+        // Check activation before any later save has a chance to rotate the token.
+        do {
+            try await store.save(original)
+            XCTFail("reactivating the same binding accepted the prior activation before a new save")
+        } catch {
+            XCTAssertEqual(error as? AttentionDeviceStore.Error, .staleSnapshot)
+        }
+
         let attempt = UUID()
         XCTAssertTrue(try current.recordAlertAttempt(attempt))
         try await store.save(current)
