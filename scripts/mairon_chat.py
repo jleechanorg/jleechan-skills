@@ -1232,6 +1232,8 @@ def create_handler(
                                             {"error": "Destination does not support these attachment types",
                                              "not_sent": True, "id": identifier, "lane": lane_id},
                                         )
+                                    # Owner request: up to 20 on a capable route;
+                                    # reject over the freshly advertised cap before dispatch.
                                     limit = attachment_limit(caps, https=lane["kind"] == "https")
                                     if uploads and len(uploads) > limit:
                                         return self.respond(

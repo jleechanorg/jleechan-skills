@@ -103,6 +103,8 @@ enum ThreadAttachmentStore {
     }
 
     static func uploads(_ attachments: [ThreadAttachment], scope: AttachmentScope) throws -> [ChatUpload] {
+        // Owner request: up to 20 attachments; enforce the destination's
+        // negotiated per-message cap before import/send.
         guard !attachments.isEmpty, attachments.count <= 20 else { throw AttachmentImportError.invalidFile }
         var total = 0
         for attachment in attachments {

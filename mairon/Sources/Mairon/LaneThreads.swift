@@ -942,6 +942,8 @@ struct LaneThreads: View {
         if lane.attachments != true || draftAttachments.contains(where: { lane.attachmentKinds?.contains($0.kind) == false }) {
             return "Remove unsupported attachments to send to \(lane.name)."
         }
+        // Owner request: up to 20 attachments; enforce the destination's
+        // negotiated per-message cap before import/send.
         guard draftAttachments.count > lane.attachmentLimit else { return nil }
         return "\(lane.name) accepts up to \(lane.attachmentLimit) attachments per message. Remove extra items to send."
     }
@@ -1090,6 +1092,8 @@ struct LaneThreads: View {
         let next = current + batch
         guard origin == scope.origin,
               let lane = lanes.first(where: { $0.id == scope.laneID }),
+              // Owner request: up to 20 attachments; enforce the destination's
+              // negotiated per-message cap before import/send.
               next.count <= lane.attachmentLimit else {
             for file in batch { ThreadAttachmentStore.remove(file, scope: scope) }
             if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "Couldn’t add these attachments to this recipient." }
@@ -1288,6 +1292,8 @@ struct LaneThreads: View {
             var uploads: [ChatUpload] = []
             if !item.files.isEmpty {
                 guard let lane = lanes.first(where: { $0.id == item.laneID }),
+                      // Owner request: up to 20 attachments; enforce the destination's
+                      // negotiated per-message cap before import/send.
                       item.files.count <= lane.attachmentLimit,
                       item.files.allSatisfy({ lane.attachmentKinds?.contains($0.kind) != false }) else {
                     update(item.id, laneID: item.laneID) {

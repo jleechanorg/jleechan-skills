@@ -25,6 +25,8 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         case accountEmail = "account_email"
     }
 
+    // Owner request: up to 20 attachments on a capable route; decode the
+    // advertised HTTPS cap and retain legacy limits otherwise.
     public var attachmentLimit: Int {
         guard attachments == true else { return 0 }
         guard multipleAttachments == true, kind != "imessage" else { return 1 }
@@ -182,6 +184,7 @@ public struct InstinctChatClient: Sendable {
     static let maxMediaBytes = 32 * 1024 * 1024
     static let maxAttachmentIDBytes = 256
     static let maxUploadNameBytes = 255
+    // Owner request: support up to 20 attachments; this is the per-message ceiling.
     static let maxUploadCount = 20
     static let maxThreadIDBytes = 256
     static let maxTurnMediaCount = 32

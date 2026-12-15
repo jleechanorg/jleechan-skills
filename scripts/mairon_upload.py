@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
+# Owner request: support up to 20 attachments; this is the per-message ceiling.
 MAX_ATTACHMENTS = 20
 LEGACY_MULTI_ATTACHMENT_LIMIT = 10
 MAX_ENCODED_BYTES = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
@@ -138,6 +139,8 @@ def supports_multiple_attachments(ping_response: object) -> bool:
     )
 
 
+# Owner request: up to 20 attachments on a capable route; decode the
+# advertised HTTPS cap and retain legacy limits otherwise.
 def attachment_limit(ping_response: object, *, https: bool) -> int:
     if not isinstance(ping_response, dict) or not supports_attachments(ping_response):
         return 0
