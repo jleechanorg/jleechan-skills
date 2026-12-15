@@ -86,7 +86,7 @@ struct ThreadItemRow: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if item.origin == "mairon", item.fromMe, !answered, let state = item.turn?.state {
+        if item.origin == "mairon", item.fromMe, !item.retracted, !answered, let state = item.turn?.state {
             switch state {
             case "pending":
                 Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)

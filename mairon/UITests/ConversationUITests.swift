@@ -494,6 +494,42 @@ final class ConversationUITests: XCTestCase {
         snap("uncorrelated-retraction-relaunch")
     }
 
+    func testCorrelatedPendingRetractionDoesNotShowSentFooter() {
+        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Sent · awaiting reply")
+    }
+
+    func testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain() {
+        checkCorrelatedLedgerRetraction(state: "uncertain", forbidden: "Delivery uncertain")
+    }
+
+    private func checkCorrelatedLedgerRetraction(state: String, forbidden: String) {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-\(state)-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let body = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable outgoing visibility fixture"))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(body.firstMatch.waitForExistence(timeout: 5))
+        step.tap()
+        step.tap()
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists, "correlated tombstone is shown")
+        XCTAssertEqual(body.count, 0, "unsent body stays hidden")
+        snap("correlated-\(state)-tombstone")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", forbidden)).count, 0,
+                       "correlated tombstone has no \(state) delivery footer")
+    }
+
     func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
         checkIndependentReplyVisibility(retainsAfterRetraction: false)
     }

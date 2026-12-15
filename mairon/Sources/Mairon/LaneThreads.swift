@@ -320,6 +320,11 @@ struct LaneThreads: View {
                                    text: mixed ? outgoingFixtureText : nil, origin: "mairon",
                                    turn: ThreadTurnRef(id: raw, state: "pending"))
             applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
+        case 3 where Self.outgoingRegressionRun?.contains("-ledger-") == true:
+            let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain" : "pending"
+            let tombstone = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, retracted: true,
+                                       origin: "mairon", turn: ThreadTurnRef(id: raw, state: state))
+            applyThread(ThreadPage(items: [tombstone], epoch: "first"), kind: .after)
         case 3 where Self.outgoingRegressionRun?.hasSuffix("-retract-mixed") == true:
             let tombstone = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, retracted: true)
             applyThread(ThreadPage(items: [tombstone], epoch: "first"), kind: .after)
