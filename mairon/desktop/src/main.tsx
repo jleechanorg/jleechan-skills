@@ -110,10 +110,10 @@ function Preview({
   );
 }
 const choices = [
+  { label: "Portrait", src: "/portrait.png" },
   { label: "Ribbon", src: "/icons/ribbon.png" },
   { label: "Forged M", src: "/icons/forge.png" },
   { label: "Decision Stack", src: "/icons/stack.png" },
-  { label: "Portrait", src: "/portrait.png" },
 ];
 function App() {
   const [icon, setIcon] = useState(
