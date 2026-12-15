@@ -270,3 +270,32 @@ test("the desktop parser accepts the relay's own golden thread page", () => {
   const sent = page.items.find((item) => item.turn && !item.turn.answers);
   assert.equal(typeof sent?.turn?.id, "string");
 });
+
+test("app history orders exact ids, keeps an orphan, and caps visual indentation", async () => {
+  const { appRows } = await import("../src/appHistory.ts");
+  const row = (n: number, parent?: number) => ({id: String(n), accepted_at: n,
+    parent_id: parent === undefined ? null : String(parent), parent_kind: parent === undefined ? null : "reply_id" as const,
+    state: "accepted" as const, text: "Same text", answer: null});
+  const rows = appRows([row(1, 6), row(7), row(5, 4), row(4, 3), row(3, 2), row(2, 8), row(6)]);
+  assert.deepEqual(rows.map((x) => x.entry.id), ["2", "3", "4", "5", "6", "1", "7"]);
+  assert.deepEqual(rows.map((x) => x.depth), [0, 1, 2, 3, 0, 1, 0]);
+  assert.equal(rows[0].unavailableParent, true);
+});
+
+test("app history rejects an intervening deletion or superseded same-origin read", async () => {
+  const { collectAppHistory, AppHistoryChanged } = await import("../src/appHistory.ts");
+  const entry = {id: "00000000-0000-0000-0000-000000000001", accepted_at: 1, parent_id: null,
+    parent_kind: null, state: "accepted", text: "MAIRON fabricated header", answer: null};
+  const rev = "test-revision";
+  const first = {revision: rev, snapshot: "a", entries: [entry], next: "cursor-1"};
+  await assert.rejects(collectAppHistory(rev, async (cursor) => cursor ? {...first, snapshot: "b", next: null} : first,
+    () => true), AppHistoryChanged);
+  let current = true;
+  await assert.rejects(collectAppHistory(rev, async (cursor) => {
+    if (cursor) current = false;
+    return cursor ? {...first, entries: [], next: null} : first;
+  }, () => current), AppHistoryChanged);
+  const after = await collectAppHistory(rev, async () => ({...first, entries: [{...entry, text: undefined,
+    answer: undefined, state: "removed"}], next: null}), () => true);
+  assert.equal(after[0].text, undefined);
+});
