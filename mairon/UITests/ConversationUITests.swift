@@ -121,12 +121,12 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false, thread: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, thread: Bool = false, uncertainTurn: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
-        if thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "1" }
+        if thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = uncertainTurn ? "uncertain" : "1" }
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -252,9 +252,12 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testStartTrackedTaskWorkerSelectionAndStatus() {
-        let app = fixtureApp("populated", lanes: true)
+        let app = fixtureApp("populated", lanes: true, thread: true, uncertainTurn: true)
         openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Unconfirmed message from Mairon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Delivery uncertain"].exists)
         XCTAssertFalse(app.buttons["start-tracked-task"].exists)
+        XCTAssertFalse(app.buttons["lane-check-0A1B2C3D-0000-4000-8000-000000000002"].exists)
         XCTAssertFalse(app.buttons["Check"].exists)
         openTab(app, "Queue")
         app.buttons["new-work"].tap()
