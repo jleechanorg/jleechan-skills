@@ -49,8 +49,14 @@ final class InstinctChatTests: XCTestCase {
         session.accept(reset, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
         XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
         session.accept(page, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
-        session.accept(ThreadPage(items: [], epoch: "test"), requestedAt: newRequest,
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        let freshRequest = session.generation
+        session.accept(page, requestedAt: freshRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+        session.accept(ThreadPage(items: [], epoch: "test"), requestedAt: freshRequest,
                        currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: freshRequest, currentPairing: "same-origin-generation-two")
         XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
         var reopened = AppReplyLinkSession()
         reopened.bind("same-origin-generation-two")

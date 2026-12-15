@@ -172,6 +172,7 @@ public struct AppReplyLinkSession: Sendable {
         bind(currentPairing)
         guard currentPairing != nil, generation == requestGeneration else { return }
         snapshot = page.flatMap { $0.stale || $0.reset ? nil : $0.appReplyLinks }
+        if snapshot == nil { generation = UUID() } // A late page cannot undo a clear.
     }
 
     public func visibleEdges(pairing currentPairing: String?, revision: String?) -> [AppReplyLinkSnapshot.Edge] {
