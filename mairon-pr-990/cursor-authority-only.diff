@@ -1,0 +1,12 @@
+diff --git a/mairon/Sources/Mairon/LaneThreads.swift b/mairon/Sources/Mairon/LaneThreads.swift
+index 471642019479a4a42d87048efd0bd1b3e8c49904..eac1af49f0bbf396f29c1e59531463fef5c3d79c 100644
+--- a/mairon/Sources/Mairon/LaneThreads.swift
++++ b/mairon/Sources/Mairon/LaneThreads.swift
+@@ -1535,6 +1535,7 @@ private actor UIFixtureRecoveringThread {
+             }
+             if forwardRequests == 2 {
+                 try await Task.sleep(for: .seconds(3))
++                // Wrong-cursor recovery must fail this regression test (.claude/skills/tdd-evidence-workflow/SKILL.md:19).
+                 guard request.after == initial else { throw InstinctClientError.threadInvalid }
+                 return ThreadPage(items: [ThreadItem(guid: "recovery-new", ts: 3000,
+                                                      text: "Recovered fixture reply")],
