@@ -189,6 +189,37 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertFalse(onlyReply.covers(turn: id), "an answer alone does not stand in for the sent turn")
     }
 
+    func testCorrelatedOutgoingNeedsVisibleContentOrAnAuthoritativeRetraction() {
+        let id = UUID()
+        let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "pending")
+        var store = ThreadStore()
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, origin: "mairon", turn: turn)]), kind: .newest)
+        XCTAssertTrue(store.covers(turn: id))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, hasAttachments: false))
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, text: "Sent", origin: "mairon", turn: turn)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, hasAttachments: false))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, hasAttachments: true))
+        store.apply(page([ThreadItem(guid: "out", ts: 1, fromMe: true, retracted: true, origin: "mairon", turn: turn)]), kind: .after)
+        XCTAssertTrue(store.retractedOutgoing(turn: id))
+        XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, hasAttachments: true))
+    }
+
+    func testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors() throws {
+        var store = ThreadStore()
+        let own = item("out", 100)
+        let incoming = ThreadItem(guid: "in", ts: 200, text: "Reply")
+        store.apply(page([own, incoming], after: "v3:20:0011223344556677"), kind: .newest)
+        XCTAssertEqual(store.apply(page([], reset: true), kind: .after), .restarted)
+        let restored = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+        XCTAssertEqual(restored.items, [own, incoming])
+        XCTAssertEqual(restored.nextRequest().kind, .newest)
+        var next = restored
+        next.apply(page([ThreadItem(guid: "new", ts: 300, text: "New reply")]), kind: .newest)
+        XCTAssertEqual(next.items.map(\.guid), ["out", "in", "new"])
+        next.apply(page([], epoch: "different"), kind: .after)
+        XCTAssertTrue(next.isEmpty)
+    }
+
     func testAnsweredNeedsTheReplyItemNotJustTheSentTurn() {
         let id = UUID()
         let key = id.uuidString.lowercased()

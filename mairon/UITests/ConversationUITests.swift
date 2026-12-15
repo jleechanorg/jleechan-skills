@@ -449,4 +449,51 @@ final class ConversationUITests: XCTestCase {
         chooseLane(app, "Linux orchestrator")
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
     }
+
+    func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased()
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let text = "Disposable outgoing visibility fixture"
+        let priorIncoming = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable incoming before reset"))
+        let resumedIncoming = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable incoming after resume"))
+        let bubbles = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText(text)
+        app.buttons["lane-send"].tap()
+        func check(_ label: String, _ stage: Int) {
+            XCTAssertEqual(step.label, "Fixture stage \(stage) · sends 1", "no resend: \(label)")
+            snap("outgoing-\(label)")
+            XCTAssertEqual(bubbles.count, 1, "one visible outgoing bubble: \(label)")
+            if stage >= 3 { XCTAssertEqual(priorIncoming.count, 1, "same-chat incoming history survives: \(label)") }
+            if stage == 5 { XCTAssertEqual(resumedIncoming.count, 1, "new incoming on resume appears exactly once") }
+        }
+        XCTAssertTrue(bubbles.firstMatch.waitForExistence(timeout: 5), "optimistic row before refresh")
+        check("01-ack", 0)
+        step.tap()
+        check("02-empty-stale", 1)
+        step.tap()
+        check("03-matching-uuid-blank", 2)
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "blank relay row does not duplicate delivery status")
+        step.tap()
+        check("04-canonical-and-answer", 3)
+        step.tap()
+        check("05-same-epoch-reset-empty", 4)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        check("06-relaunch-before-rehydrate", 4)
+        step.tap()
+        check("07-rehydrated-no-duplicate", 5)
+    }
 }

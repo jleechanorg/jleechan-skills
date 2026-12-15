@@ -245,6 +245,60 @@ struct LaneThreads: View {
         return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
     }
 
+    // Disposable, explicitly flagged XCUITest transport. It never creates a network client.
+    private static var outgoingRegressionRun: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        guard uiFixtureLanes != nil else { return nil }
+        return ProcessInfo.processInfo.environment["MAIRON_UI_OUTGOING_REGRESSION"]
+        #else
+        return nil
+        #endif
+    }
+    @State private var outgoingFixtureStep = 0
+    @State private var outgoingFixtureSends = 0
+    private var outgoingFixtureKey: String { "fixture.outgoing.\(origin)" }
+    private var outgoingFixtureText: String { "Disposable outgoing visibility fixture" }
+
+    private func outgoingFixtureAck(_ message: LaneMessage, state: String) {
+        var values = ["id": message.id.uuidString, "text": message.text, "state": state, "lane": "instinct"]
+        if state == "replied" { values["reply"] = "Disposable reply" }
+        if let json = try? JSONEncoder().encode(values), let turn = try? JSONDecoder().decode(ChatTurn.self, from: json) {
+            apply(turn, laneID: "instinct", origin: origin)
+        }
+    }
+
+    private func advanceOutgoingFixture() {
+        guard Self.outgoingRegressionRun != nil,
+              let raw = UserDefaults.standard.string(forKey: outgoingFixtureKey + ".uuid"),
+              let id = UUID(uuidString: raw) else { return }
+        outgoingFixtureStep += 1
+        UserDefaults.standard.set(outgoingFixtureStep, forKey: outgoingFixtureKey + ".step")
+        let canonical = ThreadItem(guid: "fx-registered-outbound", ts: 2, fromMe: true, text: outgoingFixtureText,
+                                   origin: "mairon", turn: ThreadTurnRef(id: raw, state: "replied"))
+        let answer = ThreadItem(guid: "fx-registered-answer", ts: 3, text: "Disposable reply",
+                                turn: ThreadTurnRef(answers: raw))
+        let incoming = ThreadItem(guid: "fx-incoming-prior", ts: 4, text: "Disposable incoming before reset")
+        let newer = ThreadItem(guid: "fx-incoming-newer", ts: 5, text: "Disposable incoming after resume")
+        switch outgoingFixtureStep {
+        case 1:
+            applyThread(ThreadPage(items: [], nextAfter: "v3:1:0000000000000000", stale: true, epoch: "first"), kind: .newest)
+        case 2:
+            let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, origin: "mairon",
+                                   turn: ThreadTurnRef(id: raw, state: "pending"))
+            applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
+        case 3:
+            if let local = messagesByLane["instinct"]?.first(where: { $0.id == id }) {
+                outgoingFixtureAck(local, state: "replied")
+            }
+            applyThread(ThreadPage(items: [canonical, answer, incoming], epoch: "first"), kind: .after)
+        case 4:
+            applyThread(ThreadPage(items: [], reset: true, epoch: "first"), kind: .after)
+        case 5:
+            applyThread(ThreadPage(items: [canonical, answer, incoming, newer], epoch: "first"), kind: .newest)
+        default: break
+        }
+    }
+
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
     private var messages: [LaneMessage] { messagesByLane[selectedLaneID] ?? [] }
     private var selectedScope: AttachmentScope { AttachmentScope(origin: origin, laneID: selectedLaneID) }
@@ -307,6 +361,10 @@ struct LaneThreads: View {
                         .frame(maxHeight: .infinity)
                 }
                 transcript
+                if Self.outgoingRegressionRun != nil {
+                    Button("Fixture stage \(outgoingFixtureStep) · sends \(outgoingFixtureSends)") { advanceOutgoingFixture() }
+                        .accessibilityIdentifier("outgoing-fixture-step")
+                }
                 if Self.chatLinkFixture {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
@@ -373,7 +431,10 @@ struct LaneThreads: View {
 
     private static func isCovered(_ message: LaneMessage, by store: ThreadStore) -> Bool {
         if message.delivery == .handedOff { return store.covers(handedOff: message.id) }
-        return store.covers(turn: message.id) && (message.delivery != .replied || store.answered(turn: message.id))
+        if store.retractedOutgoing(turn: message.id) { return true }
+        return store.coversVisibleOutgoing(turn: message.id, hasText: !message.text.isEmpty,
+                                           hasAttachments: !message.files.isEmpty)
+            && (message.delivery != .replied || store.answered(turn: message.id))
     }
 
     private var transcriptTail: String {
@@ -409,7 +470,15 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-stale-banner")
         }
-        ForEach(threadStore.items) { item in
+        let visibleLocalTurns = localTurns
+        let visibleLocalIDs = Set(visibleLocalTurns.map(\.id))
+        ForEach(threadStore.items.filter { item in
+            // A footer-only relay row would duplicate the visible local delivery status.
+            guard item.fromMe, item.origin == "mairon", !item.retracted,
+                  item.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+                  item.attachments.isEmpty, let id = item.turn?.id.flatMap(UUID.init(uuidString:)) else { return true }
+            return !visibleLocalIDs.contains(id)
+        }) { item in
             ThreadItemRow(
                 item: item,
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
@@ -419,7 +488,7 @@ struct LaneThreads: View {
             .environment(\.openURL, linkOpener)
             .id(item.guid)
         }
-        ForEach(localTurns) { message in
+        ForEach(visibleLocalTurns) { message in
             messageRow(message)
                 .id(message.id)
         }
@@ -450,11 +519,12 @@ struct LaneThreads: View {
         guard next != threadStore else { return }
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
-        let answered = messagesByLane["instinct"]?.filter {
-            ($0.delivery == .replied || $0.delivery == .handedOff) && Self.isCovered($0, by: next)
+        let replaced = messagesByLane["instinct"]?.filter {
+            next.retractedOutgoing(turn: $0.id)
+                || (($0.delivery == .replied || $0.delivery == .handedOff) && Self.isCovered($0, by: next))
         } ?? []
-        if !answered.isEmpty {
-            let ids = Set(answered.map(\.id))
+        if !replaced.isEmpty {
+            let ids = Set(replaced.map(\.id))
             mutateMessages(laneID: "instinct") { $0.removeAll { ids.contains($0.id) } }
         }
     }
@@ -478,8 +548,11 @@ struct LaneThreads: View {
                 if !Task.isCancelled { threadUnsupported = true }
                 return
             } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled else { return }
-                threadStore.clear()
+                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                var next = threadStore
+                next.invalidateCursors()
+                threadStore = next
+                UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                 backoff.failed()
             } catch {
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
@@ -788,8 +861,15 @@ struct LaneThreads: View {
         defer { refreshing = false }
         if let fixture = Self.uiFixtureLanes {
             if origin.isEmpty {
-                origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
-                for lane in fixture { messagesByLane[lane.id] = [] }
+                origin = "https://ui-fixture-\(Self.outgoingRegressionRun ?? UUID().uuidString.lowercased()).invalid"
+                for lane in fixture {
+                    messagesByLane[lane.id] = Self.outgoingRegressionRun == nil ? [] : loadMessages(laneID: lane.id)
+                }
+                if Self.outgoingRegressionRun != nil {
+                    restoreThread()
+                    outgoingFixtureStep = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".step")
+                    outgoingFixtureSends = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".sends")
+                }
                 if Self.chatLinkFixture {
                     messagesByLane["instinct"] = [LaneMessage(
                         id: UUID(), laneID: "instinct", text: "Read (https://example.invalid/message).",
@@ -1020,6 +1100,14 @@ struct LaneThreads: View {
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
+        if Self.outgoingRegressionRun != nil {
+            outgoingFixtureSends += 1
+            UserDefaults.standard.set(outgoingFixtureSends, forKey: outgoingFixtureKey + ".sends")
+            UserDefaults.standard.set(message.id.uuidString.lowercased(), forKey: outgoingFixtureKey + ".uuid")
+            outgoingFixtureAck(message, state: "pending")
+            composerFocused = false
+            return
+        }
         // Preserve an open keyboard without opening it for a picker-only send.
         if !text.isEmpty { composerFocused = true }
         if lane.online { flushQueuedMessages() }

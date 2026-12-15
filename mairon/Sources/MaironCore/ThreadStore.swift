@@ -226,10 +226,31 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     public var isEmpty: Bool { byGUID.isEmpty }
 
-    /// True when the store holds an item for the Mairon turn, so a local copy of that turn is redundant.
+    /// Correlation alone does not mean the relay has enough information to render a bubble.
     public func covers(turn id: UUID) -> Bool {
         let key = id.uuidString.lowercased()
         return byGUID.values.contains { $0.turn?.id?.lowercased() == key }
+    }
+
+    /// Only a visible outgoing row can replace the optimistic bubble. A retraction is an
+    /// authoritative replacement, so the old text must not reappear in its place.
+    public func coversVisibleOutgoing(turn id: UUID, hasText: Bool, hasAttachments: Bool) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { item in
+            guard item.fromMe, item.origin == "mairon", item.turn?.id?.lowercased() == key else { return false }
+            if item.retracted { return true }
+            let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (!hasText || !text.isEmpty) && (!hasAttachments || !item.attachments.isEmpty)
+                && (!text.isEmpty || !item.attachments.isEmpty)
+        }
+    }
+
+    /// An explicit outgoing tombstone must remove any local text, even if its reply isn't cached.
+    public func retractedOutgoing(turn id: UUID) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains {
+            $0.fromMe && $0.origin == "mairon" && $0.retracted && $0.turn?.id?.lowercased() == key
+        }
     }
 
     /// True when the store holds a message, without sorting the whole conversation.
@@ -282,6 +303,11 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             guard kind == .newest else { return .restarted }
         }
         if page.reset && kind == .after {
+            if page.items.isEmpty, epoch == page.epoch {
+                // No replacement snapshot yet. Restart the cursor, not the visible conversation.
+                invalidateCursors()
+                return .restarted
+            }
             clear()
             kind = .newest
         }
@@ -310,7 +336,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return .applied
     }
 
-    /// Forget everything cached, e.g. after the relay rejects a cursor.
+    /// A rejected cursor is not a new conversation. Keep what was displayed until identity
+    /// is confirmed or replaced by the next newest page.
+    public mutating func invalidateCursors() {
+        after = nil
+        before = nil
+        hasEarlier = false
+        moreWaiting = false
+        stale = true
+    }
+
+    /// A different epoch is a different conversation: don't carry the old cache across.
     public mutating func clear() {
         self = ThreadStore()
     }
