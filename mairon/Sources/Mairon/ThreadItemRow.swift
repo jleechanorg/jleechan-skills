@@ -7,11 +7,12 @@ struct ThreadItemRow: View {
     /// The peer's answer to this Mairon turn is in the thread, so no delivery status applies any more.
     var answered = false
     var quoteLoaded = false
+    var showQuote = true
     var onQuote: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: item.fromMe ? .trailing : .leading, spacing: 4) {
-            if let quote = item.replyTo {
+            if showQuote, let quote = item.replyTo {
                 quoteHeader(quote)
             }
             if item.retracted {

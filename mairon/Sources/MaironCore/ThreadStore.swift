@@ -253,6 +253,20 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         }
     }
 
+    /// An incoming relay answer replaces cached text/media only when it can render them.
+    public func coversVisibleIncomingAnswer(turn id: UUID, hasText: Bool, attachmentCount: Int) -> Bool {
+        let key = id.uuidString.lowercased()
+        return byGUID.values.contains { item in
+            guard !item.fromMe, item.turn?.answers?.lowercased() == key else { return false }
+            if item.retracted { return true }
+            let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (!hasText || !text.isEmpty) && item.attachments.count >= attachmentCount
+                && (!text.isEmpty || !item.attachments.isEmpty)
+        }
+    }
+
+    public func isRetracted(guid: String) -> Bool { byGUID[guid]?.retracted == true }
+
     /// True when the store holds a message, without sorting the whole conversation.
     public func contains(guid: String) -> Bool { byGUID[guid] != nil }
 

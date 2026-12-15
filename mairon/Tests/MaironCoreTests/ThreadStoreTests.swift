@@ -234,6 +234,23 @@ final class ThreadStoreTests: XCTestCase {
         }
     }
 
+    func testOnlyVisibleCorrelatedIncomingAnswerReplacesCachedContent() {
+        let id = UUID()
+        let answer = ThreadTurnRef(answers: id.uuidString.lowercased())
+        var store = ThreadStore()
+        store.apply(page([ThreadItem(guid: "not-answer", ts: 1, fromMe: true, text: "outgoing", turn: answer),
+                          ThreadItem(guid: "in", ts: 2, turn: answer)]), kind: .newest)
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        store.apply(page([ThreadItem(guid: "in", ts: 2, text: "reply", turn: answer)]), kind: .after)
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        let file = ThreadItemAttachment(id: "reply-file", kind: "file", name: "reply.txt")
+        store.apply(page([ThreadItem(guid: "in", ts: 2, text: "reply", attachments: [file], turn: answer)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1))
+        XCTAssertFalse(store.coversVisibleIncomingAnswer(turn: UUID(), hasText: true, attachmentCount: 1))
+        store.apply(page([ThreadItem(guid: "in", ts: 2, retracted: true, turn: answer)]), kind: .after)
+        XCTAssertTrue(store.coversVisibleIncomingAnswer(turn: id, hasText: true, attachmentCount: 1), "do not resurrect a retracted incoming answer")
+    }
+
     func testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments() throws {
         let id = UUID()
         let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "replied")

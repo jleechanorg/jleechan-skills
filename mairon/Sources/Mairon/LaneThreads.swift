@@ -138,7 +138,7 @@ private struct ReplyDraft: Codable {
 private struct LaneMessage: Codable, Identifiable {
     let id: UUID
     let laneID: String
-    let text: String
+    var text: String
     let createdAt: Date
     var delivery: LaneDelivery
     var reply: String?
@@ -151,6 +151,8 @@ private struct LaneMessage: Codable, Identifiable {
     var messageID: String?
     var replyID: String?
     var inReplyTo: ReplyDraft?
+    var outgoingRetracted: Bool? = nil
+    var hasCachedAnswer: Bool { reply?.isEmpty == false || !replyMedia.isEmpty }
     var files: [ThreadAttachment] { (attachment.map { [$0] } ?? []) + (additionalAttachments ?? []) }
     var fileSummary: String { files.count > 1 ? "\(files.count) attachments" : attachment?.name ?? "Attachment" }
 }
@@ -260,9 +262,14 @@ struct LaneThreads: View {
     private var outgoingFixtureText: String { "Disposable outgoing visibility fixture" }
 
     private func outgoingFixtureAck(_ message: LaneMessage, state: String) {
-        var values = ["id": message.id.uuidString, "text": message.text, "state": state, "lane": "instinct"]
-        if state == "replied" { values["reply"] = "Disposable reply" }
-        if let json = try? JSONEncoder().encode(values), let turn = try? JSONDecoder().decode(ChatTurn.self, from: json) {
+        var values: [String: Any] = ["id": message.id.uuidString, "text": message.text, "state": state, "lane": "instinct"]
+        if state == "replied" {
+            values["reply"] = "Disposable reply"
+            if Self.outgoingRegressionRun?.contains("-reply-mixed") == true {
+                values["media"] = [["id": "fx-reply-file", "kind": "file", "label": "Fixture reply attachment"]]
+            }
+        }
+        if let json = try? JSONSerialization.data(withJSONObject: values), let turn = try? JSONDecoder().decode(ChatTurn.self, from: json) {
             apply(turn, laneID: "instinct", origin: origin)
         }
     }
@@ -281,6 +288,30 @@ struct LaneThreads: View {
                                 turn: ThreadTurnRef(answers: raw))
         let incoming = ThreadItem(guid: "fx-incoming-prior", ts: 4, text: "Disposable incoming before reset")
         let newer = ThreadItem(guid: "fx-incoming-newer", ts: 5, text: "Disposable incoming after resume")
+        if Self.outgoingRegressionRun?.contains("-reply-mixed") == true {
+            let canonicalReply = ThreadItem(guid: answer.guid, ts: answer.ts, text: answer.text,
+                                            replyTo: ThreadQuote(guid: canonical.guid, excerpt: outgoingFixtureText),
+                                            attachments: [ThreadItemAttachment(id: "fx-reply-file", kind: "file", name: "fixture-reply.txt")],
+                                            turn: answer.turn)
+            let incomplete = ThreadItem(guid: canonical.guid, ts: canonical.ts, fromMe: true, text: outgoingFixtureText,
+                                        origin: "mairon", turn: ThreadTurnRef(id: raw, state: "replied"))
+            let tombstone = ThreadItem(guid: canonical.guid, ts: canonical.ts, fromMe: true, retracted: true)
+            switch outgoingFixtureStep {
+            case 1:
+                applyThread(ThreadPage(items: [incomplete], epoch: "first"), kind: .newest)
+                if let local = messagesByLane["instinct"]?.first(where: { $0.id == id }) {
+                    outgoingFixtureAck(local, state: "replied")
+                }
+            case 2:
+                let dropsOutgoing = Self.outgoingRegressionRun?.hasSuffix("-retain-reply-mixed") == true
+                applyThread(ThreadPage(items: dropsOutgoing ? [tombstone] : [incomplete, canonicalReply],
+                                       epoch: "first"), kind: .after)
+            case 3:
+                applyThread(ThreadPage(items: [canonicalReply], epoch: "first"), kind: .after)
+            default: break
+            }
+            return
+        }
         switch outgoingFixtureStep {
         case 1:
             applyThread(ThreadPage(items: [], nextAfter: "v3:1:0000000000000000", stale: true, epoch: "first"), kind: .newest)
@@ -431,20 +462,21 @@ struct LaneThreads: View {
     private var showsThread: Bool { selectedLaneID == "instinct" && !threadUnsupported }
 
     private var localTurns: [LaneMessage] {
-        showsThread ? messages.filter { !isCoveredByThread($0) } : messages
+        guard showsThread else { return messages }
+        return messages.filter { message in
+            let visibility = Self.threadVisibility(message, by: threadStore)
+            return visibility.outgoing || visibility.answer
+        }
     }
 
-    /// A local turn is redundant once the server thread carries it; a settled local reply is kept until its answer is loaded.
-    private func isCoveredByThread(_ message: LaneMessage) -> Bool {
-        Self.isCovered(message, by: threadStore)
-    }
-
-    private static func isCovered(_ message: LaneMessage, by store: ThreadStore) -> Bool {
-        if message.delivery == .handedOff { return store.covers(handedOff: message.id) }
-        if store.retractedOutgoing(turn: message.id) { return true }
-        return store.coversVisibleOutgoing(turn: message.id, hasText: !message.text.isEmpty,
-                                           attachmentCount: message.files.count)
-            && (message.delivery != .replied || store.answered(turn: message.id))
+    private static func threadVisibility(_ message: LaneMessage, by store: ThreadStore) -> (outgoing: Bool, answer: Bool) {
+        let retracted = message.outgoingRetracted == true || store.retractedOutgoing(turn: message.id)
+        let covered = message.delivery == .handedOff ? store.covers(handedOff: message.id)
+            : store.coversVisibleOutgoing(turn: message.id, hasText: !message.text.isEmpty,
+                                          attachmentCount: message.files.count)
+        let answer = message.hasCachedAnswer && !store.coversVisibleIncomingAnswer(
+            turn: message.id, hasText: message.reply?.isEmpty == false, attachmentCount: message.replyMedia.count)
+        return (!retracted && !covered, answer)
     }
 
     private var transcriptTail: String {
@@ -481,27 +513,54 @@ struct LaneThreads: View {
                 .accessibilityIdentifier("thread-stale-banner")
         }
         let visibleLocalTurns = localTurns
-        let visibleLocalIDs = Set(visibleLocalTurns.map(\.id))
-        ForEach(threadStore.items.filter { item in
-            // The local projection already decided that this turn lacks a full replacement.
-            // Do not independently render an incomplete matching relay row alongside it.
-            guard item.fromMe, item.origin == "mairon", !item.retracted,
-                  let id = item.turn?.id.flatMap(UUID.init(uuidString:)) else { return true }
-            return !visibleLocalIDs.contains(id)
-        }) { item in
+        let outgoing = visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).outgoing }
+        let outgoingIDs = Set(outgoing.map(\.id))
+        let answerIDs = Set(visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).answer }.map(\.id))
+        let relayRows = threadStore.items.filter { item in
+            // Keep the inbound and outbound fallbacks independent.
+            guard !item.retracted else { return true }
+            if item.fromMe, item.origin == "mairon", let id = item.turn?.id.flatMap(UUID.init(uuidString:)) {
+                return !outgoingIDs.contains(id)
+            }
+            if !item.fromMe, let id = item.turn?.answers.flatMap(UUID.init(uuidString:)) {
+                return !answerIDs.contains(id)
+            }
+            return true
+        }
+        let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
+        let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
+        ForEach(relayRows) { item in
+            if let local = outgoingAnchors[item.guid] {
+                messageRow(local, showAnswer: false).id(local.id)
+            }
             ThreadItemRow(
                 item: item,
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
                 quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
+                showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .environment(\.openURL, linkOpener)
             .id(item.guid)
         }
-        ForEach(visibleLocalTurns) { message in
-            messageRow(message)
+        ForEach(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }) { message in
+            let visibility = Self.threadVisibility(message, by: threadStore)
+            messageRow(message, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                       showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
                 .id(message.id)
         }
+    }
+
+    /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
+    private static func anchorOutgoingFallbacks(_ outgoing: [LaneMessage], beforeAnswersIn rows: [ThreadItem]) -> [String: LaneMessage] {
+        var unmatched = Dictionary(outgoing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var anchored: [String: LaneMessage] = [:]
+        for row in rows where !row.fromMe {
+            guard let id = row.turn?.answers.flatMap(UUID.init(uuidString:)),
+                  let local = unmatched.removeValue(forKey: id) else { continue }
+            anchored[row.guid] = local
+        }
+        return anchored
     }
 
     private var staleBannerText: String {
@@ -529,13 +588,29 @@ struct LaneThreads: View {
         guard next != threadStore else { return }
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
-        let replaced = messagesByLane["instinct"]?.filter {
-            next.retractedOutgoing(turn: $0.id)
-                || (($0.delivery == .replied || $0.delivery == .handedOff) && Self.isCovered($0, by: next))
-        } ?? []
-        if !replaced.isEmpty {
-            let ids = Set(replaced.map(\.id))
-            mutateMessages(laneID: "instinct") { $0.removeAll { ids.contains($0.id) } }
+        if let original = messagesByLane["instinct"] {
+            var changed = false
+            let retained = original.compactMap { message -> LaneMessage? in
+                let visibility = Self.threadVisibility(message, by: next)
+                let retracted = message.outgoingRetracted == true || next.retractedOutgoing(turn: message.id)
+                if !visibility.outgoing && !visibility.answer
+                    && (retracted || message.delivery == .replied || message.delivery == .handedOff) {
+                    changed = true
+                    return nil
+                }
+                guard retracted, message.outgoingRetracted != true else { return message }
+                // Persist the independent incoming fallback without the unsent outgoing content or quote.
+                var answerOnly = message
+                answerOnly.outgoingRetracted = true
+                answerOnly.text = ""
+                answerOnly.attachment = nil
+                answerOnly.additionalAttachments = nil
+                answerOnly.inReplyTo = nil
+                answerOnly.messageID = nil
+                changed = true
+                return answerOnly
+            }
+            if changed { mutateMessages(laneID: "instinct") { $0 = retained } }
         }
     }
 
@@ -671,41 +746,44 @@ struct LaneThreads: View {
         }
     }
 
-    @ViewBuilder private func messageRow(_ message: LaneMessage) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            if let quoted = message.inReplyTo {
-                Label(quoted.label, systemImage: "arrow.turn.up.left")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if !message.text.isEmpty {
-                HStack {
-                    Spacer(minLength: 40)
-                    ChatLinkedMessage(message: message.text)
-                        .environment(\.openURL, linkOpener)
-                        .font(.body).foregroundStyle(.white)
-                        .padding(.horizontal, 15).padding(.vertical, 10)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+    @ViewBuilder private func messageRow(_ message: LaneMessage, showOutgoing: Bool = true,
+                                         showAnswer: Bool = true, showReplyQuote: Bool = true) -> some View {
+        if showOutgoing && message.outgoingRetracted != true {
+            VStack(alignment: .trailing, spacing: 4) {
+                if let quoted = message.inReplyTo {
+                    Label(quoted.label, systemImage: "arrow.turn.up.left")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
-            }
-            ForEach(message.files) { attachment in
-                HStack(spacing: 9) {
-                    AttachmentThumbnail(attachment: attachment,
-                                        scope: AttachmentScope(origin: origin, laneID: message.laneID))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(attachment.name).font(.caption.weight(.medium)).lineLimit(1)
-                        Text(attachment.kind.capitalized).font(.caption2).foregroundStyle(.secondary)
+                if !message.text.isEmpty {
+                    HStack {
+                        Spacer(minLength: 40)
+                        ChatLinkedMessage(message: message.text)
+                            .environment(\.openURL, linkOpener)
+                            .font(.body).foregroundStyle(.white)
+                            .padding(.horizontal, 15).padding(.vertical, 10)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                     }
-                    .foregroundStyle(.primary)
                 }
-                .padding(9)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                ForEach(message.files) { attachment in
+                    HStack(spacing: 9) {
+                        AttachmentThumbnail(attachment: attachment,
+                                            scope: AttachmentScope(origin: origin, laneID: message.laneID))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(attachment.name).font(.caption.weight(.medium)).lineLimit(1)
+                            Text(attachment.kind.capitalized).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .padding(9)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                }
+                deliveryLabel(message)
+                replyButton(message, incoming: false)
             }
-            deliveryLabel(message)
-            replyButton(message, incoming: false)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
 
-        if let reply = message.reply {
+        if showAnswer && message.hasCachedAnswer {
             VStack(alignment: .leading, spacing: 8) {
                 if let lane = selectedLane {
                     HStack(spacing: 7) {
@@ -716,14 +794,18 @@ struct LaneThreads: View {
                         Spacer()
                     }
                 }
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.turn.up.left").font(.caption2)
-                    Text(message.text.isEmpty ? message.fileSummary : message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                if showReplyQuote && message.outgoingRetracted != true {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.turn.up.left").font(.caption2)
+                        Text(message.text.isEmpty ? message.fileSummary : message.text).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                 }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                ChatLinkedMessage(message: reply)
-                    .environment(\.openURL, linkOpener).font(.body)
+                if let reply = message.reply {
+                    ChatLinkedMessage(message: reply)
+                        .environment(\.openURL, linkOpener).font(.body)
+                }
                 ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
                 replyButton(message, incoming: true)
             }

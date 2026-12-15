@@ -494,6 +494,70 @@ final class ConversationUITests: XCTestCase {
         snap("uncorrelated-retraction-relaunch")
     }
 
+    func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
+        checkIndependentReplyVisibility(retainsAfterRetraction: false)
+    }
+
+    func testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer() {
+        checkIndependentReplyVisibility(retainsAfterRetraction: true)
+    }
+
+    private func checkIndependentReplyVisibility(retainsAfterRetraction: Bool) {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased()
+            + (retainsAfterRetraction ? "-retain-reply-mixed" : "-dupe-reply-mixed")
+        app.launch()
+        openTab(app, "Chat")
+        let step = app.buttons["outgoing-fixture-step"]
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let reply = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable reply"))
+        let oldText = app.staticTexts.matching(NSPredicate(format: "label == %@", "Disposable outgoing visibility fixture"))
+        let localMedia = app.staticTexts.matching(NSPredicate(format: "label == %@", "Fixture Reply Attachment"))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        step.tap()
+        XCTAssertEqual(reply.count, 1, "cached reply first")
+        XCTAssertEqual(localMedia.count, 1, "cached reply owns its attachment metadata")
+        snap("reply-01-local-fallback")
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 2 · sends 1")
+        if retainsAfterRetraction {
+            XCTAssertEqual(oldText.count, 0, "unsent content and its old quote are both hidden")
+            XCTAssertEqual(reply.count, 1, "outgoing unsend cannot remove the cached incoming reply")
+            XCTAssertEqual(localMedia.count, 1, "outgoing unsend keeps cached incoming reply media")
+            snap("reply-02-after-tombstone")
+            app.terminate()
+            app.launch()
+            openTab(app, "Chat")
+            XCTAssertTrue(step.waitForExistence(timeout: 5))
+            XCTAssertEqual(oldText.count, 0, "relaunch cannot restore a quote of unsent text")
+            XCTAssertEqual(reply.count, 1, "cached incoming reply survives relaunch")
+            XCTAssertEqual(localMedia.count, 1, "cached incoming reply media survives relaunch")
+            snap("reply-03-relaunch")
+            step.tap()
+            XCTAssertEqual(reply.count, 1, "canonical incoming answer replaces the fallback exactly once")
+            XCTAssertEqual(localMedia.count, 0, "canonical replacement removes cached media duplicate")
+            XCTAssertEqual(oldText.count, 0, "canonical answer does not restore unsent content")
+            XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+            snap("reply-04-canonical-only")
+        } else {
+            XCTAssertEqual(reply.count, 1, "canonical incoming reply must not duplicate the local one")
+            XCTAssertEqual(localMedia.count, 0, "complete canonical reply supersedes local reply attachment")
+            XCTAssertGreaterThan(oldText.count, 0, "outgoing attachment fallback stays independently visible")
+            let outgoingFile = app.staticTexts["fixture.txt"]
+            XCTAssertTrue(outgoingFile.exists, "outgoing local file remains visible")
+            XCTAssertLessThan(outgoingFile.frame.midY, reply.firstMatch.frame.midY,
+                              "the outgoing message must precede its canonical answer")
+            snap("reply-02-no-duplicate")
+        }
+    }
+
     private func checkOutgoingBubble(mixed: Bool) {
         continueAfterFailure = true
         let app = XCUIApplication()
