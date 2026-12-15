@@ -273,7 +273,9 @@ struct LaneThreads: View {
               let id = UUID(uuidString: raw) else { return }
         outgoingFixtureStep += 1
         UserDefaults.standard.set(outgoingFixtureStep, forKey: outgoingFixtureKey + ".step")
+        let mixed = Self.outgoingRegressionRun?.hasSuffix("-mixed") == true
         let canonical = ThreadItem(guid: "fx-registered-outbound", ts: 2, fromMe: true, text: outgoingFixtureText,
+                                   attachments: mixed ? [ThreadItemAttachment(id: "fx-file", kind: "file", name: "fixture.txt")] : [],
                                    origin: "mairon", turn: ThreadTurnRef(id: raw, state: "replied"))
         let answer = ThreadItem(guid: "fx-registered-answer", ts: 3, text: "Disposable reply",
                                 turn: ThreadTurnRef(answers: raw))
@@ -283,7 +285,8 @@ struct LaneThreads: View {
         case 1:
             applyThread(ThreadPage(items: [], nextAfter: "v3:1:0000000000000000", stale: true, epoch: "first"), kind: .newest)
         case 2:
-            let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, origin: "mairon",
+            let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true,
+                                   text: mixed ? outgoingFixtureText : nil, origin: "mairon",
                                    turn: ThreadTurnRef(id: raw, state: "pending"))
             applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
         case 3:
@@ -295,6 +298,10 @@ struct LaneThreads: View {
             applyThread(ThreadPage(items: [], reset: true, epoch: "first"), kind: .after)
         case 5:
             applyThread(ThreadPage(items: [canonical, answer, incoming, newer], epoch: "first"), kind: .newest)
+        case 6:
+            let delayed = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true,
+                                     origin: "mairon", turn: ThreadTurnRef(id: raw, state: "replied"))
+            applyThread(ThreadPage(items: [delayed], epoch: "first"), kind: .after)
         default: break
         }
     }
@@ -433,7 +440,7 @@ struct LaneThreads: View {
         if message.delivery == .handedOff { return store.covers(handedOff: message.id) }
         if store.retractedOutgoing(turn: message.id) { return true }
         return store.coversVisibleOutgoing(turn: message.id, hasText: !message.text.isEmpty,
-                                           hasAttachments: !message.files.isEmpty)
+                                           attachmentCount: message.files.count)
             && (message.delivery != .replied || store.answered(turn: message.id))
     }
 
@@ -473,10 +480,10 @@ struct LaneThreads: View {
         let visibleLocalTurns = localTurns
         let visibleLocalIDs = Set(visibleLocalTurns.map(\.id))
         ForEach(threadStore.items.filter { item in
-            // A footer-only relay row would duplicate the visible local delivery status.
+            // The local projection already decided that this turn lacks a full replacement.
+            // Do not independently render an incomplete matching relay row alongside it.
             guard item.fromMe, item.origin == "mairon", !item.retracted,
-                  item.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
-                  item.attachments.isEmpty, let id = item.turn?.id.flatMap(UUID.init(uuidString:)) else { return true }
+                  let id = item.turn?.id.flatMap(UUID.init(uuidString:)) else { return true }
             return !visibleLocalIDs.contains(id)
         }) { item in
             ThreadItemRow(
@@ -1081,7 +1088,8 @@ struct LaneThreads: View {
 
     private func sendDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attachment = draftAttachments.first
+        let attachment = draftAttachments.first ?? (Self.outgoingRegressionRun?.hasSuffix("-mixed") == true
+            ? ThreadAttachment(name: "fixture.txt", kind: "file", byteCount: 8) : nil)
         guard canSend, let lane = selectedLane else { return }
         guard attachment == nil || lane.attachments == true else {
             uploadNoticeByLane[lane.id] = "This assistant does not support attachments. Choose a supported lane."

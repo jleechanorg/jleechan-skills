@@ -451,11 +451,19 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
+        checkOutgoingBubble(mixed: false)
+    }
+
+    func testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent() {
+        checkOutgoingBubble(mixed: true)
+    }
+
+    private func checkOutgoingBubble(mixed: Bool) {
         continueAfterFailure = true
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
         app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
-        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased()
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + (mixed ? "-mixed" : "")
         app.launch()
         openTab(app, "Chat")
         let input = app.descendants(matching: .any)["lane-composer"].firstMatch
@@ -495,5 +503,12 @@ final class ConversationUITests: XCTestCase {
         check("06-relaunch-before-rehydrate", 4)
         step.tap()
         check("07-rehydrated-no-duplicate", 5)
+        step.tap()
+        check("08-delayed-incomplete-canonical-row", 6)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        check("09-relaunch-after-delayed-incomplete-canonical-row", 6)
     }
 }

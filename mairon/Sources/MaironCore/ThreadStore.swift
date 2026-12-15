@@ -234,13 +234,13 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     /// Only a visible outgoing row can replace the optimistic bubble. A retraction is an
     /// authoritative replacement, so the old text must not reappear in its place.
-    public func coversVisibleOutgoing(turn id: UUID, hasText: Bool, hasAttachments: Bool) -> Bool {
+    public func coversVisibleOutgoing(turn id: UUID, hasText: Bool, attachmentCount: Int) -> Bool {
         let key = id.uuidString.lowercased()
         return byGUID.values.contains { item in
             guard item.fromMe, item.origin == "mairon", item.turn?.id?.lowercased() == key else { return false }
             if item.retracted { return true }
             let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (!hasText || !text.isEmpty) && (!hasAttachments || !item.attachments.isEmpty)
+            return (!hasText || !text.isEmpty) && item.attachments.count >= attachmentCount
                 && (!text.isEmpty || !item.attachments.isEmpty)
         }
     }
@@ -298,6 +298,9 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind) -> ThreadApplyResult {
         var kind = kind
+        // A same-chat populated reset can reissue an incomplete representation of a
+        // previously rendered row. Preserve matching known fields, not old missing rows.
+        let resetSnapshot = page.reset && kind == .after && epoch == page.epoch ? byGUID : [:]
         if let epoch, epoch != page.epoch {
             clear()
             guard kind == .newest else { return .restarted }
@@ -315,7 +318,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         for item in page.items {
             // An older page never overwrites what a later delivery already updated.
             if kind == .before, byGUID[item.guid] != nil { continue }
-            byGUID[item.guid] = item
+            let key = (item.turn?.id?.lowercased()).map { Self.placeholderPrefix + $0 }
+            let previous = byGUID[item.guid] ?? resetSnapshot[item.guid]
+                ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
+            byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
         }
         dropSettledPlaceholders()
         switch kind {
@@ -359,6 +365,21 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         copy.before = nil
         copy.hasEarlier = true
         return copy
+    }
+
+    private static func preserveKnownOutgoingContent(_ item: ThreadItem, from previous: ThreadItem?) -> ThreadItem {
+        guard let previous, item.fromMe, previous.fromMe, item.origin == "mairon", previous.origin == "mairon",
+              let id = item.turn?.id?.lowercased(), previous.turn?.id?.lowercased() == id else { return item }
+        if item.retracted { return item }
+        // A delayed same-epoch snapshot is not an undo of an authoritative unsend.
+        if previous.retracted { return previous }
+        let hasText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let text = hasText ? item.text : previous.text
+        let attachments = item.attachments.count >= previous.attachments.count ? item.attachments : previous.attachments
+        guard text != item.text || attachments != item.attachments else { return item }
+        return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: text,
+                          replyTo: item.replyTo, reactions: item.reactions, attachments: attachments,
+                          edited: item.edited, origin: item.origin, turn: item.turn, truncated: item.truncated)
     }
 
     private mutating func dropSettledPlaceholders() {
