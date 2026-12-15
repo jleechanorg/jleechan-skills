@@ -1,0 +1,11 @@
+# Incoming reply visibility: native simulation evidence for Mairon PR 988
+
+Final source `639864d58326b82f1b7e698b15ade53f9beea3d6`; earlier reviewed source `8204565ea483f458d89fbbe7fdf253ab78cf414f`; base `70a22c884ae3d2e745aef3a1c4a7cb2938495078`. Same disposable iPhone 17 simulator, actual Mairon UI and Debug-only synthetic relay. One synthetic send per case; no real Messages, no physical device, no successful download of synthetic attachment bytes.
+
+| Claim | Native RED | Final native GREEN |
+|---|---|---|
+| Text-only canonical outgoing row leaves its mixed local fallback, but a complete canonical incoming answer appears once | `8204565e` with test and Debug fixture: [both answers appeared](before-duplicate.png), including duplicated local media projection. | [One canonical answer below the local outgoing bubble](ordered-canonical-answer.png). |
+| The canonical answer appears after its outgoing fallback | Intermediate unpushed implementation corrected duplicate count but [showed the answer above the message](intermediate-order-red.png). Added an accessibility-frame assertion which failed before the ordering fix. | [Outgoing file above incoming answer](ordered-canonical-answer.png), same assertion passes. |
+| Unsend the outgoing item without deleting its cached incoming reply and attachment metadata | `8204565e` plus fixture: cached reply and media disappear immediately and [remain absent after relaunch](before-reply-lost.png). | [After the tombstone](retained-after-tombstone.png) and [after relaunch](retained-after-relaunch.png), only the unsent note and independent cached incoming reply/media remain, without the old outgoing body or quote. [Once its canonical answer arrives](canonical-replacement.png), it appears once and replaces the local reply metadata without restoring the unsent excerpt. |
+
+Original run excerpts: [two initial RED cases](reply-red.txt), [chronology RED](reply-order-red.txt), [five final UI cases](reply-order-green.txt), [72 Swift tests](swift-reply-order-green.txt). Frame hashes in [sha256.txt](sha256.txt). These are settled-state screenshots with original transition assertions, not moving playback of the new cases nor live integration. Earlier captioned retraction evidence remains bound to its older tested source.

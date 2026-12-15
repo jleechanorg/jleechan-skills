@@ -1,0 +1,83 @@
+Exit status: 0
+Test Case '-[MaironCoreTests.AttentionTests testSharedAttentionScenarios]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.ChatLinksTests testPreservesTextAndLinksOnlyExpectedRanges]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.ChatLinksTests testUnsafeAndMalformedDestinationsArePlainText]' passed (0.000 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Case '-[MaironCoreTests.ConversationTests testAmbiguityAndDeniedHaveExplicitRecoveryAndEmptyIsNotOffline]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testCreateChoiceAndStopRequireExplicitActionAndConfirmation]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testDuplicateCommandStaysOneRowUntilAccepted]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testFixtureClientSuppressesDuplicateSubmissionAndOfflineStaysPending]' passed (0.003 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testFixtureReviewHistoryReopensAndDoesNotTreatCorruptionAsEmpty]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testInstinctHandoffsRequestLiveProofAndPreserveMessage]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testLaneDecodesOptionalAccountNameAndEmail]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testLiveRequestsUseTheSupervisorContractAndIdempotentCommandIDs]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testPendingLiveSubmissionRoundTripsImmutableRetryIdentityAndBody]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testSendsGoThroughTheRelayWheneverItIsReachable]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ConversationTests testWorkProposalDisplaysVerifiedStatusOnlyForMatchingEvidence]' passed (0.000 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.008 (0.010) seconds
+Test Case '-[MaironCoreTests.InstinctChatTests testConcurrentSendAndTransientStatusErrorStillReachReply]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testGreetingAndPollingNeverSubmitWork]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testLaneListValidationAndIdentity]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMediaRequestAndResponseValidation]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMismatchedOrEmptyRepliesNeverAppearAsInstinct]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testMixedMultiUploadEncodingAndLimits]' passed (0.002 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testOnlyMatchingNotSent503MarksSendAsUnsent]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.InstinctChatTests testOutboundAttachmentEncodingAndValidation]' passed (0.003 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Case '-[MaironCoreTests.LiveReviewTests testDecisionUsesOnlyDisplayedRepositoryNumberAndFullHead]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.LiveReviewTests testDuplicateDecisionShowsOriginalOutcomeAndRejectsMissingOrUnknownActions]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.LiveReviewTests testNeedsDecisionIsExplicitAndLegacyCardsFailClosed]' passed (0.000 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[MaironCoreTests.MorningBriefTests testCurrentBriefIncludesOnlyExplicitRequestsCompletedWorkAndLocalDecisions]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testIndependentReadCursorsDoNotHideOtherOriginOrOpenRequests]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testLastConfirmedDataIsMarkedStaleAndNotChangedIntoAnEmptyResult]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testLoadingUnavailableAndVerifiedEmptyRemainDistinct]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testSectionsCapRowsAndReportAdditionalCount]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.MorningBriefTests testWorkAndReviewAcknowledgementsUseIndependentCursors]' passed (0.000 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Case '-[MaironCoreTests.PairingTests testPairingChecksOnlyListAndDistinguishesEmptyFromFailure]' passed (0.006 seconds).
+Test Case '-[MaironCoreTests.PairingTests testPairingConsumesOnceAndRejectsExpiredOrInvalidSetup]' passed (0.002 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTapDoesNotBindToNewHead]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testStaleTypedDecisionDoesNotBindToNewHead]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testTapRecordsDisplayedRevision]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testTypedActionRecordsDisplayedRevision]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ReviewQueueTests testUnrecognizedTextDoesNotRecordADecision]' passed (0.000 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnAnswerArrivingLaterLeavesTheSentItemStaleButAnswered]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testAnsweredNeedsTheReplyItemNotJustTheSentTurn]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testBackoffGrowsOnFailureAndResetsOnSuccess]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testBeforePagingFromTheNewestPageReachesTheOldestWithNoGapOrRepeat]' passed (0.005 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testCorrelatedOutgoingNeedsVisibleContentOrAnAuthoritativeRetraction]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testCursorAheadOfTheRelayResetsTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testDecodeRejectsMalformedPages]' passed (0.009 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEarlierPagesPrependWithoutTouchingTheNewCursorOrOverwritingFresherItems]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeDropsTheCacheAndReloadsFromTheNewestPage]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testEpochChangeOnANewestPageReplacesTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testGoldenPageDecodesEveryItemShape]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testHandedOffDraftIsCoveredByItsRealHeaderRow]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testLateEditOnAnOldRowIsDeliveredWithoutNewRows]' passed (0.001 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testLocalTurnIsCoveredOnceTheServerHasIt]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testNewerPagesDoNotChangeWhetherEarlierHistoryExists]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyAnOldRelaysInvalidOperationFallsBack]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOnlyVisibleCorrelatedIncomingAnswerReplacesCachedContent]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testOrderIsTimestampThenGUID]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testPersistenceKeepsTheNewest500AndReanchorsOlderHistory]' passed (0.009 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testPlaceholderIsReplacedByTheRealItemInEitherOrder]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testReactionsFollowTheReEmittedTarget]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testReEmittedItemReplacesEditsAndTombstones]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRelayRestartWithANewEpochReloadsInsteadOfMixingConversations]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRequestsFollowTheCursorsAndDrainAHasMoreBacklogFirst]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testResetPageReplacesTheCache]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testRestartConvergesToTheFreshLoad]' passed (0.003 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testSamePageTwiceAndOverlappingPagesNeverDuplicate]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testStaleFlagFollowsTheLatestForwardPage]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadMediaRequestUsesTheItemGUID]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testThreadRequestBody]' passed (0.000 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testTwoStoresWithDifferentPageSizesEqualTheSinglePassResult]' passed (0.044 seconds).
+Test Case '-[MaironCoreTests.ThreadStoreTests testUncorrelatedTombstoneKeepsOnlySameEpochOutgoingGUIDIdentity]' passed (0.001 seconds).
+	 Executed 34 tests, with 0 failures (0 unexpected) in 0.079 (0.086) seconds
+	 Executed 72 tests, with 0 failures (0 unexpected) in 0.112 (0.125) seconds
+	 Executed 72 tests, with 0 failures (0 unexpected) in 0.112 (0.128) seconds

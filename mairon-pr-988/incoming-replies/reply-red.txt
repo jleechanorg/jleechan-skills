@@ -1,0 +1,13 @@
+Exit status: 65
+mairon/UITests/ConversationUITests.swift:550: error: -[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback] : XCTAssertEqual failed: ("2") is not equal to ("1") - canonical incoming reply must not duplicate the local one
+mairon/UITests/ConversationUITests.swift:551: error: -[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback] : XCTAssertEqual failed: ("1") is not equal to ("0") - complete canonical reply supersedes local reply attachment
+Test Case '-[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback]' failed (11.841 seconds).
+mairon/UITests/ConversationUITests.swift:532: error: -[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer] : XCTAssertEqual failed: ("0") is not equal to ("1") - outgoing unsend cannot remove the cached incoming reply
+mairon/UITests/ConversationUITests.swift:533: error: -[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer] : XCTAssertEqual failed: ("0") is not equal to ("1") - outgoing unsend keeps cached incoming reply media
+mairon/UITests/ConversationUITests.swift:540: error: -[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer] : XCTAssertEqual failed: ("0") is not equal to ("1") - cached incoming reply survives relaunch
+mairon/UITests/ConversationUITests.swift:541: error: -[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer] : XCTAssertEqual failed: ("0") is not equal to ("1") - cached incoming reply media survives relaunch
+Test Case '-[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer]' failed (19.785 seconds).
+	 Executed 2 tests, with 6 failures (0 unexpected) in 31.626 (31.627) seconds
+	 Executed 2 tests, with 6 failures (0 unexpected) in 31.626 (31.629) seconds
+	 Executed 2 tests, with 6 failures (0 unexpected) in 31.626 (31.630) seconds
+** TEST FAILED **

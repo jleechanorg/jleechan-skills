@@ -1,0 +1,10 @@
+Exit status: 0
+Test Case '-[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback]' passed (11.315 seconds).
+Test Case '-[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent]' passed (30.307 seconds).
+Test Case '-[MaironUITests.ConversationUITests testOutgoingBubbleSurvivesRelayRefreshAndRelaunch]' passed (29.115 seconds).
+Test Case '-[MaironUITests.ConversationUITests testRetractionKeepsCachedReplyAndMediaUntilCanonicalAnswer]' passed (19.473 seconds).
+Test Case '-[MaironUITests.ConversationUITests testUncorrelatedRetractionRemovesMixedOutgoingBubbleAcrossRelaunch]' passed (20.789 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 110.998 (111.001) seconds
+	 Executed 5 tests, with 0 failures (0 unexpected) in 110.998 (111.002) seconds
+	 Executed 5 tests, with 0 failures (0 unexpected) in 110.998 (111.003) seconds
+** TEST SUCCEEDED **

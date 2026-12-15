@@ -1,0 +1,4 @@
+Exit status: 65
+mairon/UITests/ConversationUITests.swift:555: error: -[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback] : XCTAssertLessThan failed: ("582.0") is not less than ("367.83333333333337") - the outgoing message must precede its canonical answer
+Test Case '-[MaironUITests.ConversationUITests testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback]' failed (11.882 seconds).
+** TEST FAILED **
