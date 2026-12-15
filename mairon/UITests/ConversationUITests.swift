@@ -626,9 +626,13 @@ final class ConversationUITests: XCTestCase {
         snap("agent-request-collapsed")
         toggle.tap()
         XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].waitForExistence(timeout: 5))
+        app.swipeDown()
+        let revealed = app.buttons["thread-agent-request-toggle-fx-agent-request"]
+        XCTAssertTrue(revealed.isHittable, "expand/collapse control fully revealed above the open body")
         snap("agent-request-expanded")
-        app.buttons["thread-agent-request-toggle-fx-agent-request"].tap()
+        revealed.tap()
         XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].exists)
+        snap("agent-request-recollapsed")
     }
 
     func testAgentRequestToggleReachableAfterScrollingLongRequest() {

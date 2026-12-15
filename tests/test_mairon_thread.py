@@ -176,8 +176,13 @@ class Fixture(unittest.TestCase):
             "state": state, "lane_config": {"kind": "imessage", "endpoint": None}, **extra,
         }
 
-    def header_row(self, uuid, text="hello", **columns):
-        return self.chat.msg(HEADER.format(id=uuid) + "\n\n" + text, me=True, **columns)
+    def header_row(self, uuid, text="hello", attested=True, lane="instinct", **columns):
+        row = self.chat.msg(HEADER.format(id=uuid) + "\n\n" + text, me=True, **columns)
+        if attested and lane + ":" + uuid in self.ledger:
+            # Mirror dispatch-time attestation; a recorded identity is never overwritten.
+            self.ledger[lane + ":" + uuid].setdefault("message_guid", row[1])
+            (self.state / "chat-ledger.json").write_text(json.dumps(self.ledger))
+        return row
 
     def sync(self, page=None, limit=50):
         """Load the newest page, then follow the cursor like a client until nothing is left."""
@@ -242,6 +247,43 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_only_attested_dispatch_binds_and_owner_copies_stay_visible(self):
+        self.turn(T1, "Deploy the release")
+        _, owner_before = self.chat.msg(HEADER.format(id=T1) + "\n\nDeploy the release", me=True)
+        _, dispatch = self.header_row(T1, text="Deploy the release")
+        _, owner_after = self.chat.msg(HEADER.format(id=T1) + "\n\nDeploy the release", me=True)
+        self.chat.msg(f"MAIRON {T1} | release is live")
+        self.serve()
+        by_guid = {i["guid"]: i for i in self.thread()["items"]}
+        self.assertEqual(by_guid[dispatch]["origin"], "mairon", "attested dispatch binds")
+        for copy in (owner_before, owner_after):
+            self.assertEqual(by_guid[copy]["origin"], "external")
+            self.assertEqual(by_guid[copy]["text"], HEADER.format(id=T1) + "\n\nDeploy the release",
+                             "owner copies keep their full text visible")
+            self.assertIsNone(by_guid[copy]["turn"])
+        answers = [i for i in by_guid.values() if i["turn"] and i["turn"].get("answers") == T1]
+        self.assertEqual(len(answers), 1, "the direct answer still associates")
+
+    def test_unattested_turn_is_an_unavailable_placeholder_and_hides_nothing(self):
+        self.turn(T1, "Deploy the release")
+        _, owner_only = self.chat.msg(HEADER.format(id=T1) + "\n\nDeploy the release", me=True)
+        self.serve()
+        items = self.thread()["items"]
+        owner = next(i for i in items if i["guid"] == owner_only)
+        self.assertEqual((owner["origin"], owner["turn"]), ("external", None))
+        placeholder = next(i for i in items if i["guid"] == "turn:" + T1)
+        self.assertEqual(placeholder["turn"]["state"], "pending", "unattested turn reports unavailable, not sent")
+
+    def test_recorded_dispatch_absent_from_the_index_promotes_nothing(self):
+        self.turn(T1, "Deploy the release")
+        self.ledger["instinct:" + T1]["message_guid"] = "GUID-NOT-IN-INDEX"
+        _, lookalike = self.header_row(T1, text="Deploy the release", attested=False)
+        self.serve()
+        items = self.thread()["items"]
+        row = next(i for i in items if i["guid"] == lookalike)
+        self.assertEqual((row["origin"], row["turn"]), ("external", None),
+                         "a matching row is never promoted when the recorded identity is absent")
+
     def test_wrapped_request_for_another_lane_is_positively_identified(self):
         t3 = "33333333-3333-4333-8333-333333333333"
         wrapper = HEADER.format(id=t3) + "\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"
@@ -249,7 +291,8 @@ class ReaderTests(Fixture):
             "id": t3, "lane": "dot-default", "text": "Synthetic agent ask", "reply": None,
             "media": [], "state": "pending", "lane_config": {"kind": "imessage", "endpoint": None},
         }
-        self.chat.msg(wrapper, me=True)
+        _, confirmed = self.chat.msg(wrapper, me=True)
+        self.ledger["dot-default:" + t3]["message_guid"] = confirmed
         self.chat.msg(wrapper, me=True)
         self.chat.msg(f"MAIRON {t3} | the agent answer")
         self.serve()

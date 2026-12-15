@@ -478,6 +478,38 @@ class Imessage:
             )
         return str(matches[0]["id"])
 
+    def attest_dispatch(self, text):
+        """GUID of the just-sent own row whose text is exactly this dispatch.
+
+        Individual attestation for one send: the newest own iMessage row in the
+        configured one-to-one chat that matches the exact text we constructed.
+        Anything else (zero matches, or more than one identical copy) returns
+        None, and the turn keeps no dispatch mark rather than borrowing one
+        from content alone.
+        """
+        if self.run is not subprocess.run or not self.peer:
+            return None
+        database = Path.home() / "Library/Messages/chat.db"
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                rows = db.execute(
+                    """SELECT m.guid FROM message m
+                       JOIN chat_message_join j ON j.message_id = m.rowid
+                       JOIN chat c ON c.rowid = j.chat_id
+                       WHERE c.chat_identifier = ? AND c.service_name = 'iMessage'
+                         AND m.is_from_me = 1 AND m.service = 'iMessage'
+                         AND m.text = ?
+                       ORDER BY m.date DESC, m.rowid DESC LIMIT 2""",
+                    (self.peer, text),
+                ).fetchall()
+        except sqlite3.Error:
+            return None
+        if len(rows) != 1:
+            return None
+        return rows[0][0]
+
     def send(self, text, chat, path=None):
         args = ["send", "--chat-id", chat, "--service", "imessage", "--text", text]
         if path is not None:
@@ -1438,6 +1470,10 @@ def create_handler(
                                 imsg.send(outgoing, chat)
                             stamp(item, "accepted")
                             item["state"] = "pending"
+                            attested = imsg.attest_dispatch(outgoing)
+                            if attested:
+                                # Individually verified dispatch identity for this send.
+                                item["message_guid"] = attested
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
                         except BridgeError:

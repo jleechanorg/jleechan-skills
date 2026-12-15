@@ -187,7 +187,11 @@ def correlate(index, ledger):
         # answers stay instinct-only.
         headers = index.headers.get(uuid, [])
         stored = turn.get("message_guid")
-        pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
+        # Exact attested dispatch only. With no recorded dispatch identity, or a
+        # recorded one that is not in the scanned index, nothing binds: owner
+        # copies, duplicates and legacy rows stay external and fully visible,
+        # and the turn keeps its placeholder as the unavailable mark.
+        pick = next((h for h in headers if stored and h[1] == stored), None)
         if pick:
             header_of[pick[1]] = uuid
         if lane != "instinct":
@@ -595,7 +599,7 @@ class ThreadReader:
                         key.startswith("instinct:")
                         and isinstance(turn, dict)
                         and uuid not in resolved
-                        and uuid not in self.index.headers
+                        and uuid not in canon["header_of"].values()
                     ):
                         items.append(placeholder(uuid, turn))
                 items.sort(key=lambda value: (value["ts"], value["guid"]))
