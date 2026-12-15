@@ -858,3 +858,42 @@ final class ConversationUITests: XCTestCase {
         check("09-relaunch-after-delayed-incomplete-canonical-row", 6)
     }
 }
+
+extension ConversationUITests {
+    func testAppHistoryReopen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_SAVED_HISTORY"] = UUID().uuidString
+        func openSaved() {
+            app.launch()
+            app.tabBars.buttons["Chat"].tap()
+            let picker = app.segmentedControls["saved-history-view-picker"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 9))
+            picker.buttons["Mairon"].tap()
+        }
+        openSaved()
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Reply to answer"].exists)
+        snap("saved-history-before-removal")
+        app.buttons["Remove message: Saved synthetic parent"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Saved synthetic parent"].exists)
+        app.buttons["Remove message: Saved synthetic parent"].tap()
+        app.buttons["Remove from Mairon"].tap()
+        XCTAssertTrue(app.staticTexts["Message removed"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
+        XCTAssertFalse(app.staticTexts["Saved synthetic answer"].exists)
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Saved Mairon after removal"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.terminate()
+        openSaved()
+        XCTAssertTrue(app.staticTexts["Message removed"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
+        XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
+    }
+}

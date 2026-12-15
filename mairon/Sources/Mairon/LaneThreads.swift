@@ -211,12 +211,21 @@ struct LaneThreads: View {
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
 
+    private static var uiSavedHistorySession: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        let env = ProcessInfo.processInfo.environment
+        if env["MAIRON_UI_FIXTURE_LANES"] != nil, let id = env["MAIRON_UI_SAVED_HISTORY"], UUID(uuidString: id) != nil { return id }
+        #endif
+        return nil
+    }
+
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
         return [
             ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
-                     multipleAttachments: true, attachmentKinds: ["image", "video", "file"], threadedReplies: true),
+                     multipleAttachments: true, revision: uiSavedHistorySession, attachmentKinds: ["image", "video", "file"], threadedReplies: true,
+                     appHistory: uiSavedHistorySession == nil ? nil : true),
             ChatLane(id: "mac", name: "Mac orchestrator", kind: "orchestrator", online: true, attachments: true,
                      multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
@@ -433,9 +442,9 @@ struct LaneThreads: View {
                     .accessibilityIdentifier("saved-history-view-picker")
                 }
                 if let revision = lanes.first(where: { $0.id == "instinct" && $0.appHistory == true })?.revision,
-                   let client, let pairing = client.currentReplyPairing {
+                   let pairing = client?.currentReplyPairing ?? Self.uiSavedHistorySession {
                     SavedMaironConversation(client: client, pairing: pairing, revision: revision,
-                                            active: savedHistoryVisible, connected: selectedLane?.online == true,
+                                            fixtureSession: Self.uiSavedHistorySession, active: savedHistoryVisible, connected: selectedLane?.online == true,
                                             refreshToken: savedHistoryRefresh)
                         .id(pairing + ":" + revision)
                 }
@@ -504,7 +513,7 @@ struct LaneThreads: View {
 
     private var savedHistoryVisible: Bool {
         showSavedHistory && selectedLaneID == "instinct" && selectedLane?.appHistory == true
-            && client?.currentReplyPairing != nil
+            && (client?.currentReplyPairing != nil || Self.uiSavedHistorySession != nil)
     }
     private var showsThread: Bool { selectedLaneID == "instinct" && !savedHistoryVisible }
 
@@ -1818,9 +1827,10 @@ private extension View {
 private struct SavedMaironConversation: View {
     struct Pending: Codable, Equatable { let id: UUID; let revision: String; let pairing: String }
     struct Target: Equatable { let id: UUID; let side: SavedHistorySide }
-    var client: InstinctChatClient
+    var client: InstinctChatClient?
     let pairing: String
     let revision: String
+    let fixtureSession: String?
     let active: Bool
     let connected: Bool
     let refreshToken: Int
@@ -1931,9 +1941,10 @@ private struct SavedMaironConversation: View {
     private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
     private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
     private func current(_ generation: Int) -> Bool {
-        requestGeneration == generation && client.currentReplyPairing == pairing && !Task.isCancelled
+        requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
     }
     private func loadPending() -> Pending? {
+        guard fixtureSession == nil else { return nil }
         guard let data = try? Data(contentsOf: queueURL),
               let saved = try? JSONDecoder().decode(Pending.self, from: data) else { return nil }
         guard saved.revision == revision, saved.pairing == pairing else { return nil }
@@ -1949,7 +1960,21 @@ private struct SavedMaironConversation: View {
         if pending == record { pending = nil }
     }
     private func refresh() async {
-        guard active, connected, !busy, !reading, client.currentReplyPairing == pairing else { return }
+        guard active, connected, !busy, !reading else { return }
+        #if MAIRON_UI_TEST_FIXTURES
+        if let fixtureSession {
+            let parent = UUID(uuidString: "a0000000-0000-4000-8000-000000000001")!
+            let child = UUID(uuidString: "a0000000-0000-4000-8000-000000000002")!
+            let removed = UserDefaults.standard.bool(forKey: "mairon.ui.saved-removed." + fixtureSession)
+            entries = [SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
+                                         text: "Saved synthetic parent", answer: "Saved synthetic answer"),
+                       SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
+                                         text: "Saved synthetic nested child")]
+            ready = true; offline = false
+            return
+        }
+        #endif
+        guard let client, client.currentReplyPairing == pairing else { return }
         reading = true
         let generation = requestGeneration
         defer { if requestGeneration == generation { reading = false } }
@@ -1974,7 +1999,7 @@ private struct SavedMaironConversation: View {
         }
     }
     private func reconcile() async {
-        guard let record = pending, !busy else { return }
+        guard let client, let record = pending, !busy else { return }
         let generation = requestGeneration
         guard let receipt = try? await client.savedMutation(id: record.id, revision: revision, pairing: pairing, remove: false),
               current(generation), ["pending", "replied", "removed"].contains(receipt.state) else { return }
@@ -1985,7 +2010,7 @@ private struct SavedMaironConversation: View {
         await refresh()
     }
     private func send() async {
-        guard !busy, ready, !blocked, pending == nil, reply == nil || excerpt != nil,
+        guard let client, !busy, ready, !blocked, pending == nil, reply == nil || excerpt != nil,
               !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.unicodeScalars.count <= 12_000 else { return }
         let record = Pending(id: UUID(), revision: revision, pairing: pairing), selected = reply, text = draft
         do { try storePending(record) }
@@ -2009,6 +2034,16 @@ private struct SavedMaironConversation: View {
     }
     private func remove(_ id: UUID) async {
         guard !busy, ready else { return }
+        #if MAIRON_UI_TEST_FIXTURES
+        if let fixtureSession {
+            guard id.uuidString.lowercased() == "a0000000-0000-4000-8000-000000000001" else { return }
+            confirm = nil
+            if reply?.id == id { reply = nil; blocked = true }
+            UserDefaults.standard.set(true, forKey: "mairon.ui.saved-removed." + fixtureSession)
+            await refresh(); return
+        }
+        #endif
+        guard let client else { return }
         busy = true; clearHistory()
         let generation = requestGeneration
         if reply?.id == id { reply = nil; blocked = true }

@@ -17,7 +17,9 @@ function pendingFor(revision: string): string | null {
   return null;
 }
 
-export function AppConversation({revision, active, refreshKey}: {revision: string; active: boolean; refreshKey: number}) {
+export function AppConversation({revision, active, connected, refreshKey, reconnect}: {
+  revision: string; active: boolean; connected: boolean; refreshKey: number; reconnect: () => void;
+}) {
   const [entries, setEntries] = useState<AppEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
@@ -27,10 +29,10 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
   const [phase, setPhase] = useState<"loading" | "ready" | "offline">("loading");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const rows = useMemo(() => appRows(entries), [entries]);
-  const target = entries.find(row => row.id === reply?.id && row.state === "accepted");
+  const rows = useMemo(() => connected ? appRows(entries) : [], [connected, entries]);
+  const target = connected ? entries.find(row => row.id === reply?.id && row.state === "accepted") : undefined;
   const excerpt = reply?.side === "reply_id" ? target?.answer : target?.text;
-  const activeRef = useRef(active); activeRef.current = active;
+  const activeRef = useRef(active && connected); activeRef.current = active && connected;
   const operation = useRef(false), alive = useRef(true), scanning = useRef<AbortController | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const inMemorySubmission = useRef<{id: string; text: string} | null>(null);
@@ -86,7 +88,9 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
     return () => { alive.current = false; invalidate(); };
   }, [invalidate]);
   useEffect(() => {
-    if (!active) { invalidate(); setConfirm(null); setEntries([]); setPhase("loading"); return; }
+    if (!active || !connected) {
+      invalidate(); setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
+    }
     void refresh(); void reconcile();
     const resume = () => { if (!document.hidden) { void refresh(); void reconcile(); } };
     const offline = () => { invalidate(); setEntries([]); setPhase("offline"); };
@@ -96,16 +100,16 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
       window.removeEventListener("online", resume); window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [active, refreshKey, refresh, reconcile, invalidate]);
+  }, [active, connected, refreshKey, refresh, reconcile, invalidate]);
   useEffect(() => {
-    if (reply && phase === "ready" && !excerpt) { setReply(null); setBlocked(true); }
-  }, [reply, phase, excerpt]);
+    if (connected && reply && phase === "ready" && !excerpt) { setReply(null); setBlocked(true); }
+  }, [connected, reply, phase, excerpt]);
 
   function choose(id: string, side: AppSide) {
     setReply({id, side}); setBlocked(false); editor.current?.focus();
   }
   async function send() {
-    if (operation.current || pending || blocked || !draft.trim() || phase !== "ready" || (reply && !excerpt)) return;
+    if (!connected || operation.current || pending || blocked || !draft.trim() || phase !== "ready" || (reply && !excerpt)) return;
     const id = crypto.randomUUID(), text = draft, selected = reply;
     try { localStorage.setItem(pendingKey, JSON.stringify({id, revision})); }
     catch { setNotice("Could not save a receipt ID. Nothing was sent."); return; }
@@ -137,7 +141,7 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
     }
   }
   async function remove(id: string) {
-    if (operation.current || !id || phase !== "ready") return;
+    if (!connected || operation.current || !id || phase !== "ready") return;
     operation.current = true; setBusy(true); invalidate();
     const fence = generation.current;
     setConfirm(null); setEntries([]); setPhase("loading");
@@ -156,11 +160,11 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
 
   return <section hidden={!active} className="app-history" aria-label="Saved Mairon conversation">
     <p className="app-history__notice">Saved on the paired Mac. Removing here leaves Messages unchanged. Unsending in Messages leaves this copy here.</p>
-    <div className="app-history__tools"><button type="button" disabled={busy} onClick={() => {void refresh(); void reconcile();}}>Refresh Mairon history</button></div>
-    {phase !== "ready" && <p role="status">{phase === "offline" ? "Needs a connection to show saved Mairon history." : "Loading Mairon history…"}</p>}
+    <div className="app-history__tools"><button type="button" disabled={busy} onClick={() => {if (!connected) reconnect(); else {void refresh(); void reconcile();}}}>Refresh Mairon history</button></div>
+    {(!connected || phase !== "ready") && <p role="status">{!connected || phase === "offline" ? "Needs a connection to show saved Mairon history." : "Loading Mairon history…"}</p>}
     {notice && <p role="status">{notice}</p>}
     {pending && <p role="status">Checking a saved receipt ID. No automatic resend. <button type="button" onClick={() => void reconcile()}>Check receipt</button></p>}
-    {phase === "ready" && !rows.length && <p>No saved Mairon messages yet.</p>}
+    {connected && phase === "ready" && !rows.length && <p>No saved Mairon messages yet.</p>}
     <div className="app-history__rows" aria-label="Mairon messages">
       {rows.map(({entry, depth, unavailableParent}) => <article data-testid="app-history-turn" data-entry={entry.id}
           data-depth={depth} key={entry.id} style={{marginInlineStart:`${depth * 0.85}rem`}}>
@@ -185,7 +189,7 @@ export function AppConversation({revision, active, refreshKey}: {revision: strin
       {blocked && <div role="status">The reply target is no longer available. Your draft is still here.
         <button type="button" onClick={() => {setBlocked(false); editor.current?.focus();}}>Write as a new message</button></div>}
       <textarea ref={editor} aria-label="Write in Mairon" maxLength={12000} value={draft} onChange={e => setDraft(e.target.value)} />
-      <button type="submit" disabled={phase !== "ready" || busy || !!pending || blocked || !draft.trim() || (!!reply && !excerpt)}>Send in Mairon</button>
+      <button type="submit" disabled={!connected || phase !== "ready" || busy || !!pending || blocked || !draft.trim() || (!!reply && !excerpt)}>Send in Mairon</button>
     </form>
   </section>;
 }

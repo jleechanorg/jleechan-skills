@@ -1087,8 +1087,11 @@ def create_handler(
 
     def send_receipt(item, lane, app_send):
         if app_send:
-            return {"id": item["id"], "lane": "instinct", "revision": item["reply_revision"],
-                    "state": item["state"]}
+            result = {"id": item["id"], "lane": "instinct", "revision": item["reply_revision"],
+                      "state": item["state"]}
+            issued = turn_ids(item, lane)
+            result.update({key: issued[key] for key in ("message_id", "reply_id") if key in issued})
+            return result
         return public_turn(item, lane)
 
     def app_read_or_remove(body):
@@ -1346,8 +1349,7 @@ def create_handler(
                         if body.get("revision") != revision or item.get("reply_revision") != revision:
                             return self.respond(409, {"error": "Destination changed"})
                         if item.get("state") == "removed":
-                            return self.respond(200, {"id": identifier, "lane": lane_id,
-                                                      "revision": revision, "state": "removed"})
+                            return self.respond(200, send_receipt(item, lane, True))
                     if (
                         op == "send"
                         and item
@@ -1406,12 +1408,13 @@ def create_handler(
                         "endpoint": lane.get("endpoint"),
                     }:
                         raise BridgeError("destination changed; refusing to reroute")
-                    if (
-                        item
-                        and item.get("state") == "replied"
-                        and op in ("send", "status")
-                    ):
-                        return self.respond(200, public_turn(item, lane))
+                    if app_send and not app_parent_matches(ledger, identifier, reply_to, lane):
+                        refusal = {"error": "Reply target unavailable"}
+                        if not item:
+                            refusal.update(not_sent=True, id=identifier, lane=lane_id)
+                        return self.respond(409, refusal)
+                    if item and item.get("state") == "replied" and op in ("send", "status"):
+                        return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                     if lane["kind"] in ("https", "dot"):
                         _, remote = external_lane(lane_id)
                         if op == "send":
@@ -1614,9 +1617,6 @@ def create_handler(
                             or len(text) > 12000
                         ):
                             raise ValueError
-                        if app_send and not app_parent_matches(ledger, identifier, reply_to, lane):
-                            return self.respond(409, {"error": "Reply target unavailable", "not_sent": True,
-                                                      "id": identifier, "lane": "instinct"})
                         if item:
                             if item["text"] != text:
                                 raise BridgeError(
@@ -1696,12 +1696,7 @@ def create_handler(
                                 item["lane"] = lane_id
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
-                        if item.get("app_history"):
-                            receipt = send_receipt(item, lane, True)
-                            issued = turn_ids(item, lane)
-                            receipt.update({key: issued[key] for key in ("message_id", "reply_id") if key in issued})
-                            return self.respond(200, receipt)
-                        return self.respond(200, public_turn(item, lane))
+                        return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "invalid request"})

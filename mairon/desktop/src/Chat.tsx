@@ -332,6 +332,8 @@ export default function Chat({ icon }: { icon: string }) {
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [savedSelected, setSavedSelected] = useState(false);
   const [appRefresh, setAppRefresh] = useState(0);
+  const [relayReachable, setRelayReachable] = useState(false);
+  const laneRead = useRef(0);
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
@@ -568,45 +570,27 @@ export default function Chat({ icon }: { icon: string }) {
   }, [selectedLane, revision]);
 
   const refreshLanes = useCallback(async () => {
+    const read = ++laneRead.current;
     try {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
-      setLanes(Array.isArray(result.lanes) ? result.lanes : []);
+      if (read !== laneRead.current) return;
+      if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      setLanes(result.lanes);
+      setRelayReachable(true);
       setLaneError("");
     } catch {
-      setLaneError(
-        "Destinations are unavailable. Drafts stay on this computer.",
-      );
+      if (read !== laneRead.current) return;
+      setRelayReachable(false);
+      setLaneError("Destinations are unavailable. Drafts stay on this computer.");
     } finally {
-      setLoadingLanes(false);
+      if (read === laneRead.current) setLoadingLanes(false);
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
-        if (active) {
-          setLanes(Array.isArray(result.lanes) ? result.lanes : []);
-          setLaneError("");
-        }
-      } catch {
-        if (active)
-          setLaneError(
-            "Destinations are unavailable. Drafts stay on this computer.",
-          );
-      } finally {
-        if (active) setLoadingLanes(false);
-      }
-    };
-    void load();
-    const interval = window.setInterval(() => {
-      void refreshLanes();
-    }, 15000);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
+    void refreshLanes();
+    const interval = window.setInterval(() => { void refreshLanes(); }, 15000);
+    return () => { ++laneRead.current; window.clearInterval(interval); };
   }, [refreshLanes]);
 
   const updateTurn = useCallback(
@@ -1093,7 +1077,7 @@ export default function Chat({ icon }: { icon: string }) {
         <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
         <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
       </div>}
-      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} refreshKey={appRefresh} />}
+      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
       {!savedOpen && <><View className="chat-thread">
         {laneError && (
           <View className="chat-banner chat-banner--error">

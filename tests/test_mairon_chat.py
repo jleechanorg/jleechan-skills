@@ -889,6 +889,75 @@ class BridgeTests(unittest.TestCase):
                                  "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
         self.assertEqual(code, 409)
 
+    def test_app_history_parent_removal_during_accepted_or_uncertain_child(self):
+        for should_accept in (True, False):
+            with self.subTest(should_accept=should_accept):
+                entered, release = threading.Event(), threading.Event()
+                parent_id, child_id = (UPLOAD_IDS[1], UPLOAD_IDS[2]) if should_accept else (UPLOAD_IDS[3], UPLOAD_IDS[4])
+
+                def delayed(command, **kwargs):
+                    if command[1] == "send" and child_id in command[-1]:
+                        entered.set()
+                        if not release.wait(8): raise AssertionError("synthetic send not released")
+                        if not should_accept:
+                            self.runner.sent.append(command[-1])
+                            raise subprocess.CalledProcessError(1, command)
+                    if command[1] == "history" and not should_accept and self.runner.reply_ready:
+                        return CompletedProcess(command, 0, json.dumps({"sender": PEER, "is_from_me": False,
+                              "text": f"MAIRON {child_id} | Verified late answer"}), "")
+                    return self.runner(command, **kwargs)
+
+                url = self.start_additional(None, runner=delayed)
+                revision = next(row["revision"] for row in self.post_at(url, {"op":"lanes"})[1]["lanes"] if row["id"] == "instinct")
+                scope = {"lane": "instinct", "revision": revision}
+                parent = {**scope, "op": "app_send", "id": parent_id, "text": "Synthetic parent"}
+                child = {**parent, "id": child_id, "text": "Synthetic raced child",
+                         "reply_to": {"lane": "instinct", "kind": "message_id", "id": parent_id}}
+                self.assertEqual(self.post_at(url, parent)[0], 200)
+                box = []
+                worker = threading.Thread(target=lambda: box.append(self.post_at(url, child)), daemon=True)
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(6))
+                    self.assertEqual(self.post_at(url, {**scope, "op": "app_remove", "id": parent_id})[0], 200)
+                finally:
+                    release.set()
+                    worker.join(8)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(box[0][1]["state"], "pending" if should_accept else "uncertain")
+                projected = self.post_at(url, {**scope, "op": "app_history"})[1]["entries"]
+                app_child = next((row for row in projected if row["id"] == child_id), None)
+                self.assertEqual(app_child is not None, should_accept)
+                before = len(self.runner.sent)
+                self.assertEqual(self.post_at(url, child)[0], 409)
+                self.assertEqual(len(self.runner.sent), before)
+                if not should_accept:
+                    self.runner.reply_ready = True
+                    self.assertEqual(self.post_at(url, {**scope, "op":"status", "id":child_id})[1]["state"], "replied")
+                    projected = self.post_at(url, {**scope, "op":"app_history"})[1]["entries"]
+                    app_child = next(row for row in projected if row["id"] == child_id)
+                self.assertEqual(app_child["parent_id"], parent_id)
+                self.assertEqual(len(self.runner.sent), before)
+
+    def test_app_send_and_repeated_status_use_a_body_free_receipt_after_answer(self):
+        _, lanes = self.post({"op": "lanes"})
+        revision = next(row["revision"] for row in lanes["lanes"] if row["id"] == "instinct")
+        scope = {"lane": "instinct", "revision": revision, "id": MESSAGE_ID}
+        request = {**scope, "op": "app_send", "text": "A body that must stay in saved history"}
+        code, first = self.post(request)
+        self.assertEqual(code, 200)
+        self.assertEqual(first["revision"], revision)
+        self.runner.reply_ready = True
+        status = {**scope, "op": "status"}
+        expected = {**scope, "state": "replied", "message_id": MESSAGE_ID, "reply_id": MESSAGE_ID + ":reply"}
+        for call in (status, status, request):
+            code, receipt = self.post(call)
+            self.assertEqual(code, 200)
+            self.assertEqual(receipt, expected)
+        restarted = self.start_additional(None)
+        self.assertEqual(self.post_at(restarted, status), (200, expected))
+        self.assertEqual(len(self.runner.sent), 1)
+
     def test_app_history_remove_survives_restart_and_does_not_send_again(self):
         lane = next(row for row in self.post({"op": "lanes"})[1]["lanes"] if row["id"] == "instinct")
         scope = {"lane": "instinct", "revision": lane["revision"]}
