@@ -36,7 +36,7 @@ messages can be canceled. Confirm Send now when a destination comes back.
 An uncertain message is checked by ID without being sent again. A selected
 file stays in memory until sent or removed. Reattach it if the page reloads.
 The browser and WKWebView have separate local storage.
-Browser shortcuts in the Chat header open HTTPS bookmarks outside Mairon;
+Browser shortcuts in the Chat header hand HTTPS bookmarks to the system outside Mairon (a handed-off link may open an associated app, and Mairon cannot tell whether it loaded; bundled-app open behavior is not yet verified);
 they do not select a chat recipient, send messages, or sync between stores.
 
 ## Shared code

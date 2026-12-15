@@ -2135,7 +2135,7 @@ private struct BrowserShortcutsSheet: View {
         NavigationStack {
             Form {
                 Section("Open web chat") {
-                    Text("Browser shortcuts only. Mairon does not send or sync messages through them.")
+                    Text("Opens the link outside Mairon with your device's default handler. If an app is associated with the site it may open instead of a browser. Mairon cannot tell whether the page loaded or you signed in, and never sends or syncs messages through shortcuts.")
                         .foregroundStyle(.secondary)
                     ForEach(shortcuts) { shortcut in
                         if let url = shortcut.url {

@@ -31,7 +31,10 @@ export function BrowserShortcuts() {
     <details className="chat-web-shortcuts">
       <summary>Browser shortcuts</summary>
       <section className="chat-web-shortcuts__panel" aria-label="Browser shortcuts">
-        <p>Links open outside Mairon. They don't send or sync messages.</p>
+        <p>
+          Links open outside Mairon in your default handler. Mairon cannot tell whether the page loaded or you signed in,
+          and shortcuts never send or sync messages.
+        </p>
         {shortcuts.length > 0 && <ul>{shortcuts.map(({ name: label, href }) => (
           <li key={href}>
             <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
