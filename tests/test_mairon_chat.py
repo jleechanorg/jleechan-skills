@@ -889,6 +889,75 @@ class BridgeTests(unittest.TestCase):
                                  "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
         self.assertEqual(code, 409)
 
+    def test_app_history_remove_survives_restart_and_does_not_send_again(self):
+        lane = next(row for row in self.post({"op": "lanes"})[1]["lanes"] if row["id"] == "instinct")
+        scope = {"lane": "instinct", "revision": lane["revision"]}
+        original = {**scope, "op": "app_send", "id": MESSAGE_ID, "text": "original to remove"}
+        child = {**original, "id": UPLOAD_IDS[0], "text": "child stays",
+                 "reply_to": {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID}}
+        self.assertEqual(self.post(original)[0], 200)
+        self.assertEqual(self.post(child)[0], 200)
+        request = {**scope, "op": "app_history"}
+        self.assertEqual(self.post(request, token="wrong")[0], 401)
+        status, history = self.post(request)
+        self.assertEqual(status, 200, history)
+        self.assertEqual(len(history["entries"]), 2)
+        listed = {row["id"]: row for row in history["entries"]}
+        self.assertEqual(listed[child["id"]]["parent_id"], MESSAGE_ID)
+        remove = {**scope, "op": "app_remove", "id": MESSAGE_ID}
+        for _ in range(2):
+            self.assertEqual(self.post(remove)[1]["state"], "removed")
+        restarted = self.start_additional(None)
+        self.assertEqual(self.post_at(restarted, original)[0], 409)
+        self.assertEqual(self.post_at(restarted, {**scope, "op": "status", "id": MESSAGE_ID})[1]["state"], "removed")
+        retired = self.post_at(restarted, request)[1]
+        marker = next(row for row in retired["entries"] if row["id"] == MESSAGE_ID)
+        self.assertEqual(marker["state"], "removed")
+        self.assertNotIn("text", marker)
+        self.assertNotIn("answer", marker)
+        self.assertIn("child stays", json.dumps(retired))
+        ledger = (Path(self.tmp.name) / "chat-ledger.json").read_text()
+        self.assertNotIn("original to remove", ledger)
+        self.assertEqual(len(self.runner.sent), 2)
+        self.assertEqual(self.post({**request, "revision": "stale"})[0], 409)
+
+    def test_app_history_chunks_bind_current_snapshot_and_pack_utf8(self):
+        import uuid
+        _, lanes = self.post({"op": "lanes"})
+        revision = next(row["revision"] for row in lanes["lanes"] if row["id"] == "instinct")
+        rows = {}
+        payload = ("🦋\"\\" * 3600)
+        for i in range(1, 111):
+            ident = str(uuid.UUID(int=i))
+            rows["instinct:"+ident] = {"id": ident, "lane": "instinct", "reply_revision": revision,
+                "app_history": True, "state": "pending", "timeline": {"accepted": i}, "text": payload}
+        target = str(uuid.UUID(int=110))
+        path = Path(self.tmp.name) / "chat-ledger.json"
+        path.write_text(json.dumps(rows))
+        scope = {"lane": "instinct", "revision": revision}
+        request = {**scope, "op": "app_history"}
+        code, first = self.post(request)
+        self.assertEqual(code, 200, first)
+        self.assertTrue(first["next"])
+        page, recovered, total = first, [], 0
+        while True:
+            size = len(json.dumps(page).encode())
+            self.assertLessEqual(size, 1536 * 1024)
+            self.assertEqual(page["snapshot"], first["snapshot"])
+            recovered.extend(page["entries"])
+            total += size
+            if page["next"] is None:
+                break
+            page = self.post({**request, "cursor": page["next"]})[1]
+        self.assertGreater(total, 4 * 1024 * 1024)
+        self.assertEqual(len(recovered), 110)
+        self.assertEqual(recovered[-1]["id"], target)
+        self.assertEqual(recovered[-1]["text"], payload)
+        self.assertEqual(self.post({**scope, "op": "app_remove", "id": target})[0], 200)
+        self.assertEqual(self.post({**request, "cursor": first["next"]})[0], 409)
+        self.assertEqual(self.post({**request, "cursor": "bad"})[0], 400)
+        self.assertEqual(self.runner.sent, [])
+
     def test_app_send_reserves_exact_history_parent_and_never_falls_back(self):
         _, result = self.post({"op": "lanes"})
         lane = next(item for item in result["lanes"] if item["id"] == "instinct")
@@ -904,7 +973,7 @@ class BridgeTests(unittest.TestCase):
                  "reply_to": {"lane": "instinct", "kind": "reply_id", "id": MESSAGE_ID + ":reply"}}
         self.assertEqual(self.post(child)[0], 409)
         self.runner.reply_ready = True
-        self.assertEqual(self.post({"op": "status", "id": MESSAGE_ID})[1]["reply_id"], MESSAGE_ID + ":reply")
+        self.assertEqual(self.post({"op": "status", "id": MESSAGE_ID, "revision": lane["revision"]})[1]["reply_id"], MESSAGE_ID + ":reply")
         self.assertEqual(self.post({**child, "revision": "old"})[0], 409)
         self.assertEqual(self.post(child)[0], 200)
         self.assertEqual(self.post(child)[0], 200)

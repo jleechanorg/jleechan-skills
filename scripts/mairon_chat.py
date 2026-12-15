@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import itertools
 import json
+import math
 import mimetypes
 import os
 import re
@@ -355,6 +357,8 @@ class Store:
         # Merge just this turn; another recipient may have progressed during I/O.
         with self.lock:
             current = self.read()
+            if current.get(key, {}).get("state") == "removed":
+                return  # A stale result must not replace a durable removal marker.
             if key in snapshot:
                 current[key] = snapshot[key]
             else:
@@ -721,6 +725,85 @@ def accept_reply(item, result):
     return True
 
 
+# Match the bytes emitted by Handler.respond (including JSON escaping).
+APP_HISTORY_BUDGET = 1536 * 1024
+
+
+def app_history_member(item, revision):
+    return (isinstance(item, dict) and item.get("app_history") is True
+            and item.get("lane") == "instinct" and item.get("reply_revision") == revision)
+
+
+def app_history_entry(item):
+    removed = item.get("state") == "removed"
+    accepted = item.get("timeline", {}).get("accepted")
+    if type(accepted) not in (int, float) or not math.isfinite(accepted):
+        if removed:
+            raise BridgeError("saved history is unavailable")
+        return None
+    if not removed and item.get("state") not in ("pending", "replied"):
+        return None
+    target = item.get("reply_to") or {}
+    kind = target.get("kind")
+    parent = target.get("id")
+    entry = {"id": item["id"], "accepted_at": accepted,
+             "parent_id": parent.removesuffix(":reply") if kind == "reply_id" and parent else parent,
+             "parent_kind": kind, "state": "removed" if removed else "accepted"}
+    if not removed:
+        body = item.get("text")
+        answer = item.get("reply") if item.get("state") == "replied" else None
+        if (not isinstance(body, str) or not body.strip() or len(body) > 12000
+                or (answer is not None and (not isinstance(answer, str)
+                                            or len(answer.encode("utf-8")) > 64 * 1024))):
+            raise BridgeError("saved history is unavailable")
+        entry.update(text=body, answer=answer)
+    return entry
+
+
+def app_history_page(ledger, revision, cursor, secret):
+    entries = []
+    for key, item in ledger.items():
+        if app_history_member(item, revision) and key == "instinct:" + item.get("id", ""):
+            entry = app_history_entry(item)
+            if entry is not None:
+                entries.append(entry)
+    entries.sort(key=lambda row: (row["accepted_at"], row["id"]))
+    serialized = [json.dumps(row, sort_keys=True).encode() for row in entries]
+    digest = hashlib.sha256(revision.encode())
+    for row in serialized:
+        if len(row) + 1024 > APP_HISTORY_BUDGET:
+            raise BridgeError("saved history is unavailable")
+        digest.update(row)
+        digest.update(b"\x00")
+    snapshot = digest.hexdigest()
+
+    def token(sha, offset):
+        payload = f"{revision}:{sha}:{offset}"
+        return f"{sha}.{offset}.{hmac.digest(secret, payload.encode(), 'sha256').hex()}"
+
+    start = 0
+    if cursor is not None:
+        if not isinstance(cursor, str):
+            raise ValueError
+        parsed = re.fullmatch(r"([0-9a-f]{64})\.([0-9]{1,12})\.([0-9a-f]{64})", cursor)
+        if not parsed:
+            raise ValueError
+        sha, offset, _ = parsed.groups()
+        start = int(offset)
+        if (not hmac.compare_digest(cursor, token(sha, start)) or sha != snapshot
+                or not 0 < start < len(entries)):
+            return 409, {"error": "Saved history changed"}
+    count, used = start, 1024
+    while count < len(entries) and used + len(serialized[count]) + 2 <= APP_HISTORY_BUDGET:
+        used += len(serialized[count]) + 2
+        count += 1
+    result = {"revision": revision, "snapshot": snapshot, "entries": entries[start:count],
+              "next": token(snapshot, count) if count < len(entries) else None}
+    if len(json.dumps(result).encode()) > APP_HISTORY_BUDGET:
+        raise BridgeError("saved history is unavailable")
+    return 200, result
+
+
 def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
@@ -826,9 +909,11 @@ def create_handler(
                     return 200, hit[2]
                 generation = current[0]
                 snapshot = store.snapshot()
-                response, updates = reader.page(snapshot, after, before, limit)
+                legacy = {key: value for key, value in snapshot.items()
+                          if not (isinstance(value, dict) and value.get("app_history"))}
+                response, updates = reader.page(legacy, after, before, limit)
                 if before is None and not response["stale"] and not response["reset"]:
-                    links = logical_reply_snapshot(snapshot, destinations.lane("instinct"))
+                    links = logical_reply_snapshot(legacy, destinations.lane("instinct"))
                     if links["edges"]:
                         response["app_reply_links"] = links
                 for turn_key, fields in updates.items():
@@ -1006,6 +1091,39 @@ def create_handler(
                     "state": item["state"]}
         return public_turn(item, lane)
 
+    def app_read_or_remove(body):
+        remove = body["op"] == "app_remove"
+        allowed = {"op", "lane", "revision", "id" if remove else "cursor"}
+        if (set(body) - allowed or body.get("lane") != "instinct"
+                or not isinstance(body.get("revision"), str)
+                or (not remove and "cursor" in body and not isinstance(body["cursor"], str))):
+            raise ValueError
+        lane = destinations.lane("instinct")
+        revision = lane_revision(lane)
+        if body["revision"] != revision:
+            return 409, {"error": "Destination changed"}
+        if not remove:
+            # Projection is built from one atomic read. A later chunk checks a fresh digest.
+            return app_history_page(store.snapshot(), revision, body.get("cursor"), bearer.encode())
+        if not isinstance(body.get("id"), str):
+            raise ValueError
+        ident = str(uuid.UUID(body["id"]))
+        key = "instinct:" + ident
+        with store.turn_lock(key), store.lock:
+            ledger = store.read()
+            item = ledger.get(key)
+            if (not app_history_member(item, revision) or item.get("id") != ident
+                    or app_history_entry(item) is None):
+                return 404, {"error": "Saved message not found"}
+            if item["state"] != "removed":
+                marker = {name: item[name] for name in ("id", "lane", "reply_revision", "app_history")}
+                marker.update(state="removed", timeline={"accepted": item["timeline"]["accepted"]})
+                if item.get("reply_to"):
+                    marker["reply_to"] = item["reply_to"]
+                ledger[key] = marker
+                store.commit(key, ledger)
+        return 200, {"revision": revision, "id": ident, "state": "removed"}
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironChat/1"
 
@@ -1054,6 +1172,11 @@ def create_handler(
                         raise ValueError
                     body["text"].encode("utf-8")
                     op = "send"
+                if op in ("app_history", "app_remove"):
+                    try:
+                        return self.respond(*app_read_or_remove(body))
+                    except (BridgeError, UnicodeError, KeyError, TypeError, AttributeError):
+                        return self.respond(503, {"error": "Saved history is unavailable"})
                 if op in ("reviews", "decide"):
                     try:
                         from .mairon_reviews import handle
@@ -1123,7 +1246,7 @@ def create_handler(
                         raise ValueError
                     with store.turn_lock(lane_id + ":" + identifier):
                         turn = store.snapshot().get(lane_id + ":" + identifier)
-                        if not turn or turn.get("state") != "replied":
+                        if not turn or turn.get("state") != "replied" or turn.get("app_history"):
                             return self.respond(404, {"error": "attachment not found"})
                         if not any(
                             isinstance(media, dict) and media.get("id") == attachment_id
@@ -1217,6 +1340,14 @@ def create_handler(
                 with store.turn_lock(turn_key):
                     ledger = store.snapshot()
                     item = ledger.get(turn_key)
+                    if item and item.get("app_history") and op == "status":
+                        lane = destinations.lane(lane_id)
+                        revision = lane_revision(lane)
+                        if body.get("revision") != revision or item.get("reply_revision") != revision:
+                            return self.respond(409, {"error": "Destination changed"})
+                        if item.get("state") == "removed":
+                            return self.respond(200, {"id": identifier, "lane": lane_id,
+                                                      "revision": revision, "state": "removed"})
                     if (
                         op == "send"
                         and item
@@ -1484,7 +1615,8 @@ def create_handler(
                         ):
                             raise ValueError
                         if app_send and not app_parent_matches(ledger, identifier, reply_to, lane):
-                            return self.respond(409, {"error": "Reply target unavailable", "not_sent": True})
+                            return self.respond(409, {"error": "Reply target unavailable", "not_sent": True,
+                                                      "id": identifier, "lane": "instinct"})
                         if item:
                             if item["text"] != text:
                                 raise BridgeError(
@@ -1511,7 +1643,8 @@ def create_handler(
                             with store.lock:
                                 ledger = store.read()
                                 if not app_parent_matches(ledger, identifier, reply_to, lane):
-                                    return self.respond(409, {"error": "Reply target unavailable", "not_sent": True})
+                                    return self.respond(409, {"error": "Reply target unavailable", "not_sent": True,
+                                                      "id": identifier, "lane": "instinct"})
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
                             send_may_be_accepted = True
@@ -1559,10 +1692,15 @@ def create_handler(
                                 answer = imsg.matched_message(identifier)
                             except BridgeError:
                                 answer = None
-                            accept_reply(item, answer)
-                            item["lane"] = lane_id
-                            ledger[turn_key] = item
-                            store.commit(turn_key, ledger)
+                            if accept_reply(item, answer):
+                                item["lane"] = lane_id
+                                ledger[turn_key] = item
+                                store.commit(turn_key, ledger)
+                        if item.get("app_history"):
+                            receipt = send_receipt(item, lane, True)
+                            issued = turn_ids(item, lane)
+                            receipt.update({key: issued[key] for key in ("message_id", "reply_id") if key in issued})
+                            return self.respond(200, receipt)
                         return self.respond(200, public_turn(item, lane))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
