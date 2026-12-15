@@ -1,0 +1,8 @@
+Result exit: 0
+Test Case '-[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent]' passed (30.179 seconds).
+Test Case '-[MaironUITests.ConversationUITests testOutgoingBubbleSurvivesRelayRefreshAndRelaunch]' passed (30.218 seconds).
+Test Case '-[MaironUITests.ConversationUITests testUncorrelatedRetractionRemovesMixedOutgoingBubbleAcrossRelaunch]' passed (21.278 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 81.675 (81.677) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 81.675 (81.677) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 81.675 (81.678) seconds
+** TEST SUCCEEDED **

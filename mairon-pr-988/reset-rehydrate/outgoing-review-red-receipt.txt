@@ -1,0 +1,11 @@
+Result exit: 65
+mairon/UITests/ConversationUITests.swift:484: error: -[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent] : XCTAssertEqual failed: ("2") is not equal to ("1") - one visible outgoing bubble: 03-matching-uuid-blank
+mairon/UITests/ConversationUITests.swift:494: error: -[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent] : XCTAssertFalse failed - blank relay row does not duplicate delivery status
+mairon/UITests/ConversationUITests.swift:484: error: -[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent] : XCTAssertEqual failed: ("0") is not equal to ("1") - one visible outgoing bubble: 08-delayed-incomplete-canonical-row
+mairon/UITests/ConversationUITests.swift:484: error: -[MaironUITests.ConversationUITests testMixedOutgoingBubbleIsNotDuplicatedWhenOnlyRelayTextIsPresent] : XCTAssertEqual failed: ("0") is not equal to ("1") - one visible outgoing bubble: 09-relaunch-after-delayed-incomplete-canonical-row
+mairon/UITests/ConversationUITests.swift:484: error: -[MaironUITests.ConversationUITests testOutgoingBubbleSurvivesRelayRefreshAndRelaunch] : XCTAssertEqual failed: ("0") is not equal to ("1") - one visible outgoing bubble: 08-delayed-incomplete-canonical-row
+mairon/UITests/ConversationUITests.swift:484: error: -[MaironUITests.ConversationUITests testOutgoingBubbleSurvivesRelayRefreshAndRelaunch] : XCTAssertEqual failed: ("0") is not equal to ("1") - one visible outgoing bubble: 09-relaunch-after-delayed-incomplete-canonical-row
+	 Executed 2 tests, with 6 failures (0 unexpected) in 80.425 (80.427) seconds
+	 Executed 2 tests, with 6 failures (0 unexpected) in 80.425 (80.428) seconds
+	 Executed 2 tests, with 6 failures (0 unexpected) in 80.425 (80.429) seconds
+** TEST FAILED **
