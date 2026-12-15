@@ -25,6 +25,40 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertEqual(try InstinctChatClient.decodeThread(body).appReplyLinks, first.appReplyLinks)
     }
 
+    func testReplyLinkSessionDropsDelayedCompletionAcrossSameOriginRebindResetAndReopen() throws {
+        let body = Data("""
+        {"epoch":"test","items":[],"app_reply_links":{"revision":"relay-revision","edges":[
+         {"child_id":"22222222-2222-4222-8222-222222222222","parent_id":"11111111-1111-4111-8111-111111111111","parent_kind":"message_id"}]}}
+        """.utf8)
+        let page = try InstinctChatClient.decodeThread(body)
+        var session = AppReplyLinkSession()
+        session.bind("same-origin-generation-one")
+        let oldRequest = session.generation
+        session.accept(page, requestedAt: oldRequest, currentPairing: "same-origin-generation-one")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-one", revision: "relay-revision").count, 1)
+        // An old response lands after local unpair, then another after a same-origin re-pair.
+        session.accept(page, requestedAt: oldRequest, currentPairing: nil)
+        XCTAssertTrue(session.visibleEdges(pairing: nil, revision: "relay-revision").isEmpty)
+        session.bind("same-origin-generation-two")
+        let newRequest = session.generation
+        session.accept(page, requestedAt: oldRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+        let reset = ThreadPage(items: [], reset: true, epoch: "test", appReplyLinks: page.appReplyLinks)
+        session.accept(reset, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        session.accept(ThreadPage(items: [], epoch: "test"), requestedAt: newRequest,
+                       currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        var reopened = AppReplyLinkSession()
+        reopened.bind("same-origin-generation-two")
+        XCTAssertTrue(reopened.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        reopened.accept(page, requestedAt: reopened.generation, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(reopened.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+    }
+
     func testGreetingAndPollingNeverSubmitWork() throws {
         let id = UUID()
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)

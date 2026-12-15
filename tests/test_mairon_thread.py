@@ -270,6 +270,18 @@ class ReaderTests(Fixture):
         self.assertEqual(self.thread()["app_reply_links"]["edges"], expected)
         self.assertEqual(self.runner.calls.count("send"), 2)
 
+    def test_saved_link_drops_when_accepted_ledger_authority_retires(self):
+        self.serve()
+        self.assertEqual(self.post({"op": "send", "id": T1, "text": "Parent"})[0], 200)
+        self.assertEqual(self.post({"op": "send", "id": T2, "text": "Child", "reply_to": {
+            "lane": "instinct", "kind": "message_id", "id": T1}})[0], 200)
+        self.assertIn("app_reply_links", self.thread())
+        self.ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.ledger["instinct:" + T1]["state"] = "uncertain"
+        self.serve()
+        self.assertNotIn("app_reply_links", self.thread())
+        self.assertEqual(self.runner.calls.count("send"), 2)
+
     def test_stored_outbound_identity_never_rebinds_to_another_row(self):
         index = Index()
         original = (10, "original", 1)

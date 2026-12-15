@@ -153,6 +153,33 @@ public struct AppReplyLinkSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+/// Session-local acceptance fence for logical links, separate from the physical thread cache.
+public struct AppReplyLinkSession: Sendable {
+    private var pairing: String?
+    private var snapshot: AppReplyLinkSnapshot?
+    public private(set) var generation = UUID()
+    public init() {}
+
+    public mutating func bind(_ currentPairing: String?) {
+        guard pairing != currentPairing else { return }
+        pairing = currentPairing
+        generation = UUID()
+        snapshot = nil
+    }
+
+    public mutating func accept(_ page: ThreadPage?, requestedAt requestGeneration: UUID,
+                                currentPairing: String?) {
+        bind(currentPairing)
+        guard currentPairing != nil, generation == requestGeneration else { return }
+        snapshot = page.flatMap { $0.stale || $0.reset ? nil : $0.appReplyLinks }
+    }
+
+    public func visibleEdges(pairing currentPairing: String?, revision: String?) -> [AppReplyLinkSnapshot.Edge] {
+        guard currentPairing != nil, currentPairing == pairing else { return [] }
+        return snapshot?.visibleEdges(for: revision) ?? []
+    }
+}
+
 public struct ThreadPage: Codable, Sendable, Equatable {
     public let items: [ThreadItem]
     public let nextAfter: String?

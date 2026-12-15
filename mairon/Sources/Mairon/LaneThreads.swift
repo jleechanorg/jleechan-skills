@@ -199,7 +199,8 @@ struct LaneThreads: View {
     @State private var origin = ""
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
-    @State private var appReplyLinks: AppReplyLinkSnapshot?
+    @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
+    @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
@@ -467,6 +468,7 @@ struct LaneThreads: View {
             }
             .refreshable { await refreshLanes() }
             .task(id: threadSyncKey) { await syncThread() }
+            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 recheckPendingMessages()
@@ -508,16 +510,16 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")"
+        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(selectedLane?.revision ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
-        let links = client?.origin == origin ? appReplyLinks?.visibleEdges(for: selectedLane?.revision) ?? [] : []
+        let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
         if !links.isEmpty {
             DisclosureGroup("Saved Mairon reply links") {
-                Text("These links are separate from the Messages transcript.")
+                Text("Diagnostic IDs only. Up to 50 saved links, with no jump into Messages.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(links) { link in
                     let child = String(link.childID.prefix(8))
@@ -624,9 +626,6 @@ struct LaneThreads: View {
     }
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
-        if kind != .before {
-            appReplyLinks = page.stale || page.reset ? nil : page.appReplyLinks
-        }
         var next = threadStore
         next.apply(page, kind: kind)
         threadLastSync = Date()
@@ -664,27 +663,37 @@ struct LaneThreads: View {
         guard showsThread, selectedLane != nil, scenePhase == .active, !origin.isEmpty,
               let fetch = threadFetcher() else { return }
         let expectedOrigin = origin
+        let expectedPairing = client?.currentReplyPairing
         restoreThread()
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active {
+        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
+              client?.currentReplyPairing == expectedPairing {
             let request = threadStore.nextRequest()
+            replyLinkSession.bind(client?.currentReplyPairing)
+            let linkGeneration = replyLinkSession.generation
             do {
                 let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                if request.kind != .before {
+                    replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                }
                 applyThread(page, kind: request.kind)
                 threadSyncFailing = false
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
-                appReplyLinks = nil
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 var next = threadStore
                 next.invalidateCursors()
                 threadStore = next
                 UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                 backoff.failed()
             } catch {
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
-                appReplyLinks = nil
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 threadSyncFailing = true
                 backoff.failed()
             }
@@ -1158,17 +1167,17 @@ struct LaneThreads: View {
         }
         guard let next = InstinctChatClient.paired() else {
             client = nil
-            appReplyLinks = nil
+            replyLinkSession.bind(nil)
             lanes = []
             connectionStatus = "Pair this device to see available assistants."
             return
         }
         let nextOrigin = next.origin
+        replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
-            appReplyLinks = nil
             threadLoadedOrigin = ""
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []

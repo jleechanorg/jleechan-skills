@@ -166,6 +166,25 @@ public struct InstinctChatClient: Sendable {
     public var origin: String { endpoint.absoluteString }
     private static let service = "org.mairon.instinct.chat"
     private static let originKey = "instinctChatOrigin"
+    private let pairingNonce: String?
+
+    init(endpoint: URL, pairingNonce: String? = nil) {
+        self.endpoint = endpoint
+        self.pairingNonce = pairingNonce
+    }
+
+    /// Nonsecret pairing state only. Refuse links while a new transfer awaits consumption.
+    public var currentReplyPairing: String? {
+        let defaults = UserDefaults.standard
+        guard let nonce = pairingNonce, UUID(uuidString: nonce) != nil,
+              defaults.string(forKey: "instinctChatPairingNonce") == nonce,
+              defaults.string(forKey: Self.originKey).flatMap(PendingWorkSubmission.validatedEndpoint) == origin,
+              !FileManager.default.fileExists(atPath: URL.cachesDirectory.appending(path: "mairon-chat.json").path),
+              KeychainCredentialStore(endpoint: endpoint, service: Self.service).existsWithoutReadingValue()
+        else { return nil }
+        return nonce
+    }
+
     static let maxLaneBytes = 128
     static let maxTextBytes = 64 * 1024
     static let maxMediaBytes = 32 * 1024 * 1024
@@ -200,7 +219,7 @@ public struct InstinctChatClient: Sendable {
               let origin = PendingWorkSubmission.validatedEndpoint(value),
               let url = URL(string: origin),
               (try? KeychainCredentialStore(endpoint: url, service: service).read()) != nil else { return nil }
-        return Self(endpoint: url)
+        return Self(endpoint: url, pairingNonce: defaults.string(forKey: "instinctChatPairingNonce"))
     }
 
     public func lanes() async throws -> [ChatLane] {
