@@ -46,7 +46,7 @@ try:
         private_file,
         supports_attachments,
         supports_attachment_kinds,
-        supports_multiple_attachments,
+        attachment_limit,
         upload_signature,
     )
 except ImportError:
@@ -65,7 +65,7 @@ except ImportError:
         private_file,
         supports_attachments,
         supports_attachment_kinds,
-        supports_multiple_attachments,
+        attachment_limit,
         upload_signature,
     )
 
@@ -964,7 +964,7 @@ def create_handler(
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
-        multiple_attachments = False
+        max_attachments = 1 if attachments else 0
         # iMessage lane: in-app reply association by message ID (flat delivery, never native threads).
         threaded_replies = lane["kind"] == "imessage"
         busy = False
@@ -978,7 +978,7 @@ def create_handler(
                 if not isinstance(capabilities, dict):
                     raise BridgeError("Destination capability response is invalid")
                 attachments = supports_attachments(capabilities)
-                multiple_attachments = supports_multiple_attachments(capabilities)
+                max_attachments = attachment_limit(capabilities, https=lane["kind"] == "https")
                 threaded_replies = capabilities.get("threaded_replies") is True
                 kinds = capabilities.get("attachment_kinds", [])
                 attachment_kinds = (
@@ -1003,7 +1003,8 @@ def create_handler(
             "busy": busy,
             "revision": lane_revision(lane),
             "attachments": attachments,
-            "multiple_attachments": multiple_attachments,
+            "multiple_attachments": max_attachments > 1,
+            "max_attachments": max_attachments,
             "attachment_kinds": attachment_kinds,
             "threaded_replies": threaded_replies,
             **({"app_history": True} if lane_id == "instinct" else {}),
@@ -1466,10 +1467,11 @@ def create_handler(
                                             {"error": "Destination does not support these attachment types",
                                              "not_sent": True, "id": identifier, "lane": lane_id},
                                         )
-                                    if len(uploads) > 1 and not supports_multiple_attachments(caps):
+                                    limit = attachment_limit(caps, https=lane["kind"] == "https")
+                                    if uploads and len(uploads) > limit:
                                         return self.respond(
                                             422,
-                                            {"error": "Destination does not support multiple attachments in one message",
+                                            {"error": f"Destination accepts at most {limit} attachments in one message",
                                              "not_sent": True, "id": identifier, "lane": lane_id},
                                         )
                                     if reply_to is not None and caps.get("threaded_replies") is not True:

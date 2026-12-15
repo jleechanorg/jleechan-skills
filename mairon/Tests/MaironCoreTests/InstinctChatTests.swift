@@ -211,6 +211,26 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "large.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes + 1))))
     }
 
+    func testNegotiatedAttachmentCapsAndOrderedTwentyItemRequest() throws {
+        func cap(_ kind: String, _ max: Int? = nil, _ multiple: Bool = true) -> Int {
+            ChatLane(id: "fixture", name: "Fixture", kind: kind, online: true,
+                     attachments: true, multipleAttachments: multiple, maxAttachments: max).attachmentLimit
+        }
+        XCTAssertEqual(cap("https", 20), 20)
+        XCTAssertEqual(cap("https"), 10)
+        XCTAssertEqual(cap("https", 21), 1)
+        XCTAssertEqual(cap("https", 20, false), 1)
+        XCTAssertEqual(cap("imessage", 20), 1)
+        XCTAssertEqual(cap("dot", 20), 10)
+        let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
+        let images = (0..<21).map { ChatUpload(name: "frame-\($0).png", kind: "image", data: Data([$0 == 0 ? 0 : 1])) }
+        let firstTwenty = Array(images.prefix(20))
+        let request = try client.request(id: UUID(), text: "fixture", lane: "fixture", attachments: firstTwenty)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual((body["attachments"] as? [[String: String]])?.compactMap { $0["name"] }, firstTwenty.map(\.name))
+        XCTAssertThrowsError(try client.request(id: UUID(), text: "fixture", lane: "fixture", attachments: images))
+    }
+
     func testMixedMultiUploadEncodingAndLimits() throws {
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
         let id = UUID()
@@ -275,7 +295,7 @@ final class InstinctChatTests: XCTestCase {
         )
         XCTAssertEqual((tenBody["attachments"] as? [[String: String]])?.count, 10)
         XCTAssertThrowsError(
-            try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 11))
+            try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 21))
         )
         XCTAssertThrowsError(try client.request(id: id, text: "", attachments: []))
         XCTAssertThrowsError(try client.request(id: id, text: nil, attachments: uploads))

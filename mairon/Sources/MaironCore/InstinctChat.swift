@@ -7,6 +7,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let online: Bool
     public let attachments: Bool?
     public let multipleAttachments: Bool?
+    public let maxAttachments: Int?
     public let revision: String?
     public let attachmentKinds: [String]?
     public let threadedReplies: Bool?
@@ -18,11 +19,19 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, online, attachments, revision
         case multipleAttachments = "multiple_attachments"
+        case maxAttachments = "max_attachments"
         case attachmentKinds = "attachment_kinds"
         case threadedReplies = "threaded_replies"
         case appHistory = "app_history"
         case accountName = "account_name"
         case accountEmail = "account_email"
+    }
+
+    public var attachmentLimit: Int {
+        guard attachments == true else { return 0 }
+        guard multipleAttachments == true, kind != "imessage" else { return 1 }
+        guard kind == "https", let maxAttachments else { return 10 }
+        return (1...20).contains(maxAttachments) ? maxAttachments : 1
     }
 
     /// "name · email", either part alone, or nil when neither is set.
@@ -38,6 +47,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         online: Bool,
         attachments: Bool? = nil,
         multipleAttachments: Bool? = nil,
+        maxAttachments: Int? = nil,
         revision: String? = nil,
         attachmentKinds: [String]? = nil,
         threadedReplies: Bool? = nil,
@@ -51,6 +61,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         self.online = online
         self.attachments = attachments
         self.multipleAttachments = multipleAttachments
+        self.maxAttachments = maxAttachments
         self.revision = revision
         self.attachmentKinds = attachmentKinds
         self.threadedReplies = threadedReplies
@@ -194,7 +205,7 @@ public struct InstinctChatClient: Sendable {
     static let maxMediaBytes = 32 * 1024 * 1024
     static let maxAttachmentIDBytes = 256
     static let maxUploadNameBytes = 255
-    static let maxUploadCount = 10
+    static let maxUploadCount = 20
     static let maxThreadIDBytes = 256
     static let maxTurnMediaCount = 32
     static let maxThreadItems = 200

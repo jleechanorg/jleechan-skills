@@ -103,7 +103,7 @@ enum ThreadAttachmentStore {
     }
 
     static func uploads(_ attachments: [ThreadAttachment], scope: AttachmentScope) throws -> [ChatUpload] {
-        guard !attachments.isEmpty, attachments.count <= 10 else { throw AttachmentImportError.invalidFile }
+        guard !attachments.isEmpty, attachments.count <= 20 else { throw AttachmentImportError.invalidFile }
         var total = 0
         for attachment in attachments {
             guard let size = byteCount(attachment, scope: scope), size > 0 else {
@@ -227,7 +227,7 @@ struct AttachmentComposer: View {
     private struct ImportSnapshot: Sendable {
         let scope: AttachmentScope
         let existing: [ThreadAttachment]
-        let multiple: Bool
+        let maximumItems: Int
         let allowedKinds: [String]?
     }
 
@@ -238,7 +238,7 @@ struct AttachmentComposer: View {
     let onAdd: (AttachmentScope, [ThreadAttachment]) -> Void
     let onRemove: (AttachmentScope, ThreadAttachment) -> Void
     let onImporting: (AttachmentScope, Bool) -> Void
-    let multiple: Bool
+    let maximumItems: Int
     let allowedKinds: [String]?
     let messageControls: LaneMessageControls?
     let batchLimit: String?
@@ -266,7 +266,7 @@ struct AttachmentComposer: View {
          onAdd: @escaping (AttachmentScope, [ThreadAttachment]) -> Void,
          onRemove: @escaping (AttachmentScope, ThreadAttachment) -> Void,
          onImporting: @escaping (AttachmentScope, Bool) -> Void = { _, _ in },
-         multiple: Bool = true,
+         maximumItems: Int = 10,
          allowedKinds: [String]? = nil,
          messageControls: LaneMessageControls? = nil,
          batchLimit: String? = nil,
@@ -278,7 +278,7 @@ struct AttachmentComposer: View {
         self.onAdd = onAdd
         self.onRemove = onRemove
         self.onImporting = onImporting
-        self.multiple = multiple
+        self.maximumItems = maximumItems
         self.allowedKinds = allowedKinds
         self.messageControls = messageControls
         self.batchLimit = batchLimit
@@ -311,8 +311,6 @@ struct AttachmentComposer: View {
         default: return .unavailable
         }
     }
-
-    static func maximumItems(multiple: Bool) -> Int { multiple ? 10 : 1 }
 
     static func limitationNotice(for laneName: String, supported: Bool,
                                  multiple: Bool, allowedKinds: [String]?) -> String? {
@@ -372,7 +370,9 @@ struct AttachmentComposer: View {
     }
 
     private var limitation: String? {
-        Self.limitationNotice(for: laneName, supported: supported, multiple: multiple, allowedKinds: allowedKinds)
+        let notice = Self.limitationNotice(for: laneName, supported: supported, multiple: maximumItems > 1, allowedKinds: allowedKinds)
+        guard supported, maximumItems > 10, allowedKinds?.isEmpty != true else { return notice }
+        return ["Up to \(maximumItems) attachments per message.", notice].compactMap { $0 }.joined(separator: " ")
     }
 
     private var hasDetails: Bool {
@@ -439,7 +439,7 @@ struct AttachmentComposer: View {
     }
 
     private var remainingCount: Int {
-        max(0, Self.maximumItems(multiple: multiple) - attachments.count)
+        max(0, maximumItems - attachments.count)
     }
 
     private var pickerLimit: Int { max(1, remainingCount) }
@@ -610,7 +610,7 @@ struct AttachmentComposer: View {
         onImporting(snapshot.scope, true)
         defer { importingScopes.remove(snapshot.scope); onImporting(snapshot.scope, false) }
         do {
-            guard snapshot.existing.count + items.count <= Self.maximumItems(multiple: snapshot.multiple) else {
+            guard snapshot.existing.count + items.count <= snapshot.maximumItems else {
                 throw AttachmentImportError.tooLarge
             }
             var remaining = ThreadAttachmentStore.maximumBytes
@@ -681,7 +681,7 @@ struct AttachmentComposer: View {
 
     private func commit(_ candidates: [ImportCandidate], snapshot: ImportSnapshot) async throws {
         guard !candidates.isEmpty,
-              snapshot.existing.count + candidates.count <= Self.maximumItems(multiple: snapshot.multiple) else {
+              snapshot.existing.count + candidates.count <= snapshot.maximumItems else {
             throw AttachmentImportError.tooLarge
         }
         var total = 0
@@ -718,7 +718,7 @@ struct AttachmentComposer: View {
     }
 
     private func makeSnapshot() -> ImportSnapshot {
-        ImportSnapshot(scope: scope, existing: attachments, multiple: multiple, allowedKinds: allowedKinds)
+        ImportSnapshot(scope: scope, existing: attachments, maximumItems: maximumItems, allowedKinds: allowedKinds)
     }
 
     private func safeFilename(_ name: String) -> String {

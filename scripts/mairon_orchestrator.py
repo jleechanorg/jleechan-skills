@@ -58,7 +58,7 @@ OUTPUT_TAIL = 4000
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
-MAX_ATTACHMENTS = 10
+MAX_ATTACHMENTS = 20
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
 
 
@@ -495,6 +495,7 @@ class Orchestrator:
             "ok": True,
             "attachments": self.image_supported,
             "multiple_attachments": self.image_supported,
+            "max_attachments": MAX_ATTACHMENTS if self.image_supported else 0,
             "attachment_kinds": ["image"] if self.image_supported else [],
         }
 

@@ -100,6 +100,7 @@ class FakeHTTPS:
         self.supports_attachments = False
         self.supports_multiple_attachments = False
         self.attachment_kinds = None
+        self.max_attachments = None
         self.threaded_replies = False
         self.busy = False
         self.message_id_override = None
@@ -122,6 +123,7 @@ class FakeHTTPS:
                 "attachments": self.supports_attachments,
                 "multiple_attachments": self.supports_multiple_attachments,
                 "attachment_kinds": self.attachment_kinds,
+                **({"max_attachments": self.max_attachments} if self.max_attachments is not None else {}),
                 "threaded_replies": self.threaded_replies,
                 **({"busy": True} if self.busy else {}),
             }
@@ -692,6 +694,38 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([entry[:2] for entry in signature], [
             ["front.png", "image"], ["walkthrough.mp4", "video"], ["notes.pdf", "file"]
         ])
+
+    def test_https_twenty_requires_the_advertised_limit_and_dispatches_once(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "vision": {"kind": "https", "name": "Vision", "endpoint": "https://vision.example",
+                       "credential": "remote.key"}
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = remote.supports_multiple_attachments = True
+        remote.attachment_kinds = ["image"]
+        url = self.start_additional(lambda *_: remote)
+        uploads = [{"name": f"frame-{i:02d}.png", "kind": "image", "data": "eA=="}
+                   for i in range(21)]
+        request = {"op": "send", "lane": "vision", "id": UPLOAD_IDS[0], "text": "Compare frames",
+                   "attachments": uploads[:20]}
+        code, response = self.post_at(url, request)
+        self.assertEqual(code, 422)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+
+        remote.max_attachments = 20
+        remote.calls.clear()
+        self.assertEqual(self.post_at(url, request)[0], 200)
+        self.assertEqual(remote.calls[1]["attachments"], uploads[:20])
+        self.assertEqual(self.post_at(url, request)[0], 200)
+        self.assertEqual([call["op"] for call in remote.calls], ["ping", "send", "status"])
+        for key in ("vision", "instinct"):
+            code, _ = self.post_at(url, {**request, "lane": key, "id": UPLOAD_IDS[1], "attachments": uploads})
+            self.assertEqual(code, 400)
+        self.assertEqual(len(remote.calls), 3)
+        self.assertFalse(self.runner.sent)
 
     def test_mixed_upload_rejected_before_dispatch_without_explicit_capabilities(self):
         state = Path(self.tmp.name)
