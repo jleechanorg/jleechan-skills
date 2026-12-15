@@ -180,7 +180,7 @@ class Fixture(unittest.TestCase):
         row = self.chat.msg(HEADER.format(id=uuid) + "\n\n" + text, me=True, **columns)
         if attested and lane + ":" + uuid in self.ledger:
             # Mirror dispatch-time attestation; a recorded identity is never overwritten.
-            self.ledger[lane + ":" + uuid].setdefault("message_guid", row[1])
+            self.ledger[lane + ":" + uuid].setdefault("dispatch_guid", row[1])
             (self.state / "chat-ledger.json").write_text(json.dumps(self.ledger))
         return row
 
@@ -264,6 +264,16 @@ class ReaderTests(Fixture):
         answers = [i for i in by_guid.values() if i["turn"] and i["turn"].get("answers") == T1]
         self.assertEqual(len(answers), 1, "the direct answer still associates")
 
+    def test_legacy_heuristic_message_guid_never_binds(self):
+        self.turn(T1, "Deploy the release")
+        _, row = self.header_row(T1, text="Deploy the release", attested=False)
+        self.ledger["instinct:" + T1]["message_guid"] = row
+        self.serve()
+        bound = next(i for i in self.thread()["items"] if i["guid"] == row)
+        self.assertEqual((bound["origin"], bound["turn"]), ("external", None),
+                         "identities written by the old heuristic are not trusted")
+        self.assertEqual(bound["text"], HEADER.format(id=T1) + "\n\nDeploy the release")
+
     def test_unattested_turn_is_an_unavailable_placeholder_and_hides_nothing(self):
         self.turn(T1, "Deploy the release")
         _, owner_only = self.chat.msg(HEADER.format(id=T1) + "\n\nDeploy the release", me=True)
@@ -276,7 +286,7 @@ class ReaderTests(Fixture):
 
     def test_recorded_dispatch_absent_from_the_index_promotes_nothing(self):
         self.turn(T1, "Deploy the release")
-        self.ledger["instinct:" + T1]["message_guid"] = "GUID-NOT-IN-INDEX"
+        self.ledger["instinct:" + T1]["dispatch_guid"] = "GUID-NOT-IN-INDEX"
         _, lookalike = self.header_row(T1, text="Deploy the release", attested=False)
         self.serve()
         items = self.thread()["items"]
@@ -292,7 +302,7 @@ class ReaderTests(Fixture):
             "media": [], "state": "pending", "lane_config": {"kind": "imessage", "endpoint": None},
         }
         _, confirmed = self.chat.msg(wrapper, me=True)
-        self.ledger["dot-default:" + t3]["message_guid"] = confirmed
+        self.ledger["dot-default:" + t3]["dispatch_guid"] = confirmed
         self.chat.msg(wrapper, me=True)
         self.chat.msg(f"MAIRON {t3} | the agent answer")
         self.serve()

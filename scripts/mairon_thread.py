@@ -186,11 +186,13 @@ def correlate(index, ledger):
         # destination is still positively identified as system-sent. Replies and
         # answers stay instinct-only.
         headers = index.headers.get(uuid, [])
-        stored = turn.get("message_guid")
-        # Exact attested dispatch only. With no recorded dispatch identity, or a
-        # recorded one that is not in the scanned index, nothing binds: owner
-        # copies, duplicates and legacy rows stay external and fully visible,
-        # and the turn keeps its placeholder as the unavailable mark.
+        # Exact attested dispatch only, from the versioned key written by the send
+        # path's causal readback. Legacy message_guid values, including any written
+        # by the old earliest-header heuristic, never bind. With no recorded
+        # identity, or one absent from the scanned index, nothing binds: owner
+        # copies, duplicates and legacy rows stay external and fully visible, and
+        # the turn keeps its placeholder as the unavailable mark.
+        stored = turn.get("dispatch_guid")
         pick = next((h for h in headers if stored and h[1] == stored), None)
         if pick:
             header_of[pick[1]] = uuid

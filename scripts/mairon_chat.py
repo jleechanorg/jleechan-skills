@@ -478,18 +478,34 @@ class Imessage:
             )
         return str(matches[0]["id"])
 
-    def attest_dispatch(self, text):
-        """GUID of the just-sent own row whose text is exactly this dispatch.
-
-        Individual attestation for one send: the newest own iMessage row in the
-        configured one-to-one chat that matches the exact text we constructed.
-        Anything else (zero matches, or more than one identical copy) returns
-        None, and the turn keeps no dispatch mark rather than borrowing one
-        from content alone.
-        """
-        if self.run is not subprocess.run or not self.peer:
+    def dispatch_watermark(self, database):
+        """Highest message rowid in the configured chat right now: the causal
+        pre-send boundary. Only rows created after it can result from this send."""
+        if not self.peer:
             return None
-        database = Path.home() / "Library/Messages/chat.db"
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                row = db.execute(
+                    """SELECT COALESCE(MAX(m.rowid), 0) FROM message m
+                       JOIN chat_message_join j ON j.message_id = m.rowid
+                       JOIN chat c ON c.rowid = j.chat_id
+                       WHERE c.chat_identifier = ? AND c.service_name = 'iMessage'""",
+                    (self.peer,),
+                ).fetchone()
+        except sqlite3.Error:
+            return None
+        return row[0]
+
+    def attest_dispatch(self, database, text, watermark):
+        """GUID of this dispatch: exactly one own iMessage row created after the
+        pre-send watermark whose text is byte-exact what this send constructed.
+        Only pre-watermark copies (an older owner message, a delayed journal),
+        zero matches, or several matches all return None - no content borrowing.
+        """
+        if not self.peer:
+            return None
         try:
             with closing(
                 sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -500,9 +516,9 @@ class Imessage:
                        JOIN chat c ON c.rowid = j.chat_id
                        WHERE c.chat_identifier = ? AND c.service_name = 'iMessage'
                          AND m.is_from_me = 1 AND m.service = 'iMessage'
-                         AND m.text = ?
-                       ORDER BY m.date DESC, m.rowid DESC LIMIT 2""",
-                    (self.peer, text),
+                         AND m.ROWID > ? AND m.text = ?
+                       ORDER BY m.ROWID LIMIT 2""",
+                    (self.peer, watermark, text),
                 ).fetchall()
         except sqlite3.Error:
             return None
@@ -731,6 +747,18 @@ class Imessage:
                     return data, mime
                 return data, "application/octet-stream"
         raise BridgeError("attachment is unavailable")
+
+
+def attest_dispatch(imsg, item):
+    """Causal readback of one dispatch: exactly one own row created after the
+    pre-send watermark with the byte-exact text this send constructed."""
+    if imsg.run is not subprocess.run:
+        return None
+    watermark = item.get("dispatch_watermark")
+    text = item.get("dispatch_text")
+    if watermark is None or not text:
+        return None
+    return imsg.attest_dispatch(Path.home() / "Library/Messages/chat.db", text, watermark)
 
 
 def stamp(item, stage):
@@ -1461,6 +1489,12 @@ def create_handler(
                             + text.strip()
                         )
                         stamp(item, "dispatch")
+                        item["dispatch_text"] = outgoing
+                        if imsg.run is subprocess.run:
+                            # Causal boundary captured before the send exists.
+                            item["dispatch_watermark"] = imsg.dispatch_watermark(
+                                Path.home() / "Library/Messages/chat.db"
+                            )
                         store.commit(turn_key, ledger)
                         try:
                             if uploads:
@@ -1470,10 +1504,10 @@ def create_handler(
                                 imsg.send(outgoing, chat)
                             stamp(item, "accepted")
                             item["state"] = "pending"
-                            attested = imsg.attest_dispatch(outgoing)
+                            attested = attest_dispatch(imsg, item)
                             if attested:
-                                # Individually verified dispatch identity for this send.
-                                item["message_guid"] = attested
+                                # Individually verified, causal dispatch identity (versioned key).
+                                item["dispatch_guid"] = attested
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
                         except BridgeError:
@@ -1497,6 +1531,11 @@ def create_handler(
                                     "replied",
                                 )
                                 stamp(item, "replied")
+                            if "dispatch_guid" not in item:
+                                # Late journal: retry the causal readback, never a fresh correlation.
+                                attested = attest_dispatch(imsg, item)
+                                if attested:
+                                    item["dispatch_guid"] = attested
                             item["lane"] = lane_id
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
