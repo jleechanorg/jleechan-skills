@@ -151,6 +151,7 @@ async def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         await install_routes(page, jobs=[], cards=[])
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_text("Supervisor confirms no tracked jobs are running.").wait_for()
         assert await page.get_by_text("No explicit human decisions are waiting on the current pull request revisions.").count() == 1
         await context.close()
@@ -163,6 +164,7 @@ async def main():
         context, page = await new_page(browser)
         state = await install_routes(page, jobs=[], cards=[current, routine, repo_disabled, already_done])
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_role("button", name=re.compile("Human decision on current head")).wait_for()
         assert await page.get_by_role("button", name=re.compile("Routine review")).count() == 0
         assert await page.get_by_role("button", name=re.compile("Repository decisions disabled")).count() == 0
@@ -281,6 +283,7 @@ async def main():
         # Install a higher-priority route for this request only.
         await page.route("**/v1/work", hold_list)
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_text("Loading supervisor-tracked jobs…").wait_for()
         gate.set()
         await page.get_by_text("Supervisor confirms no tracked jobs are running.").wait_for()
@@ -293,6 +296,7 @@ async def main():
                "status": "running", "updated_at": 1, "evidence": []}
         state = await install_routes(page, jobs=[job], cards=[], list_mode=lambda call: "ok" if call == 1 else "offline")
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_role("button", name=re.compile("Run checks")).wait_for()
         await page.get_by_role("button", name="Refresh").click()
         await page.get_by_text("Showing the last verified supervisor snapshot. It may be out of date.").wait_for()
@@ -303,6 +307,7 @@ async def main():
         context, page = await new_page(browser)
         await install_routes(page, jobs=[], cards=[], list_mode="offline")
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_text("Supervisor status is unavailable. No empty state can be verified yet.").wait_for()
         assert await page.get_by_text("Running jobs could not be checked.").count() == 1
         await context.close()
@@ -319,7 +324,15 @@ async def main():
                     "evidence": []}
         state = await install_routes(page, jobs=[], cards=[], submit=submit_once)
         await page.goto(BASE)
-        await page.get_by_role("button", name="Chat").click()
+        nav = page.locator("nav button")
+        assert [await item.get_attribute("aria-label") for item in await nav.all()] == ["Chat", "Queue", "Cards", "History"]
+        chat = page.get_by_role("button", name="Chat", exact=True)
+        assert await chat.get_attribute("aria-current") == "page"
+        assert await page.locator(".chatMount").is_visible()
+        await page.get_by_role("button", name="Queue", exact=True).click()
+        assert not await page.locator(".chatMount").is_visible()
+        await page.reload()
+        assert await chat.get_attribute("aria-current") == "page"
         await page.get_by_role("button", name="Start tracked task").click()
         await page.get_by_role("heading", name="Start a tracked task").wait_for()
         await page.get_by_label("Worker").select_option("mac")
@@ -341,7 +354,7 @@ async def main():
         await context.close()
 
         assert not errors, errors
-        print("Synthetic browser Queue passed: loading, verified-empty, explicit-only decisions, stale/offline supervisor states, and stable-ID task acceptance/retry.")
+        print("Synthetic browser Queue passed: Chat-first launch/reload, loading, verified-empty, explicit-only decisions, stale/offline supervisor states, and stable-ID task acceptance/retry.")
         await browser.close()
 
 

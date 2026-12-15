@@ -43,8 +43,8 @@ import Chat from "./Chat";
 import "./style.css";
 
 const nav = [
-  { name: "Queue", icon: Inbox },
   { name: "Chat", icon: MessageCircle },
+  { name: "Queue", icon: Inbox },
   { name: "Cards", icon: Layers3 },
   { name: "History", icon: History },
 ] as const;
@@ -323,7 +323,7 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const [page, go] = useState<Page>("Queue"),
+  const [page, go] = useState<Page>(nav[0].name),
     [selected, select] = useState<Display>(),
     [brief, catchUp] = useState(false);
   const [data, set] = useState<Snapshot>({
@@ -785,6 +785,7 @@ function App() {
             <button
               key={name}
               aria-label={name}
+              aria-current={page === name ? "page" : undefined}
               onClick={() => navigate(name)}
               style={{
                 borderRadius: 12,
