@@ -212,6 +212,16 @@ struct LaneThreads: View {
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
+        #if MAIRON_UI_TEST_FIXTURES
+        if ProcessInfo.processInfo.environment["MAIRON_UI_ATTACHMENT_CAP_FIXTURE"] == "1" {
+            return [
+                ChatLane(id: "instinct", name: "Instinct", kind: "imessage", online: true,
+                         attachments: true, multipleAttachments: false),
+                ChatLane(id: "mac", name: "Mac orchestrator", kind: "https", online: true,
+                         attachments: true, multipleAttachments: true, maxAttachments: 20, attachmentKinds: ["image"]),
+            ]
+        }
+        #endif
         return [
             ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
                      multipleAttachments: true, attachmentKinds: ["image", "video", "file"]),
@@ -892,36 +902,15 @@ struct LaneThreads: View {
                     onImporting: { scope, busy in
                         if busy { importing.insert(scope) } else { importing.remove(scope) }
                     },
-                    multiple: lane.multipleAttachments == true,
-                    allowedKinds: lane.attachmentKinds
+                    maximumItems: lane.attachmentLimit,
+                    allowedKinds: lane.attachmentKinds,
+                    messageControls: messageControls,
+                    batchLimit: batchLimit,
+                    composerBackground: composerBackground
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 5)
+            } else {
+                AttachmentComposer.messageBar(background: composerBackground) { messageControls }
             }
-            if let limit = batchLimit {
-                Text(limit).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("attachment-limit")
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
-                          text: draftBinding, axis: .vertical)
-                    .lineLimit(1...6).textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .disabled(selectedLane == nil)
-                    .accessibilityIdentifier("lane-composer")
-                    .onSubmit(sendDraft)
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                }
-                .accessibilityLabel("Send message to \(selectedLane?.name ?? "recipient")")
-                .accessibilityIdentifier("lane-send")
-                .disabled(!canSend)
-            }
-            .padding(.horizontal, 15).padding(.vertical, 11)
-            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 12).padding(.bottom, 6)
             if let notice = uploadNoticeByLane[selectedLaneID] {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -939,6 +928,11 @@ struct LaneThreads: View {
         }
     }
 
+    private var messageControls: LaneMessageControls {
+        LaneMessageControls(laneName: selectedLane?.name, draft: draftBinding,
+                            focused: $composerFocused, canSend: canSend, sendDraft: sendDraft)
+    }
+
     private var batchLimit: String? {
         guard let lane = selectedLane else { return nil }
         if let reply = replyDraft, lane.threadedReplies != true || reply.target.lane != lane.id || reply.revision != lane.revision {
@@ -948,8 +942,10 @@ struct LaneThreads: View {
         if lane.attachments != true || draftAttachments.contains(where: { lane.attachmentKinds?.contains($0.kind) == false }) {
             return "Remove unsupported attachments to send to \(lane.name)."
         }
-        guard draftAttachments.count > 1, lane.multipleAttachments != true else { return nil }
-        return "\(lane.name) accepts one attachment per message. Remove extra items to send."
+        // Owner request: up to 20 attachments; enforce the destination's
+        // negotiated per-message cap before import/send.
+        guard draftAttachments.count > lane.attachmentLimit else { return nil }
+        return "\(lane.name) accepts up to \(lane.attachmentLimit) attachments per message. Remove extra items to send."
     }
 
     private var canSend: Bool {
@@ -1008,7 +1004,7 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             draft = ""
@@ -1034,7 +1030,7 @@ struct LaneThreads: View {
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
@@ -1095,8 +1091,10 @@ struct LaneThreads: View {
         let current = attachmentsByDraftKey[key] ?? []
         let next = current + batch
         guard origin == scope.origin,
-              lanes.first(where: { $0.id == scope.laneID })?.attachments == true,
-              next.count <= 10 else {
+              let lane = lanes.first(where: { $0.id == scope.laneID }),
+              // Owner request: up to 20 attachments; enforce the destination's
+              // negotiated per-message cap before import/send.
+              next.count <= lane.attachmentLimit else {
             for file in batch { ThreadAttachmentStore.remove(file, scope: scope) }
             if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "Couldn’t add these attachments to this recipient." }
             return
@@ -1294,7 +1292,9 @@ struct LaneThreads: View {
             var uploads: [ChatUpload] = []
             if !item.files.isEmpty {
                 guard let lane = lanes.first(where: { $0.id == item.laneID }),
-                      lane.attachments == true, item.files.count == 1 || lane.multipleAttachments == true,
+                      // Owner request: up to 20 attachments; enforce the destination's
+                      // negotiated per-message cap before import/send.
+                      item.files.count <= lane.attachmentLimit,
                       item.files.allSatisfy({ lane.attachmentKinds?.contains($0.kind) != false }) else {
                     update(item.id, laneID: item.laneID) {
                         $0.delivery = .failed
@@ -1460,7 +1460,7 @@ struct LaneThreads: View {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
-                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies,
+                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, maxAttachments: lanes[index].maxAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies,
                                 accountName: lanes[index].accountName, accountEmail: lanes[index].accountEmail)
     }
 }

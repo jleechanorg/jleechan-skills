@@ -402,6 +402,22 @@ final class ConversationUITests: XCTestCase {
         target.tap()
     }
 
+    func testAttachmentButtonSharesMessageRow() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let plus = app.buttons["attachment-add"]
+        let field = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let send = app.buttons["lane-send"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.exists)
+        XCTAssertTrue(send.exists)
+        XCTAssertLessThan(plus.frame.midX, field.frame.midX)
+        XCTAssertLessThan(field.frame.midX, send.frame.midX)
+        XCTAssertEqual(plus.frame.midY, field.frame.midY, accuracy: 16)
+        XCTAssertEqual(plus.frame.midY, send.frame.midY, accuracy: 12)
+        snap("attachment-inline-composer")
+    }
+
     func testAttachmentMenuRowsAndCameraAvailability() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
@@ -475,6 +491,22 @@ final class ConversationUITests: XCTestCase {
         snap("attachment-limit-single")
         chooseLane(app, "Instinct")
         XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
+    }
+
+    func testHttpsTwentyDoesNotChangeTheInstinctAttachmentLimit() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_ATTACHMENT_CAP_FIXTURE"] = "1"
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["One attachment per message."].waitForExistence(timeout: 5))
+        snap("attachment-cap-instinct-unchanged")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.staticTexts["Up to 20 attachments per message. Images only."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
+        snap("attachment-cap-https-twenty")
     }
 
     func testThreadsStayIsolatedWhenSwitchingRecipients() {
