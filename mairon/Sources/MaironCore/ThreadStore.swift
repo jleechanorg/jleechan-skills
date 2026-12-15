@@ -507,3 +507,110 @@ public struct ThreadBackoff: Sendable, Equatable {
     public mutating func succeeded(empty: Bool) { delay = empty ? idle : 0 }
     public mutating func failed() { delay = min(maximum, max(base, delay * 2)) }
 }
+
+/// The saved app transcript is separate from native Messages rows and persistence.
+public enum SavedHistorySide: String, Codable, Sendable {
+    case message = "message_id"
+    case answer = "reply_id"
+}
+
+public struct SavedHistoryEntry: Decodable, Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let acceptedAt: Double
+    public let parentID: UUID?
+    public let parentKind: SavedHistorySide?
+    public let state: State
+    public let text: String?
+    public let answer: String?
+    public enum State: String, Decodable, Sendable { case accepted, removed }
+    enum CodingKeys: String, CodingKey {
+        case id, state, text, answer
+        case acceptedAt = "accepted_at"
+        case parentID = "parent_id"
+        case parentKind = "parent_kind"
+    }
+    public init(id: UUID, acceptedAt: Double, parentID: UUID? = nil, parentKind: SavedHistorySide? = nil,
+                state: State = .accepted, text: String? = nil, answer: String? = nil) {
+        self.id = id; self.acceptedAt = acceptedAt; self.parentID = parentID; self.parentKind = parentKind
+        self.state = state; self.text = state == .removed ? nil : text; self.answer = state == .removed ? nil : answer
+    }
+    public init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: CodingKeys.self)
+        let state = try row.decode(State.self, forKey: .state)
+        let text = state == .accepted ? try row.decode(String.self, forKey: .text) : nil
+        let answer = state == .accepted ? try row.decodeIfPresent(String.self, forKey: .answer) : nil
+        self.init(id: try row.decode(UUID.self, forKey: .id), acceptedAt: try row.decode(Double.self, forKey: .acceptedAt),
+                  parentID: try row.decodeIfPresent(UUID.self, forKey: .parentID),
+                  parentKind: try row.decodeIfPresent(SavedHistorySide.self, forKey: .parentKind),
+                  state: state, text: text, answer: answer)
+        guard acceptedAt.isFinite, (parentID == nil) == (parentKind == nil),
+              (text?.utf8.count ?? 0) <= 48_000, (answer?.utf8.count ?? 0) <= 64 * 1024
+        else { throw InstinctClientError.invalidResponse }
+    }
+}
+
+public struct SavedHistoryPage: Decodable, Sendable {
+    public let revision: String
+    public let snapshot: String
+    public let entries: [SavedHistoryEntry]
+    public let next: String?
+    public init(revision: String, snapshot: String, entries: [SavedHistoryEntry], next: String?) {
+        self.revision = revision; self.snapshot = snapshot; self.entries = entries; self.next = next
+    }
+}
+
+public struct SavedHistoryAssembly: Sendable {
+    public struct Row: Identifiable, Sendable {
+        public var id: UUID { entry.id }
+        public let entry: SavedHistoryEntry
+        public let depth: Int
+        public let unavailableParent: Bool
+    }
+    let revision: String
+    private var snapshot: String?
+    private var staged = [SavedHistoryEntry]()
+    private var ids = Set<UUID>()
+    private var cursors = Set<String>()
+    private(set) public var complete: [SavedHistoryEntry]?
+    public init(revision: String) { self.revision = revision }
+    public mutating func add(_ page: SavedHistoryPage) throws -> String? {
+        guard complete == nil, page.revision == revision, !page.snapshot.isEmpty,
+              snapshot == nil || page.snapshot == snapshot
+        else { throw InstinctClientError.invalidResponse }
+        let newIDs = Set(page.entries.map(\.id))
+        guard newIDs.count == page.entries.count, ids.isDisjoint(with: newIDs),
+              page.next.map({ !$0.isEmpty && $0.utf8.count <= 256 && !cursors.contains($0) && !page.entries.isEmpty }) ?? true
+        else { throw InstinctClientError.invalidResponse }
+        snapshot = page.snapshot; staged.append(contentsOf: page.entries); ids.formUnion(newIDs)
+        if let cursor = page.next { cursors.insert(cursor) }
+        else { complete = staged; staged.removeAll(keepingCapacity: false) }
+        return page.next
+    }
+    public static func rows(_ entries: [SavedHistoryEntry]) -> [Row] {
+        let sorted = entries.sorted { ($0.acceptedAt, $0.id.uuidString) < ($1.acceptedAt, $1.id.uuidString) }
+        let ids = Set(sorted.map(\.id))
+        var children: [UUID: [SavedHistoryEntry]] = [:], visited = Set<UUID>(), result = [Row]()
+        for entry in sorted {
+            if let parent = entry.parentID, parent != entry.id, ids.contains(parent) { children[parent, default: []].append(entry) }
+        }
+        func visit(_ root: SavedHistoryEntry, unavailable: Bool) {
+            var stack = [Row(entry: root, depth: 0, unavailableParent: unavailable)]
+            while let next = stack.popLast() {
+                guard visited.insert(next.id).inserted else { continue }
+                result.append(next)
+                for item in (children[next.id] ?? []).reversed() {
+                    stack.append(Row(entry: item, depth: min(3, next.depth + 1), unavailableParent: false))
+                }
+            }
+        }
+        for root in sorted where root.parentID.map({ !ids.contains($0) }) ?? true { visit(root, unavailable: root.parentID != nil) }
+        for unvisited in sorted where !visited.contains(unvisited.id) { visit(unvisited, unavailable: true) }
+        return result
+    }
+}
+
+public struct SavedHistoryReceipt: Decodable, Sendable {
+    public let id: UUID
+    public let revision: String
+    public let state: String
+}

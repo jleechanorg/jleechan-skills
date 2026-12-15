@@ -386,3 +386,32 @@ private actor SleepLog {
         if delays.count > 20 { throw CancellationError() }
     }
 }
+
+extension InstinctChatTests {
+    func testSavedHistoryDecodesRemovedRowsWithoutRetainingBodies() throws {
+        let raw = Data(#"{"revision":"paired","snapshot":"s1","entries":[{"id":"00000000-0000-0000-0000-000000000001","accepted_at":5,"parent_id":null,"parent_kind":null,"state":"removed","text":"stale body"}],"next":null}"#.utf8)
+        let page = try JSONDecoder().decode(SavedHistoryPage.self, from: raw)
+        var assembly = SavedHistoryAssembly(revision: "paired")
+        XCTAssertNil(try assembly.add(page))
+        XCTAssertEqual(assembly.complete?.count, 1)
+        XCTAssertNil(assembly.complete?.first?.text)
+        XCTAssertThrowsError(try assembly.add(page))
+    }
+
+    func testSavedHistoryRejectsInvalidatedChunksAndSortsExactAnswerGroups() throws {
+        let id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let child = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let one = SavedHistoryEntry(id: id, acceptedAt: 10, text: "same")
+        let two = SavedHistoryEntry(id: child, acceptedAt: 5, parentID: id, parentKind: .answer, text: "same")
+        let first = SavedHistoryPage(revision: "paired", snapshot: "s1", entries: [two], next: "cursor")
+        let different = SavedHistoryPage(revision: "paired", snapshot: "s2", entries: [one], next: nil)
+        var assembly = SavedHistoryAssembly(revision: "paired")
+        XCTAssertEqual(try assembly.add(first), "cursor")
+        XCTAssertNil(assembly.complete)
+        XCTAssertThrowsError(try assembly.add(different))
+        XCTAssertNil(assembly.complete)
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).map(\.entry.id), [id, child])
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).map(\.depth), [0, 1])
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).last?.entry.parentKind, .answer)
+    }
+}

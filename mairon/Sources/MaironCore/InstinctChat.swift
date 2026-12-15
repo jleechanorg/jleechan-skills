@@ -10,6 +10,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let revision: String?
     public let attachmentKinds: [String]?
     public let threadedReplies: Bool?
+    public let appHistory: Bool?
     /// Display name and email from the relay's machine-local destinations.json; absent when unset.
     public let accountName: String?
     public let accountEmail: String?
@@ -19,6 +20,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         case multipleAttachments = "multiple_attachments"
         case attachmentKinds = "attachment_kinds"
         case threadedReplies = "threaded_replies"
+        case appHistory = "app_history"
         case accountName = "account_name"
         case accountEmail = "account_email"
     }
@@ -39,6 +41,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         revision: String? = nil,
         attachmentKinds: [String]? = nil,
         threadedReplies: Bool? = nil,
+        appHistory: Bool? = nil,
         accountName: String? = nil,
         accountEmail: String? = nil
     ) {
@@ -51,6 +54,7 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         self.revision = revision
         self.attachmentKinds = attachmentKinds
         self.threadedReplies = threadedReplies
+        self.appHistory = appHistory
         self.accountName = accountName
         self.accountEmail = accountEmail
     }
@@ -256,6 +260,60 @@ public struct InstinctChatClient: Sendable {
         let (data, response) = try await fetchResponse(request)
         try Self.validateThreadStatus(response.statusCode, data: data)
         return try Self.decodeThread(data)
+    }
+
+    public func savedHistory(revision: String, pairing: String, cursor: String? = nil) async throws -> SavedHistoryPage {
+        var fields: [String: Any] = ["op": "app_history", "lane": "instinct", "revision": revision]
+        if let cursor { fields["cursor"] = cursor }
+        let (data, response) = try await savedResponse(fields, pairing: pairing)
+        try Self.validateStatus(response.statusCode)
+        let page = try JSONDecoder().decode(SavedHistoryPage.self, from: data)
+        guard page.revision == revision else { throw InstinctClientError.invalidResponse }
+        return page
+    }
+
+    public func savedSend(id: UUID, revision: String, pairing: String, text: String,
+                          parent: UUID? = nil, side: SavedHistorySide? = nil) async throws -> SavedHistoryReceipt {
+        guard (parent == nil) == (side == nil), parent != id,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.unicodeScalars.count <= 12_000
+        else { throw InstinctClientError.invalidResponse }
+        var fields: [String: Any] = ["op": "app_send", "lane": "instinct", "revision": revision,
+                                    "id": id.uuidString.lowercased(), "text": text]
+        if let parent, let side {
+            fields["reply_to"] = ["lane": "instinct", "kind": side.rawValue,
+                                  "id": parent.uuidString.lowercased() + (side == .answer ? ":reply" : "")]
+        }
+        let (data, response) = try await savedResponse(fields, pairing: pairing)
+        if response.statusCode == 409 || response.statusCode == 503 {
+            struct NotSent: Decodable { let not_sent: Bool; let id: UUID; let lane: String }
+            if let refusal = try? JSONDecoder().decode(NotSent.self, from: data), refusal.not_sent,
+               refusal.id == id, refusal.lane == "instinct" { throw InstinctClientError.notSent }
+        }
+        return try Self.savedReceipt(data, response, id: id, revision: revision)
+    }
+
+    public func savedMutation(id: UUID, revision: String, pairing: String, remove: Bool) async throws -> SavedHistoryReceipt {
+        let (data, response) = try await savedResponse(["op": remove ? "app_remove" : "status", "lane": "instinct",
+            "revision": revision, "id": id.uuidString.lowercased()], pairing: pairing)
+        return try Self.savedReceipt(data, response, id: id, revision: revision)
+    }
+
+    private static func savedReceipt(_ data: Data, _ response: HTTPURLResponse, id: UUID, revision: String) throws -> SavedHistoryReceipt {
+        try validateStatus(response.statusCode)
+        let receipt = try JSONDecoder().decode(SavedHistoryReceipt.self, from: data)
+        guard receipt.id == id, receipt.revision == revision,
+              ["pending", "replied", "removed", "uncertain"].contains(receipt.state) else { throw InstinctClientError.invalidResponse }
+        return receipt
+    }
+
+    private func savedResponse(_ fields: [String: Any], pairing: String) async throws -> (Data, HTTPURLResponse) {
+        guard currentReplyPairing == pairing else { throw InstinctClientError.missingCredential }
+        let request = try authenticated(Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: fields))
+        guard currentReplyPairing == pairing else { throw InstinctClientError.missingCredential }
+        let (data, response) = try await Self.session.data(for: request)
+        guard currentReplyPairing == pairing, let http = response as? HTTPURLResponse, http.url == request.url,
+              data.count <= 1536 * 1024 else { throw InstinctClientError.invalidResponse }
+        return (data, http)
     }
 
     public func threadMedia(guid: String, attachment: ThreadItemAttachment) async throws -> Data {

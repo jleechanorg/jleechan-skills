@@ -165,6 +165,8 @@ struct LaneThreads: View {
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
+    @State private var showSavedHistory = false
+    @State private var savedHistoryRefresh = 0
     @State private var messagesByLane: [String: [LaneMessage]] = [:]
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
@@ -422,7 +424,22 @@ struct LaneThreads: View {
                                            description: Text(connectionStatus))
                         .frame(maxHeight: .infinity)
                 }
-                transcript
+                if selectedLaneID == "instinct", selectedLane?.appHistory == true {
+                    Picker("Conversation view", selection: $showSavedHistory) {
+                        Text("Messages").tag(false)
+                        Text("Mairon").tag(true)
+                    }
+                    .pickerStyle(.segmented).padding(.horizontal, 16)
+                    .accessibilityIdentifier("saved-history-view-picker")
+                }
+                if let revision = lanes.first(where: { $0.id == "instinct" && $0.appHistory == true })?.revision,
+                   let client, let pairing = client.currentReplyPairing {
+                    SavedMaironConversation(client: client, pairing: pairing, revision: revision,
+                                            active: savedHistoryVisible, connected: selectedLane?.online == true,
+                                            refreshToken: savedHistoryRefresh)
+                        .id(pairing + ":" + revision)
+                }
+                if !savedHistoryVisible { transcript }
                 if Self.outgoingRegressionRun != nil {
                     Button("Fixture stage \(outgoingFixtureStep) · sends \(outgoingFixtureSends)") { advanceOutgoingFixture() }
                         .accessibilityIdentifier("outgoing-fixture-step")
@@ -431,7 +448,7 @@ struct LaneThreads: View {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
                 }
-                composer
+                if !savedHistoryVisible { composer }
             }
             .navigationTitle("Chat")
             .navigationBarTitleDisplayModeIfAvailable()
@@ -485,7 +502,11 @@ struct LaneThreads: View {
 
     // MARK: Whole-conversation thread (Instinct lane only)
 
-    private var showsThread: Bool { selectedLaneID == "instinct" }
+    private var savedHistoryVisible: Bool {
+        showSavedHistory && selectedLaneID == "instinct" && selectedLane?.appHistory == true
+            && client?.currentReplyPairing != nil
+    }
+    private var showsThread: Bool { selectedLaneID == "instinct" && !savedHistoryVisible }
 
     private var localTurns: [LaneMessage] {
         guard showsThread else { return messages }
@@ -510,7 +531,7 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
+        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
@@ -1173,6 +1194,7 @@ struct LaneThreads: View {
             return
         }
         let nextOrigin = next.origin
+        let requestedPairing = next.currentReplyPairing
         replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin {
             origin = nextOrigin
@@ -1183,7 +1205,7 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             draft = ""
@@ -1192,7 +1214,7 @@ struct LaneThreads: View {
         }
         do {
             let available = try await next.lanes()
-            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
             client = next
             lanes = available
             UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
@@ -1200,16 +1222,17 @@ struct LaneThreads: View {
                 messagesByLane[lane.id] = loadMessages(laneID: lane.id)
             }
             connectionStatus = "Connected"
+            savedHistoryRefresh &+= 1
             restoreLaneMessages()
             migrateLegacyInstinctHistory()
             recheckPendingMessages()
             flushQueuedMessages()
         } catch {
-            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
@@ -1788,5 +1811,211 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+/// The saved transcript never feeds the Messages cache or its outbox.
+private struct SavedMaironConversation: View {
+    struct Pending: Codable, Equatable { let id: UUID; let revision: String; let pairing: String }
+    struct Target: Equatable { let id: UUID; let side: SavedHistorySide }
+    var client: InstinctChatClient
+    let pairing: String
+    let revision: String
+    let active: Bool
+    let connected: Bool
+    let refreshToken: Int
+    @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var writing: Bool
+    @State private var entries: [SavedHistoryEntry] = []
+    @State private var draft = ""
+    @State private var reply: Target?
+    @State private var confirm: UUID?
+    @State private var pending: Pending?
+    @State private var pendingDraft: String?
+    @State private var busy = false
+    @State private var reading = false
+    @State private var ready = false
+    @State private var offline = false
+    @State private var blocked = false
+    @State private var requestGeneration = 0
+    @State private var notice = ""
+
+    private var queueURL: URL {
+        URL.applicationSupportDirectory.appending(path: "mairon-app-history-receipt.json")
+    }
+    private var excerpt: String? {
+        guard let reply, let parent = entries.first(where: { $0.id == reply.id && $0.state == .accepted }) else { return nil }
+        return reply.side == .message ? parent.text : parent.answer
+    }
+    private var refreshKey: String { "\(active)|\(connected)|\(scenePhase == .active)|\(refreshToken)" }
+
+    var body: some View {
+        if active {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Saved on the paired Mac. Removing here leaves Messages unchanged. Unsending in Messages leaves this copy here.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Button("Refresh Mairon history") { Task { await refresh(); await reconcile() } }
+                    if reading { ProgressView().controlSize(.small) }
+                }.disabled(busy)
+                if offline { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if !notice.isEmpty { Text(notice).font(.callout) }
+                if pending != nil {
+                    HStack {
+                        Text("Receipt unconfirmed. No automatic resend.").font(.footnote)
+                        Button("Check receipt") { Task { await reconcile() } }.disabled(busy)
+                    }
+                }
+                if ready && entries.isEmpty { Text("No saved Mairon messages yet.").foregroundStyle(.secondary) }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 9) {
+                        ForEach(SavedHistoryAssembly.rows(entries)) { row in
+                            VStack(alignment: .leading, spacing: 5) {
+                                if row.unavailableParent { Text("Parent unavailable").font(.caption) }
+                                else if let side = row.entry.parentKind { Text(side == .answer ? "Reply to answer" : "Reply to your message").font(.caption) }
+                                if row.entry.state == .removed { Text("Message removed").foregroundStyle(.secondary) }
+                                else if let text = row.entry.text {
+                                    Text("You").font(.caption.weight(.semibold))
+                                    Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    HStack {
+                                        Button("Reply") { select(row.id, side: .message) }
+                                            .accessibilityLabel("Reply to your message: \(String(text.prefix(80)))")
+                                        Button("Remove") { confirm = row.id }
+                                            .accessibilityLabel("Remove message: \(String(text.prefix(80)))")
+                                    }
+                                    if let answer = row.entry.answer {
+                                        Text("Instinct").font(.caption.weight(.semibold))
+                                        Text(answer).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                        Button("Reply to answer") { select(row.id, side: .answer) }
+                                            .accessibilityLabel("Reply to answer: \(String(answer.prefix(80)))")
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                            .padding(.leading, CGFloat(row.depth) * 12)
+                            .accessibilityIdentifier("saved-history-turn-\(row.id.uuidString.lowercased())")
+                        }
+                    }
+                }
+                if let excerpt {
+                    VStack(alignment: .leading) {
+                        Text(reply?.side == .answer ? "Reply to answer" : "Reply to your message").font(.caption)
+                        Text(excerpt).lineLimit(3)
+                        Button("Clear reply target") { reply = nil }
+                    }.accessibilityIdentifier("saved-history-target")
+                }
+                if blocked {
+                    Text("The reply target is gone. Your draft is still here.").font(.callout)
+                    Button("Write as a new message") { blocked = false; writing = true }
+                }
+                TextField("Write in Mairon", text: $draft, axis: .vertical).lineLimit(2...4).focused($writing)
+                    .accessibilityIdentifier("saved-history-editor")
+                Button("Send in Mairon") { Task { await send() } }
+                    .disabled(!ready || busy || pending != nil || blocked || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (reply != nil && excerpt == nil))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .task(id: refreshKey) {
+                if !connected || scenePhase != .active { clearHistory(); return }
+                pending = loadPending()
+                await refresh(); await reconcile()
+            }
+            .onDisappear { clearHistory() }
+            .confirmationDialog("Remove from Mairon?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+                if let confirm { Button("Remove from Mairon", role: .destructive) { Task { await remove(confirm) } } }
+                Button("Cancel", role: .cancel) { confirm = nil }
+            } message: { Text("The message and any answer will be removed for paired Mairon clients. The Messages copy stays unchanged.") }
+        }
+    }
+
+    private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
+    private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
+    private func current(_ generation: Int) -> Bool {
+        requestGeneration == generation && client.currentReplyPairing == pairing && !Task.isCancelled
+    }
+    private func loadPending() -> Pending? {
+        guard let data = try? Data(contentsOf: queueURL),
+              let saved = try? JSONDecoder().decode(Pending.self, from: data) else { return nil }
+        guard saved.revision == revision, saved.pairing == pairing else { return nil }
+        return saved
+    }
+    private func storePending(_ record: Pending) throws {
+        try FileManager.default.createDirectory(at: queueURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: queueURL, options: .atomic)
+        pending = record
+    }
+    private func forget(_ record: Pending) {
+        if loadPending() == record { try? FileManager.default.removeItem(at: queueURL) }
+        if pending == record { pending = nil }
+    }
+    private func refresh() async {
+        guard active, connected, !busy, !reading, client.currentReplyPairing == pairing else { return }
+        reading = true
+        let generation = requestGeneration
+        defer { if requestGeneration == generation { reading = false } }
+        for attempt in 0...1 {
+            do {
+                var assembly = SavedHistoryAssembly(revision: revision), cursor: String?
+                repeat {
+                    let page = try await client.savedHistory(revision: revision, pairing: pairing, cursor: cursor)
+                    guard current(generation) else { return }
+                    cursor = try assembly.add(page)
+                } while cursor != nil
+                guard current(generation), let snapshot = assembly.complete else { return }
+                entries = snapshot; ready = true; offline = false
+                if reply != nil && excerpt == nil { reply = nil; blocked = true }
+                return
+            } catch {
+                guard current(generation) else { return }
+                entries = []; ready = false
+                if attempt == 0, case InstinctClientError.server(409) = error { continue }
+                offline = true; return
+            }
+        }
+    }
+    private func reconcile() async {
+        guard let record = pending, !busy else { return }
+        let generation = requestGeneration
+        guard let receipt = try? await client.savedMutation(id: record.id, revision: revision, pairing: pairing, remove: false),
+              current(generation), ["pending", "replied", "removed"].contains(receipt.state) else { return }
+        forget(record)
+        if let sent = pendingDraft, sent == draft { draft = ""; reply = nil }
+        pendingDraft = nil
+        notice = receipt.state == "removed" ? "That message was removed." : "The relay confirmed receipt."
+        await refresh()
+    }
+    private func send() async {
+        guard !busy, ready, !blocked, pending == nil, reply == nil || excerpt != nil,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.unicodeScalars.count <= 12_000 else { return }
+        let record = Pending(id: UUID(), revision: revision, pairing: pairing), selected = reply, text = draft
+        do { try storePending(record) }
+        catch { notice = "Could not save a receipt ID. Nothing was sent."; return }
+        pendingDraft = text; busy = true; requestGeneration &+= 1; reading = false
+        let generation = requestGeneration
+        do {
+            let receipt = try await client.savedSend(id: record.id, revision: revision, pairing: pairing, text: text,
+                                                     parent: selected?.id, side: selected?.side)
+            if current(generation), ["pending", "replied"].contains(receipt.state) {
+                forget(record); if draft == text { draft = ""; reply = nil }; pendingDraft = nil
+            }
+        } catch InstinctClientError.notSent {
+            if current(generation) {
+                forget(record); pendingDraft = nil
+                if selected != nil { reply = nil; blocked = true }
+                notice = "Not sent. Review the conversation before trying again."
+            }
+        } catch { if current(generation) { notice = "Receipt uncertain. This message will not be resent." } }
+        busy = false; await refresh()
+    }
+    private func remove(_ id: UUID) async {
+        guard !busy, ready else { return }
+        busy = true; clearHistory()
+        let generation = requestGeneration
+        if reply?.id == id { reply = nil; blocked = true }
+        do {
+            let receipt = try await client.savedMutation(id: id, revision: revision, pairing: pairing, remove: true)
+            if current(generation), receipt.state == "removed" { notice = "Removed from Mairon." }
+        } catch { if current(generation) { notice = "Removal not confirmed. Checking the current conversation." } }
+        busy = false; await refresh()
     }
 }
