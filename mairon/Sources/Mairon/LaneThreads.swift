@@ -551,8 +551,57 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
-            if let local = outgoingAnchors[item.guid] {
+        ForEach(historyLayout(relayRows, anchors: outgoingAnchors), id: \.item.guid) { entry in
+            historyRow(entry, proxy: proxy)
+        }
+        let shownLocalIDs = Set(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }.map(\.id))
+        ForEach(threadLayout.filter { shownLocalIDs.contains($0.message.id) }, id: \.message.id) { entry in
+            let message = entry.message
+            let visibility = Self.threadVisibility(message, by: threadStore)
+            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                .id(message.id)
+        }
+    }
+
+    /// One synced history row with its in-app nesting state. Association is by relay turn id only;
+    /// transport stays flat iMessage.
+    private struct HistoryEntry {
+        let item: ThreadItem
+        let depth: Int
+        let replyCount: Int
+        let anchored: LaneMessage?
+    }
+
+    /// Nests a synced Instinct reply (turn.answers) under its original Mairon turn row (turn.id),
+    /// even when other messages arrived between them. Orphans keep their flat position.
+    private func historyLayout(_ rows: [ThreadItem], anchors: [String: LaneMessage]) -> [HistoryEntry] {
+        var parentIndex: [String: Int] = [:]
+        for (index, row) in rows.enumerated() where row.fromMe && row.origin == "mairon" {
+            if let id = row.turn?.id { parentIndex[id] = index }
+        }
+        var childrenOf: [Int: [ThreadItem]] = [:]
+        var childGUIDs: Set<String> = []
+        for (index, row) in rows.enumerated() where !row.fromMe {
+            guard let answers = row.turn?.answers, let parent = parentIndex[answers], parent != index else { continue }
+            childrenOf[parent, default: []].append(row)
+            childGUIDs.insert(row.guid)
+        }
+        var result: [HistoryEntry] = []
+        for (index, row) in rows.enumerated() where !childGUIDs.contains(row.guid) {
+            let children = childrenOf[index] ?? []
+            result.append(HistoryEntry(item: row, depth: 0, replyCount: children.count, anchored: anchors[row.guid]))
+            for child in children {
+                result.append(HistoryEntry(item: child, depth: 1, replyCount: 0, anchored: anchors[child.guid]))
+            }
+        }
+        return result
+    }
+
+    @ViewBuilder private func historyRow(_ entry: HistoryEntry, proxy: ScrollViewProxy) -> some View {
+        let item = entry.item
+        VStack(alignment: .leading, spacing: 4) {
+            if let local = entry.anchored {
                 messageRow(local, showAnswer: false).id(local.id)
             }
             ThreadItemRow(
@@ -563,16 +612,24 @@ struct LaneThreads: View {
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .environment(\.openURL, linkOpener)
-            .id(item.guid)
+            if entry.replyCount > 0 {
+                Label("\(entry.replyCount) \(entry.replyCount == 1 ? "reply" : "replies") in thread",
+                      systemImage: "arrow.turn.down.right")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("thread-history-count-\(item.guid)")
+            }
         }
-        let shownLocalIDs = Set(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }.map(\.id))
-        ForEach(threadLayout.filter { shownLocalIDs.contains($0.message.id) }, id: \.message.id) { entry in
-            let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+        .padding(.leading, entry.depth > 0 ? 20 : 0)
+        .overlay(alignment: .leading) {
+            if entry.depth > 0 {
+                // Rail marks the reply as attached to its original turn, mirroring local threading.
+                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.55)).frame(width: 3)
+                    .padding(.leading, 4)
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(entry.depth > 0 ? "thread-history-child" : "thread-history-root")
+        .id(item.guid)
     }
 
     /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
@@ -1646,6 +1703,7 @@ private enum UIFixtureThread {
                    text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"),
         ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
+        ThreadItem(guid: "fx-between", ts: base + 10_500, text: "Between note typed in Messages"),
         ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
                    turn: ThreadTurnRef(state: "replied", answers: turn)),
         ThreadItem(guid: "fx-external", ts: base + 12_000, text: "Typed directly in Messages",

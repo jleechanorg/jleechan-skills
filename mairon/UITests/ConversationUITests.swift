@@ -648,6 +648,20 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-long"].exists)
     }
 
+    func testSyncedInstinctReplyGroupsUnderOriginalTurn() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Answer from Instinct"].exists)
+        XCTAssertTrue(app.staticTexts["Between note typed in Messages"].exists)
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists, "parent shows the grouped reply count")
+        let question = app.staticTexts["Question sent by Mairon"].firstMatch.frame.minY
+        let answer = app.staticTexts["Answer from Instinct"].firstMatch.frame.minY
+        let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
+        XCTAssertLessThan(question, answer, "reply renders under its original turn")
+        XCTAssertLessThan(answer, between, "reply moves ahead of the later unrelated message")
+    }
+
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
         checkOutgoingBubble(mixed: false)
     }
