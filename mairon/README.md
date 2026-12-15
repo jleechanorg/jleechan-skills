@@ -1,15 +1,16 @@
 # Mairon
 
-Mairon opens on **Queue**. See work in progress, decisions and queued requests.
-Use Catch up to see changes since your last review. Run a task explicitly
-to ask a worker for a check, recovery exercise or bounded agent proposal.
-
-**Chat** contains a Lanes picker. Each recipient has its own draft and
+Mairon opens on **Chat**. Use the Lanes picker to switch recipients.
+Each recipient has its own draft and
 conversation. A message stays with its selected destination. Send another
 while waiting, cancel an offline message before dispatch, or check an
 uncertain delivery without resending it. Instinct uses Mac Messages.
 The separate Open in Messages option creates an iPhone draft for review.
 Replies to that draft stay in Messages.
+
+**Queue** shows work in progress, decisions and queued requests. Use Catch up
+to see changes since your last review. Run a task explicitly to ask a worker
+for a check, recovery exercise or bounded agent proposal.
 
 **Cards** lists work and open pull requests with links, commit-specific
 evidence, repository workflow and recorded decisions. **History** contains
@@ -29,6 +30,20 @@ flowchart LR
     Bridge -->|Read PRs and checks| GitHub
     Bridge -->|Local decisions by revision| History
 ```
+
+## App screenshots
+
+The screenshots use demo conversations and queue data. The iOS views were
+captured on an iPhone 15 simulator. The Mac view was captured from the desktop
+app's packaged interface in a local demo session.
+
+| iOS: Chat | iOS: Queue |
+| --- | --- |
+| <img src="stories/screenshots/readme-ios-chat.jpg" width="270" alt="Mairon Chat on iOS with demo messages and the message composer"> | <img src="stories/screenshots/readme-ios-queue.jpg" width="270" alt="Mairon Queue on iOS with demo work and decisions"> |
+
+### Mac: Chat
+
+<img src="stories/screenshots/readme-mac-chat.jpg" width="680" alt="Mairon Chat on Mac with the lanes sidebar and a demo conversation">
 
 ## Configure direct destinations and reviews
 
