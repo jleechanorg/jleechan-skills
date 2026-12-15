@@ -431,3 +431,24 @@ public struct ThreadBackoff: Sendable, Equatable {
     public mutating func succeeded(empty: Bool) { delay = empty ? idle : 0 }
     public mutating func failed() { delay = min(maximum, max(base, delay * 2)) }
 }
+
+extension ThreadItem {
+    /// A request an agent relayed through Messages: the standard `MAIRON <uuid>` header block.
+    /// Not a Mairon-originated turn and not typed by the owner, so the thread collapses it by default.
+    public var isAgentRequest: Bool {
+        guard origin == "external", !retracted, let text, !text.isEmpty else { return false }
+        let first = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        let parts = first.trimmingCharacters(in: .whitespaces).split(separator: " ")
+        guard parts.count == 2, parts[0] == "MAIRON", parts[1].count == 36 else { return false }
+        return parts[1].allSatisfy { $0.isHexDigit || $0 == "-" }
+    }
+
+    /// The last paragraph of an agent request, which is the actual ask after the standard boilerplate.
+    public var agentRequestPreview: String {
+        guard let text else { return "" }
+        let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let last = paragraphs.last { !$0.isEmpty } ?? ""
+        let single = last.replacingOccurrences(of: "\n", with: " ")
+        return single.count > 140 ? String(single.prefix(140)) + "…" : single
+    }
+}

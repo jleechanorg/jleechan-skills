@@ -609,6 +609,25 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
     }
 
+    func testAgentRequestsCollapseByDefaultAndStayReachable() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let toggle = app.buttons["thread-agent-request-toggle-fx-agent-request"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Typed directly in Messages"].firstMatch.exists, "owner messages stay visible")
+        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists,
+                       "boilerplate hidden while collapsed")
+        XCTAssertTrue(app.staticTexts["Synthetic agent ask"].firstMatch.exists, "one-line preview of the actual ask")
+        snap("agent-request-collapsed")
+        toggle.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.waitForExistence(timeout: 5))
+        snap("agent-request-expanded")
+        app.buttons["thread-agent-request-toggle-fx-agent-request"].tap()
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists)
+    }
+
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
         checkOutgoingBubble(mixed: false)
     }

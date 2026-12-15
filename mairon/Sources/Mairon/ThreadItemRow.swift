@@ -18,6 +18,8 @@ struct ThreadItemRow: View {
             if item.retracted {
                 Text("Message unsent").font(.callout.italic()).foregroundStyle(.secondary)
                     .accessibilityIdentifier("thread-retracted-\(item.guid)")
+            } else if item.isAgentRequest, let text = item.text {
+                agentRequest(text)
             } else if let text = item.text, !text.isEmpty {
                 if item.fromMe {
                     HStack {
@@ -48,6 +50,39 @@ struct ThreadItemRow: View {
         .frame(maxWidth: .infinity, alignment: item.fromMe ? .trailing : .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thread-item-\(item.guid)")
+    }
+
+    @State private var agentRequestExpanded = false
+
+    /// Collapsed by default so the owner's own messages stay in front; the full request is one tap away.
+    @ViewBuilder private func agentRequest(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { agentRequestExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: agentRequestExpanded ? "chevron.down" : "chevron.right").font(.caption2)
+                    Text("Agent request").font(.caption.weight(.semibold))
+                    if !agentRequestExpanded {
+                        Text(item.agentRequestPreview).font(.caption).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(agentRequestExpanded ? "Hide agent request" : "Show agent request")
+            .accessibilityIdentifier("thread-agent-request-toggle-\(item.guid)")
+            if agentRequestExpanded {
+                messageContent(text).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("thread-agent-request-body-\(item.guid)")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxWidth: 300, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("thread-agent-request-\(item.guid)")
     }
 
     @ViewBuilder private func messageContent(_ text: String) -> some View {

@@ -1639,6 +1639,8 @@ private enum UIFixtureThread {
     ]
 
     private static let latest = [
+        ThreadItem(guid: "fx-agent-request", ts: base + 9_000, fromMe: true,
+                   text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"),
         ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
         ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
