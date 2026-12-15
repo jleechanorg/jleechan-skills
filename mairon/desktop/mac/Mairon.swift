@@ -46,6 +46,16 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var serviceReady = false
     private var websiteLoaded = false
     private var showingError = false
+    private let chatLinkFixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_MAC_CHAT_LINKS"] == "1"
+
+    private func openChatLink(_ url: URL) {
+        if chatLinkFixture {
+            guard url.absoluteString == "https://example.invalid/reply" else { return }
+            window.title = "Fixture opened https://example.invalid/reply"
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
 
     static func main() {
         let app = NSApplication.shared
@@ -57,7 +67,17 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildWindow()
-        checkOrStartService()
+        if chatLinkFixture {
+            window.title = "Fixture: no link opened"
+            webView.loadHTMLString("""
+                <!DOCTYPE html><html><body>
+                <p><a href="https://example.invalid/reply" target="_blank" rel="noopener noreferrer">Open synthetic HTTPS link</a></p>
+                <p><a href="file:///tmp/demo">Unsupported destination</a></p>
+                </body></html>
+                """, baseURL: nil)
+        } else {
+            checkOrStartService()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -447,17 +467,35 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             decisionHandler(.cancel)
             return
         }
-        if isLocalOrigin(url) {
+        if (!chatLinkFixture && isLocalOrigin(url)) ||
+           (chatLinkFixture && url.absoluteString == "about:blank") {
             decisionHandler(.allow)
             return
         }
-        if navigationAction.navigationType == .linkActivated,
-           url.scheme?.lowercased() == "https",
-           url.host != nil
-        {
-            NSWorkspace.shared.open(url)
+        if navigationAction.targetFrame == nil {
+            // Let WebKit reach the UI delegate for the explicit new-tab action.
+            decisionHandler(.allow)
+            return
         }
+        openActivatedHTTPSLink(navigationAction)
         decisionHandler(.cancel)
+    }
+
+    private func openActivatedHTTPSLink(_ action: WKNavigationAction) {
+        guard action.navigationType == .linkActivated, let url = action.request.url,
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else { return }
+        openChatLink(url)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil { openActivatedHTTPSLink(navigationAction) }
+        return nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -312,6 +312,14 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.chat-message__external-link {
+  color: inherit;
+  text-decoration: underline;
+}
+.chat-message__external-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 .chat-message__meta {
   color: #87938d;
   font-size: 10px;

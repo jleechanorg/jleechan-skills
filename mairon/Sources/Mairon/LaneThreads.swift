@@ -1,6 +1,109 @@
 import Foundation
 import MaironCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+// Keep links as distinct native controls, including for accessibility activation.
+private struct ChatLinkFlow: Layout {
+    private func plan(_ proposal: ProposedViewSize, _ views: Subviews) -> (CGSize, [(CGRect, ProposedViewSize)]) {
+        let limit = proposal.width ?? .greatestFiniteMagnitude
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, width: CGFloat = 0
+        var positions: [(CGRect, ProposedViewSize)] = []
+        for view in views {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > limit { size = view.sizeThatFits(ProposedViewSize(width: limit, height: nil)) }
+            if x > 0 && x + size.width > limit { y += row; x = 0; row = 0 }
+            let proposed = ProposedViewSize(width: size.width, height: size.height)
+            positions.append((CGRect(origin: CGPoint(x: x, y: y), size: size), proposed))
+            x += size.width
+            row = max(row, size.height)
+            width = max(width, x)
+        }
+        return (CGSize(width: width, height: y + row), positions)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        plan(proposal, subviews).0
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let positions = plan(ProposedViewSize(width: proposal.width ?? bounds.width, height: nil), subviews).1
+        for (view, position) in zip(subviews, positions) {
+            view.place(at: CGPoint(x: bounds.minX + position.0.minX, y: bounds.minY + position.0.minY),
+                       anchor: .topLeading, proposal: position.1)
+        }
+    }
+}
+
+struct ChatLinkedMessage: View {
+    let message: String
+
+    var body: some View {
+        let lines = message.components(separatedBy: .newlines)
+        let hasLinks = ChatLinks.formatted(message).runs.contains { $0.link != nil }
+        if !hasLinks {
+            Text(message).textSelection(.enabled)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(lines.indices, id: \.self) { index in
+                    line(lines[index])
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .contextMenu {
+                Button("Copy message", systemImage: "doc.on.doc", action: copyMessage)
+            }
+            .accessibilityAction(named: Text("Copy message")) { copyMessage() }
+        }
+    }
+
+    private func copyMessage() {
+        #if os(iOS)
+        UIPasteboard.general.string = message
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message, forType: .string)
+        #endif
+    }
+
+    @ViewBuilder private func line(_ text: String) -> some View {
+        let formatted = ChatLinks.formatted(text)
+        if formatted.runs.allSatisfy({ $0.link == nil }) {
+            Text(text.isEmpty ? " " : text).textSelection(.enabled)
+        } else {
+            let parts = formatted.runs.flatMap { run -> [(String, URL?)] in
+                let text = String(formatted[run.range].characters)
+                if let link = run.link { return [(text, link)] }
+                // Break at whitespace without dropping the original punctuation or spaces.
+                var parts: [(String, URL?)] = []
+                var current = ""
+                for character in text {
+                    current.append(character)
+                    if character.isWhitespace { parts.append((current, nil)); current = "" }
+                }
+                if !current.isEmpty { parts.append((current, nil)) }
+                return parts
+            }
+            ChatLinkFlow {
+                ForEach(parts.indices, id: \.self) { index in
+                    let (label, url) = parts[index]
+                    if let url {
+                        Link(destination: url) { Text(label).underline() }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(.isLink)
+                    } else {
+                        Text(label).textSelection(.enabled)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
 
 private enum LaneDelivery: String, Codable {
     case queued
@@ -55,7 +158,8 @@ private struct LaneMessage: Codable, Identifiable {
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
+    @Environment(\.openURL) private var systemOpenURL
+    @State private var fixtureOpenReceipt: String?
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
@@ -116,10 +220,29 @@ struct LaneThreads: View {
         ]
     }
 
+    private var linkOpener: OpenURLAction {
+        OpenURLAction { url in
+            if Self.chatLinkFixture {
+                guard ["https://example.invalid/message", "https://example.invalid/reply"].contains(url.absoluteString)
+                else { return .discarded }
+                fixtureOpenReceipt = url.absoluteString
+                return .handled
+            }
+            guard url.scheme?.lowercased() == "https", url.host != nil,
+                  url.user == nil, url.password == nil else { return .discarded }
+            systemOpenURL(url)
+            return .handled
+        }
+    }
+
+    private static var chatLinkFixture: Bool {
+        uiFixtureLanes != nil && ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1"
+    }
+
     /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
-        return { UIFixtureThread.serve($0, includeUncertain: fixture == "uncertain") }
+        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
     }
 
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
@@ -158,7 +281,7 @@ struct LaneThreads: View {
                                   delivery: .handedOff, reply: nil, replyMedia: [],
                                   statusNote: "Sent with Messages; replies appear here when Mairon reconnects"))
         }
-        openURL(url)
+        systemOpenURL(url)
     }
 
     var body: some View {
@@ -184,6 +307,10 @@ struct LaneThreads: View {
                         .frame(maxHeight: .infinity)
                 }
                 transcript
+                if Self.chatLinkFixture {
+                    Text(fixtureOpenReceipt ?? "No link opened")
+                        .accessibilityIdentifier("chat-link-open-receipt")
+                }
                 composer
             }
             .navigationTitle("Chat")
@@ -289,6 +416,7 @@ struct LaneThreads: View {
                 quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
+            .environment(\.openURL, linkOpener)
             .id(item.guid)
         }
         ForEach(localTurns) { message in
@@ -469,7 +597,8 @@ struct LaneThreads: View {
             if !message.text.isEmpty {
                 HStack {
                     Spacer(minLength: 40)
-                    Text(message.text)
+                    ChatLinkedMessage(message: message.text)
+                        .environment(\.openURL, linkOpener)
                         .font(.body).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.vertical, 10)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
@@ -510,7 +639,8 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                Text(reply).font(.body).textSelection(.enabled)
+                ChatLinkedMessage(message: reply)
+                    .environment(\.openURL, linkOpener).font(.body)
                 ThreadMedia(lane: message.laneID, turnID: message.id, attachments: message.replyMedia)
                 replyButton(message, incoming: true)
             }
@@ -660,6 +790,13 @@ struct LaneThreads: View {
             if origin.isEmpty {
                 origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
                 for lane in fixture { messagesByLane[lane.id] = [] }
+                if Self.chatLinkFixture {
+                    messagesByLane["instinct"] = [LaneMessage(
+                        id: UUID(), laneID: "instinct", text: "Read (https://example.invalid/message).",
+                        createdAt: Date(), delivery: .replied,
+                        reply: "See https://example.invalid/reply! Leave file:///tmp/demo as text.", replyMedia: []
+                    )]
+                }
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
@@ -1153,12 +1290,17 @@ private enum UIFixtureThread {
         ThreadItem(guid: "fx-gone", ts: base + 14_000, text: nil, retracted: true)
     ]
 
+    private static let linkRows = [
+        ThreadItem(guid: "fx-link-reply", ts: base + 15_000, text: "Synced reply: https://example.invalid/reply"),
+        ThreadItem(guid: "fx-link-truncated", ts: base + 16_000, text: "Truncated https://example.invalid/truncated", truncated: true)
+    ]
+
     private static let uncertain = ThreadItem(
         guid: "fx-uncertain", ts: base + 15_000, fromMe: true, text: "Unconfirmed message from Mairon",
         origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
     )
 
-    static func serve(_ request: ThreadRequest, includeUncertain: Bool) -> ThreadPage {
+    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1166,7 +1308,8 @@ private enum UIFixtureThread {
         case .after:
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
-            return ThreadPage(items: includeUncertain ? latest + [uncertain] : latest, nextAfter: top, prevBefore: "v3:10:0000000000000000",
+            let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : [])
+            return ThreadPage(items: items, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }
     }

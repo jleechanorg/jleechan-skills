@@ -21,13 +21,13 @@ struct ThreadItemRow: View {
                 if item.fromMe {
                     HStack {
                         Spacer(minLength: 40)
-                        Text(text)
+                        messageContent(text)
                             .font(.body).foregroundStyle(.white)
                             .padding(.horizontal, 15).padding(.vertical, 10)
                             .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                     }
                 } else {
-                    Text(text).font(.body).textSelection(.enabled)
+                    messageContent(text).font(.body)
                         .padding(.trailing, 36)
                 }
             }
@@ -47,6 +47,14 @@ struct ThreadItemRow: View {
         .frame(maxWidth: .infinity, alignment: item.fromMe ? .trailing : .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thread-item-\(item.guid)")
+    }
+
+    @ViewBuilder private func messageContent(_ text: String) -> some View {
+        if item.truncated {
+            Text(text).textSelection(.enabled)
+        } else {
+            ChatLinkedMessage(message: text)
+        }
     }
 
     private func quoteHeader(_ quote: ThreadQuote) -> some View {
