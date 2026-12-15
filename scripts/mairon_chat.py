@@ -906,7 +906,18 @@ def create_handler(
             **destinations.account_label(lane),
         }
 
+    def turn_ids(item):
+        # iMessage turns have no relay-issued IDs: derive stable lane-scoped ones from the client
+        # turn ID so in-app reply association can reference them. Not a native Messages GUID.
+        if isinstance(item, dict) and item.get("lane_config", {}).get("kind") == "imessage":
+            derived = {"message_id": item.get("id")}
+            if item.get("reply"):
+                derived["reply_id"] = f"{item.get('id')}:reply"
+            return {**derived, **item}
+        return item
+
     def public_turn(item):
+        item = turn_ids(item)
         return {
             key: value
             for key, value in item.items()
@@ -1147,7 +1158,7 @@ def create_handler(
                             turn for key, turn in ledger.items()
                             if key.startswith(lane_id + ":")
                             and isinstance(turn, dict)
-                            and turn.get(reply_to["kind"]) == reply_to["id"]
+                            and turn_ids(turn).get(reply_to["kind"]) == reply_to["id"]
                         ]
                         if (
                             len(originals) != 1
