@@ -533,7 +533,7 @@ async def run_thread():
     def newest():
         return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
 
-    async def route(request):
+    async def route(request, *, receive_deltas=True):
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -556,6 +556,13 @@ async def run_thread():
             else:
                 if body.get("wait_ms") != 6000:
                     violations.append("incremental thread poll did not long-poll")
+                if not receive_deltas:
+                    await asyncio.sleep(0.25)
+                    try:
+                        await request.fulfill(json=thread_page([], body["after"]))
+                    except Exception:
+                        pass
+                    return
                 waiter = asyncio.ensure_future(pushed.get())
                 closer = asyncio.ensure_future(closed.wait())
                 done, pending = await asyncio.wait({waiter, closer}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
@@ -657,7 +664,10 @@ async def run_thread():
 
         # A second device with its own storage shows the same history in the same order.
         second = await (await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})).new_page()
-        await second.route("**/v1/**", route)
+        async def route_second(request):
+            await route(request, receive_deltas=False)
+
+        await second.route("**/v1/**", route_second)
         await second.goto(BASE)
         await second.get_by_role("button", name="Chat").click()
         await second.locator('[data-guid="g-ext-1"]').wait_for()
@@ -666,6 +676,7 @@ async def run_thread():
         assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
         assert len(second_order) == len(set(second_order))
         await second.close()
+        await page.bring_to_front()
 
         assert "Sent" == (await page.locator('[data-guid="g-sent-1"] .chat-state').inner_text()), "an answered turn still shows awaiting reply"
         if ARGS.screenshot:
@@ -690,7 +701,7 @@ async def run_thread():
 
         await assert_cache_scrubbed()
         await pushed.put(thread_page([original_phone, next(item for item in current if item["guid"] == "g-native-1")], "v3:47:0a1b"))
-        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))?.after === 'v3:47:0a1b'""")
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))?.after === 'v3:47:0a1b'""", polling=100)
         await assert_cache_scrubbed()
         await page.reload()
         await page.get_by_role("button", name="Chat").click()
