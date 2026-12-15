@@ -355,6 +355,22 @@ final class ConversationUITests: XCTestCase {
         target.tap()
     }
 
+    func testAttachmentButtonSharesMessageRow() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let plus = app.buttons["attachment-add"]
+        let field = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let send = app.buttons["lane-send"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.exists)
+        XCTAssertTrue(send.exists)
+        XCTAssertLessThan(plus.frame.midX, field.frame.midX)
+        XCTAssertLessThan(field.frame.midX, send.frame.midX)
+        XCTAssertEqual(plus.frame.midY, field.frame.midY, accuracy: 16)
+        XCTAssertEqual(plus.frame.midY, send.frame.midY, accuracy: 12)
+        snap("attachment-inline-composer")
+    }
+
     func testAttachmentMenuRowsAndCameraAvailability() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")

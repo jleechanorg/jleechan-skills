@@ -880,35 +880,14 @@ struct LaneThreads: View {
                         if busy { importing.insert(scope) } else { importing.remove(scope) }
                     },
                     multiple: lane.multipleAttachments == true,
-                    allowedKinds: lane.attachmentKinds
+                    allowedKinds: lane.attachmentKinds,
+                    messageControls: messageControls,
+                    batchLimit: batchLimit,
+                    composerBackground: composerBackground
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 5)
+            } else {
+                AttachmentComposer.messageBar(background: composerBackground) { messageControls }
             }
-            if let limit = batchLimit {
-                Text(limit).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("attachment-limit")
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
-                          text: draftBinding, axis: .vertical)
-                    .lineLimit(1...6).textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .disabled(selectedLane == nil)
-                    .accessibilityIdentifier("lane-composer")
-                    .onSubmit(sendDraft)
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                }
-                .accessibilityLabel("Send message to \(selectedLane?.name ?? "recipient")")
-                .accessibilityIdentifier("lane-send")
-                .disabled(!canSend)
-            }
-            .padding(.horizontal, 15).padding(.vertical, 11)
-            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 12).padding(.bottom, 6)
             if let notice = uploadNoticeByLane[selectedLaneID] {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -924,6 +903,11 @@ struct LaneThreads: View {
                 .padding(.horizontal, 20).padding(.bottom, 5)
             }
         }
+    }
+
+    private var messageControls: LaneMessageControls {
+        LaneMessageControls(laneName: selectedLane?.name, draft: draftBinding,
+                            focused: $composerFocused, canSend: canSend, sendDraft: sendDraft)
     }
 
     private var batchLimit: String? {
