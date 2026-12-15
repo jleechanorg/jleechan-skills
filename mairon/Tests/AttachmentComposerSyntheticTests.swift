@@ -119,10 +119,6 @@ struct AttachmentComposerSyntheticTests {
     }
 
     private static func orderedBatchAndCameraGates() throws {
-        require(AttachmentComposer.maximumItems(multiple: true) == 10,
-                "multi picker caps selection at ten")
-        require(AttachmentComposer.maximumItems(multiple: false) == 1,
-                "single-attachment lane caps selection at one")
         require(AttachmentComposer.permits("image", allowedKinds: ["image"]),
                 "images-only lane permits photos")
         require(!AttachmentComposer.permits("video", allowedKinds: ["image"]),

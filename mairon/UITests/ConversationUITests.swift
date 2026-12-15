@@ -446,6 +446,22 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
     }
 
+    func testHttpsTwentyDoesNotChangeTheInstinctAttachmentLimit() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_ATTACHMENT_CAP_FIXTURE"] = "1"
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["One attachment per message."].waitForExistence(timeout: 5))
+        snap("attachment-cap-instinct-unchanged")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.staticTexts["Up to 20 attachments per message. Images only."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
+        snap("attachment-cap-https-twenty")
+    }
+
     func testThreadsStayIsolatedWhenSwitchingRecipients() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
