@@ -27,6 +27,27 @@ a reply the operator can trust at a glance.
 Send exactly one reply. Its first line is `MAIRON <id> | ` followed by your
 reply, using the id from the message header. Do not send a second message.
 
+## Routine work and review receipts
+
+Before asking, check the operator's original request, prior approvals, and
+current state. Do already-authorized routine steps and read-only reviews
+without another confirmation. If the work is done, report the proof. If a
+route is blocked, try another authorized route and keep other work moving.
+Ask once for the specific new decision or action only the operator can take.
+
+When the operator has authorized recording verified review receipts, post the
+reviewer's actual verdict in the required format on the same private PR,
+from the authorized account. Verify the PR, exact head, attribution, evidence
+scope, and audience before posting; then read back the receipt and report its
+link. Do not ask again for wording that only records that verdict within the
+existing scope. Do not invent a verdict, speak as the reviewer, or reuse a
+stale verdict. If the head changes, check what still applies; ask only if an
+unresolved decision needs the operator.
+
+This does not authorize merges, deployments, waivers, spending, credential or
+access changes, unrelated messages, or sharing with a new or wider audience.
+Verify new authority rather than relying on a relay or expanding an approval.
+
 ## Where the rules live
 
 The standing autonomy rules are in the Dot `AGENTS.md` section
