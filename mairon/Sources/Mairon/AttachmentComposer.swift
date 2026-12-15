@@ -103,8 +103,7 @@ enum ThreadAttachmentStore {
     }
 
     static func uploads(_ attachments: [ThreadAttachment], scope: AttachmentScope) throws -> [ChatUpload] {
-        // Owner request: up to 20 attachments; enforce the destination's
-        // negotiated per-message cap before import/send.
+        // Owner request: up to 20 attachments; this is the per-message staging ceiling.
         guard !attachments.isEmpty, attachments.count <= 20 else { throw AttachmentImportError.invalidFile }
         var total = 0
         for attachment in attachments {
@@ -374,6 +373,8 @@ struct AttachmentComposer: View {
     private var limitation: String? {
         let notice = Self.limitationNotice(for: laneName, supported: supported, multiple: maximumItems > 1, allowedKinds: allowedKinds)
         guard supported, maximumItems > 10, allowedKinds?.isEmpty != true else { return notice }
+        // Owner request: up to 20 attachments; the display advertises the
+        // destination's negotiated cap only when the lane supports it.
         return ["Up to \(maximumItems) attachments per message.", notice].compactMap { $0 }.joined(separator: " ")
     }
 
@@ -612,6 +613,8 @@ struct AttachmentComposer: View {
         onImporting(snapshot.scope, true)
         defer { importingScopes.remove(snapshot.scope); onImporting(snapshot.scope, false) }
         do {
+            // Owner request: up to 20 attachments; enforce the destination's
+            // negotiated per-message cap before import/send.
             guard snapshot.existing.count + items.count <= snapshot.maximumItems else {
                 throw AttachmentImportError.tooLarge
             }
@@ -683,6 +686,8 @@ struct AttachmentComposer: View {
 
     private func commit(_ candidates: [ImportCandidate], snapshot: ImportSnapshot) async throws {
         guard !candidates.isEmpty,
+              // Owner request: up to 20 attachments; enforce the destination's
+              // negotiated per-message cap before import/send.
               snapshot.existing.count + candidates.count <= snapshot.maximumItems else {
             throw AttachmentImportError.tooLarge
         }
