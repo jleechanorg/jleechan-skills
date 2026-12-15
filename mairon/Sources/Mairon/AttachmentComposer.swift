@@ -483,13 +483,13 @@ struct AttachmentComposer: View {
 
     private var actionPopover: some View {
         VStack(spacing: 0) {
-            actionRow("Camera", symbol: "camera.fill", id: "attachment-camera",
+            actionRow("Camera", symbol: "camera", id: "attachment-camera",
                       enabled: Self.cameraEnabled(sourceAvailable: cameraAvailable, allowedKinds: allowedKinds)) {
                 showPopover = false
                 beginCamera()
             }
             Divider().padding(.leading, 52)
-            actionRow("Photos", symbol: "photo.on.rectangle", id: "attachment-photos",
+            actionRow("Photos", symbol: "photo", id: "attachment-photos",
                       enabled: photosAvailable && remainingCount > 0) {
                 showPopover = false
                 importSnapshot = makeSnapshot()
@@ -500,7 +500,7 @@ struct AttachmentComposer: View {
                 photoPickerPresented = true
             }
             Divider().padding(.leading, 52)
-            actionRow("Files", symbol: "doc", id: "attachment-files",
+            actionRow("Files", symbol: "paperclip", id: "attachment-files",
                       enabled: hasAttachmentTypes && remainingCount > 0) {
                 showPopover = false
                 importSnapshot = makeSnapshot()
@@ -520,21 +520,23 @@ struct AttachmentComposer: View {
 
     private func actionRow(_ title: String, symbol: String, id: String, enabled: Bool,
                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let canChoose = enabled && supported && !importingScopes.contains(scope)
+        let ink = canChoose ? Color.black : Color.black.opacity(0.48)
+        return Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(ink)
                     .frame(width: 34, height: 34)
                     .background(Color.gray.opacity(0.12), in: Circle())
-                Text(title).font(.body.weight(.medium)).foregroundStyle(.black)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(ink)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled || !supported || importingScopes.contains(scope))
+        .disabled(!canChoose)
         .accessibilityIdentifier(id)
     }
 
