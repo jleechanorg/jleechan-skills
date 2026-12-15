@@ -234,11 +234,11 @@ final class ConversationUITests: XCTestCase {
     func testChatRendersSyntheticMessageAndReplyLinks() {
         let app = fixtureApp("populated", lanes: true, chatLinks: true)
         openTab(app, "Chat")
-        let sent = app.links["https://example.invalid/message"].firstMatch
-        let reply = app.links["https://example.invalid/reply"].firstMatch
+        let sent = app.buttons["https://example.invalid/message"].firstMatch
+        let reply = app.buttons["https://example.invalid/reply"].firstMatch
         XCTAssertTrue(sent.waitForExistence(timeout: 5))
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.links["file:///tmp/demo"].exists)
+        XCTAssertFalse(app.buttons["file:///tmp/demo"].exists)
         let receipt = app.staticTexts["chat-link-open-receipt"]
         XCTAssertEqual(receipt.label, "No link opened")
         reply.tap()
