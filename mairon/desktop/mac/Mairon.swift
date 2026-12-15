@@ -71,7 +71,7 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             window.title = "Fixture: no link opened"
             webView.loadHTMLString("""
                 <!DOCTYPE html><html><body>
-                <p><a href="https://example.invalid/reply">Open synthetic HTTPS link</a></p>
+                <p><a href="https://example.invalid/reply" target="_blank" rel="noopener noreferrer">Open synthetic HTTPS link</a></p>
                 <p><a href="file:///tmp/demo">Unsupported destination</a></p>
                 </body></html>
                 """, baseURL: nil)
@@ -472,12 +472,30 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             decisionHandler(.allow)
             return
         }
-        if navigationAction.navigationType == .linkActivated,
-           url.scheme?.lowercased() == "https",
-           let host = url.host, !host.isEmpty, url.user == nil, url.password == nil {
-            openChatLink(url)
+        if navigationAction.targetFrame == nil {
+            // Let WebKit reach the UI delegate for the explicit new-tab action.
+            decisionHandler(.allow)
+            return
         }
+        openActivatedHTTPSLink(navigationAction)
         decisionHandler(.cancel)
+    }
+
+    private func openActivatedHTTPSLink(_ action: WKNavigationAction) {
+        guard action.navigationType == .linkActivated, let url = action.request.url,
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else { return }
+        openChatLink(url)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil { openActivatedHTTPSLink(navigationAction) }
+        return nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

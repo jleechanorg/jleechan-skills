@@ -21,6 +21,8 @@ test("ChatLinkText renders only explicit HTTPS anchors and preserves visible pun
   }));
   assert.equal((html.match(/<a\b/g) ?? []).length, 1);
   assert.match(html, /href="https:\/\/example\.invalid\/a\?b=1&amp;c=2"/);
+  assert.match(html, /target="_blank"/);
+  assert.match(html, /rel="noopener noreferrer"/);
   assert.match(html, /referrerPolicy="no-referrer"/i);
   assert.match(html, /^Read \(<a\b.*>https:\/\/example\.invalid\/a\?b=1&amp;c=2<\/a>\)\. Leave file:\/\/\/tmp\/demo as text\.$/);
 });

@@ -1,6 +1,11 @@
 import Foundation
 import MaironCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 // Keep links as distinct native controls, including for accessibility activation.
 private struct ChatLinkFlow: Layout {
@@ -49,13 +54,26 @@ struct ChatLinkedMessage: View {
                 }
             }
             .accessibilityElement(children: .contain)
+            .contextMenu {
+                Button("Copy message", systemImage: "doc.on.doc", action: copyMessage)
+            }
+            .accessibilityAction(named: Text("Copy message")) { copyMessage() }
         }
+    }
+
+    private func copyMessage() {
+        #if os(iOS)
+        UIPasteboard.general.string = message
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message, forType: .string)
+        #endif
     }
 
     @ViewBuilder private func line(_ text: String) -> some View {
         let formatted = ChatLinks.formatted(text)
         if formatted.runs.allSatisfy({ $0.link == nil }) {
-            Text(text.isEmpty ? " " : text)
+            Text(text.isEmpty ? " " : text).textSelection(.enabled)
         } else {
             let parts = formatted.runs.flatMap { run -> [(String, URL?)] in
                 let text = String(formatted[run.range].characters)
@@ -78,7 +96,7 @@ struct ChatLinkedMessage: View {
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(.isLink)
                     } else {
-                        Text(label)
+                        Text(label).textSelection(.enabled)
                     }
                 }
             }
