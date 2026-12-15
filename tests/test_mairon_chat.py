@@ -1,6 +1,9 @@
 import base64
 import hashlib
+import importlib.util
+import io
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -14,6 +17,11 @@ from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from mairon_chat import REPLY, BridgeError, Imessage, Store, create_handler
+
+CHAT_CLI_PATH = Path(__file__).parents[1] / ".claude/skills/mairon/scripts/chat.py"
+CHAT_CLI_SPEC = importlib.util.spec_from_file_location("mairon_chat_cli", CHAT_CLI_PATH)
+chat_cli = importlib.util.module_from_spec(CHAT_CLI_SPEC)
+CHAT_CLI_SPEC.loader.exec_module(chat_cli)
 
 PEER = "+15551234567"
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
@@ -1446,6 +1454,89 @@ class BridgeTests(unittest.TestCase):
         )
         with self.assertRaises(BridgeError):
             Store(state).read()
+
+
+class MaironMessageCliTests(unittest.TestCase):
+    """Exercise the /mairon client against the existing fake Messages relay."""
+
+    def setUp(self):
+        BridgeTests.setUp(self)
+        self.state = Path(self.tmp.name)
+        (self.state / "bearer").write_text(TOKEN)
+        self.addCleanup(setattr, chat_cli, "STATE", chat_cli.STATE)
+        self.addCleanup(setattr, chat_cli, "DB", chat_cli.DB)
+        self.addCleanup(setattr, chat_cli, "PORT", chat_cli.PORT)
+        chat_cli.STATE = self.state
+        chat_cli.DB = self.state / "missing-messages.sqlite"
+        chat_cli.PORT = self.server.server_port
+
+    def tearDown(self):
+        BridgeTests.tearDown(self)
+
+    def invoke(self, operation, text=""):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", [str(CHAT_CLI_PATH), operation, MESSAGE_ID]), \
+             mock.patch.object(sys, "stdin", io.StringIO(text)), \
+             mock.patch("sys.stdout", output):
+            result = chat_cli.main()
+        return result, json.loads(output.getvalue())
+
+    def test_send_is_idempotent_and_status_returns_correlated_reply(self):
+        text = "Check this request exactly as written."
+        result, sent = self.invoke("send", text)
+        self.assertEqual(result, 0)
+        self.assertEqual(sent["id"], MESSAGE_ID)
+        self.assertEqual(sent["state"], "pending")
+        self.assertEqual(sent["delivery"], "unverified")
+        self.assertIn(text, self.runner.sent[0])
+
+        result, duplicate = self.invoke("send", text)
+        self.assertEqual(result, 0)
+        self.assertEqual(duplicate["id"], MESSAGE_ID)
+        self.assertEqual(len(self.runner.sent), 1)
+
+        self.runner.reply_ready = True
+        result, status = self.invoke("status")
+        self.assertEqual(result, 0)
+        self.assertEqual(status["state"], "replied")
+        self.assertEqual(status["replies"], ["Here is the answer"])
+        self.assertEqual(status["delivery"], "evidenced by reply")
+        self.assertEqual(len(self.runner.sent), 1)
+
+    def test_send_failure_reports_relay_error_without_a_second_send(self):
+        (self.state / "bearer").write_text("wrong-token")
+        result, report = self.invoke("send", "A harmless test request")
+        self.assertEqual(result, 1)
+        self.assertEqual(report["id"], MESSAGE_ID)
+        self.assertEqual(report["http"], 401)
+        self.assertEqual(report["error"], "unauthorized")
+        self.assertEqual(self.runner.sent, [])
+
+    def test_receipts_distinguish_ack_and_later_answer(self):
+        (self.state / "peer").write_text(PEER)
+        db = sqlite3.connect(chat_cli.DB)
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE chat(chat_identifier, style);
+            CREATE TABLE handle(id);
+            CREATE TABLE chat_message_join(chat_id, message_id);
+            CREATE TABLE message(is_from_me, is_delivered, text, attributedBody, handle_id, service);
+        """)
+        db.execute("INSERT INTO chat VALUES (?,45)", (PEER,))
+        db.executemany("INSERT INTO handle VALUES (?)", [(PEER,), ("other",)])
+        prefix = f"MAIRON {MESSAGE_ID}"
+        for mine, sender, text in [
+            (1, 1, prefix + "\nrequest"),
+            (0, 2, prefix + " | wrong sender"),
+            (0, 1, f"MAIRON {OTHER_MESSAGE_ID} | unrelated"),
+            (0, 1, prefix + " | ack"),
+            (0, 1, prefix + " | done"),
+        ]:
+            row = db.execute("INSERT INTO message VALUES (?,?,?,NULL,?,'iMessage')",
+                             (mine, mine, text, sender))
+            db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
+        db.commit()
+        self.assertEqual(chat_cli.receipts(MESSAGE_ID), (True, ["ack", "done"]))
 
 
 if __name__ == "__main__":

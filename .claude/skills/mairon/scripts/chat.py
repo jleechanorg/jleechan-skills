@@ -15,10 +15,13 @@ PORT = 18796
 
 def receipts(identifier):
     # The relay caches the first answer, which may only acknowledge the task.
-    sys.path.insert(0, str(STATE))
-    from mairon_chat import REPLY, decode_attributed_body
-
     peer = (STATE / "peer").read_text().strip()
+    sys.path.insert(0, str(STATE))
+    try:
+        from mairon_chat import REPLY, decode_attributed_body
+    finally:
+        sys.path.pop(0)
+
     prefix = "MAIRON " + identifier
     delivered, replies = False, []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
@@ -58,7 +61,11 @@ def main():
         body["wait_ms"] = 10000
     report = dict(id=identifier, lane=body["lane"], delivery="unverified")
     try:
-        token = (STATE / "bearer").read_text().strip()
+        try:
+            token = (STATE / "bearer").read_text().strip()
+        except OSError:
+            report["error"] = "Mairon pairing unavailable"
+            return 1
         with closing(http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)) as client:
             client.request("POST", "/v1/chat", json.dumps(body),
                            {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
