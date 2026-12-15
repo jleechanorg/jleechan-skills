@@ -202,24 +202,6 @@ private struct ConversationWorkspace: View {
         } else {
             TabView {
                 LaneThreads()
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Button { taskFormOpen = true } label: {
-                                Label("Start tracked task", systemImage: "plus.circle.fill")
-                            }
-                            .accessibilityIdentifier("start-tracked-task")
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 7)
-                        .background(.bar)
-                    }
-                    .sheet(isPresented: $taskFormOpen) {
-                        NavigationStack {
-                            workForm
-                                .toolbar { Button("Done") { taskFormOpen = false } }
-                        }
-                    }
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
