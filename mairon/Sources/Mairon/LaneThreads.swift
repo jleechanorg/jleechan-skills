@@ -244,6 +244,10 @@ struct LaneThreads: View {
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
         #if MAIRON_UI_TEST_FIXTURES
+        if fixture == "relay-recovers" {
+            let relay = UIFixtureRecoveringThread()
+            return { try await relay.serve($0) }
+        }
         if fixture == "relay-downgrade" {
             return { request in
                 if request.kind == .after {
@@ -1508,6 +1512,43 @@ private enum UIFixtureThread {
         }
     }
 }
+
+#if MAIRON_UI_TEST_FIXTURES
+private actor UIFixtureRecoveringThread {
+    private var forwardRequests = 0
+    private let initial = "v3:20:0000000000000000"
+    private let recovered = "v3:21:0000000000000000"
+
+    func serve(_ request: ThreadRequest) async throws -> ThreadPage {
+        let epoch = "recovering-fixture"
+        switch request.kind {
+        case .newest, .anchor:
+            return ThreadPage(items: [ThreadItem(guid: "recovery-latest", ts: 2000,
+                                                 text: "Latest cached fixture reply")],
+                              nextAfter: initial, prevBefore: "v3:10:0000000000000000",
+                              hasEarlier: true, epoch: epoch)
+        case .after:
+            forwardRequests += 1
+            if forwardRequests == 1 {
+                try await Task.sleep(for: .seconds(7))
+                throw InstinctClientError.threadUnsupported
+            }
+            if forwardRequests == 2 {
+                try await Task.sleep(for: .seconds(3))
+                guard request.after == initial else { throw InstinctClientError.threadInvalid }
+                return ThreadPage(items: [ThreadItem(guid: "recovery-new", ts: 3000,
+                                                     text: "Recovered fixture reply")],
+                                  nextAfter: recovered, epoch: epoch)
+            }
+            try await Task.sleep(for: .seconds(2))
+            return ThreadPage(items: [], nextAfter: recovered, epoch: epoch)
+        case .before:
+            return ThreadPage(items: [ThreadItem(guid: "recovery-older", ts: 1000,
+                                                 text: "Earlier fixture reply")], epoch: epoch)
+        }
+    }
+}
+#endif
 
 private extension View {
     @ViewBuilder func navigationBarTitleDisplayModeIfAvailable() -> some View {
