@@ -1,0 +1,106 @@
+name: Mairon internal TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full reviewed commit SHA, reachable from the app repository's main branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # No shared concurrency group with WorldAI's own releases.
+  group: internal-testflight
+  cancel-in-progress: false
+
+jobs:
+  internal-testflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'jleechanorg/jleechan-skills' && github.run_attempt == 1
+    runs-on: [self-hosted, macOS, internal-testflight-native]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+          path: companion-source
+      - name: Prepare the exact reviewed source without signing credentials
+        working-directory: companion-source
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          PROJECT: mairon/Mairon.xcodeproj
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo Supply a full lowercase Git SHA. >&2; exit 1; }
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          git checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(uname -s)" = Darwin
+          xcodebuild -version
+          # The approved app projects are native-only. Do not hand the shared signing
+          # credential to arbitrary user-authored build phases or remote dependencies.
+          if grep -Eq 'PBXShellScriptBuildPhase|XCRemoteSwiftPackageReference' "$PROJECT/project.pbxproj" ||
+             grep -Eq '<ExecutionAction|shellScript=' "$PROJECT"/xcshareddata/xcschemes/*.xcscheme 2>/dev/null; then
+            echo 'Unexpected executable build phase or remote dependency; release review required.' >&2
+            exit 1
+          fi
+      - name: Archive, verify identity and upload internal-only
+        working-directory: companion-source
+        env:
+          APPLE_TEAM_ID: ${{ secrets.INTERNAL_TESTFLIGHT_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_P8 }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          BUNDLE: local.mairon.prototype
+          PROJECT: mairon/Mairon.xcodeproj
+          SCHEME: Mairon
+          ASC_APP_ID: "6847416485"
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${APPLE_TEAM_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_KEY_ID:?}" "${ASC_KEY_P8:?}"
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]+$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/companion-flight.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          key="$work/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          unset ASC_KEY_P8
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          build_number="$GITHUB_RUN_ID"
+          archive="$work/companion.xcarchive"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$work/derived" \
+            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$build_number" \
+            "${auth[@]}" -quiet archive
+          shopt -s nullglob
+          apps=("$archive/Products/Applications/"*.app)
+          test "${#apps[@]}" -eq 1
+          find_value() { /usr/libexec/PlistBuddy -c "Print :$1" "${apps[0]}/Info.plist"; }
+          test "$(find_value CFBundleIdentifier)" = "$BUNDLE"
+          test "$(find_value CFBundleVersion)" = "$build_number"
+          version="$(find_value CFBundleShortVersionString)"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          {
+            # shellcheck disable=SC2016
+            printf '### Archive verified\n\n- App ID: %s\n- Bundle: `%s`\n- Version/build: `%s (%s)`\n- Source: `%s`\n' "$ASC_APP_ID" "$BUNDLE" "$version" "$build_number" "$SOURCE_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          export_options="$work/ExportOptions.plist"
+          python3 - "$export_options" "$APPLE_TEAM_ID" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "wb") as stream:
+              plistlib.dump({"method": "app-store-connect", "destination": "upload",
+                              "signingStyle": "automatic", "teamID": sys.argv[2],
+                              "manageAppVersionAndBuildNumber": False,
+                              "testFlightInternalTestingOnly": True}, stream)
+          PY
+          echo 'Upload attempt begins now. If outcome is uncertain, check the build in App Store Connect before a new dispatch.'
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$export_options" \
+            -exportPath "$work/export" "${auth[@]}" -quiet
+          printf '\nInternal-only upload accepted by Xcode. Confirm processing in App Store Connect.\n' >> "$GITHUB_STEP_SUMMARY"
