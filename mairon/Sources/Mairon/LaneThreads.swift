@@ -801,6 +801,7 @@ struct LaneThreads: View {
 
     @ViewBuilder private func threadedRow(_ entry: ThreadEntry, showOutgoing: Bool = true, showAnswer: Bool = true,
                                           showReplyQuote: Bool = true) -> some View {
+        let outgoingOnly = !entry.message.hasCachedAnswer
         VStack(alignment: .leading, spacing: 4) {
             messageRow(entry.message, showOutgoing: showOutgoing, showAnswer: showAnswer,
                        showReplyQuote: showReplyQuote, threaded: entry.depth > 0)
@@ -811,11 +812,13 @@ struct LaneThreads: View {
                     .accessibilityIdentifier("lane-thread-count")
             }
         }
-        .padding(.leading, CGFloat(entry.depth) * 16)
-        .overlay(alignment: .leading) {
+        .padding(.leading, entry.depth > 0 && !outgoingOnly ? CGFloat(entry.depth) * 16 : 0)
+        .padding(.trailing, entry.depth > 0 && outgoingOnly ? 12 : 0)
+        .overlay(alignment: outgoingOnly ? .trailing : .leading) {
             if entry.depth > 0 {
-                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.45)).frame(width: 2)
-                    .padding(.leading, CGFloat(entry.depth - 1) * 16 + 4)
+                // Rail hugs the side the bubble sits on, so the reply reads as attached to its parent.
+                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.55)).frame(width: 3)
+                    .padding(.leading, outgoingOnly ? 0 : CGFloat(entry.depth - 1) * 16 + 4)
             }
         }
         .accessibilityElement(children: .contain)
@@ -1449,10 +1452,10 @@ struct LaneThreads: View {
             }
             #if MAIRON_UI_TEST_FIXTURES
             if let mode = Self.fixtureSendMode {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: mode == "delayed" ? 5_000_000_000 : 1_500_000_000)
                 update(item.id, laneID: item.laneID) {
                     switch mode {
-                    case "accept": $0.delivery = .waiting
+                    case "accept", "delayed": $0.delivery = .waiting
                     case "uncertain":
                         $0.delivery = .uncertain
                         $0.statusNote = "Delivery uncertain. Check status before retrying."
@@ -1461,7 +1464,7 @@ struct LaneThreads: View {
                         $0.statusNote = "Recipient or request changed. Review the destination before sending."
                     }
                 }
-                if mode == "accept", item.laneID == selectedLaneID { composerFocused = false }
+                if mode == "accept" || mode == "delayed", item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
                 if mode == "notsent" { recoverFailedSend(item) }
                 return
             }
@@ -1472,7 +1475,8 @@ struct LaneThreads: View {
                                                  lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
-                if item.laneID == selectedLaneID { composerFocused = false }
+                // A late receipt must not blur or clear a newer draft the user is typing.
+                if item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }

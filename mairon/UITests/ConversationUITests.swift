@@ -543,6 +543,17 @@ final class ConversationUITests: XCTestCase {
         snap("notsent-draft-restored")
     }
 
+    func testDelayedReceiptDoesNotBlurOrClearNewerDraft() {
+        let app = sendWithFixture("delayed", "first message")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("second draft")
+        sleep(7) // first send's receipt lands while the second draft is open
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "late receipt must not dismiss the keyboard")
+        XCTAssertEqual(input.value as? String, "second draft")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "first message")).count, 1)
+        snap("delayed-receipt-keeps-new-draft")
+    }
+
     func testUncertainSendKeepsOriginalAndDoesNotRestoreDuplicate() {
         let app = sendWithFixture("uncertain", "kb uncertain text")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "uncertain")).firstMatch.waitForExistence(timeout: 8))
@@ -580,6 +591,10 @@ final class ConversationUITests: XCTestCase {
         app.buttons["lane-send"].tap()
         XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2)
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.keyboards.firstMatch)
+        waitForExpectations(timeout: 8)
+        XCTAssertFalse(app.staticTexts["Sending…"].exists)
         snap("reply-sent-in-thread")
         chooseLane(app, "Mac orchestrator")
         XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
