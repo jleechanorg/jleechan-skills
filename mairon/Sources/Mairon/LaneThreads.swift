@@ -202,7 +202,6 @@ struct LaneThreads: View {
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
     @State private var threadLoadedOrigin = ""
-    @State private var threadUnsupported = false
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
@@ -244,6 +243,19 @@ struct LaneThreads: View {
     /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
+        #if MAIRON_UI_TEST_FIXTURES
+        if fixture == "relay-downgrade" {
+            return { request in
+                if request.kind == .after {
+                    try await Task.sleep(for: .seconds(12))
+                    throw InstinctClientError.threadUnsupported
+                }
+                return ThreadPage(items: [ThreadItem(guid: "fx-history-latest", ts: 1_800_000_000_000,
+                                                     text: "Latest synced fixture reply")],
+                                  nextAfter: "v3:20:0000000000000000", epoch: "downgrade-fixture")
+            }
+        }
+        #endif
         return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
     }
 
@@ -464,7 +476,7 @@ struct LaneThreads: View {
 
     // MARK: Whole-conversation thread (Instinct lane only)
 
-    private var showsThread: Bool { selectedLaneID == "instinct" && !threadUnsupported }
+    private var showsThread: Bool { selectedLaneID == "instinct" }
 
     private var localTurns: [LaneMessage] {
         guard showsThread else { return messages }
@@ -489,7 +501,7 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(threadUnsupported)|\(selectedLane?.id ?? "")"
+        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
@@ -634,9 +646,6 @@ struct LaneThreads: View {
                 applyThread(page, kind: request.kind)
                 threadSyncFailing = false
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
-            } catch InstinctClientError.threadUnsupported {
-                if !Task.isCancelled { threadUnsupported = true }
-                return
             } catch InstinctClientError.threadInvalid {
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
                 var next = threadStore
@@ -991,7 +1000,6 @@ struct LaneThreads: View {
             messagesByLane = [:]
             threadStore = ThreadStore()
             threadLoadedOrigin = ""
-            threadUnsupported = false
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {

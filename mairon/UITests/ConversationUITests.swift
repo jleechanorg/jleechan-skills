@@ -314,6 +314,24 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(label(app, "supervisor-submit-status").contains("HTTPS origin"))
     }
 
+    func testRelayDowngradeKeepsLatestSyncedConversation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "relay-downgrade"
+        app.launch()
+        openTab(app, "Chat")
+        let latest = app.staticTexts["Latest synced fixture reply"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 10), "The initial canonical history must render")
+        snap("before-relay-downgrade")
+        let disappears = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: latest)
+        let outcome = XCTWaiter.wait(for: [disappears], timeout: 16)
+        snap("after-relay-downgrade")
+        XCTAssertEqual(outcome, .timedOut, "An unsupported history response must not drop already-synced rows and fall back to old local turns")
+    }
+
     func testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
