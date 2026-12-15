@@ -201,6 +201,26 @@ private struct ConversationWorkspace: View {
             fixtureChat
         } else {
             TabView {
+                LaneThreads()
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Button { taskFormOpen = true } label: {
+                                Label("Start tracked task", systemImage: "plus.circle.fill")
+                            }
+                            .accessibilityIdentifier("start-tracked-task")
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 7)
+                        .background(.bar)
+                    }
+                    .sheet(isPresented: $taskFormOpen) {
+                        NavigationStack {
+                            workForm
+                                .toolbar { Button("Done") { taskFormOpen = false } }
+                        }
+                    }
+                    .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
                         Section {
@@ -261,8 +281,6 @@ private struct ConversationWorkspace: View {
                     }
                 }
                 .tabItem { Label("Queue", systemImage: "tray.full") }
-                LaneThreads()
-                    .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
                         Section("Pull requests") {

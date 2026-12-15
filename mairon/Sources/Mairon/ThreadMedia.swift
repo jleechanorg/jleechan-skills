@@ -13,7 +13,9 @@ import AppKit
 /// this view instance and are removed when the thread leaves the screen.
 struct ThreadMedia: View {
     let lane: String
-    let turnID: UUID
+    var turnID: UUID? = nil
+    /// A whole-conversation message GUID; when set, bytes come from the thread media request.
+    var itemGUID: String? = nil
     let attachments: [ChatMedia]
 
     @State private var states: [String: LoadState] = [:]
@@ -21,7 +23,7 @@ struct ThreadMedia: View {
     @State private var retryTasks: [String: Task<Void, Never>] = [:]
 
     private var requestIdentity: String {
-        "\(lane):\(turnID.uuidString):" + attachments.map(\.id).joined(separator: ",")
+        "\(lane):\(itemGUID ?? turnID?.uuidString ?? ""):" + attachments.map(\.id).joined(separator: ",")
     }
 
     private var comparison: (before: ChatMedia, after: ChatMedia)? {
@@ -148,7 +150,17 @@ struct ThreadMedia: View {
             guard ["image", "video", "file"].contains(attachment.kind) else {
                 throw MediaError.unsupportedType
             }
-            let data = try await client.media(lane: lane, id: turnID, attachment: attachment)
+            let data: Data
+            if let itemGUID {
+                data = try await client.threadMedia(
+                    guid: itemGUID,
+                    attachment: ThreadItemAttachment(id: attachment.id, kind: attachment.kind)
+                )
+            } else if let turnID {
+                data = try await client.media(lane: lane, id: turnID, attachment: attachment)
+            } else {
+                throw MediaError.unsupportedType
+            }
             guard !Task.isCancelled, expectedIdentity == requestIdentity else { return }
             guard !data.isEmpty else { throw MediaError.empty }
 

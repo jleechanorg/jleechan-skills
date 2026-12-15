@@ -5,6 +5,7 @@ import asyncio
 import base64
 import copy
 import json
+import os
 import re
 from pathlib import Path
 
@@ -14,7 +15,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, default=18799)
 parser.add_argument("--screenshot", help="write a screenshot of the merged thread here")
 ARGS = parser.parse_args()
-BASE = f"http://127.0.0.1:{ARGS.port}/"
+BASE = os.environ.get("MAIRON_TEST_BASE", f"http://127.0.0.1:{ARGS.port}/")
 
 
 ROOT = Path(__file__).parent
@@ -72,8 +73,19 @@ async def run():
         page.on("pageerror", lambda error: page_errors.append(str(error)))
 
         async def route(request):
-            body = request.request.post_data_json
             path = request.request.url.split("?", 1)[0]
+            if path.endswith("/v1/cmux") and request.request.method == "GET":
+                await request.fulfill(
+                    json={
+                        "config_state": "unconfigured",
+                        "state": "unconfigured",
+                        "config_revision": 0,
+                        "observed_at": 100,
+                        "workspaces": [],
+                    }
+                )
+                return
+            body = request.request.post_data_json or {}
             op = body.get("op")
             lane = body.get("lane", "instinct")
 
@@ -522,6 +534,11 @@ async def run_thread():
         return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
 
     async def route(request):
+        if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
+            await request.fulfill(
+                json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
+            )
+            return
         body = request.request.post_data_json
         op = body.get("op")
         if request.request.url.endswith("/v1/work"):
