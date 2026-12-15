@@ -179,7 +179,8 @@ struct LaneThreads: View {
     @ViewBuilder private func replyButton(_ message: LaneMessage, incoming: Bool) -> some View {
         if let id = incoming ? message.replyID : message.messageID,
            let lane = selectedLane, lane.threadedReplies == true,
-           message.revision == lane.revision, !id.isEmpty {
+           message.revision == lane.revision, !id.isEmpty,
+           canSelectReply(message, incoming: incoming, id: id, lane: lane) {
             Button {
                 beginReply(message, incoming: incoming, id: id, lane: lane)
             } label: {
@@ -257,7 +258,7 @@ struct LaneThreads: View {
             }
         }
         #endif
-        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain", includeAmbiguous: fixture == "ambiguous-parent") }
+        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
     }
 
     // Disposable, explicitly flagged XCUITest transport. It never creates a network client.
@@ -551,69 +552,8 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(historyLayout(relayRows, anchors: outgoingAnchors), id: \.item.guid) { entry in
-            historyRow(entry, proxy: proxy)
-        }
-        let shownLocalIDs = Set(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }.map(\.id))
-        ForEach(threadLayout.filter { shownLocalIDs.contains($0.message.id) }, id: \.message.id) { entry in
-            let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
-        }
-    }
-
-    /// One synced history row with its in-app nesting state. Association is by relay turn id only;
-    /// transport stays flat iMessage.
-    private struct HistoryEntry {
-        let item: ThreadItem
-        let depth: Int
-        let replyCount: Int
-        let anchored: LaneMessage?
-    }
-
-    /// Nests a synced Instinct reply (turn.answers) under its original Mairon turn row (turn.id),
-    /// even when other messages arrived between them. Orphans keep their flat position.
-    private func historyLayout(_ rows: [ThreadItem], anchors: [String: LaneMessage]) -> [HistoryEntry] {
-        var parentIndex: [String: Int] = [:]
-        var ambiguousParents: Set<String> = []
-        for (index, row) in rows.enumerated() where row.fromMe && row.origin == "mairon" {
-            guard let id = row.turn?.id, row.turn?.ambiguous != true else {
-                if let id = row.turn?.id { ambiguousParents.insert(id) }
-                continue
-            }
-            if parentIndex[id] != nil {
-                // Duplicate turn id: no unambiguous parent, so nothing groups under it.
-                ambiguousParents.insert(id)
-                parentIndex[id] = nil
-            } else {
-                parentIndex[id] = index
-            }
-        }
-        var childrenOf: [Int: [ThreadItem]] = [:]
-        var childGUIDs: Set<String> = []
-        for (index, row) in rows.enumerated() where !row.fromMe {
-            guard let answers = row.turn?.answers, !ambiguousParents.contains(answers),
-                  let parent = parentIndex[answers], parent != index else { continue }
-            childrenOf[parent, default: []].append(row)
-            childGUIDs.insert(row.guid)
-        }
-        var result: [HistoryEntry] = []
-        for (index, row) in rows.enumerated() where !childGUIDs.contains(row.guid) {
-            let children = childrenOf[index] ?? []
-            result.append(HistoryEntry(item: row, depth: 0, replyCount: children.count, anchored: anchors[row.guid]))
-            for child in children {
-                result.append(HistoryEntry(item: child, depth: 1, replyCount: 0, anchored: anchors[child.guid]))
-            }
-        }
-        return result
-    }
-
-    @ViewBuilder private func historyRow(_ entry: HistoryEntry, proxy: ScrollViewProxy) -> some View {
-        let item = entry.item
-        VStack(alignment: .leading, spacing: 4) {
-            if let local = entry.anchored {
+        ForEach(relayRows) { item in
+            if let local = outgoingAnchors[item.guid] {
                 messageRow(local, showAnswer: false).id(local.id)
             }
             ThreadItemRow(
@@ -624,24 +564,16 @@ struct LaneThreads: View {
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .environment(\.openURL, linkOpener)
-            if entry.replyCount > 0 {
-                Label("\(entry.replyCount) \(entry.replyCount == 1 ? "reply" : "replies") in thread",
-                      systemImage: "arrow.turn.down.right")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("thread-history-count-\(item.guid)")
-            }
+            .id(item.guid)
         }
-        .padding(.leading, entry.depth > 0 ? 20 : 0)
-        .overlay(alignment: .leading) {
-            if entry.depth > 0 {
-                // Rail marks the reply as attached to its original turn, mirroring local threading.
-                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.55)).frame(width: 3)
-                    .padding(.leading, 4)
-            }
+        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
+        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+            let message = entry.message
+            let visibility = Self.threadVisibility(message, by: threadStore)
+            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                .id(message.id)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(entry.depth > 0 ? "thread-history-child" : "thread-history-root")
-        .id(item.guid)
     }
 
     /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
@@ -810,7 +742,7 @@ struct LaneThreads: View {
                     if showsThread {
                         threadRows(proxy)
                     } else {
-                        ForEach(threadLayout, id: \.message.id) { entry in
+                        ForEach(threadLayout(messages), id: \.message.id) { entry in
                             threadedRow(entry)
                                 .id(entry.message.id)
                         }
@@ -839,20 +771,44 @@ struct LaneThreads: View {
     /// In-app threading only. Replies are tracked by relay message ID and sent as ordinary flat messages.
     private struct ThreadEntry { let message: LaneMessage; let depth: Int; let replyCount: Int }
 
-    private func threadParent(of message: LaneMessage, in all: [LaneMessage]) -> LaneMessage? {
-        guard let target = message.inReplyTo?.target, target.lane == message.laneID else { return nil }
-        return all.first { other in
-            other.id != message.id && other.laneID == message.laneID
-                && (target.kind == "message_id" ? other.messageID == target.id : other.replyID == target.id)
-        }
+    private func canSelectReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) -> Bool {
+        guard lane.id == "instinct" else { return true }
+        let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
+        return uniqueLocalParent(target, revision: lane.revision)?.id == message.id
     }
 
-    private var threadLayout: [ThreadEntry] {
-        let all = messages
+    private func uniqueLocalParent(_ target: ChatReplyTarget, revision: String?) -> LaneMessage? {
+        guard !target.id.isEmpty, target.kind == "message_id" || target.kind == "reply_id" else { return nil }
+        let matches = messages.filter { other in
+            other.laneID == target.lane && other.revision == revision
+                && (target.kind == "message_id" ? other.messageID == target.id : other.replyID == target.id)
+        }
+        guard matches.count == 1, let parent = matches.first,
+              parent.delivery == .waiting || parent.delivery == .replied,
+              parent.outgoingRetracted != true,
+              target.kind != "reply_id" || parent.hasCachedAnswer else { return nil }
+        return parent
+    }
+
+    private func threadParent(of message: LaneMessage, visible: [LaneMessage]) -> LaneMessage? {
+        guard let draft = message.inReplyTo, draft.revision == message.revision,
+              draft.target.lane == message.laneID else { return nil }
+        let target = draft.target
+        guard let parent = uniqueLocalParent(target, revision: message.revision),
+              parent.id != message.id, parent.createdAt < message.createdAt,
+              visible.contains(where: { $0.id == parent.id }) else { return nil }
+        if showsThread {
+            let visibility = Self.threadVisibility(parent, by: threadStore)
+            guard target.kind == "message_id" ? visibility.outgoing : visibility.answer else { return nil }
+        }
+        return parent
+    }
+
+    private func threadLayout(_ all: [LaneMessage]) -> [ThreadEntry] {
         var children: [UUID: [LaneMessage]] = [:]
         var roots: [LaneMessage] = []
         for message in all {
-            if let parent = threadParent(of: message, in: all) { children[parent.id, default: []].append(message) }
+            if let parent = threadParent(of: message, visible: all) { children[parent.id, default: []].append(message) }
             else { roots.append(message) }
         }
         var result: [ThreadEntry] = []
@@ -897,7 +853,8 @@ struct LaneThreads: View {
     @ViewBuilder private func replyMenuItem(_ message: LaneMessage, incoming: Bool) -> some View {
         if let id = incoming ? message.replyID : message.messageID,
            let lane = selectedLane, lane.threadedReplies == true,
-           message.revision == lane.revision, !id.isEmpty {
+           message.revision == lane.revision, !id.isEmpty,
+           canSelectReply(message, incoming: incoming, id: id, lane: lane) {
             Button("Reply", systemImage: "arrowshape.turn.up.left") { beginReply(message, incoming: incoming, id: id, lane: lane) }
         }
     }
@@ -1146,14 +1103,15 @@ struct LaneThreads: View {
                 }
                 if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_REPLY_THREAD"] == "1" {
                     let target = ChatReplyTarget(lane: "instinct", kind: "reply_id", id: "fixture-reply-1")
+                    let duplicate = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_DUPLICATE_PARENT"] == "1"
                     let replySeed: [LaneMessage] = [
-                        LaneMessage(id: UUID(), laneID: "instinct", text: "Parent question", createdAt: Date(timeIntervalSinceNow: -60),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Parent question", createdAt: Date(timeIntervalSince1970: 1000),
                                     delivery: .replied, reply: "Parent answer", replyMedia: [],
                                     messageID: "fixture-msg-1", replyID: "fixture-reply-1"),
-                        LaneMessage(id: UUID(), laneID: "instinct", text: "Unrelated later message", createdAt: Date(timeIntervalSinceNow: -40),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Unrelated later message", createdAt: Date(timeIntervalSince1970: 1020),
                                     delivery: .replied, reply: "Unrelated answer", replyMedia: [],
-                                    messageID: "fixture-msg-2", replyID: "fixture-reply-2"),
-                        LaneMessage(id: UUID(), laneID: "instinct", text: "Child follow-up", createdAt: Date(timeIntervalSinceNow: -20),
+                                    messageID: "fixture-msg-2", replyID: duplicate ? "fixture-reply-1" : "fixture-reply-2"),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Child follow-up", createdAt: Date(timeIntervalSince1970: 1040),
                                     delivery: .waiting, reply: nil, replyMedia: [],
                                     messageID: "fixture-msg-3", replyID: nil,
                                     inReplyTo: ReplyDraft(target: target, label: "Parent answer", revision: nil))
@@ -1737,17 +1695,7 @@ private enum UIFixtureThread {
         origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
     )
 
-    // A parent the relay marked ambiguous, plus its answer: must render flat, never nested.
-    private static let ambiguousParent = ThreadItem(guid: "fx-ambig-parent", ts: base + 16_500, fromMe: true,
-                                                    text: "Question with twin", origin: "mairon",
-                                                    turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000009",
-                                                                        state: "replied", ambiguous: true))
-    private static let ambiguousAnswer = ThreadItem(guid: "fx-ambig-answer", ts: base + 16_600,
-                                                    text: "Answer to the twin",
-                                                    turn: ThreadTurnRef(state: "replied",
-                                                                        answers: "0a1b2c3d-0000-4000-8000-000000000009"))
-
-    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool, includeAmbiguous: Bool = false) -> ThreadPage {
+    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1756,7 +1704,6 @@ private enum UIFixtureThread {
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
             let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : [])
-                + (includeAmbiguous ? [ambiguousParent, ambiguousAnswer] : [])
             return ThreadPage(items: items, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }

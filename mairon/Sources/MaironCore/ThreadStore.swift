@@ -49,15 +49,11 @@ public struct ThreadTurnRef: Codable, Sendable, Equatable, Hashable {
     public let id: String?
     public let state: String?
     public let answers: String?
-    /// The relay could not single out one canonical row for this turn. Grouping must
-    /// leave such parents flat; everything stays visible either way.
-    public let ambiguous: Bool?
 
-    public init(id: String? = nil, state: String? = nil, answers: String? = nil, ambiguous: Bool? = nil) {
+    public init(id: String? = nil, state: String? = nil, answers: String? = nil) {
         self.id = id
         self.state = state
         self.answers = answers
-        self.ambiguous = ambiguous
     }
 }
 

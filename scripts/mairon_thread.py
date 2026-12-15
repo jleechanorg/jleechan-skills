@@ -177,16 +177,12 @@ class Index:
 
 def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
-    header_of, reply_of, answers, candidates = {}, {}, {}, {}
+    header_of, reply_of, answers = {}, {}, {}
     for key, turn in ledger.items():
         if not key.startswith("instinct:") or not isinstance(turn, dict):
             continue
         uuid = key[len("instinct:") :]
         headers = index.headers.get(uuid, [])
-        # Physical header rows are never promoted to turn rows: no transport
-        # identity exists and any pick can be an owner copy. Their guids are kept
-        # only for structural attachment folding and retraction checks.
-        candidates[uuid] = [h[1] for h in headers]
         stored = turn.get("message_guid")
         pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
         if pick:
@@ -197,8 +193,7 @@ def correlate(index, ledger):
         if pick:
             reply_of[pick[1]] = uuid
             answers[pick[1]] = pick[3]
-    return {"header_of": header_of, "reply_of": reply_of, "answers": answers,
-            "candidates": candidates}
+    return {"header_of": header_of, "reply_of": reply_of, "answers": answers}
 
 
 def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
@@ -227,11 +222,13 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
             item["truncated"] = True
         uuid = canon["header_of"].get(guid)
         reply_uuid = canon["reply_of"].get(guid)
-        if uuid and row["from_me"] and row["retracted"] and ("instinct:" + uuid) in ledger:
-            # A retracted row carries no content; marking its turn id only lets the
-            # app retire its cached bubble. Nothing is substituted or hidden.
+        if uuid and row["from_me"] and ("instinct:" + uuid) in ledger:
             turn = ledger["instinct:" + uuid]
+            item["origin"] = "mairon"
+            item["text"] = None if row["retracted"] else turn.get("text")
+            item["attachments"] = item["attachments"] + follow.get(guid, [])
             item["turn"] = {"id": uuid, "state": turn.get("state"), "answers": None}
+            updates.setdefault("instinct:" + uuid, {})["message_guid"] = guid
         elif reply_uuid and not row["from_me"] and row["peer"] and ("instinct:" + reply_uuid) in ledger:
             turn = ledger["instinct:" + reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
@@ -244,7 +241,7 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
     return items, updates
 
 
-def placeholder(uuid, turn, attachments=()):
+def placeholder(uuid, turn):
     timeline = turn.get("timeline") or {}
     stamp = timeline.get("dispatch") or timeline.get("accepted") or time.time()
     return {
@@ -254,7 +251,7 @@ def placeholder(uuid, turn, attachments=()):
         "text": turn.get("text"),
         "reply_to": None,
         "reactions": [],
-        "attachments": list(attachments),
+        "attachments": [],
         "edited": False,
         "retracted": False,
         "origin": "mairon",
@@ -433,18 +430,10 @@ class ThreadReader:
         return output
 
     def followers(self, db, chat, ledger, canon):
-        """Header-less attachment rows Messages writes right after a Mairon header row.
-
-        Folds are structural only, onto the relay-minted turn bubble, and only when
-        the turn has exactly one candidate header and the attachment file name matches
-        the turn's own recorded upload. Anything else stays its own visible row.
-        """
+        """Header-less attachment rows Messages writes right after a Mairon header row."""
         follow, hidden = {}, {}
-        for uuid, guids in canon["candidates"].items():
-            if len(guids) != 1:
-                continue
-            guid = guids[0]
-            turn = ledger.get("instinct:" + uuid) or {}
+        by_uuid = {uuid: guid for guid, uuid in canon["header_of"].items()}
+        for uuid, guid in by_uuid.items():
             turn = ledger.get("instinct:" + uuid) or {}
             upload = turn.get("upload")
             if not upload:
@@ -467,7 +456,7 @@ class ThreadReader:
                 or not any(a["_raw_name"] == name for a in candidate["raw_attachments"])
             ):
                 continue
-            follow[uuid] = candidate["attachments"]
+            follow[guid] = candidate["attachments"]
             hidden[nxt["guid"]] = guid
         return follow, hidden
 
@@ -479,6 +468,9 @@ class ThreadReader:
             text, _ = row_text(original)
             if original["retracted"]:
                 text = None
+            elif guid in canon["header_of"]:
+                turn = ledger.get("instinct:" + canon["header_of"][guid]) or {}
+                text = turn.get("text")
             elif guid in canon["reply_of"]:
                 text = canon["answers"][guid]
             output[guid] = text[:EXCERPT] if text else None
@@ -588,19 +580,13 @@ class ThreadReader:
                 resolved = {i["turn"]["id"] for i in items if i["turn"] and i["turn"]["id"]}
                 for key, turn in ledger.items():
                     uuid = key[len("instinct:") :]
-                    # The durable, authoritative turn bubble: relay-minted from the
-                    # ledger, never bound to a physical row. Present whenever the turn
-                    # is open or its header rows appear in this chat.
                     if (
                         key.startswith("instinct:")
                         and isinstance(turn, dict)
                         and uuid not in resolved
-                        and (
-                            turn.get("state") in ("pending", "uncertain")
-                            or uuid in self.index.headers
-                        )
+                        and uuid not in self.index.headers
                     ):
-                        items.append(placeholder(uuid, turn, follow.get(uuid, ())))
+                        items.append(placeholder(uuid, turn))
                 items.sort(key=lambda value: (value["ts"], value["guid"]))
             rowids = [n["rowid"] for n in normal if n["guid"] in kept]
             earliest = min(rowids, default=None)

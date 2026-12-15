@@ -609,7 +609,7 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
     }
 
-    func testOwnerReplyAssociationSurvivesRelaunchAndReadback() {
+    func testOwnerReplyAssociationSurvivesLocalRelaunch() {
         let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept",
                                                                   "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString.lowercased()])
         openTab(app, "Chat")
@@ -627,50 +627,37 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 10),
                       "owner reply survives relaunch")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2,
-                       "owner reply stays nested under its original after synced readback")
+                       "owner reply stays nested under its original after reopening the same local store")
     }
 
-    func testSyncedInstinctReplyGroupsUnderOriginalTurn() {
+    func testDuplicateLocalReplyIDLeavesBothParentsAndReplyFlat() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1",
+                                                                  "MAIRON_UI_FIXTURE_DUPLICATE_PARENT": "1"])
+        openTab(app, "Chat")
+        let first = app.staticTexts["Parent question"].firstMatch
+        let second = app.staticTexts["Unrelated later message"].firstMatch
+        let reply = app.staticTexts["Child follow-up"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.exists)
+        XCTAssertTrue(second.exists)
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertLessThan(second.frame.minY, reply.frame.minY)
+        XCTAssertFalse(app.descendants(matching: .any)["lane-thread-child"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["reply-incoming"].firstMatch.exists)
+    }
+
+    func testHistoricalMessagesStayFlatInTransportOrder() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
-        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Answer from Instinct"].exists)
-        XCTAssertTrue(app.staticTexts["Between note typed in Messages"].exists)
-        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists, "parent shows the grouped reply count")
-        let question = app.staticTexts["Question sent by Mairon"].firstMatch.frame.minY
-        let answer = app.staticTexts["Answer from Instinct"].firstMatch.frame.minY
-        let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
-        XCTAssertLessThan(question, answer, "reply renders under its original turn")
-        XCTAssertLessThan(answer, between, "reply moves ahead of the later unrelated message")
-    }
-
-    func testSyncedReplyGroupingSurvivesRelaunch() {
-        let app = fixtureApp("populated", lanes: true, thread: true)
-        openTab(app, "Chat")
-        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists)
-        app.terminate()
-        app.launch()
-        openTab(app, "Chat")
-        XCTAssertTrue(app.staticTexts["Question sent by Mairon"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["1 reply in thread"].firstMatch.exists, "grouping persists across relaunch")
-        let question = app.staticTexts["Question sent by Mairon"].firstMatch.frame.minY
-        let answer = app.staticTexts["Answer from Instinct"].firstMatch.frame.minY
-        let between = app.staticTexts["Between note typed in Messages"].firstMatch.frame.minY
-        XCTAssertLessThan(question, answer, "reply stays under its original after relaunch")
-        XCTAssertLessThan(answer, between, "reply stays ahead of the later unrelated message after relaunch")
-    }
-
-    func testAmbiguousParentKeepsReplyFlatAndVisible() {
-        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_THREAD": "ambiguous-parent"])
-        openTab(app, "Chat")
-        XCTAssertTrue(app.staticTexts["Answer to the twin"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Question with twin"].exists, "ambiguous parent stays visible")
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "2 replies in thread")).count, 0)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "1 reply in thread")).count, 1,
-                       "only the unambiguous pair groups")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "thread-history-child").count, 1,
-                       "the ambiguous answer is not nested")
+        let question = app.staticTexts["Question sent by Mairon"].firstMatch
+        let between = app.staticTexts["Between note typed in Messages"].firstMatch
+        let answer = app.staticTexts["Answer from Instinct"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10))
+        XCTAssertTrue(between.exists)
+        XCTAssertTrue(answer.exists)
+        XCTAssertLessThan(question.frame.minY, between.frame.minY)
+        XCTAssertLessThan(between.frame.minY, answer.frame.minY)
+        XCTAssertFalse(app.staticTexts["1 reply in thread"].exists)
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {

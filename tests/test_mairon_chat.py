@@ -889,6 +889,27 @@ class BridgeTests(unittest.TestCase):
                                  "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
         self.assertEqual(code, 409)
 
+    def test_imessage_uncertain_app_turn_cannot_be_a_reply_parent(self):
+        def uncertain_runner(command, **kwargs):
+            if command[1] == "send":
+                raise subprocess.CalledProcessError(1, command)
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=uncertain_runner)
+        code, parent = self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Unconfirmed"})
+        self.assertEqual(code, 200, parent)
+        self.assertEqual(parent["state"], "uncertain")
+        self.assertNotIn("message_id", parent)
+        self.assertNotIn("reply_revision", parent)
+        code, response = self.post_at(url, {
+            "op": "send", "id": UPLOAD_IDS[0], "text": "Follow up",
+            "reply_to": {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID},
+        })
+        self.assertEqual(code, 409, response)
+        self.assertTrue(response["not_sent"])
+        ledger = json.loads((Path(self.tmp.name) / "chat-ledger.json").read_text())
+        self.assertNotIn("instinct:" + UPLOAD_IDS[0], ledger)
+
     def test_reply_to_rejects_ambiguous_ids_and_changed_destination(self):
         state = Path(self.tmp.name)
         (state / "remote.key").write_text(TOKEN)

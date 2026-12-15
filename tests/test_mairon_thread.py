@@ -232,49 +232,15 @@ class ReaderTests(Fixture):
         self.chat.msg("MAIRONETTE is not a header")
         self.serve()
         items = self.thread()["items"]
-        self.assertEqual(len(items), 6)
-        sent, reply, second, stray, loose, bubble = items
-        self.assertEqual((bubble["guid"], bubble["origin"], bubble["text"], bubble["turn"]["id"]),
-                         ("turn:" + T1, "mairon", "ledger words", T1),
-                         "the durable turn bubble is relay-minted, independent of the physical row")
-        self.assertEqual((sent["origin"], sent["turn"]), ("external", None),
-                         "no transport identity: the physical wrapper never becomes a turn row")
-        self.assertTrue(sent["text"].startswith("MAIRON " + T1), "wrapper text is never stripped")
+        self.assertEqual(len(items), 5)
+        sent, reply, second, stray, loose = items
+        self.assertEqual((sent["origin"], sent["text"], sent["turn"]), ("mairon", "ledger words", {"id": T1, "state": "pending", "answers": None}))
         self.assertEqual((reply["text"], reply["turn"]["answers"], reply["origin"]), ("the answer", T1, "external"))
         self.assertTrue(second["text"].startswith("MAIRON ") and second["turn"] is None)
         self.assertTrue(stray["text"].startswith("MAIRON 9999") and loose["text"] == "MAIRONETTE is not a header")
         stored = json.loads((self.state / "chat-ledger.json").read_text())["instinct:" + T1]
-        self.assertEqual(stored["reply_guid"], reply["guid"])
-        self.assertNotIn("message_guid", stored)
-
-    def test_duplicate_dispatch_candidates_stay_flat_and_grouping_uses_the_minted_bubble(self):
-        self.turn(T1, "Deploy the release")
-        self.header_row(T1, text="Deploy the release")
-        self.header_row(T1, text="Deploy the release")
-        self.chat.msg(f"MAIRON {T1} | the answer")
-        self.serve()
-        items = self.thread()["items"]
-        twins = [i for i in items if i["origin"] == "external" and i["turn"] is None]
-        self.assertEqual(len(twins), 2)
-        self.assertTrue(all(i["turn"] is None for i in twins), "both candidates stay fully visible and flat")
-        parents = [i for i in items if i["turn"] and i["turn"].get("id") == T1]
-        self.assertEqual(len(parents), 1)
-        self.assertEqual(parents[0]["guid"], "turn:" + T1, "grouping parent is the relay-minted bubble")
-        answer = next(i for i in items if i["turn"] and i["turn"].get("answers") == T1)
-        self.assertEqual(answer["text"], "the answer", "reply association is unaffected")
-
-    def test_remembered_guid_never_binds_or_substitutes(self):
-        self.turn(T1, "Deploy the release")
-        self.header_row(T1, text="Deploy the release")
-        _, second = self.header_row(T1, text="Deploy the release")
-        self.ledger["instinct:" + T1]["message_guid"] = second
-        self.serve()
-        items = self.thread()["items"]
-        row = next(i for i in items if i["guid"] == second)
-        self.assertEqual((row["origin"], row["turn"]), ("external", None))
-        self.assertTrue(row["text"].startswith("MAIRON " + T1))
-        parents = [i for i in items if i["turn"] and i["turn"].get("id") == T1]
-        self.assertEqual([p["guid"] for p in parents], ["turn:" + T1])
+        self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
+        self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
     def test_unknown_header_and_retried_send_stay_external_and_unstripped(self):
         self.turn(T1, "hi")
@@ -283,23 +249,18 @@ class ReaderTests(Fixture):
         self.header_row(T2)
         self.serve()
         items = self.thread()["items"]
-        self.assertEqual([i["origin"] for i in items[:3]], ["external", "external", "external"])
-        self.assertTrue(all(i["turn"] is None for i in items[:3]))
+        self.assertEqual([i["origin"] for i in items], ["mairon", "external", "external"])
         self.assertTrue(items[1]["text"].startswith("MAIRON " + T1) and items[2]["text"].startswith("MAIRON " + T2))
-        self.assertEqual((items[3]["guid"], items[3]["origin"]), ("turn:" + T1, "mairon"))
 
-    def test_placeholder_stays_visible_alongside_the_journaled_physical_row(self):
+    def test_placeholder_is_replaced_by_the_real_row_without_duplicates(self):
         self.turn(T1, "queued", state="uncertain", timeline={"dispatch": BASE_MS / 1000})
         self.serve()
         first = self.thread()["items"]
         self.assertEqual([(i["guid"], i["turn"]["id"]) for i in first], [("turn:" + T1, T1)])
-        _, row = self.header_row(T1)
+        self.header_row(T1)
         items = self.thread()["items"]
-        self.assertEqual(len(items), 2)
-        physical = next(i for i in items if i["guid"] == row)
-        self.assertEqual((physical["origin"], physical["turn"]), ("external", None))
-        minted = next(i for i in items if i["guid"] == "turn:" + T1)
-        self.assertEqual((minted["origin"], minted["turn"]["id"]), ("mairon", T1))
+        self.assertEqual([i["turn"]["id"] for i in items], [T1])
+        self.assertFalse(items[0]["guid"].startswith("turn:"))
 
     def test_native_reply_excerpt_uses_ledger_text_and_ignores_other_chats(self):
         other = self.chat.chat(OTHER, guid="iMessage;-;" + OTHER)
@@ -313,8 +274,7 @@ class ReaderTests(Fixture):
         self.serve()
         items = self.thread()["items"]
         excerpts = [i["reply_to"] for i in items[2:]]
-        self.assertEqual(excerpts[0]["excerpt"], (HEADER.format(id=T1) + "\n\n" + "x" * 100)[:140],
-                         "without identity the excerpt quotes the visible row, not the ledger")
+        self.assertEqual(excerpts[0]["excerpt"], "ledger words")
         self.assertEqual(excerpts[1], {"guid": plain, "excerpt": "a" * 140})
         self.assertIsNone(excerpts[2])
         self.assertNotIn("secret", json.dumps(items))
@@ -332,7 +292,7 @@ class ReaderTests(Fixture):
         self.assertEqual(sorted((r["type"], r["from_me"]) for r in items[0]["reactions"]),
                          [("like", False), ("like", True)])
 
-    def test_attachment_folds_onto_the_turn_bubble_and_unrelated_files_stay(self):
+    def test_attachment_send_collapses_onto_the_turn_and_unrelated_files_do_not(self):
         self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
         _, header = self.header_row(T1)
         follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
@@ -342,15 +302,9 @@ class ReaderTests(Fixture):
         self.chat.attach(other, "photo.png")
         self.serve()
         items = self.thread()["items"]
-        self.assertEqual(len(items), 3)
-        header_item, other_item, bubble = items
-        self.assertEqual((header_item["guid"], header_item["origin"], header_item["turn"]),
-                         (header, "external", None))
-        self.assertEqual([r["type"] for r in header_item["reactions"]], ["like"])
-        self.assertEqual([a["name"] for a in other_item["attachments"]], ["photo.png"])
-        self.assertEqual(bubble["guid"], "turn:" + T1)
-        self.assertEqual([a["name"] for a in bubble["attachments"]], ["photo.png"],
-                         "the matching file folds structurally onto the relay-minted turn bubble")
+        self.assertEqual(len(items), 2)
+        self.assertEqual([a["name"] for a in items[0]["attachments"]], ["photo.png"])
+        self.assertEqual(items[1]["origin"], "external")
         self.assertNotIn(follower_guid, [i["guid"] for i in items])
         seen, page = [], self.thread(limit=1)
         while True:
@@ -548,7 +502,7 @@ class MediaTests(Fixture):
         self.assertEqual(ask(guid=escaped_guid, attachment=escaped_token)[0], 404)
         self.assertEqual(self.post({"op": "media", "lane": "instinct", "guid": guid, "attachment": token, "path": "/x"})[0], 400)
 
-    def test_sent_upload_media_serves_by_attachment_token(self):
+    def test_sent_upload_media_resolves_through_the_header_guid_the_client_holds(self):
         root = Path(self.tmp.name) / "Attachments"
         root.mkdir()
         (root / "photo.png").write_bytes(b"png")
@@ -557,21 +511,18 @@ class MediaTests(Fixture):
         follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
         self.chat.attach(follower, "photo.png", filename=str(root / "photo.png"))
         self.serve()
-        items = self.thread()["items"]
-        header_item = next(i for i in items if i["guid"] == header)
-        self.assertEqual(header_item["attachments"], [], "nothing folds onto the physical row")
-        bubble = next(i for i in items if i["guid"] == "turn:" + T1)
-        token = bubble["attachments"][0]["id"]
+        item = self.thread()["items"][0]
+        self.assertEqual(item["guid"], header)
+        token = item["attachments"][0]["id"]
         ask = lambda **kw: self.post({"op": "media", "lane": "instinct", **kw}, raw=True)
+        self.assertEqual(ask(guid=header, attachment=token), (200, b"png"))
         self.assertEqual(ask(guid=follower_guid, attachment=token), (200, b"png"))
-        self.assertEqual(ask(guid=header, attachment=token), (200, b"png"),
-                         "media lookup is by attachment token inside the same chat, not a turn claim")
         self.assertEqual(ask(guid=header, attachment="0" * 32)[0], 404)
 
 
 class GoldenTests(Fixture):
     def test_golden_page_is_the_contract_for_clients(self):
-        self.turn(T1, "ledger words", state="replied", timeline={"dispatch": BASE_MS / 1000})
+        self.turn(T1, "ledger words", state="replied")
         self.chat.msg("typed in Messages")
         _, header = self.header_row(T1)
         _, answer = self.chat.msg(f"MAIRON {T1} | the answer")

@@ -906,24 +906,30 @@ def create_handler(
             **destinations.account_label(lane),
         }
 
-    def turn_ids(item):
-        # iMessage turns have no relay-issued IDs: derive stable lane-scoped ones from the client
-        # turn ID so in-app reply association can reference them. Not a native Messages GUID.
-        if isinstance(item, dict) and item.get("lane_config", {}).get("kind") == "imessage":
-            derived = {"message_id": item.get("id")}
-            if item.get("reply"):
-                derived["reply_id"] = f"{item.get('id')}:reply"
-            return {**derived, **item}
-        return item
+    def turn_ids(item, lane):
+        if lane["kind"] != "imessage" or item.get("lane_config", {}).get("kind") != "imessage":
+            return item
+        # Derive only for app turns accepted on this exact destination. Legacy and
+        # uncertain records have no app-owned parent identity, regardless of history.
+        if (item.get("reply_revision") != lane_revision(lane)
+                or item.get("state") not in ("pending", "replied")
+                or "accepted" not in item.get("timeline", {})):
+            return {key: value for key, value in item.items() if key not in ("message_id", "reply_id")}
+        result = {**item, "message_id": item["id"]}
+        if item.get("state") == "replied" and item.get("reply"):
+            result["reply_id"] = f"{item['id']}:reply"
+        else:
+            result.pop("reply_id", None)
+        return result
 
-    def public_turn(item):
-        item = turn_ids(item)
+    def public_turn(item, lane):
+        item = turn_ids(item, lane)
         return {
             key: value
             for key, value in item.items()
             if key
             not in (
-                "lane_config", "upload", "reply_to", "timeline", "message_guid", "reply_guid"
+                "lane_config", "upload", "reply_to", "reply_revision", "timeline", "message_guid", "reply_guid"
             )
         }
 
@@ -1158,10 +1164,11 @@ def create_handler(
                             turn for key, turn in ledger.items()
                             if key.startswith(lane_id + ":")
                             and isinstance(turn, dict)
-                            and turn_ids(turn).get(reply_to["kind"]) == reply_to["id"]
+                            and turn_ids(turn, lane).get(reply_to["kind"]) == reply_to["id"]
                         ]
                         if (
                             len(originals) != 1
+                            or (lane["kind"] == "imessage" and originals[0].get("id") == identifier)
                             or originals[0].get("lane_config") != {
                                 "kind": lane["kind"],
                                 "endpoint": lane.get("endpoint"),
@@ -1188,7 +1195,7 @@ def create_handler(
                         and item.get("state") == "replied"
                         and op in ("send", "status")
                     ):
-                        return self.respond(200, public_turn(item))
+                        return self.respond(200, public_turn(item, lane))
                     if lane["kind"] in ("https", "dot"):
                         _, remote = external_lane(lane_id)
                         if op == "send":
@@ -1396,7 +1403,7 @@ def create_handler(
                                 raise BridgeError(
                                     "message ID already belongs to different text"
                                 )
-                            return self.respond(200, public_turn(item))
+                            return self.respond(200, public_turn(item, lane))
                         chat = imsg.chat_id()
                         # Persist before sending. A crash or delivery error remains uncertain,
                         # and repeated requests never send the same message twice.
@@ -1408,6 +1415,7 @@ def create_handler(
                             "state": "uncertain",
                             "media": [],
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
+                            "reply_revision": lane_revision(lane),
                         }
                         item["upload"] = signature
                         item["reply_to"] = reply_to
@@ -1445,7 +1453,7 @@ def create_handler(
                         finally:
                             # The send was dispatched: poll on the fast ladder.
                             schedule.kick()
-                        return self.respond(200, public_turn(item))
+                        return self.respond(200, public_turn(item, lane))
                     if op == "status":
                         if not item:
                             return self.respond(404, {"error": "message not found"})
@@ -1464,7 +1472,7 @@ def create_handler(
                             item["lane"] = lane_id
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
-                        return self.respond(200, public_turn(item))
+                        return self.respond(200, public_turn(item, lane))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "invalid request"})
