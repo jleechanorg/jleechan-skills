@@ -118,8 +118,8 @@ struct LaneThreads: View {
 
     /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
-        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] != nil else { return nil }
-        return { UIFixtureThread.serve($0) }
+        guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
+        return { UIFixtureThread.serve($0, includeUncertain: fixture == "uncertain") }
     }
 
     private var selectedLane: ChatLane? { lanes.first { $0.id == selectedLaneID } }
@@ -287,8 +287,7 @@ struct LaneThreads: View {
                 item: item,
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
                 quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } },
-                onCheck: { id in Task { await checkStatus(for: id, laneID: "instinct") } }
+                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .id(item.guid)
         }
@@ -519,18 +518,7 @@ struct LaneThreads: View {
             .padding(.leading, 4).padding(.trailing, 36)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
-        } else if message.delivery == .waiting || message.delivery == .uncertain {
-            HStack(spacing: 8) {
-                if message.delivery == .waiting { ProgressView().controlSize(.mini) }
-                Text(message.statusNote ?? (message.delivery == .waiting
-                     ? "Waiting for reply…" : "Delivery status needs checking."))
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Check") { Task { await checkStatus(for: message.id, laneID: message.laneID) } }
-                    .font(.caption)
-                    .accessibilityIdentifier("lane-check-\(message.id.uuidString)")
-            }
-            .padding(.leading, 34).padding(.trailing, 4)
+
         }
     }
 
@@ -553,9 +541,9 @@ struct LaneThreads: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-        case .waiting: Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
+        case .waiting: Text("Sent").font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
-        case .uncertain: Text(message.statusNote ?? "Delivery uncertain").font(.caption).foregroundStyle(.orange)
+        case .uncertain: Text("Delivery unconfirmed").font(.caption).foregroundStyle(.orange)
         case .handedOff: Text(message.statusNote ?? "Sent with Messages").font(.caption).foregroundStyle(.secondary)
         case .failed:
             HStack(spacing: 8) {
@@ -1165,7 +1153,12 @@ private enum UIFixtureThread {
         ThreadItem(guid: "fx-gone", ts: base + 14_000, text: nil, retracted: true)
     ]
 
-    static func serve(_ request: ThreadRequest) -> ThreadPage {
+    private static let uncertain = ThreadItem(
+        guid: "fx-uncertain", ts: base + 15_000, fromMe: true, text: "Unconfirmed message from Mairon",
+        origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
+    )
+
+    static func serve(_ request: ThreadRequest, includeUncertain: Bool) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1173,7 +1166,7 @@ private enum UIFixtureThread {
         case .after:
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
-            return ThreadPage(items: latest, nextAfter: top, prevBefore: "v3:10:0000000000000000",
+            return ThreadPage(items: includeUncertain ? latest + [uncertain] : latest, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }
     }
