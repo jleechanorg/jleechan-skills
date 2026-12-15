@@ -19,7 +19,7 @@ concurrency:
 jobs:
   internal-testflight:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'jleechanorg/jleechan-skills' && github.run_attempt == 1
-    runs-on: [self-hosted, macOS, internal-testflight-native]
+    runs-on: macos-latest
     timeout-minutes: 45
     environment: internal-testflight
     steps:
