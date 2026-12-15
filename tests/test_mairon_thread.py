@@ -13,7 +13,7 @@ from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from mairon_chat import create_handler
-from mairon_thread import APPLE_EPOCH_MS, decode_attributed_body
+from mairon_thread import APPLE_EPOCH_MS, Index, correlate, decode_attributed_body
 
 PEER = "zq9xkv7@example.test"
 OTHER = "other@example.test"
@@ -242,6 +242,16 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_stored_outbound_identity_never_rebinds_to_another_row(self):
+        index = Index()
+        original = (10, "original", 1)
+        other = (20, "other", 2)
+        index.headers = {T1: [other]}
+        self.turn(T1, "Earlier message", message_guid="original")
+        self.assertEqual(correlate(index, self.ledger)["header_of"], {})
+        index.headers = {T1: [original, other]}
+        self.assertEqual(correlate(index, self.ledger)["header_of"], {"original": T1})
+
     def test_unknown_header_and_retried_send_stay_external_and_unstripped(self):
         self.turn(T1, "hi")
         self.header_row(T1)
@@ -249,8 +259,11 @@ class ReaderTests(Fixture):
         self.header_row(T2)
         self.serve()
         items = self.thread()["items"]
-        self.assertEqual([i["origin"] for i in items], ["mairon", "external", "external"])
-        self.assertTrue(items[1]["text"].startswith("MAIRON " + T1) and items[2]["text"].startswith("MAIRON " + T2))
+        self.assertEqual([i["origin"] for i in items], ["external", "external", "external"])
+        self.assertTrue(all(i["turn"] is None for i in items))
+        self.assertTrue(items[0]["text"].startswith("MAIRON " + T1))
+        self.assertTrue(items[1]["text"].startswith("MAIRON " + T1))
+        self.assertTrue(items[2]["text"].startswith("MAIRON " + T2))
 
     def test_placeholder_is_replaced_by_the_real_row_without_duplicates(self):
         self.turn(T1, "queued", state="uncertain", timeline={"dispatch": BASE_MS / 1000})
