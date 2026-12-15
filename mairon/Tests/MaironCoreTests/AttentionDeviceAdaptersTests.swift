@@ -70,6 +70,57 @@ final class AttentionDeviceAdaptersTests: XCTestCase {
         XCTAssertTrue(try reset.recordAlertAttempt(attempt))
     }
 
+    func testStaleCopyCannotEraseCommittedAttemptOrBaselineOnSameBinding() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AttentionDeviceStore(directory: directory)
+        let binding = UUID()
+        let original = try await store.activate(binding: binding)
+        var updated = original
+        _ = updated.apply(replies: try replies("first"))
+        _ = updated.apply(replies: try replies("second"))
+        let attempt = UUID()
+        XCTAssertTrue(try updated.recordAlertAttempt(attempt))
+        let saved = try await store.save(updated)
+        // The returned copy is the only one that can continue writing.
+        try await store.save(saved)
+
+        do {
+            try await store.save(original)
+            XCTFail("stale same-binding copy overwrote committed state")
+        } catch {
+            XCTAssertEqual(error as? AttentionDeviceStore.Error, .staleSnapshot)
+        }
+
+        let reopened = AttentionDeviceStore(directory: directory)
+        var recovered = try await reopened.activate(binding: binding)
+        let replay = recovered.apply(replies: try replies("second"))
+        XCTAssertEqual(replay.unread, 1)
+        XCTAssertEqual(replay.alerts, 0)
+        XCTAssertFalse(try recovered.recordAlertAttempt(attempt))
+    }
+
+    func testReactivatingSameBindingRejectsCopyFromPriorActivation() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AttentionDeviceStore(directory: directory)
+        let binding = UUID()
+        let original = try await store.activate(binding: binding)
+        var current = try await store.activate(binding: binding)
+        let attempt = UUID()
+        XCTAssertTrue(try current.recordAlertAttempt(attempt))
+        try await store.save(current)
+
+        do {
+            try await store.save(original)
+            XCTFail("copy from previous activation overwrote current state")
+        } catch {
+            XCTAssertEqual(error as? AttentionDeviceStore.Error, .staleSnapshot)
+        }
+        var recovered = try await store.activate(binding: binding)
+        XCTAssertFalse(try recovered.recordAlertAttempt(attempt))
+    }
+
     func testMalformedOrOversizedIndexIsNotReplacedOrActivated() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
