@@ -231,6 +231,19 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try client.request(id: UUID(), text: "fixture", lane: "fixture", attachments: images))
     }
 
+    func testNearLimitBatchFitsTheRelayWireEnvelope() throws {
+        let client = InstinctChatClient(endpoint: URL(string: "https://relay.invalid")!)
+        let maxBytes = 32 * 1024 * 1024
+        let relayWireCeiling = 4 * ((maxBytes + 2) / 3) + 65_536
+        let part = ChatUpload(name: "slashes.png", kind: "image",
+                              data: Data(repeating: 0xff, count: maxBytes / 2))
+        let request = try client.request(id: UUID(), text: "Compare these", lane: "fixture", attachments: [part, part])
+        let encodedSize = try XCTUnwrap(request.httpBody).count
+        XCTAssertLessThanOrEqual(encodedSize, relayWireCeiling, "The full decoded budget must fit the relay envelope even for slash-heavy Base64")
+        let tooMuch = ChatUpload(name: "excess.png", kind: "image", data: Data([1]))
+        XCTAssertThrowsError(try client.request(id: UUID(), text: "Compare these", lane: "fixture", attachments: [part, part, tooMuch]))
+    }
+
     func testMixedMultiUploadEncodingAndLimits() throws {
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
         let id = UUID()
