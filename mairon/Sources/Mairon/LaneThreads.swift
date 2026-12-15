@@ -289,6 +289,9 @@ struct LaneThreads: View {
                                    text: mixed ? outgoingFixtureText : nil, origin: "mairon",
                                    turn: ThreadTurnRef(id: raw, state: "pending"))
             applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
+        case 3 where Self.outgoingRegressionRun?.hasSuffix("-retract-mixed") == true:
+            let tombstone = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, retracted: true)
+            applyThread(ThreadPage(items: [tombstone], epoch: "first"), kind: .after)
         case 3:
             if let local = messagesByLane["instinct"]?.first(where: { $0.id == id }) {
                 outgoingFixtureAck(local, state: "replied")

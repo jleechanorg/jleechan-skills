@@ -204,6 +204,36 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 1))
     }
 
+    func testUncorrelatedTombstoneKeepsOnlySameEpochOutgoingGUIDIdentity() throws {
+        let id = UUID()
+        let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "pending")
+        let partial = ThreadItem(guid: "out", ts: 1, fromMe: true, text: "Header", origin: "mairon", turn: turn)
+        let tombstone = ThreadItem(guid: "out", ts: 1, fromMe: true, retracted: true)
+        var seed = ThreadStore()
+        seed.apply(page([partial]), kind: .newest)
+        XCTAssertFalse(seed.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 1))
+        var unrelated = seed
+        unrelated.apply(page([ThreadItem(guid: "other", ts: 1, fromMe: true, retracted: true)]), kind: .after)
+        XCTAssertFalse(unrelated.retractedOutgoing(turn: id))
+        var inbound = seed
+        inbound.apply(page([ThreadItem(guid: "out", ts: 1, retracted: true)]), kind: .after)
+        XCTAssertFalse(inbound.retractedOutgoing(turn: id))
+        var crossEpoch = seed
+        crossEpoch.apply(page([tombstone], epoch: "different"), kind: .newest)
+        XCTAssertFalse(crossEpoch.retractedOutgoing(turn: id))
+        for reset in [false, true] {
+            var store = seed
+            store.apply(page([tombstone], reset: reset), kind: .after)
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "same-GUID authoritative retraction")
+            XCTAssertNil(store.items.first?.text, "must not restore the unsent body")
+            XCTAssertNil(store.items.first?.turn?.state, "must not copy the prior delivery status")
+            store = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "persisted authoritative retraction")
+            store.apply(page([partial]), kind: .after)
+            XCTAssertTrue(store.retractedOutgoing(turn: id), "delayed page must not undo unsend")
+        }
+    }
+
     func testDelayedPartialCanonicalOutboundDoesNotEraseSettledTextOrAttachments() throws {
         let id = UUID()
         let turn = ThreadTurnRef(id: id.uuidString.lowercased(), state: "replied")

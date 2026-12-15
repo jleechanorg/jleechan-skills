@@ -368,8 +368,18 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     }
 
     private static func preserveKnownOutgoingContent(_ item: ThreadItem, from previous: ThreadItem?) -> ThreadItem {
-        guard let previous, item.fromMe, previous.fromMe, item.origin == "mairon", previous.origin == "mairon",
-              let id = item.turn?.id?.lowercased(), previous.turn?.id?.lowercased() == id else { return item }
+        guard let previous, item.fromMe, previous.fromMe, previous.origin == "mairon",
+              let previousID = previous.turn?.id else { return item }
+        // A real relay tombstone can lose the header that established its turn ID.
+        // Carry forward only verified same-GUID identity from this epoch, never the unsent body.
+        if item.retracted, item.origin == "external", item.turn == nil,
+           item.guid == previous.guid, !item.isPlaceholder, UUID(uuidString: previousID) != nil {
+            return ThreadItem(guid: item.guid, ts: item.ts, fromMe: true, text: item.text,
+                              replyTo: item.replyTo, reactions: item.reactions, attachments: item.attachments,
+                              edited: item.edited, retracted: true, origin: "mairon", turn: ThreadTurnRef(id: previousID),
+                              truncated: item.truncated)
+        }
+        guard item.origin == "mairon", item.turn?.id?.lowercased() == previousID.lowercased() else { return item }
         if item.retracted { return item }
         // A delayed same-epoch snapshot is not an undo of an authoritative unsend.
         if previous.retracted { return previous }

@@ -458,6 +458,42 @@ final class ConversationUITests: XCTestCase {
         checkOutgoingBubble(mixed: true)
     }
 
+    func testUncorrelatedRetractionRemovesMixedOutgoingBubbleAcrossRelaunch() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-retract-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        let text = "Disposable outgoing visibility fixture"
+        let bubbles = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText(text)
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(bubbles.firstMatch.waitForExistence(timeout: 5))
+        step.tap()
+        step.tap()
+        XCTAssertEqual(bubbles.count, 1, "incomplete matching row leaves local attachment bubble")
+        step.tap()
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertEqual(bubbles.count, 0, "same-GUID retraction removes local fallback")
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "unsent row must not claim it is awaiting reply")
+        snap("uncorrelated-retraction")
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        XCTAssertEqual(step.label, "Fixture stage 3 · sends 1")
+        XCTAssertEqual(bubbles.count, 0, "relaunch cannot resurrect unsent text")
+        XCTAssertFalse(app.staticTexts["Sent · awaiting reply"].exists, "unsent row must not claim it is awaiting reply")
+        snap("uncorrelated-retraction-relaunch")
+    }
+
     private func checkOutgoingBubble(mixed: Bool) {
         continueAfterFailure = true
         let app = XCUIApplication()
