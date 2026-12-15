@@ -21,6 +21,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'jleechanorg/jleechan-skills' && github.run_attempt == 1
     runs-on: [self-hosted, macOS, internal-testflight-native]
     timeout-minutes: 45
+    environment: internal-testflight
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
         with:
@@ -43,7 +44,7 @@ jobs:
           xcodebuild -version
           # The approved app projects are native-only. Do not hand the shared signing
           # credential to arbitrary user-authored build phases or remote dependencies.
-          if grep -Eq 'PBXShellScriptBuildPhase|XCRemoteSwiftPackageReference' "$PROJECT/project.pbxproj" ||
+          if grep -Eq 'PBXShellScriptBuildPhase|PBXBuildRule|XCRemoteSwiftPackageReference|XCLocalSwiftPackageReference' "$PROJECT/project.pbxproj" ||
              grep -Eq '<ExecutionAction|shellScript=' "$PROJECT"/xcshareddata/xcschemes/*.xcscheme 2>/dev/null; then
             echo 'Unexpected executable build phase or remote dependency; release review required.' >&2
             exit 1
