@@ -673,6 +673,35 @@ async def run_thread():
             await page.get_by_test_id("thread-item").first.scroll_into_view_if_needed()
             await page.screenshot(path=ARGS.screenshot)
 
+        # A delta can retract a parent without re-sending the cached child quote.
+        original_phone = next(item for item in current if item["guid"] == "g-phone-1")
+        await push(thread_page([{**original_phone, "text": None, "retracted": True}], "v3:46:0a1b"))
+        await phone.get_by_text("Message unsent", exact=True).wait_for()
+        await quote.wait_for(state="detached")
+
+        async def assert_cache_scrubbed():
+            await page.wait_for_function("""() => {
+                const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'));
+                const rows = Object.values(cache?.items || {});
+                const parent = rows.find(row => row.guid === 'g-phone-1');
+                const reply = rows.find(row => row.guid === 'g-native-1')?.reply_to;
+                return parent?.retracted && parent.text === null && reply?.guid === parent.guid && reply.excerpt === null;
+            }""")
+
+        await assert_cache_scrubbed()
+        await pushed.put(thread_page([original_phone, next(item for item in current if item["guid"] == "g-native-1")], "v3:47:0a1b"))
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))?.after === 'v3:47:0a1b'""")
+        await assert_cache_scrubbed()
+        await page.reload()
+        await page.get_by_role("button", name="Chat").click()
+        await phone.get_by_text("Message unsent", exact=True).wait_for()
+        await quote.wait_for(state="detached")
+        await assert_cache_scrubbed()
+        if ARGS.screenshot:
+            await phone.scroll_into_view_if_needed()
+            await page.screenshot(path=str(Path(ARGS.screenshot).with_name("after-native-retraction.png")))
+        print("Native retraction DOM and persisted cache clean on delta, late replay, and reload.")
+
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
         await asyncio.sleep(0.5)

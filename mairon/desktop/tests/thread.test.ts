@@ -187,6 +187,46 @@ test("an edit and an unsend replace the item and a retracted item has no text", 
   assert.equal(list.find((entry) => entry.guid === "g-phone-1")!.text, null);
 });
 
+test("relay overlap tombstone clears only its exact native quote in loaded disk cache", () => {
+  const raw = JSON.parse(readFileSync(new URL("../../../tests/fixtures/native_quote_retraction.json", import.meta.url), "utf8"));
+  let state = mergeThread(emptyThread(), parseThreadPage(raw.initial), "newest");
+  state = mergeThread(state, parseThreadPage({ ...raw.initial, items: raw.retraction.items }), "before");
+  const staleItems = raw.initial.items.map((row: ThreadItem) => row.guid === "other" ? { ...row, text: "stale other" } : row);
+  state = mergeThread(state, parseThreadPage({ ...raw.initial, items: staleItems }), "before");
+  const text = JSON.stringify(state);
+  assert.equal(text.includes("One time parent"), false);
+  const restored = JSON.parse(text);
+  const rows = threadList(restored);
+  assert.equal(rows.find((row) => row.guid === "parent")?.retracted, true);
+  assert.equal(rows.find((row) => row.guid === "child")?.reply_to?.excerpt, null);
+  assert.equal(rows.find((row) => row.guid === "other")?.text, "Separate parent");
+  assert.equal(rows.find((row) => row.guid === "other-child")?.reply_to?.excerpt, "Separate parent");
+});
+
+test("incremental native retraction scrubs cached quotes and survives reload and late pages", () => {
+  const parent = { ...item(1), guid: "exact-parent", text: "deleted fixture text" };
+  const twin = { ...item(2), guid: "twin", text: parent.text };
+  const child = { ...item(3), guid: "child", reply_to: { guid: parent.guid, excerpt: parent.text } };
+  const unrelated = { ...item(4), guid: "unrelated", reply_to: { guid: twin.guid, excerpt: "kept excerpt" } };
+  const makePage = (items: ThreadItem[]) => parseThreadPage({ ...golden, items });
+  let state = mergeThread(emptyThread(), makePage([parent, twin, child, unrelated]), "newest");
+  state = mergeThread(state, makePage([{ ...parent, retracted: true, text: null }]), "after");
+  function check() {
+    const rows = threadList(state);
+    assert.equal(rows.find((row) => row.guid === child.guid)?.reply_to?.guid, parent.guid);
+    assert.equal(rows.find((row) => row.guid === child.guid)?.reply_to?.excerpt, null);
+    assert.equal(rows.find((row) => row.guid === unrelated.guid)?.reply_to?.excerpt, "kept excerpt");
+    assert.equal(rows.find((row) => row.guid === twin.guid)?.text, parent.text);
+    assert.equal(rows.find((row) => row.guid === parent.guid)?.retracted, true);
+  }
+  check();
+  state = JSON.parse(JSON.stringify(state));
+  state = mergeThread(state, makePage([parent, child]), "before");
+  check();
+  state = mergeThread(state, makePage([parent, child]), "after");
+  check();
+});
+
 test("local turns are hidden only once a thread item carries their turn id", () => {
   const turn = (id: string, state: ChatTurn["state"]): ChatTurn => ({
     id, lane: "instinct", text: "x", state, createdAt: 1_765_738_860_000,

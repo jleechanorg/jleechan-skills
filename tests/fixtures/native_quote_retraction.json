@@ -1,0 +1,97 @@
+{
+  "initial": {
+    "items": [
+      {
+        "guid": "parent",
+        "ts": 1765000001000,
+        "from_me": false,
+        "text": "One time parent",
+        "reply_to": null,
+        "reactions": [],
+        "attachments": [],
+        "edited": false,
+        "retracted": false,
+        "origin": "external",
+        "turn": null
+      },
+      {
+        "guid": "child",
+        "ts": 1765000002000,
+        "from_me": false,
+        "text": "Native child",
+        "reply_to": {
+          "guid": "parent",
+          "excerpt": "One time parent"
+        },
+        "reactions": [],
+        "attachments": [],
+        "edited": false,
+        "retracted": false,
+        "origin": "external",
+        "turn": null
+      },
+      {
+        "guid": "other",
+        "ts": 1765000003000,
+        "from_me": false,
+        "text": "Separate parent",
+        "reply_to": null,
+        "reactions": [],
+        "attachments": [],
+        "edited": false,
+        "retracted": false,
+        "origin": "external",
+        "turn": null
+      },
+      {
+        "guid": "other-child",
+        "ts": 1765000004000,
+        "from_me": false,
+        "text": "Other child",
+        "reply_to": {
+          "guid": "other",
+          "excerpt": "Separate parent"
+        },
+        "reactions": [],
+        "attachments": [],
+        "edited": false,
+        "retracted": false,
+        "origin": "external",
+        "turn": null
+      }
+    ],
+    "next_after": "v3:4:e3b0c44298fc1c14",
+    "prev_before": null,
+    "has_earlier": false,
+    "has_more": false,
+    "stale": false,
+    "reset": false,
+    "epoch": "055258571f6155fd3e96e244def94390b7a6774c9df51f9822d6b2abfd8aeaf2",
+    "server_time": 1797375879729
+  },
+  "retraction": {
+    "items": [
+      {
+        "guid": "parent",
+        "ts": 1765000001000,
+        "from_me": false,
+        "text": null,
+        "reply_to": null,
+        "reactions": [],
+        "attachments": [],
+        "edited": false,
+        "retracted": true,
+        "origin": "external",
+        "turn": null
+      }
+    ],
+    "next_after": "v3:4:f1d5b8692a04ffe8",
+    "prev_before": null,
+    "has_earlier": false,
+    "has_more": false,
+    "stale": false,
+    "reset": false,
+    "epoch": "055258571f6155fd3e96e244def94390b7a6774c9df51f9822d6b2abfd8aeaf2",
+    "server_time": 1797375879735
+  }
+}

@@ -111,10 +111,12 @@ const TURN_LABEL: Record<string, string> = {
 
 export function ThreadMessages({
   items,
+  retractedGUIDs,
   lane,
   laneName,
 }: {
   items: ThreadItem[];
+  retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
 }) {
@@ -123,6 +125,7 @@ export function ThreadMessages({
       .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
       ?.scrollIntoView({ block: "center" });
   const loaded = new Set(items.map((item) => item.guid));
+  const retracted = new Set(retractedGUIDs);
   // The relay does not re-send a turn row when its answer arrives, so the answer row settles it.
   const answered = new Set(items.flatMap((item) => (item.turn?.answers ? [item.turn.answers] : [])));
   return (
@@ -141,7 +144,7 @@ export function ThreadMessages({
                 <span>{laneName}</span>
               </div>
             )}
-            {item.reply_to && (
+            {item.reply_to && !retracted.has(item.reply_to.guid) && (
               <button
                 type="button"
                 className="chat-message__quoted chat-message__quoted--link"

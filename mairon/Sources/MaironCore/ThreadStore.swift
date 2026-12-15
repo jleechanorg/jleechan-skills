@@ -272,16 +272,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     public private(set) var stale = false
     private var byGUID: [String: ThreadItem] = [:]
     private var moreWaiting = false
+    private var retractedGUIDs: Set<String>?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, after, before, hasEarlier, stale, byGUID
+        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
     }
 
     public init() {}
 
     /// Oldest first, ties broken by GUID, matching the relay's order.
     public var items: [ThreadItem] {
-        byGUID.values.sorted { ($0.ts, $0.guid) < ($1.ts, $1.guid) }
+        byGUID.values.map(redactRetiredQuote).sorted { ($0.ts, $0.guid) < ($1.ts, $1.guid) }
     }
 
     public var isEmpty: Bool { byGUID.isEmpty }
@@ -325,7 +326,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         }
     }
 
-    public func isRetracted(guid: String) -> Bool { byGUID[guid]?.retracted == true }
+    public func isRetracted(guid: String) -> Bool {
+        byGUID[guid]?.retracted == true || retractedGUIDs?.contains(guid) == true
+    }
+
+    private func redactRetiredQuote(_ item: ThreadItem) -> ThreadItem {
+        guard let quote = item.replyTo, quote.excerpt != nil, isRetracted(guid: quote.guid) else { return item }
+        return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: item.text,
+                          replyTo: ThreadQuote(guid: quote.guid, excerpt: nil), reactions: item.reactions,
+                          attachments: item.attachments, edited: item.edited, retracted: item.retracted,
+                          origin: item.origin, turn: item.turn, truncated: item.truncated)
+    }
 
     /// True when the store holds a message, without sorting the whole conversation.
     public func contains(guid: String) -> Bool { byGUID[guid] != nil }
@@ -374,6 +385,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         var kind = kind
         // A same-chat populated reset can reissue an incomplete representation of a
         // previously rendered row. Preserve matching known fields, not old missing rows.
+        let sameEpochRetractions = epoch == page.epoch ? (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid)) : []
         let resetSnapshot = page.reset && kind == .after && epoch == page.epoch ? byGUID : [:]
         if let epoch, epoch != page.epoch {
             clear()
@@ -389,14 +401,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             kind = .newest
         }
         epoch = page.epoch
+        retractedGUIDs = sameEpochRetractions.union(page.items.filter(\.retracted).map(\.guid))
         for item in page.items {
-            // An older page never overwrites what a later delivery already updated.
-            if kind == .before, byGUID[item.guid] != nil { continue }
+            if !item.retracted, isRetracted(guid: item.guid) { continue }
+            // Ordinary older rows cannot replace fresher ones. An unsend is definitive.
+            if kind == .before, byGUID[item.guid] != nil, !item.retracted { continue }
             let key = (item.turn?.id?.lowercased()).map { Self.placeholderPrefix + $0 }
             let previous = byGUID[item.guid] ?? resetSnapshot[item.guid]
                 ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
             byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
         }
+        byGUID = byGUID.mapValues(redactRetiredQuote)
         dropSettledPlaceholders()
         switch kind {
         case .newest:
@@ -433,9 +448,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     /// What is written to disk: the newest 500 items. Trimmed history is re-anchored on the next sync.
     public func persisted() -> ThreadStore {
-        guard byGUID.count > Self.persistedLimit else { return self }
         var copy = self
+        copy.retractedGUIDs = (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid))
         copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })
+        guard byGUID.count > Self.persistedLimit else { return copy }
         copy.before = nil
         copy.hasEarlier = true
         return copy

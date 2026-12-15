@@ -1162,6 +1162,7 @@ export default function Chat({ icon }: { icon: string }) {
               {threadMode && (
                 <ThreadMessages
                   items={threadItems}
+                  retractedGUIDs={thread.retractedGUIDs}
                   lane={THREAD_LANE}
                   laneName={lane?.name ?? "Instinct"}
                 />
