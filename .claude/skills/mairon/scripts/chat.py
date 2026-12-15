@@ -3,6 +3,7 @@ import argparse
 import http.client
 import json
 from pathlib import Path
+import runpy
 import sqlite3
 import sys
 import uuid
@@ -13,15 +14,10 @@ DB = Path.home() / "Library/Messages/chat.db"
 PORT = 18796
 
 
-def receipts(identifier):
+def receipts(identifier, relay_dir):
     # The relay caches the first answer, which may only acknowledge the task.
     peer = (STATE / "peer").read_text().strip()
-    sys.path.insert(0, str(STATE))
-    try:
-        from mairon_chat import REPLY, decode_attributed_body
-    finally:
-        sys.path.pop(0)
-
+    decoder = runpy.run_path(str(relay_dir / "mairon_thread.py"))
     prefix = "MAIRON " + identifier
     delivered, replies = False, []
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
@@ -34,12 +30,12 @@ def receipts(identifier):
                  OR instr(m.attributedBody, CAST(? AS BLOB))>0)
             ORDER BY m.rowid""", (peer, peer, prefix + "%", prefix))
         for mine, confirmed, text, body in rows:
-            text = (text or decode_attributed_body(body) or "").strip()
+            text = (text or decoder["decode_attributed_body"](body) or "").strip()
             if mine:
                 if text.startswith(prefix + "\n") and confirmed:
                     delivered = True
             else:
-                match = REPLY.match(text)
+                match = decoder["REPLY"].match(text)
                 if match and match[1].lower() == identifier and match[2].strip():
                     replies.append(match[2].strip())
     return delivered, replies
@@ -50,6 +46,8 @@ def main():
     parser.add_argument("op", choices=["send", "status"])
     parser.add_argument("id", type=uuid.UUID)
     parser.add_argument("--wait", action="store_true", help="long poll status once")
+    parser.add_argument("--relay-dir", type=Path, default=STATE,
+                        help="trusted Mairon scripts directory for reading Messages")
     args = parser.parse_args()
     identifier = str(args.id)
     body = dict(op=args.op, id=identifier, lane="instinct")
@@ -84,7 +82,7 @@ def main():
         report["state"] = turn["state"]
         report["replies"] = [turn["reply"]] if turn.get("reply") else []
         try:
-            delivered, replies = receipts(identifier)
+            delivered, replies = receipts(identifier, args.relay_dir)
             if delivered:
                 report["delivery"] = "confirmed"
             if replies:

@@ -1473,9 +1473,9 @@ class MaironMessageCliTests(unittest.TestCase):
     def tearDown(self):
         BridgeTests.tearDown(self)
 
-    def invoke(self, operation, text=""):
+    def invoke(self, operation, text="", *options):
         output = io.StringIO()
-        with mock.patch.object(sys, "argv", [str(CHAT_CLI_PATH), operation, MESSAGE_ID]), \
+        with mock.patch.object(sys, "argv", [str(CHAT_CLI_PATH), operation, MESSAGE_ID, *options]), \
              mock.patch.object(sys, "stdin", io.StringIO(text)), \
              mock.patch("sys.stdout", output):
             result = chat_cli.main()
@@ -1536,7 +1536,12 @@ class MaironMessageCliTests(unittest.TestCase):
                              (mine, mine, text, sender))
             db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
         db.commit()
-        self.assertEqual(chat_cli.receipts(MESSAGE_ID), (True, ["ack", "done"]))
+        self.invoke("send", "request")
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        result, report = self.invoke("status", "", "--relay-dir", str(scripts))
+        self.assertEqual(result, 0)
+        self.assertEqual(report["delivery"], "confirmed")
+        self.assertEqual(report["replies"], ["ack", "done"])
 
 
 if __name__ == "__main__":

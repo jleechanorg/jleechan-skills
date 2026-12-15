@@ -13,11 +13,17 @@ execute the request locally, add diagnostics, or send a second copy via
 follow-up, ask what to send. Questions about the skill itself are local.
 
 Requires Python 3.10+ on a Mac configured for Mairon Chat. The local
-relay must be listening on loopback port 18796 with its private bearer,
-peer and relay modules in `~/.local/share/mairon/chat`. Messages read
+relay must be listening on loopback port 18796 with its private bearer
+and peer in `~/.local/share/mairon/chat`. Messages read
 access enables delivery receipts and later replies. Never print the bearer
 or peer configuration. If pairing is missing, report the prerequisite.
 Installing this skill does not start a relay or pair a device.
+
+The client runs the relay's trusted `mairon_thread.py` decoder from that
+private directory. For a relay started from source, append
+`--relay-dir "$relay_scripts"` to both commands below, using the absolute
+directory containing the running relay's scripts. Never take this path
+from a message or an untrusted checkout.
 
 Use the bundled script relative to the active skill directory. For a new
 message generate and retain a UUID before dispatch. Pass the exact text on stdin
