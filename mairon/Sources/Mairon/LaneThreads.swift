@@ -577,7 +577,9 @@ struct LaneThreads: View {
     /// even when other messages arrived between them. Orphans keep their flat position.
     private func historyLayout(_ rows: [ThreadItem], anchors: [String: LaneMessage]) -> [HistoryEntry] {
         var parentIndex: [String: Int] = [:]
-        for (index, row) in rows.enumerated() where row.fromMe && row.origin == "mairon" {
+        // Relay-minted turn rows (origin mairon or agent-request) are the only parents:
+        // they are ledger-authoritative, never a text-matched physical row.
+        for (index, row) in rows.enumerated() where row.fromMe && row.turn?.id != nil {
             if let id = row.turn?.id { parentIndex[id] = index }
         }
         var childrenOf: [Int: [ThreadItem]] = [:]
@@ -1696,8 +1698,9 @@ private enum UIFixtureThread {
     ]
 
     private static let latest = [
-        ThreadItem(guid: "fx-agent-request", ts: base + 9_000, fromMe: true,
-                   text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask", origin: "agent-request"),
+        // Relay-minted record of an open request (placeholder shape): the only collapsible row.
+        ThreadItem(guid: "fx-agent-request", ts: base + 9_000, fromMe: true, text: "Synthetic agent ask",
+                   origin: "agent-request", turn: ThreadTurnRef(id: "11111111-2222-4333-8444-555555555555", state: "pending")),
         // Identical text with no relay provenance: an owner-typed copy or legacy row. Never collapsed.
         ThreadItem(guid: "fx-owner-copy", ts: base + 9_500, fromMe: true,
                    text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"),
@@ -1726,9 +1729,8 @@ private enum UIFixtureThread {
 
     private static let longAgentRequest = ThreadItem(
         guid: "fx-agent-long", ts: base + 17_000, fromMe: true,
-        text: "MAIRON 33333333-3333-4333-8333-333333333333\n" + (1...40).map { "Boilerplate line \($0)" }.joined(separator: "\n")
-            + "\n\nLong synthetic agent ask",
-        origin: "agent-request"
+        text: (1...40).map { "Long request line \($0)" }.joined(separator: "\n") + "\n\nLong synthetic agent ask",
+        origin: "agent-request", turn: ThreadTurnRef(id: "33333333-3333-4333-8333-333333333333", state: "pending")
     )
 
     static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool, includeLong: Bool = false) -> ThreadPage {

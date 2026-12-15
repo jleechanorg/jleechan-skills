@@ -460,40 +460,6 @@ class BridgeTests(unittest.TestCase):
             Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]["reply"], "typed"
         )
 
-    def test_attest_dispatch_requires_causal_post_watermark_exact_match(self):
-        import sqlite3
-        from contextlib import closing
-
-        wrapper = "MAIRON " + MESSAGE_ID + "\n\nDeploy the release"
-        db = Path(self.tmp.name) / "messages.sqlite"
-        with closing(sqlite3.connect(db)) as conn:
-            conn.executescript("""
-                CREATE TABLE message(guid, text, is_from_me, service, date);
-                CREATE TABLE chat(chat_identifier, service_name);
-                CREATE TABLE chat_message_join(message_id, chat_id);
-            """)
-            conn.execute("INSERT INTO chat VALUES (?, 'iMessage')", (PEER,))
-            conn.execute("INSERT INTO message VALUES ('OWNER-OLD', ?, 1, 'iMessage', 1)", (wrapper,))
-            conn.execute("INSERT INTO chat_message_join VALUES (1, 1)")
-            conn.commit()
-        imsg = Imessage(PEER)
-        mark = imsg.dispatch_watermark(db)
-        self.assertEqual(mark, 1)
-        self.assertIsNone(imsg.attest_dispatch(db, wrapper, mark),
-                          "an older owner copy is never this dispatch, even if the canonical row is late")
-        with closing(sqlite3.connect(db)) as conn:
-            conn.execute("INSERT INTO message VALUES ('DISPATCH', ?, 1, 'iMessage', 2)", (wrapper,))
-            conn.execute("INSERT INTO chat_message_join VALUES (2, 1)")
-            conn.commit()
-        self.assertEqual(imsg.attest_dispatch(db, wrapper, mark), "DISPATCH")
-        with closing(sqlite3.connect(db)) as conn:
-            conn.execute("INSERT INTO message VALUES ('DISPATCH-2', ?, 1, 'iMessage', 3)", (wrapper,))
-            conn.execute("INSERT INTO chat_message_join VALUES (3, 1)")
-            conn.commit()
-        self.assertIsNone(imsg.attest_dispatch(db, wrapper, mark), "concurrent duplicates are ambiguous")
-        self.assertIsNone(Imessage("another").attest_dispatch(db, wrapper, mark))
-        self.assertIsNone(imsg.attest_dispatch(db, "different text", mark))
-
     def test_attachment_only_private_delivery_and_retry(self):
         upload_paths = []
 

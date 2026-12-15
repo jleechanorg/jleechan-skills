@@ -177,34 +177,25 @@ class Index:
 
 def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
-    header_of, reply_of, answers = {}, {}, {}
+    # Physical header rows are never bound to turns: the transport returns no
+    # dispatch identity, and any text/watermark correlation can pin an owner
+    # message. header_of stays empty; every synced row renders in full.
+    header_of, reply_of, answers, turns_by_uuid = {}, {}, {}, {}
     for key, turn in ledger.items():
         if not isinstance(turn, dict) or ":" not in key:
             continue
         lane, uuid = key.split(":", 1)
-        # Headers map for every lane's turn: a wrapped request routed to another
-        # destination is still positively identified as system-sent. Replies and
-        # answers stay instinct-only.
-        headers = index.headers.get(uuid, [])
-        # Exact attested dispatch only, from the versioned key written by the send
-        # path's causal readback. Legacy message_guid values, including any written
-        # by the old earliest-header heuristic, never bind. With no recorded
-        # identity, or one absent from the scanned index, nothing binds: owner
-        # copies, duplicates and legacy rows stay external and fully visible, and
-        # the turn keeps its placeholder as the unavailable mark.
-        stored = turn.get("dispatch_guid")
-        pick = next((h for h in headers if stored and h[1] == stored), None)
-        if pick:
-            header_of[pick[1]] = uuid
-        if lane != "instinct":
-            continue
+        turns_by_uuid.setdefault(uuid, (key, turn))
+        # Replies are peer-authored protocol rows that name their own turn id, so
+        # they associate to that turn for every lane without guessing.
         replies = index.replies.get(uuid, [])
         stored = turn.get("reply_guid")
-        pick = next((r for r in replies if r[1] == stored), None) or min(replies, default=None)
-        if pick:
+        pick = next((r for r in replies if stored and r[1] == stored), None) or min(replies, default=None)
+        if pick and pick[1] not in reply_of:
             reply_of[pick[1]] = uuid
             answers[pick[1]] = pick[3]
-    return {"header_of": header_of, "reply_of": reply_of, "answers": answers}
+    return {"header_of": header_of, "reply_of": reply_of, "answers": answers,
+            "turns_by_uuid": turns_by_uuid}
 
 
 def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
@@ -231,26 +222,12 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
         }
         if row["truncated"]:
             item["truncated"] = True
-        uuid = canon["header_of"].get(guid)
         reply_uuid = canon["reply_of"].get(guid)
-        if uuid and row["from_me"] and ("instinct:" + uuid) in ledger:
-            turn = ledger["instinct:" + uuid]
-            item["origin"] = "mairon"
-            item["text"] = None if row["retracted"] else turn.get("text")
-            item["attachments"] = item["attachments"] + follow.get(guid, [])
-            item["turn"] = {"id": uuid, "state": turn.get("state"), "answers": None}
-            updates.setdefault("instinct:" + uuid, {})["message_guid"] = guid
-        elif uuid and row["from_me"]:
-            # Wrapped request routed to another lane, positively identified by the local
-            # turn ledger (correlate only maps headers of ledger-known turn ids). Text
-            # shape alone never sets this: owner-typed copies and unknown legacy rows
-            # keep origin "external" and stay fully visible.
-            item["origin"] = "agent-request"
-        elif reply_uuid and not row["from_me"] and row["peer"] and ("instinct:" + reply_uuid) in ledger:
-            turn = ledger["instinct:" + reply_uuid]
+        if reply_uuid and not row["from_me"] and row["peer"] and reply_uuid in canon["turns_by_uuid"]:
+            key, turn = canon["turns_by_uuid"][reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
             item["turn"] = {"id": None, "state": turn.get("state"), "answers": reply_uuid}
-            updates.setdefault("instinct:" + reply_uuid, {})["reply_guid"] = guid
+            updates.setdefault(key, {})["reply_guid"] = guid
         if row["orig"] and row["orig"] in origins:
             item["reply_to"] = {"guid": row["orig"], "excerpt": origins[row["orig"]]}
         items.append(item)
@@ -258,7 +235,7 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
     return items, updates
 
 
-def placeholder(uuid, turn):
+def placeholder(uuid, turn, origin="mairon"):
     timeline = turn.get("timeline") or {}
     stamp = timeline.get("dispatch") or timeline.get("accepted") or time.time()
     return {
@@ -271,7 +248,7 @@ def placeholder(uuid, turn):
         "attachments": [],
         "edited": False,
         "retracted": False,
-        "origin": "mairon",
+        "origin": origin,
         "turn": {"id": uuid, "state": turn.get("state"), "answers": None},
     }
 
@@ -596,14 +573,20 @@ class ThreadReader:
             if newest_mode or cursor:
                 resolved = {i["turn"]["id"] for i in items if i["turn"] and i["turn"]["id"]}
                 for key, turn in ledger.items():
-                    uuid = key[len("instinct:") :]
+                    if not isinstance(turn, dict) or ":" not in key:
+                        continue
+                    lane, uuid = key.split(":", 1)
+                    # Relay-minted, ledger-authoritative record of an open turn, shown
+                    # only before any header row exists for it. Once Messages journals
+                    # anything, the physical rows speak for themselves in full.
                     if (
-                        key.startswith("instinct:")
-                        and isinstance(turn, dict)
+                        isinstance(turn, dict)
+                        and turn.get("state") in ("pending", "uncertain")
                         and uuid not in resolved
-                        and uuid not in canon["header_of"].values()
+                        and uuid not in self.index.headers
                     ):
-                        items.append(placeholder(uuid, turn))
+                        origin = "mairon" if lane == "instinct" else "agent-request"
+                        items.append(placeholder(uuid, turn, origin))
                 items.sort(key=lambda value: (value["ts"], value["guid"]))
             rowids = [n["rowid"] for n in normal if n["guid"] in kept]
             earliest = min(rowids, default=None)
