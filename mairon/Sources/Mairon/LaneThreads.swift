@@ -1476,7 +1476,7 @@ struct LaneThreads: View {
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
                 // A late receipt must not blur or clear a newer draft the user is typing.
-                if item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
+                if turn.state != "uncertain", item.laneID == selectedLaneID, draft.isEmpty { composerFocused = false }
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
