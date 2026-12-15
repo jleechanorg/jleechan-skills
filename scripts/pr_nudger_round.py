@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -16,6 +17,7 @@ import time
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_nudger_intake import Intake  # noqa: E402
@@ -37,6 +39,31 @@ from render_pr_owner_nudger import DEFAULT_NAME, lane_targets  # noqa: E402
 
 HOME = Path.home()
 CONFIG = HOME / ".config/pr-owner-nudger/config.json"
+LAUNCHD_PLIST = HOME / "Library/LaunchAgents/org.prw.pr-owner-nudger.plist"
+
+
+def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
+    """The config the installed launchd scheduler reads, else the shared default.
+
+    Enrolling into a different file than the scheduler's leaves the PR unnudged.
+    """
+    try:
+        with open(plist, "rb") as handle:
+            job = plistlib.load(handle)
+        args = job.get("ProgramArguments", []) if isinstance(job, dict) else []
+        if not isinstance(args, list):
+            return fallback
+        config = args[args.index("--config") + 1]
+        return Path(config) if isinstance(config, str) else fallback
+    except (OSError, ValueError, IndexError, plistlib.InvalidFileException, ExpatError):
+        return fallback
+
+
+def lane_plist(name):
+    """The launchd plist that the installed scheduler of lane ``name`` would use."""
+    label, _ = lane_targets(name)
+    return HOME / "Library/LaunchAgents" / f"{label}.plist"
+
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
 POLICY = Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "AGENTS.md"
 AGY_POLICY = HOME / ".gemini/GEMINI.md"
@@ -473,7 +500,8 @@ def prune(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--config", type=Path, default=None,
+                        help="defaults to the config the installed launchd scheduler reads")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("enroll", "retire", "retry-now"):
         cmd = sub.add_parser(name)
@@ -514,6 +542,16 @@ def main(argv=None):
             lane_targets(args.name)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.config is None:
+        if args.command == "retry-now" and args.name != DEFAULT_NAME:
+            # Another lane has its own config and state; the shared default would mark the
+            # wrong lane's receipt due.
+            args.config = default_config(lane_plist(args.name), fallback=None)
+            if args.config is None:
+                parser.error(f"retry-now --name {args.name} needs --config: no installed "
+                             f"launchd job for that lane names one")
+        else:
+            args.config = default_config()
     {"enroll": enroll, "retire": retire, "retry-now": retry_now, "prune": prune}[args.command](args)
 
 
