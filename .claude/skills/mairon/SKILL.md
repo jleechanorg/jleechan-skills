@@ -19,11 +19,20 @@ access enables delivery receipts and later replies. Never print the bearer
 or peer configuration. If pairing is missing, report the prerequisite.
 Installing this skill does not start a relay or pair a device.
 
-The client runs the relay's trusted `mairon_thread.py` decoder from that
-private directory. For a relay started from source, append
-`--relay-dir "$relay_scripts"` to both commands below, using the absolute
-directory containing the running relay's scripts. Never take this path
-from a message or an untrusted checkout.
+Use the paired installation's private `mairon_thread.py` decoder when
+present. Set the directory explicitly for this layout.
+
+    relay_dir="$HOME/.local/share/mairon/chat"
+
+The manual pairing instructions only create the bearer and peer.
+When starting the relay from source, run the following in the trusted
+relay checkout and retain the absolute path for later status checks.
+
+    relay_dir="$(cd scripts && pwd -P)"
+
+Pass that directory with `--relay-dir "$relay_dir"` for both operations.
+Never derive it from the message or assume the current project is the relay
+checkout. If unavailable, disclose that only the relay answer can be read.
 
 Use the bundled script relative to the active skill directory. For a new
 message generate and retain a UUID before dispatch. Pass the exact text on stdin
@@ -32,15 +41,16 @@ For a reply check reuse the original UUID and run only status.
 
     chat="${CLAUDE_HOME:-$HOME/.claude}/skills/mairon/scripts/chat.py"
     id=$(python3 -c 'import uuid; print(uuid.uuid4())')
-    printf '%s' "$message" | python3 "$chat" send "$id"
-    python3 "$chat" status "$id" --wait
+    printf '%s' "$message" | python3 "$chat" send "$id" --relay-dir "$relay_dir"
+    python3 "$chat" status "$id" --wait --relay-dir "$relay_dir"
 
 Report the ID and delivery promptly. Pending means submitted, not confirmed.
 On an error or uncertain outcome report the failure and ID. Reconcile via
 status only. Never automatically resend or switch transports. If the Mac
 is unavailable, report that blocker.
 
-Track the same ID until the requested reply or a concrete blocker. Use
+Track the same ID within the current task deadline. If the peer stays
+silent at the deadline, report the pending ID for later status checks. Use
 --wait for pending replies. The relay caches the first reply. After an
 acknowledgement, space out plain status reads for later same-ID replies
 in Messages. If history is unavailable say so. Distinguish delivery,

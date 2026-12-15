@@ -1530,18 +1530,22 @@ class MaironMessageCliTests(unittest.TestCase):
             (0, 2, prefix + " | wrong sender"),
             (0, 1, f"MAIRON {OTHER_MESSAGE_ID} | unrelated"),
             (0, 1, prefix + " | ack"),
-            (0, 1, prefix + " | done"),
+            (0, 1, f"  MAIRON  {MESSAGE_ID.upper()} | done"),
         ]:
             row = db.execute("INSERT INTO message VALUES (?,?,?,NULL,?,'iMessage')",
                              (mine, mine, text, sender))
             db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
+        answer = f"MAIRON {MESSAGE_ID.upper()} | saved".encode()
+        body = b"NSString" + bytes(5) + bytes([len(answer)]) + answer
+        row = db.execute("INSERT INTO message VALUES (0,0,NULL,?,1,'iMessage')", (body,))
+        db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
         db.commit()
         self.invoke("send", "request")
         scripts = Path(__file__).resolve().parents[1] / "scripts"
         result, report = self.invoke("status", "", "--relay-dir", str(scripts))
         self.assertEqual(result, 0)
         self.assertEqual(report["delivery"], "confirmed")
-        self.assertEqual(report["replies"], ["ack", "done"])
+        self.assertEqual(report["replies"], ["ack", "done", "saved"])
 
 
 if __name__ == "__main__":

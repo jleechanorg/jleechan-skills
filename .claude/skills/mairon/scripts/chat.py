@@ -26,9 +26,9 @@ def receipts(identifier, relay_dir):
             FROM chat c JOIN chat_message_join j ON c.rowid=j.chat_id
             JOIN message m ON j.message_id=m.rowid LEFT JOIN handle h ON h.rowid=m.handle_id
             WHERE c.chat_identifier=? AND c.style=45 AND m.service='iMessage'
-            AND (m.is_from_me=1 OR h.id=?) AND (m.text LIKE ?
-                 OR instr(m.attributedBody, CAST(? AS BLOB))>0)
-            ORDER BY m.rowid""", (peer, peer, prefix + "%", prefix))
+            AND (m.is_from_me=1 OR h.id=?)
+            AND (instr(m.text, 'MAIRON')>0 OR instr(m.attributedBody, CAST('MAIRON' AS BLOB))>0)
+            ORDER BY m.rowid""", (peer, peer))
         for mine, confirmed, text, body in rows:
             text = (text or decoder["decode_attributed_body"](body) or "").strip()
             if mine:
@@ -53,6 +53,7 @@ def main():
     body = dict(op=args.op, id=identifier, lane="instinct")
     if args.op == "send":
         body["text"] = sys.stdin.read()
+        # Authority: /mairon <request> (bd-ugj6) requires a message. Only status polls.
         if not body["text"].strip() or args.wait:
             parser.error("send requires message text on stdin and no --wait")
     elif args.wait:
@@ -74,6 +75,7 @@ def main():
             if turn.get("not_sent") is True:
                 report["dispatch"] = "not sent"
             return 1
+        # Authority: bd-ugj6 requires delivery and replies correlated to this request.
         if (turn.get("id") != identifier or turn.get("lane") != body["lane"]
                 or turn.get("state") not in ("pending", "uncertain", "replied")
                 or (args.op == "send" and turn.get("text") != body["text"])):
