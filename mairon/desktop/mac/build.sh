@@ -84,7 +84,7 @@ PLIST
 SWIFT_TARGET="${MAIRON_SWIFT_TARGET:-$(uname -m)-apple-macosx13.0}"
 swiftc -O -parse-as-library -target "$SWIFT_TARGET" \
   -framework AppKit -framework UniformTypeIdentifiers -framework WebKit \
-  -o "$CONTENTS/MacOS/Mairon" "$SCRIPT_DIR/Mairon.swift"
+  -o "$CONTENTS/MacOS/Mairon" "$SCRIPT_DIR/Mairon.swift" "$SCRIPT_DIR/LinkHandoff.swift"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
