@@ -104,8 +104,8 @@ function ThreadAttachmentView({
 }
 
 const TURN_LABEL: Record<string, string> = {
-  pending: "Sent · awaiting reply",
-  uncertain: "Checking delivery",
+  pending: "Sent",
+  uncertain: "Delivery unconfirmed",
   replied: "Sent",
 };
 

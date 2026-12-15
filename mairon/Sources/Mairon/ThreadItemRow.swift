@@ -8,9 +8,6 @@ struct ThreadItemRow: View {
     var answered = false
     var quoteLoaded = false
     var onQuote: (String) -> Void = { _ in }
-    var onCheck: (UUID) -> Void = { _ in }
-
-    private var turnID: UUID? { item.turn?.id.flatMap(UUID.init(uuidString:)) }
 
     var body: some View {
         VStack(alignment: item.fromMe ? .trailing : .leading, spacing: 4) {
@@ -93,14 +90,7 @@ struct ThreadItemRow: View {
             case "pending":
                 Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
             case "uncertain":
-                HStack(spacing: 8) {
-                    Text("Delivery uncertain").font(.caption).foregroundStyle(.orange)
-                    if let turnID {
-                        Button("Check") { onCheck(turnID) }
-                            .font(.caption)
-                            .accessibilityIdentifier("lane-check-\(turnID.uuidString)")
-                    }
-                }
+                Text("Delivery uncertain").font(.caption).foregroundStyle(.orange)
             default: EmptyView()
             }
         }

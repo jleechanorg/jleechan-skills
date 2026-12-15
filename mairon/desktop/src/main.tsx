@@ -809,7 +809,7 @@ function App() {
       </aside>
       <main className="workspace">
         <div className="chatMount" hidden={page !== "Chat"}>
-          <Chat icon={icon.src} onStartTask={() => open("create")} />
+          <Chat icon={icon.src} />
         </div>
         {page !== "Chat" && (
           <div className="scroll">
@@ -830,6 +830,9 @@ function App() {
               </div>
               <div className="bar heading">
                 <h1>{brief ? "Catch up" : page}</h1>
+                {page === "Queue" && !brief && (
+                  <button className="primary" onClick={() => open("create")}>New task</button>
+                )}
                 {brief && (
                   <button className="neutral" onClick={() => catchUp(false)}>
                     <ArrowLeft size={15} />

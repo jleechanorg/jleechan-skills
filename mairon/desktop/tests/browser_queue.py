@@ -195,6 +195,7 @@ async def main():
             cmux={"config_state": "ready", "config_revision": 4, "workspaces": [authorized_workspace]},
         )
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_text("Build machine", exact=True).wait_for()
         assert await page.get_by_text("CMUX status · Needs attention", exact=True).count() == 1
         assert await page.get_by_text("Branch feature/synthetic", exact=False).count() == 1
@@ -209,6 +210,7 @@ async def main():
         context, page = await new_page(browser)
         state = await install_routes(page, jobs=[], cards=[])
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_role("button", name="Manage cmux workspace access").click()
         await page.get_by_label("cmux workspace ID").fill("00000000-0000-4000-8000-000000000002")
         await page.get_by_label("Workspace label").fill("Linux tools")
@@ -235,6 +237,7 @@ async def main():
                   "fail_get_calls": [2]},
         )
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_role("button", name="Manage cmux workspace access").click()
         first = {"id": "00000000-0000-4000-8000-000000000002", "label": "First"}
         second = {"id": "00000000-0000-4000-8000-000000000003", "label": "Second"}
@@ -260,6 +263,7 @@ async def main():
                   "conflict_get_calls": [2]},
         )
         await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
         await page.get_by_text("Build machine", exact=True).wait_for()
         await page.get_by_role("button", name="Refresh").click()
         await page.get_by_text("Workspace authorization changed during refresh", exact=False).wait_for()
@@ -312,7 +316,7 @@ async def main():
         assert await page.get_by_text("Running jobs could not be checked.").count() == 1
         await context.close()
 
-        # Chat stays a conversational destination. Starting a tracked task opens
+        # Chat has no task shortcut. Starting a tracked task from Queue opens
         # the existing worker/action form and accepts the same saved request ID on retry.
         context, page = await new_page(browser)
         failures = []
@@ -333,7 +337,9 @@ async def main():
         assert not await page.locator(".chatMount").is_visible()
         await page.reload()
         assert await chat.get_attribute("aria-current") == "page"
-        await page.get_by_role("button", name="Start tracked task").click()
+        assert await page.get_by_role("button", name="Start tracked task").count() == 0
+        await page.get_by_role("button", name="Queue", exact=True).click()
+        await page.get_by_role("button", name="New task").click()
         await page.get_by_role("heading", name="Start a tracked task").wait_for()
         await page.get_by_label("Worker").select_option("mac")
         await page.get_by_label("Action").select_option("recovery")
@@ -349,7 +355,9 @@ async def main():
         assert first["host"] == second["host"] == "mac"
         assert first["kind"] == second["kind"] == "recovery"
         assert not state["accepted_job"]["id"] == ""
-        assert await page.get_by_role("button", name="Start tracked task").count() == 1
+        await page.keyboard.press("Escape")
+        await page.get_by_role("button", name="Chat", exact=True).click()
+        assert await page.get_by_role("button", name="Start tracked task").count() == 0
         assert await page.locator("textarea.chat-composer__input").count() == 1
         await context.close()
 
