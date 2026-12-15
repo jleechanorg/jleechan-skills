@@ -25,6 +25,32 @@ class DefaultConfigTest(unittest.TestCase):
             self.assertEqual(round_cli.default_config(Path(tmp) / "missing.plist", fallback), fallback)
             plist.write_bytes(plistlib.dumps({"ProgramArguments": ["/bin/bash", "run.sh"]}))
             self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(b"<?xml version='1.0'?><plist><dict><key>Prog")
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(plistlib.dumps(["not", "a", "dict"]))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+            plist.write_bytes(plistlib.dumps({"ProgramArguments": "--config"}))
+            self.assertEqual(round_cli.default_config(plist, fallback), fallback)
+
+    def test_named_lane_retry_now_uses_that_lanes_config_or_refuses(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            agents = home / "Library/LaunchAgents"
+            agents.mkdir(parents=True)
+            lane_config = home / "agy.json"
+            lane_config.write_text(json.dumps({"state_dir": str(home / "missing"), "targets": []}))
+            with patch.object(round_cli, "HOME", home), \
+                    patch.object(round_cli, "default_config", wraps=round_cli.default_config) as dc, \
+                    patch.object(round_cli.subprocess, "run"):
+                with self.assertRaises(SystemExit):
+                    round_cli.main(["retry-now", "--repo", "base/project", "--pr", "12", "--kick",
+                                    "--name", "pr-owner-nudger-agy"])
+                (agents / "org.prw.pr-owner-nudger-agy.plist").write_bytes(plistlib.dumps(
+                    {"ProgramArguments": ["/bin/bash", "run.sh", "--config", str(lane_config)]}))
+                round_cli.main(["retry-now", "--repo", "base/project", "--pr", "12", "--kick",
+                                "--name", "pr-owner-nudger-agy"])
+            self.assertEqual(dc.call_args.args[0], agents / "org.prw.pr-owner-nudger-agy.plist")
 
 
 class RoundTest(unittest.TestCase):

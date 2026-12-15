@@ -17,6 +17,7 @@ import time
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_nudger_intake import Intake  # noqa: E402
@@ -48,10 +49,20 @@ def default_config(plist=LAUNCHD_PLIST, fallback=CONFIG):
     """
     try:
         with open(plist, "rb") as handle:
-            args = plistlib.load(handle).get("ProgramArguments", [])
-        return Path(args[args.index("--config") + 1])
-    except (OSError, ValueError, IndexError, plistlib.InvalidFileException):
+            job = plistlib.load(handle)
+        args = job.get("ProgramArguments", []) if isinstance(job, dict) else []
+        if not isinstance(args, list):
+            return fallback
+        config = args[args.index("--config") + 1]
+        return Path(config) if isinstance(config, str) else fallback
+    except (OSError, ValueError, IndexError, plistlib.InvalidFileException, ExpatError):
         return fallback
+
+
+def lane_plist(name):
+    """The launchd plist that the installed scheduler of lane ``name`` would use."""
+    label, _ = lane_targets(name)
+    return HOME / "Library/LaunchAgents" / f"{label}.plist"
 
 PROFILES = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "pr-owner-nudger/profiles"
 POLICY = Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "AGENTS.md"
@@ -524,13 +535,21 @@ def main(argv=None):
     prune_cmd.add_argument("--prune-closed-after-hours", type=float,
                            help="hours after close/merge before pruning (default: config or 0)")
     args = parser.parse_args(argv)
-    if args.config is None:
-        args.config = default_config()
     if args.command == "retry-now":
         try:
             lane_targets(args.name)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.config is None:
+        if args.command == "retry-now" and args.name != DEFAULT_NAME:
+            # Another lane has its own config and state; the shared default would mark the
+            # wrong lane's receipt due.
+            args.config = default_config(lane_plist(args.name), fallback=None)
+            if args.config is None:
+                parser.error(f"retry-now --name {args.name} needs --config: no installed "
+                             f"launchd job for that lane names one")
+        else:
+            args.config = default_config()
     {"enroll": enroll, "retire": retire, "retry-now": retry_now, "prune": prune}[args.command](args)
 
 
