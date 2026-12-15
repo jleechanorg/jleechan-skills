@@ -44,9 +44,16 @@ jobs:
           xcodebuild -version
           # The approved app projects are native-only. Do not hand the shared signing
           # credential to arbitrary user-authored build phases or remote dependencies.
-          if grep -Eq 'PBXShellScriptBuildPhase|PBXBuildRule|XCRemoteSwiftPackageReference|XCLocalSwiftPackageReference' "$PROJECT/project.pbxproj" ||
+          if grep -Eq 'PBXShellScriptBuildPhase|PBXBuildRule|XCRemoteSwiftPackageReference' "$PROJECT/project.pbxproj" ||
              grep -Eq '<ExecutionAction|shellScript=' "$PROJECT"/xcshareddata/xcschemes/*.xcscheme 2>/dev/null; then
             echo 'Unexpected executable build phase or remote dependency; release review required.' >&2
+            exit 1
+          fi
+          # MaironCore is the app's own checked-in Swift package at the project root.
+          # Permit only that same-project reference; any other local package needs release review.
+          if grep -E 'isa = XCLocalSwiftPackageReference' "$PROJECT/project.pbxproj" | \
+             grep -Ev 'isa = XCLocalSwiftPackageReference; relativePath = "\.";' > /dev/null; then
+            echo 'Unexpected local Swift package reference; release review required.' >&2
             exit 1
           fi
       - name: Archive, verify identity and upload internal-only
