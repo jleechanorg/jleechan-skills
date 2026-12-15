@@ -121,9 +121,10 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false, thread: Bool = false, uncertainTurn: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false, thread: Bool = false, uncertainTurn: Bool = false, extraEnv: [String: String] = [:]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        for (k, v) in extraEnv { app.launchEnvironment[k] = v }
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
         if chatLinks { app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1" }
@@ -495,6 +496,93 @@ final class ConversationUITests: XCTestCase {
         snap("thread-instinct-restored")
         chooseLane(app, "Linux orchestrator")
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
+    }
+
+    func testChatHeaderIsOneRowAndRecipientChooserStaysReachable() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let header = app.buttons["lane-recipient-header"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "no second header row above the recipient row")
+        snap("header-one-row")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
+    }
+
+    private func sendWithFixture(_ mode: String, _ text: String) -> XCUIApplication {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_SEND": mode])
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText(text)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5))
+        return app
+    }
+
+    func testKeyboardStaysUntilRelayAcceptThenDismisses() {
+        let app = sendWithFixture("accept", "kb accept check")
+        // Local enqueue alone must not dismiss: still up shortly after tap, before the fixture accept.
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "enqueue is not success")
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.keyboards.firstMatch)
+        waitForExpectations(timeout: 8)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb accept check")).count, 1)
+        snap("keyboard-dismissed-after-accept")
+    }
+
+    func testDefiniteNotSentRestoresDraftAndKeyboard() {
+        let app = sendWithFixture("notsent", "kb retry text")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let restored = NSPredicate(format: "value == %@", "kb retry text")
+        expectation(for: restored, evaluatedWith: input)
+        waitForExpectations(timeout: 8)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        snap("notsent-draft-restored")
+    }
+
+    func testUncertainSendKeepsOriginalAndDoesNotRestoreDuplicate() {
+        let app = sendWithFixture("uncertain", "kb uncertain text")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "uncertain")).firstMatch.waitForExistence(timeout: 8))
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertNotEqual(input.value as? String, "kb uncertain text")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb uncertain text")).count, 1)
+    }
+
+    func testReplyRendersAsThreadUnderParentNotAsQuote() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1"])
+        openTab(app, "Chat")
+        let child = app.descendants(matching: .any)["lane-thread-child"].firstMatch
+        if !child.waitForExistence(timeout: 8) { print("DEBUGTREE", app.debugDescription) }
+        XCTAssertTrue(child.exists)
+        XCTAssertTrue(app.staticTexts["Parent question"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].exists)
+        // Child sits directly under its parent, ahead of the earlier-created unrelated message.
+        let parent = app.staticTexts["Parent question"].firstMatch.frame
+        let kid = app.staticTexts["Child follow-up"].firstMatch.frame
+        let other = app.staticTexts["Unrelated later message"].firstMatch.frame
+        XCTAssertLessThan(parent.minY, kid.minY)
+        XCTAssertLessThan(kid.minY, other.minY)
+        XCTAssertGreaterThan(app.descendants(matching: .any)["lane-thread-child"].firstMatch.frame.minX, -1)
+        snap("reply-rendered-as-thread")
+    }
+
+    func testReplyActionSendsFlatAndKeepsAssociationOnLane() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept"])
+        openTab(app, "Chat")
+        let reply = app.buttons["reply-incoming"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        reply.tap()
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("answer in thread")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2)
+        snap("reply-sent-in-thread")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {

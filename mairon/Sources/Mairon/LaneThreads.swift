@@ -181,10 +181,7 @@ struct LaneThreads: View {
            let lane = selectedLane, lane.threadedReplies == true,
            message.revision == lane.revision, !id.isEmpty {
             Button {
-                let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
-                let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
-                selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
-                composerFocused = true
+                beginReply(message, incoming: incoming, id: id, lane: lane)
             } label: {
                 Label("Reply", systemImage: "arrowshape.turn.up.left").font(.caption)
             }
@@ -214,7 +211,7 @@ struct LaneThreads: View {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
         return [
             ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
-                     multipleAttachments: true, attachmentKinds: ["image", "video", "file"]),
+                     multipleAttachments: true, attachmentKinds: ["image", "video", "file"], threadedReplies: true),
             ChatLane(id: "mac", name: "Mac orchestrator", kind: "orchestrator", online: true, attachments: true,
                      multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
@@ -435,6 +432,10 @@ struct LaneThreads: View {
             }
             .navigationTitle("Chat")
             .navigationBarTitleDisplayModeIfAvailable()
+            #if os(iOS)
+            // One header row: the recipient header below already opens the recipient chooser.
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     Button("Lanes", systemImage: "person.2") { chooseLane = true }
@@ -564,10 +565,12 @@ struct LaneThreads: View {
             .environment(\.openURL, linkOpener)
             .id(item.guid)
         }
-        ForEach(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }) { message in
+        let shownLocalIDs = Set(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }.map(\.id))
+        ForEach(threadLayout.filter { shownLocalIDs.contains($0.message.id) }, id: \.message.id) { entry in
+            let message = entry.message
             let visibility = Self.threadVisibility(message, by: threadStore)
-            messageRow(message, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                       showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
                 .id(message.id)
         }
     }
@@ -738,9 +741,9 @@ struct LaneThreads: View {
                     if showsThread {
                         threadRows(proxy)
                     } else {
-                        ForEach(messages) { message in
-                            messageRow(message)
-                                .id(message.id)
+                        ForEach(threadLayout, id: \.message.id) { entry in
+                            threadedRow(entry)
+                                .id(entry.message.id)
                         }
                     }
                     Color.clear.frame(height: 1).id("lane-bottom")
@@ -764,11 +767,91 @@ struct LaneThreads: View {
         }
     }
 
+    /// In-app threading only. Replies are tracked by relay message ID and sent as ordinary flat messages.
+    private struct ThreadEntry { let message: LaneMessage; let depth: Int; let replyCount: Int }
+
+    private func threadParent(of message: LaneMessage, in all: [LaneMessage]) -> LaneMessage? {
+        guard let target = message.inReplyTo?.target, target.lane == message.laneID else { return nil }
+        return all.first { other in
+            other.id != message.id && other.laneID == message.laneID
+                && (target.kind == "message_id" ? other.messageID == target.id : other.replyID == target.id)
+        }
+    }
+
+    private var threadLayout: [ThreadEntry] {
+        let all = messages
+        var children: [UUID: [LaneMessage]] = [:]
+        var roots: [LaneMessage] = []
+        for message in all {
+            if let parent = threadParent(of: message, in: all) { children[parent.id, default: []].append(message) }
+            else { roots.append(message) }
+        }
+        var result: [ThreadEntry] = []
+        var seen = Set<UUID>()
+        func walk(_ message: LaneMessage, _ depth: Int) {
+            guard seen.insert(message.id).inserted else { return }
+            let kids = children[message.id] ?? []
+            result.append(ThreadEntry(message: message, depth: depth, replyCount: kids.count))
+            for kid in kids { walk(kid, min(depth + 1, 3)) }
+        }
+        for root in roots { walk(root, 0) }
+        for message in all where !seen.contains(message.id) { walk(message, 0) }
+        return result
+    }
+
+    @ViewBuilder private func threadedRow(_ entry: ThreadEntry, showOutgoing: Bool = true, showAnswer: Bool = true,
+                                          showReplyQuote: Bool = true) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            messageRow(entry.message, showOutgoing: showOutgoing, showAnswer: showAnswer,
+                       showReplyQuote: showReplyQuote, threaded: entry.depth > 0)
+            if entry.replyCount > 0 {
+                Label("\(entry.replyCount) \(entry.replyCount == 1 ? "reply" : "replies") in thread",
+                      systemImage: "arrow.turn.down.right")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("lane-thread-count")
+            }
+        }
+        .padding(.leading, CGFloat(entry.depth) * 16)
+        .overlay(alignment: .leading) {
+            if entry.depth > 0 {
+                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.45)).frame(width: 2)
+                    .padding(.leading, CGFloat(entry.depth - 1) * 16 + 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(entry.depth > 0 ? "lane-thread-child" : "lane-thread-root")
+    }
+
+    @ViewBuilder private func replyMenuItem(_ message: LaneMessage, incoming: Bool) -> some View {
+        if let id = incoming ? message.replyID : message.messageID,
+           let lane = selectedLane, lane.threadedReplies == true,
+           message.revision == lane.revision, !id.isEmpty {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { beginReply(message, incoming: incoming, id: id, lane: lane) }
+        }
+    }
+
+    private func copyText(_ value: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
+    }
+
+    private func beginReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) {
+        let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
+        let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
+        selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
+        composerFocused = true
+    }
+
     @ViewBuilder private func messageRow(_ message: LaneMessage, showOutgoing: Bool = true,
-                                         showAnswer: Bool = true, showReplyQuote: Bool = true) -> some View {
+                                         showAnswer: Bool = true, showReplyQuote: Bool = true,
+                                         threaded: Bool = false) -> some View {
         if showOutgoing && message.outgoingRetracted != true {
             VStack(alignment: .trailing, spacing: 4) {
-                if let quoted = message.inReplyTo {
+                if let quoted = message.inReplyTo, !threaded {
                     Label(quoted.label, systemImage: "arrow.turn.up.left")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -799,6 +882,10 @@ struct LaneThreads: View {
                 replyButton(message, incoming: false)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .contextMenu {
+                replyMenuItem(message, incoming: false)
+                if !message.text.isEmpty { Button("Copy message", systemImage: "doc.on.doc") { copyText(message.text) } }
+            }
         }
 
         if showAnswer && message.hasCachedAnswer {
@@ -829,6 +916,10 @@ struct LaneThreads: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4).padding(.trailing, 36)
+            .contextMenu {
+                replyMenuItem(message, incoming: true)
+                if let reply = message.reply, !reply.isEmpty { Button("Copy message", systemImage: "doc.on.doc") { copyText(reply) } }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
 
@@ -979,6 +1070,21 @@ struct LaneThreads: View {
                     restoreThread()
                     outgoingFixtureStep = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".step")
                     outgoingFixtureSends = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".sends")
+                }
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_REPLY_THREAD"] == "1" {
+                    let target = ChatReplyTarget(lane: "instinct", kind: "reply_id", id: "fixture-reply-1")
+                    messagesByLane["instinct"] = [
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Parent question", createdAt: Date(timeIntervalSinceNow: -60),
+                                    delivery: .replied, reply: "Parent answer", replyMedia: [],
+                                    messageID: "fixture-msg-1", replyID: "fixture-reply-1"),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Unrelated later message", createdAt: Date(timeIntervalSinceNow: -40),
+                                    delivery: .replied, reply: "Unrelated answer", replyMedia: [],
+                                    messageID: "fixture-msg-2", replyID: "fixture-reply-2"),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Child follow-up", createdAt: Date(timeIntervalSinceNow: -20),
+                                    delivery: .waiting, reply: nil, replyMedia: [],
+                                    messageID: "fixture-msg-3", replyID: nil,
+                                    inReplyTo: ReplyDraft(target: target, label: "Parent answer", revision: nil))
+                    ]
                 }
                 if Self.chatLinkFixture {
                     messagesByLane["instinct"] = [LaneMessage(
@@ -1218,8 +1324,7 @@ struct LaneThreads: View {
             composerFocused = false
             return
         }
-        // Preserve an open keyboard without opening it for a picker-only send.
-        if !text.isEmpty { composerFocused = true }
+        // The keyboard stays up until the relay accepts the send; see send(_:).
         if lane.online { flushQueuedMessages() }
     }
 
@@ -1252,8 +1357,24 @@ struct LaneThreads: View {
         }
     }
 
+    /// A definite not-sent failure puts the text back in an empty composer with the keyboard open.
+    private func recoverFailedSend(_ item: LaneMessage) {
+        guard item.laneID == selectedLaneID, draft.isEmpty, item.files.isEmpty, !item.text.isEmpty else { return }
+        draft = item.text
+        composerFocused = true
+    }
+
+    /// Handler fixture only (never a real relay): MAIRON_UI_FIXTURE_SEND = accept | notsent | uncertain.
+    private static var fixtureSendMode: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        return uiFixtureLanes == nil ? nil : ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SEND"]
+        #else
+        return nil
+        #endif
+    }
+
     private func flushQueuedMessages() {
-        guard let client else { return }
+        guard client != nil || Self.fixtureSendMode != nil else { return }
         for lane in lanes where lane.online {
             let laneMessages = messagesByLane[lane.id] ?? loadMessages(laneID: lane.id)
             if messagesByLane[lane.id] == nil {
@@ -1272,7 +1393,7 @@ struct LaneThreads: View {
         }
     }
 
-    private func send(_ item: LaneMessage, using client: InstinctChatClient,
+    private func send(_ item: LaneMessage, using client: InstinctChatClient?,
                       expectedOrigin: String, laneName: String) {
         let task = Task {
             defer {
@@ -1326,11 +1447,32 @@ struct LaneThreads: View {
                     $0.statusNote = "Uploading \(item.fileSummary)…"
                 }
             }
+            #if MAIRON_UI_TEST_FIXTURES
+            if let mode = Self.fixtureSendMode {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                update(item.id, laneID: item.laneID) {
+                    switch mode {
+                    case "accept": $0.delivery = .waiting
+                    case "uncertain":
+                        $0.delivery = .uncertain
+                        $0.statusNote = "Delivery uncertain. Check status before retrying."
+                    default:
+                        $0.delivery = .failed
+                        $0.statusNote = "Recipient or request changed. Review the destination before sending."
+                    }
+                }
+                if mode == "accept", item.laneID == selectedLaneID { composerFocused = false }
+                if mode == "notsent" { recoverFailedSend(item) }
+                return
+            }
+            #endif
+            guard let client else { return }
             do {
                 let turn = try await client.send(id: item.id, text: item.text,
                                                  lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
+                if item.laneID == selectedLaneID { composerFocused = false }
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
@@ -1340,6 +1482,7 @@ struct LaneThreads: View {
                     $0.delivery = .failed
                     $0.statusNote = "Recipient or request changed. Review the destination before sending."
                 }
+                recoverFailedSend(item)
             } catch InstinctClientError.notSent {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
@@ -1353,6 +1496,7 @@ struct LaneThreads: View {
                     $0.delivery = .failed
                     $0.statusNote = item.inReplyTo == nil ? "This assistant does not support this attachment. Nothing was sent." : "This recipient can’t accept that reply. Nothing was sent."
                 }
+                recoverFailedSend(item)
             } catch {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {

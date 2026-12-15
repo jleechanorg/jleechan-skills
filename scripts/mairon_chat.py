@@ -862,7 +862,8 @@ def create_handler(
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
         multiple_attachments = False
-        threaded_replies = False
+        # iMessage lane: in-app reply association by message ID (flat delivery, never native threads).
+        threaded_replies = lane["kind"] == "imessage"
         busy = False
         attachment_kinds = ["image", "video", "file"] if attachments else []
         try:
@@ -1134,15 +1135,12 @@ def create_handler(
                     lane = destinations.lane(lane_id)
                     # The installed imsg send interface has one --file and no parent GUID.
                     # Refuse the whole turn before staging files or invoking Messages.
-                    if lane["kind"] == "imessage" and (reply_to is not None or len(uploads) > 1):
-                        reason = (
-                            "The current Mac sender cannot send native threaded replies."
-                            if reply_to is not None else
-                            "The current Mac sender accepts only one attachment per message."
-                        )
+                    # reply_to on the iMessage lane is an in-app association by relay message ID only.
+                    # The text still goes out as a flat iMessage; no native thread is claimed or created.
+                    if lane["kind"] == "imessage" and len(uploads) > 1:
                         return self.respond(
-                            422, {"error": reason, "not_sent": True,
-                                  "id": identifier, "lane": lane_id},
+                            422, {"error": "The current Mac sender accepts only one attachment per message.",
+                                  "not_sent": True, "id": identifier, "lane": lane_id},
                         )
                     if reply_to is not None:
                         originals = [
@@ -1401,7 +1399,7 @@ def create_handler(
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
                         }
                         item["upload"] = signature
-                        item["reply_to"] = None
+                        item["reply_to"] = reply_to
                         ledger[turn_key] = item
                         store.commit(turn_key, ledger)
                         available = ", ".join(
