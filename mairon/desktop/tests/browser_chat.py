@@ -597,7 +597,10 @@ async def run_thread():
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        await page.route("**/v1/**", route)
+        async def route_primary(request):
+            await route(request, receive_deltas=True)
+
+        await page.route("**/v1/**", route_primary)
         await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
         items = page.get_by_test_id("thread-item")
