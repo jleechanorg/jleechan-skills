@@ -433,14 +433,10 @@ public struct ThreadBackoff: Sendable, Equatable {
 }
 
 extension ThreadItem {
-    /// A request an agent relayed through Messages: the standard `MAIRON <uuid>` header block.
-    /// Not a Mairon-originated turn and not typed by the owner, so the thread collapses it by default.
+    /// A request the relay positively identified from the local turn ledger (origin "agent-request").
+    /// Text shape alone never collapses a row: owner-typed copies and unknown legacy rows stay visible.
     public var isAgentRequest: Bool {
-        guard origin == "external", !retracted, let text, !text.isEmpty else { return false }
-        let first = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-        let parts = first.trimmingCharacters(in: .whitespaces).split(separator: " ")
-        guard parts.count == 2, parts[0] == "MAIRON", parts[1].count == 36 else { return false }
-        return parts[1].allSatisfy { $0.isHexDigit || $0 == "-" }
+        origin == "agent-request" && !retracted && text?.isEmpty == false
     }
 
     /// The last paragraph of an agent request, which is the actual ask after the standard boilerplate.

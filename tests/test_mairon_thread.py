@@ -242,6 +242,27 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_wrapped_request_for_another_lane_is_positively_identified(self):
+        t3 = "33333333-3333-4333-8333-333333333333"
+        wrapper = HEADER.format(id=t3) + "\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"
+        self.ledger["dot-default:" + t3] = {
+            "id": t3, "lane": "dot-default", "text": "Synthetic agent ask", "reply": None,
+            "media": [], "state": "pending", "lane_config": {"kind": "imessage", "endpoint": None},
+        }
+        self.chat.msg(wrapper, me=True)
+        self.chat.msg(wrapper, me=True)
+        self.chat.msg(f"MAIRON {t3} | the agent answer")
+        self.serve()
+        items = self.thread()["items"]
+        self.assertEqual(sorted(i["origin"] for i in items), ["agent-request", "external", "external"])
+        confirmed = next(i for i in items if i["origin"] == "agent-request")
+        self.assertEqual(confirmed["text"], wrapper, "collapsed rows keep their full text")
+        copies = [i for i in items if i["origin"] == "external" and i["text"] == wrapper]
+        self.assertEqual(len(copies), 1, "the identical unprovenanced copy stays visible and unstripped")
+        answer = items[-1]
+        self.assertEqual(answer["origin"], "external")
+        self.assertTrue(answer["text"].startswith(f"MAIRON {t3} |"), "direct answer stays visible and unstripped")
+
     def test_unknown_header_and_retried_send_stay_external_and_unstripped(self):
         self.turn(T1, "hi")
         self.header_row(T1)

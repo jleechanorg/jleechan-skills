@@ -616,16 +616,36 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Typed directly in Messages"].firstMatch.exists, "owner messages stay visible")
         XCTAssertTrue(app.staticTexts["Question sent by Mairon"].firstMatch.exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists,
-                       "boilerplate hidden while collapsed")
-        XCTAssertTrue(app.staticTexts["Synthetic agent ask"].firstMatch.exists, "one-line preview of the actual ask")
+        XCTAssertTrue(app.staticTexts["Answer from Instinct"].firstMatch.exists, "direct answers stay visible")
+        XCTAssertFalse(app.buttons["thread-agent-request-toggle-fx-owner-copy"].exists,
+                       "identical owner-typed copy gets no collapse control")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists,
+                      "unprovenanced copy keeps its full text visible")
+        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].exists,
+                       "confirmed agent request body hidden while collapsed")
         snap("agent-request-collapsed")
         toggle.tap()
         XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.waitForExistence(timeout: 5))
         snap("agent-request-expanded")
         app.buttons["thread-agent-request-toggle-fx-agent-request"].tap()
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "destinations:")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-request"].exists)
+    }
+
+    func testAgentRequestToggleReachableAfterScrollingLongRequest() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_THREAD": "agent-long"])
+        openTab(app, "Chat")
+        let toggle = app.buttons["thread-agent-request-toggle-fx-agent-long"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-long"].waitForExistence(timeout: 5))
+        var tries = 0
+        while !toggle.isHittable, tries < 10 {
+            app.swipeDown()
+            tries += 1
+        }
+        XCTAssertTrue(toggle.isHittable, "toggle stays reachable after scrolling the expanded long request")
+        toggle.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["thread-agent-request-body-fx-agent-long"].exists)
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {

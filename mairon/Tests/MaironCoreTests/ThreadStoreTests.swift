@@ -507,16 +507,16 @@ final class ThreadStoreTests: XCTestCase {
         try await relay.sync(&store, limit: 100, catchUpLimit: 100)
         XCTAssertEqual(store.items.map(\.guid), relay.allItems().map(\.guid))
     }
-    func testAgentRequestsAreRecognisedOnlyForExternalMaironHeaderBlocks() {
+    func testAgentRequestsAreRecognisedByRelayProvenanceOnly() {
         let header = "MAIRON 11111111-2222-4333-8444-555555555555"
         let body = header + "\nAutonomy rules: https://example.invalid/rules\n\nConfigured destinations: mac.\n\nSynthetic agent ask"
-        let request = item("a", 1, text: body, fromMe: true)
-        XCTAssertTrue(request.isAgentRequest)
-        XCTAssertEqual(request.agentRequestPreview, "Synthetic agent ask")
-        XCTAssertFalse(item("b", 2, text: "Typed directly in Messages", fromMe: true).isAgentRequest)
+        let confirmed = item("a", 1, text: body, fromMe: true, origin: "agent-request")
+        XCTAssertTrue(confirmed.isAgentRequest)
+        XCTAssertEqual(confirmed.agentRequestPreview, "Synthetic agent ask")
+        XCTAssertFalse(item("b", 2, text: body, fromMe: true).isAgentRequest,
+                       "identical text without relay provenance (owner-typed or legacy) stays visible")
         XCTAssertFalse(item("c", 3, text: body, fromMe: true, origin: "mairon").isAgentRequest, "Mairon turns are never collapsed")
-        XCTAssertFalse(item("d", 4, text: "MAIRON not-a-uuid\nbody").isAgentRequest)
-        XCTAssertFalse(item("e", 5, text: "Quote: " + header).isAgentRequest)
+        XCTAssertFalse(item("d", 4, text: "Typed directly in Messages").isAgentRequest)
     }
 
 }

@@ -257,7 +257,7 @@ struct LaneThreads: View {
             }
         }
         #endif
-        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
+        return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain", includeLong: fixture == "agent-long") }
     }
 
     // Disposable, explicitly flagged XCUITest transport. It never creates a network client.
@@ -1640,6 +1640,9 @@ private enum UIFixtureThread {
 
     private static let latest = [
         ThreadItem(guid: "fx-agent-request", ts: base + 9_000, fromMe: true,
+                   text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask", origin: "agent-request"),
+        // Identical text with no relay provenance: an owner-typed copy or legacy row. Never collapsed.
+        ThreadItem(guid: "fx-owner-copy", ts: base + 9_500, fromMe: true,
                    text: "MAIRON 11111111-2222-4333-8444-555555555555\nAutonomy rules: https://example.invalid/rules\nReply with exactly one first line: MAIRON 11111111-2222-4333-8444-555555555555 | <your reply>\n\nConfigured destinations: mac (Mac orchestrator).\n\nSynthetic agent ask"),
         ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
@@ -1663,7 +1666,14 @@ private enum UIFixtureThread {
         origin: "mairon", turn: ThreadTurnRef(id: "0a1b2c3d-0000-4000-8000-000000000002", state: "uncertain")
     )
 
-    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool) -> ThreadPage {
+    private static let longAgentRequest = ThreadItem(
+        guid: "fx-agent-long", ts: base + 17_000, fromMe: true,
+        text: "MAIRON 33333333-3333-4333-8333-333333333333\n" + (1...40).map { "Boilerplate line \($0)" }.joined(separator: "\n")
+            + "\n\nLong synthetic agent ask",
+        origin: "agent-request"
+    )
+
+    static func serve(_ request: ThreadRequest, includeLinks: Bool, includeUncertain: Bool, includeLong: Bool = false) -> ThreadPage {
         let top = "v3:20:0000000000000000"
         switch request.kind {
         case .before:
@@ -1671,7 +1681,7 @@ private enum UIFixtureThread {
         case .after:
             return ThreadPage(items: [], nextAfter: top, epoch: "fixture")
         case .newest, .anchor:
-            let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : [])
+            let items = latest + (includeLinks ? linkRows : []) + (includeUncertain ? [uncertain] : []) + (includeLong ? [longAgentRequest] : [])
             return ThreadPage(items: items, nextAfter: top, prevBefore: "v3:10:0000000000000000",
                               hasEarlier: true, epoch: "fixture")
         }

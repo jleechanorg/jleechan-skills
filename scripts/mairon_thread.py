@@ -179,14 +179,19 @@ def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
     header_of, reply_of, answers = {}, {}, {}
     for key, turn in ledger.items():
-        if not key.startswith("instinct:") or not isinstance(turn, dict):
+        if not isinstance(turn, dict) or ":" not in key:
             continue
-        uuid = key[len("instinct:") :]
+        lane, uuid = key.split(":", 1)
+        # Headers map for every lane's turn: a wrapped request routed to another
+        # destination is still positively identified as system-sent. Replies and
+        # answers stay instinct-only.
         headers = index.headers.get(uuid, [])
         stored = turn.get("message_guid")
         pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
         if pick:
             header_of[pick[1]] = uuid
+        if lane != "instinct":
+            continue
         replies = index.replies.get(uuid, [])
         stored = turn.get("reply_guid")
         pick = next((r for r in replies if r[1] == stored), None) or min(replies, default=None)
@@ -229,6 +234,12 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
             item["attachments"] = item["attachments"] + follow.get(guid, [])
             item["turn"] = {"id": uuid, "state": turn.get("state"), "answers": None}
             updates.setdefault("instinct:" + uuid, {})["message_guid"] = guid
+        elif uuid and row["from_me"]:
+            # Wrapped request routed to another lane, positively identified by the local
+            # turn ledger (correlate only maps headers of ledger-known turn ids). Text
+            # shape alone never sets this: owner-typed copies and unknown legacy rows
+            # keep origin "external" and stay fully visible.
+            item["origin"] = "agent-request"
         elif reply_uuid and not row["from_me"] and row["peer"] and ("instinct:" + reply_uuid) in ledger:
             turn = ledger["instinct:" + reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
