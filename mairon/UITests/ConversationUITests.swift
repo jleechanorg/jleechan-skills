@@ -314,6 +314,53 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(label(app, "supervisor-submit-status").contains("HTTPS origin"))
     }
 
+    func testRelayDowngradeKeepsLatestSyncedConversation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "relay-downgrade"
+        app.launch()
+        openTab(app, "Chat")
+        let latest = app.staticTexts["Latest synced fixture reply"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 10), "The initial canonical history must render")
+        snap("before-relay-downgrade")
+        let disappears = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: latest)
+        let outcome = XCTWaiter.wait(for: [disappears], timeout: 16)
+        snap("after-relay-downgrade")
+        XCTAssertEqual(outcome, .timedOut, "An unsupported history response must not drop already-synced rows and fall back to old local turns")
+    }
+
+    func testThreadRecoversAfterOneUnsupportedPollAndCanPageEarlier() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "relay-recovers"
+        app.launch()
+        openTab(app, "Chat")
+        let cached = app.staticTexts["Latest cached fixture reply"]
+        let warning = app.descendants(matching: .any)["thread-stale-banner"].firstMatch
+        let recovered = app.staticTexts.matching(NSPredicate(format: "label == %@", "Recovered fixture reply"))
+        XCTAssertTrue(cached.waitForExistence(timeout: 8))
+        XCTAssertTrue(warning.waitForExistence(timeout: 13), "The one-shot failure must visibly mark history stale")
+        XCTAssertTrue(cached.exists, "The last synced reply must remain while the relay is unavailable")
+        XCTAssertEqual(recovered.count, 0)
+        snap("history-recovery-warning")
+        XCTAssertTrue(recovered.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(cached.exists)
+        XCTAssertEqual(recovered.count, 1)
+        XCTAssertFalse(warning.exists)
+        snap("history-recovery-current")
+        let earlier = app.buttons["thread-load-earlier"]
+        XCTAssertTrue(earlier.exists)
+        earlier.tap()
+        XCTAssertTrue(app.staticTexts["Earlier fixture reply"].waitForExistence(timeout: 5))
+        XCTAssertEqual(recovered.count, 1)
+        snap("history-recovery-earlier")
+    }
+
     func testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
