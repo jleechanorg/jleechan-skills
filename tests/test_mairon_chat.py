@@ -834,48 +834,60 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(response["not_sent"])
         self.assertEqual(len(plain.calls), before + 1)  # one capability ping, no send
 
-    def test_mac_sender_rejects_mixed_and_native_replies_without_downgrade(self):
+    def test_mac_sender_rejects_multi_attachments_without_downgrade(self):
         code, result = self.post({"op": "lanes"})
-        self.assertEqual(code, 200)
         lane = next(item for item in result["lanes"] if item["id"] == "instinct")
         self.assertTrue(lane["attachments"])
         self.assertFalse(lane["multiple_attachments"])
-        self.assertFalse(lane["threaded_replies"])
         files = [
             {"name": "photo.png", "kind": "image", "data": "YQ=="},
             {"name": "clip.mp4", "kind": "video", "data": "Yg=="},
         ]
-        target = {"lane": "instinct", "kind": "reply_id", "id": "original-guid"}
-        for identifier, payload in zip(UPLOAD_IDS, [
-            {"attachments": files}, {"reply_to": target},
-            {"reply_to": target, "attachments": files},
-            {"reply_to": target, "attachment": files[0]},
-        ]):
-            with self.subTest(identifier=identifier):
-                request = {"op": "send", "lane": "instinct", "id": identifier,
-                           "revision": lane["revision"], "text": "Follow up", **payload}
-                for _ in range(2):
-                    code, result = self.post(request)
-                    self.assertEqual(code, 422, result)
-                    self.assertTrue(result["not_sent"])
-                    self.assertEqual((result["lane"], result["id"]), ("instinct", identifier))
-                    self.assertIn("Mac sender", result["error"])
-                    self.assertIn("replies" if "reply_to" in payload else "attachment", result["error"])
+        request = {"op": "send", "lane": "instinct", "id": UPLOAD_IDS[0],
+                   "revision": lane["revision"], "text": "Follow up", "attachments": files}
+        for _ in range(2):
+            code, result = self.post(request)
+            self.assertEqual(code, 422, result)
+            self.assertTrue(result["not_sent"])
+            self.assertIn("one attachment", result["error"])
         self.assertFalse(self.runner.sent)
-        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
 
-    def test_instinct_reply_to_is_rejected_without_native_support(self):
-        code, response = self.post({
-            "op": "send", "lane": "instinct", "id": UPLOAD_IDS[4], "text": "follow up",
-            "reply_to": {
-                "lane": "instinct", "kind": "reply_id", "id": "server-issued-id",
-            },
-        })
-        self.assertEqual(code, 422)
-        self.assertTrue(response["not_sent"])
-        self.assertEqual(response["id"], UPLOAD_IDS[4])
+    def test_instinct_reply_association_is_in_app_by_id_and_sent_flat(self):
+        # Reply on the iMessage lane is an in-app association only: no native thread is claimed,
+        # the text goes out as an ordinary flat message, and IDs are stable and lane-scoped.
+        code, result = self.post({"op": "lanes"})
+        lane = next(item for item in result["lanes"] if item["id"] == "instinct")
+        self.assertTrue(lane["threaded_replies"])
+        target = {"lane": "instinct", "kind": "message_id", "id": "unknown-id"}
+        code, refused = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[4],
+                                   "text": "follow up", "reply_to": target})
+        self.assertEqual(code, 409, refused)
+        self.assertTrue(refused["not_sent"])
         self.assertEqual(self.runner.sent, [])
-        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
+        code, first = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
+        self.assertEqual(code, 200)
+        self.assertEqual(first["message_id"], MESSAGE_ID)
+        self.assertNotIn("reply_id", first)
+        before = len(self.runner.sent)
+        target = {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID}
+        for _ in range(2):  # idempotent retry never sends twice
+            code, second = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[4],
+                                      "text": "follow up", "reply_to": target})
+            self.assertEqual(code, 200, second)
+        self.assertEqual(len(self.runner.sent), before + 1)
+        self.assertIn("follow up", self.runner.sent[-1])
+        self.assertNotIn("reply_to", second)
+        self.assertEqual(second["message_id"], UPLOAD_IDS[4])
+        self.runner.reply_ready = True
+        code, answered = self.post({"op": "status", "id": MESSAGE_ID})
+        self.assertEqual(answered["reply_id"], MESSAGE_ID + ":reply")
+        code, third = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[3], "text": "again",
+                                 "reply_to": {"lane": "instinct", "kind": "reply_id",
+                                              "id": MESSAGE_ID + ":reply"}})
+        self.assertEqual(code, 200, third)
+        code, other = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[2], "text": "x",
+                                 "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
+        self.assertEqual(code, 409)
 
     def test_reply_to_rejects_ambiguous_ids_and_changed_destination(self):
         state = Path(self.tmp.name)
