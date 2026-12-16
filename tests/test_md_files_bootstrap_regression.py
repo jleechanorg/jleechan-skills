@@ -304,7 +304,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
                 home = tempfile.mkdtemp(prefix=f"md_bootstrap_spec_{hash(spec) & 0xffff:04x}_")
                 try:
                     codex_dir = f"{home}/{spec}"
-                    claude_dir = f"{home}/claude"
+                    claude_dir = f"{home}/claude-{spec}"
                     os.makedirs(codex_dir)
                     os.makedirs(claude_dir)
                     with open(f"{codex_dir}/AGENTS.md", "w") as f:
@@ -323,7 +323,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
                     )
 
                     ad = open(f"{claude_dir}/CLAUDE.md").read()
-                    target = f"@{claude_dir}/SHARED.md"
+                    target = f"@{claude_dir}/SHARED.md".replace(" ", r"\ ")
                     self.assertIn(
                         target, ad,
                         f"spec={spec!r}: rewired import {target!r} not found in adapter",
@@ -345,6 +345,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             os.makedirs(md)
             open(f"{md}/AGENTS.shared.md", "w").write("# clean\n")
             open(f"{md}/CLAUDE.adapter.md", "w").write("# clean\n")
+            open(f"{md}/CODEX.adapter.md", "w").write("# clean\n")
             r = _run(self.scan, env={}, cwd=tmp)
             self.assertEqual(r.returncode, 0, f"scan failed: {r.stderr}")
             self.assertIn("portable: clean", r.stdout)
@@ -360,6 +361,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             os.makedirs(md)
             open(f"{md}/AGENTS.shared.md", "w").write("# /Users/john/foo\n")
             open(f"{md}/CLAUDE.adapter.md", "w").write("# clean\n")
+            open(f"{md}/CODEX.adapter.md", "w").write("# clean\n")
             r = _run(self.scan, env={}, cwd=tmp)
             self.assertNotEqual(r.returncode, 0, "scan on HIT must exit non-zero")
             self.assertIn("HIT", r.stdout + r.stderr)
@@ -887,6 +889,16 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_local_rules_can_exhaust_the_combined_budget_before_install(self):
+        for directory in (self.claude / "rules", self.gemini / "config/rules"):
+            with self.subTest(directory=directory):
+                directory.mkdir(parents=True)
+                rule = directory / "local.md"
+                rule.write_text("---\ntrigger: always_on\n---\n" + "x\n" * 195)
+                self.assertNotEqual(self.install().returncode, 0)
+                self.assertFalse((self.codex / "AGENTS.md").exists())
+                rule.write_text("")
+
     def test_refuses_to_overwrite_minimal_profile(self):
         isolated = Path(self.home) / ".codex/codexa"
         isolated.mkdir(parents=True)
@@ -899,10 +911,10 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
     def test_custom_homes_preserve_override_and_idempotent_files(self):
         override = self.codex / "AGENTS.override.md"
         self.codex.mkdir(parents=True)
-        override.write_text("local Codex override\n")
+        override.write_text("local Codex override ~/.claude/SHARED.md\n")
         first = self.install()
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(override.read_text(), "local Codex override\n")
+        self.assertEqual(override.read_text(), "local Codex override ~/.claude/SHARED.md\n")
         targets = (self.codex / "AGENTS.md", self.claude / "SHARED.md", self.claude / "CLAUDE.md")
         mtimes = [path.stat().st_mtime_ns for path in targets]
         second = self.install()

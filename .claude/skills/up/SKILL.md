@@ -122,6 +122,7 @@ The checker uses Python 3.10+ and PyYAML for rule frontmatter. Extra imports and
 2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check`
    before edits. For shared changes review the marked Codex and Gemini targets
    and Pi link before running the same command without `--check` to regenerate.
+   The final audit can report independent profile failures after successful writes.
    Do not replace unrelated adapter content or assume the active override changed.
 3. Keep each CLI's combined shared startup Markdown **under 200 lines** (the
    stricter local rule). Count imports where expanded and all always-on layers

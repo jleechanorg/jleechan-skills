@@ -57,19 +57,21 @@ def sync() -> None:
     # Stage both projections before writing. Preserve local adapters and existing Pi files.
     if CODEX_PATH.resolve() == CODEXA_PATH.resolve():
         raise ValueError("cannot sync full policy into the isolated profile")
-    shared = SHARED_PATH.read_text(encoding="utf-8")
+    shared = SHARED_PATH.read_bytes().decode("utf-8")
     if not shared.strip() or BEGIN_MARKER in shared or END_MARKER in shared:
         raise ValueError("expected nonempty, unmarked shared source")
     staged = {}
+    originals = {}
     for path in (CODEX_PATH, GEMINI_PATH):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"expected regular file: {path}")
-        original = path.read_text(encoding="utf-8")
+        original = path.read_bytes().decode("utf-8")
         updated = project(original, shared)
         if count_lines(updated) >= MAX_LINES or (path == GEMINI_PATH and len(updated.encode()) >= 24000):
             raise ValueError(f"projection over budget: {path}")
         if updated != original:
             staged[path] = updated
+            originals[path] = original
     # Validate aggregate startup totals with proposed bytes before touching either runtime.
     report = collect_report(staged)
     if report["errors"]:
@@ -80,8 +82,18 @@ def sync() -> None:
     else:
         PI_PATH.parent.mkdir(parents=True, exist_ok=True)
         PI_PATH.symlink_to(SHARED_PATH)
-    for path, updated in staged.items():
-        path.write_text(updated, encoding="utf-8")
+    written = []
+    try:
+        for path, updated in staged.items():
+            if path.read_bytes() != originals[path].encode():
+                raise ValueError(f"guide changed during sync: {path}")
+            path.write_bytes(updated.encode())
+            written.append(path)
+    except (OSError, ValueError):
+        for path in written:
+            if path.read_bytes() == staged[path].encode():
+                path.write_bytes(originals[path].encode())
+        raise
 
 
 def _read(path: Path) -> str | None:
@@ -134,19 +146,33 @@ def _always_on_markdown(directory: Path, key: str, value: str) -> list[tuple[Pat
     return result
 
 
-def active_imports(text: str) -> list[str]:
+def active_imports(text: str) -> dict[int, str]:
     fence = ""
-    imports = []
-    for line in text.splitlines():
+    imports = {}
+    for index, line in enumerate(text.splitlines()):
         stripped = line.strip()
         if fence:
-            if stripped.startswith(fence) and not stripped[len(fence):].strip():
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
                 fence = ""
+        elif line.startswith(("    ", "\t")):
+            continue
         elif stripped.startswith(("```", "~~~")):
             fence = stripped[:len(stripped) - len(stripped.lstrip(stripped[0]))]
-        elif stripped.startswith("@"):
-            imports.append(stripped)
+        elif re.search(r"(?<!\S)@\S", re.sub(r"`[^`]*`", " ", stripped)):
+            imports[index] = stripped
     return imports
+
+
+def has_pointer(text: str) -> bool:
+    owner = re.escape(_display_path(SHARED_PATH))
+    absolute = re.escape(str(SHARED_PATH))
+    return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
+
+
+def check_limits(surfaces: list, errors: list) -> None:
+    for surface in surfaces:
+        if not surface["within_budget"]:
+            errors.append(f"{surface['name']} startup Markdown is {surface['effective_lines']} lines; max is {MAX_LINES - 1}")
 
 
 def collect_report(staged: dict[Path, str] | None = None) -> dict:
@@ -165,12 +191,13 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     claude = required(CLAUDE_PATH, "Claude")
     if claude is not None and shared is not None:
-        imports = active_imports(claude).count(CLAUDE_INCLUDE)
-        if imports != 1:
+        imports = active_imports(claude)
+        includes = [i for i, line in imports.items() if line == CLAUDE_INCLUDE]
+        if len(includes) != 1:
             errors.append("Claude adapter must import ~/.claude/SHARED.md exactly once")
         if "@~/.codex/AGENTS.md" in claude:
             errors.append("Claude adapter references the former Codex policy owner")
-        adapter = "".join(line for line in claude.splitlines(keepends=True) if line.strip() != CLAUDE_INCLUDE)
+        adapter = "".join(line for i, line in enumerate(claude.splitlines(keepends=True)) if i not in includes)
         layers = [(SHARED_PATH, shared), (CLAUDE_PATH, adapter)]
         # Count all user rules conservatively, including path-scoped rules.
         for path in sorted((CLAUDE_PATH.parent / "rules").rglob("*.md")):
@@ -198,15 +225,15 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     codex = override if active else generated
     if codex is not None:
         surfaces.append(_surface("Main Codex", [(CODEX_OVERRIDE_PATH if active else CODEX_PATH, codex)]))
-        if active and "~/.claude/SHARED.md" not in codex:
+        if active and not has_pointer(codex):
             errors.append("Main Codex override lacks the shared policy pointer")
 
     codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() else None
     if codexa is not None:
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
-        if (CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
+        if (not codexa.strip() or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
-            errors.append("isolated codexa profile has an override or a full policy projection")
+            errors.append("isolated codexa profile is empty, overridden or a full policy projection")
 
     gemini = projection(GEMINI_PATH, "Gemini")
     gemini_files = [(GEMINI_PATH, gemini)] if gemini is not None else []
@@ -220,6 +247,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         surfaces.append(_surface("Gemini and AGY", gemini_files))
 
     new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
+    if new_pi and PI_PATH.resolve() in {(HOME / "AGENTS.md").resolve(), CODEXA_PATH.resolve()}:
+        errors.append("Pi guide would replace the home or isolated policy")
     if new_pi or (PI_PATH.is_symlink() and PI_PATH.resolve() == SHARED_PATH.resolve()):
         if shared is not None:
             surfaces.append(_surface("Pi", [(SHARED_PATH, shared)]))
@@ -229,10 +258,16 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             surfaces.append(_surface("Pi", [(PI_PATH, pi)]))
         errors.append("Pi AGENTS.md must point directly to canonical SHARED.md")
 
+    # Only block projection writes for the policy consumers being regenerated.
+    # The post-write audit still reports every independent runtime failure.
+    if staged is not None:
+        check_limits(surfaces, errors)
+        return {"errors": errors}
+
     cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true")
     if CURSOR_RULES_DIR.is_dir():
         surfaces.append(_surface("Cursor", cursor_files))
-        if not any("~/.claude/SHARED.md" in text for _, text in cursor_files):
+        if not any(has_pointer(text) for _, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
 
     # Hermes startup reads AGENTS, SOUL, and USER; detailed common rules stay on demand.
@@ -246,7 +281,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                 paths.append(workspace_soul)
         hermes_files = [(p, text) for p in paths if (text := required(p, "Hermes")) is not None]
         surfaces.append(_surface("Hermes", hermes_files))
-        if not any(p == soul and "~/.claude/SHARED.md" in text for p, text in hermes_files):
+        if not any(p == soul and has_pointer(text) for p, text in hermes_files):
             errors.append("Hermes identity lacks an on-demand SHARED.md pointer")
 
     opencode_config = next((p for p in (OPENCODE_DIR / "opencode.json", OPENCODE_DIR / "opencode.jsonc") if p.is_file()), None)
@@ -293,21 +328,19 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         surfaces.append(_surface("OpenCode", opencode_files, configured=bool(opencode_files)))
         if not opencode_files:
             errors.append("OpenCode is installed but no global startup instructions are configured")
-        elif not any("~/.claude/SHARED.md" in text for _, text in opencode_files):
+        elif not any(has_pointer(text) for _, text in opencode_files):
             errors.append("OpenCode startup instructions lack an on-demand SHARED.md pointer")
 
     # This file is automatically discovered by several CLIs launched from HOME.
     if home_agent.is_file():
         errors.append("home-level AGENTS.md is an ambient startup policy; reconcile it with the runtime owner")
 
-    for surface in surfaces:
-        if not surface["within_budget"]:
-            errors.append(f"{surface['name']} startup Markdown is {surface['effective_lines']} lines; max is {MAX_LINES - 1}")
+    check_limits(surfaces, errors)
 
     common_codex = None
     if codex is not None:
         runtime_section = "## Codex-only runtime configuration and delegation"
-        common_codex = codex.split(runtime_section, 1)[0] if runtime_section in codex else codex
+        common_codex = codex.split(runtime_section, 1)[0] if active else shared
     return {
         "schema": 1,
         "shared_policy": {"lines": count_lines(shared) if shared is not None else None,

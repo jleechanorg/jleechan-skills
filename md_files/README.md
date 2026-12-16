@@ -94,20 +94,20 @@ up divergent regular files before replacing them. It leaves an existing Codex
 
 # 1. Resolve the runtime homes.
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
-CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-${CLAUDE_HOME:-$HOME/.claude}}"
 GEMINI_HOME="$HOME/.gemini"
-PI_HOME="$HOME/.pi/agent"
+PI_HOME="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 # Do not use the general bootstrap to provision an isolated profile.
-python3 - "$CODEX_HOME" <<'PYHOME' || exit 1
+python3 - "$CODEX_HOME" "$PI_HOME" <<'PYHOME' || exit 1
 from pathlib import Path
 import sys
-if Path(sys.argv[1]).resolve() == (Path.home()/".codex/codexa").resolve():
+if any(Path(home).resolve() in {Path.home().resolve(), (Path.home()/".codex/codexa").resolve()} for home in sys.argv[1:]):
     raise SystemExit("bootstrap: ERROR -- isolated profile selected")
 PYHOME
 
 # 2. Stage portable source files and generated runtime projections.
 ts="$(date -u +%Y%m%dT%H%M%SZ).$$"
-for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
+for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md" "md_files/CODEX.adapter.md"; do
   if [ ! -f "$src" ] || [ ! -r "$src" ]; then
     echo "bootstrap: ERROR -- $src is missing or unreadable; aborting before any install" >&2
     exit 1
@@ -159,10 +159,23 @@ for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEM
         block += "\n\n" + codex_adapter.read_text()
     tmp.write_text(block.rstrip() + "\n")
 override = codex_home / "AGENTS.override.md"
-lines = [len(shared.splitlines()) + len(text.splitlines()) - 1,
-         len(codex.read_text().splitlines()), len(gemini.read_text().splitlines())]
+# The standalone bootstrap conservatively counts every local rule.
+claude_rules = (claude_home / "rules").rglob("*.md")
+gemini_rules = [p for p in (gemini_home / "config/rules").rglob("*") if p.suffix in {".md", ".mdc"}]
+if any(p.stat().st_size >= 24000 for p in gemini_rules):
+    raise SystemExit("Gemini rule exceeds the byte budget")
+lines = [len(src.read_text().splitlines()) + len(text.splitlines()) - 1
+         + sum(len(p.read_text().splitlines()) for p in claude_rules),
+         len(codex.read_text().splitlines()), len(gemini.read_text().splitlines())
+         + sum(len(p.read_text().splitlines()) for p in gemini_rules)]
 if override.is_file():
-    lines.append(len(override.read_text().splitlines()))
+    import re
+    policy = override.read_text()
+    owner = str(claude_home / "SHARED.md")
+    display = "~/" + owner[len(str(Path.home()))+1:] if owner.startswith(str(Path.home()) + "/") else owner
+    if policy.strip() and not any(re.search(r"(?<![\w/])" + re.escape(path) + r"(?=$|[\s`),;:]|\.(?:\s|$))", policy) for path in (owner, display)):
+        raise SystemExit("review the active override and add the shared owner pointer")
+    lines.append(len(policy.splitlines()))
 if max(lines) >= 200 or gemini.stat().st_size >= 24000:
     raise SystemExit("startup policy exceeds the line or byte budget")
 PYTHON
@@ -223,7 +236,7 @@ echo "Codex policy: OK ($active; $(awk 'END {print NR}' "$active") effective lin
 #    Fail loudly if any input is missing, unreadable, or non-regular
 #    (directories, fifos, symlinks to nowhere, etc.) — no false-positive OK.
 ok=1
-for f in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
+for f in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md" "md_files/CODEX.adapter.md"; do
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then
     echo "portable: ERROR -- $f is missing, unreadable, or not a regular file" >&2
     ok=0
@@ -240,6 +253,10 @@ for f in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
 done
 [ "$ok" = "1" ] && echo "portable: OK (no /Users/<name> or /home/<name> paths in source files)"
 ```
+
+### Migrating an existing installation
+
+Back up each guide and verify its owner. For a legacy Codex-owned policy, move only shared rules into Claude’s SHARED.md. Replace the corresponding text in Codex and Gemini with the marked block shown in the bootstrap, retaining each local adapter. Set the single Claude import and verify the Pi link. Review the selected Codex override separately. For installed Cursor and OpenCode profiles, add a short on-demand reference to `~/.claude/SHARED.md` in an always-applied rule and global AGENTS.md respectively. Use the Hermes repository workflow for its SOUL.md reference. Run the /up checker before and after regeneration. Resolve remaining independent profile errors separately.
 
 Notes on the install path:
 
@@ -280,7 +297,7 @@ If you copy a fresh policy file from your `~` into this directory, run the path-
 ```bash
 # Reject any missing/unreadable/non-regular input; map grep exit codes
 # (0=match, 1=no-match, >=2=error) to the right verdict.
-files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)
+files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)
 ok=1
 for f in "${files[@]}"; do
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then

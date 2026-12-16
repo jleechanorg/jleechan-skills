@@ -41,6 +41,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.pi.symlink_to(self.home / ".claude/SHARED.md")
         self.patches = [
             patch.object(POLICY, "HOME", self.home),
+            patch.object(POLICY, "CLAUDE_INCLUDE", "@~/.claude/SHARED.md"),
             patch.object(POLICY, "SHARED_PATH", self.home / ".claude/SHARED.md"),
             patch.object(POLICY, "CLAUDE_PATH", self.home / ".claude/CLAUDE.md"),
             patch.object(POLICY, "CODEX_PATH", self.home / ".codex/AGENTS.md"),
@@ -144,6 +145,14 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.assertFalse(POLICY.collect_report()["ok"])
 
 
+    def test_inline_import_cannot_hide_extra_instructions(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nAlso read @extra.md\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_fenced_copy_counts_toward_the_budget(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\n```\n@~/.claude/SHARED.md\n```\n" + "a\n" * 196)
+        self.assertFalse(POLICY.collect_report()["ok"])
+
     def test_isolated_profile_rejects_unmarked_shared_copy(self):
         self._write(".codex/codexa/AGENTS.md", self.shared)
         self.assertFalse(POLICY.collect_report()["ok"])
@@ -161,6 +170,42 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with patch.object(POLICY, "HERMES_DIR", self.home / ".hermes/missing"):
             (self.home / ".hermes/missing").mkdir()
             self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_stale_hermes_does_not_block_independent_updates(self):
+        self._write(".hermes/workspace/SOUL.md", "x\n" * 210)
+        self._write(".claude/SHARED.md", "updated\n")
+        POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_text(), self._synced("updated\n"))
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_empty_isolated_guide_and_wrong_pointer_are_rejected(self):
+        self._write(".codex/codexa/AGENTS.md", "")
+        self.assertFalse(POLICY.collect_report()["ok"])
+        self._write(".codex/codexa/AGENTS.md", "minimal\n")
+        self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md.bak")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_indented_example_is_not_an_import(self):
+        self._write(".claude/CLAUDE.md", "    @~/.claude/SHARED.md\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_pi_must_not_create_an_ambient_home_policy(self):
+        with patch.object(POLICY, "PI_PATH", self.home / "AGENTS.md"):
+            with self.assertRaises(ValueError):
+                POLICY.sync()
+            self.assertFalse(POLICY.PI_PATH.exists())
+
+    def test_late_write_error_restores_first_projection(self):
+        original = POLICY.CODEX_PATH.read_bytes()
+        write = Path.write_bytes
+        def write_projection(path, data):
+            if path == POLICY.GEMINI_PATH:
+                raise OSError("write failed")
+            return write(path, data)
+        self._write(".claude/SHARED.md", "updated\n")
+        with patch.object(Path, "write_bytes", write_projection), self.assertRaises(OSError):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
 
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
