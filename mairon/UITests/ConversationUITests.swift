@@ -541,6 +541,52 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
     }
 
+    #if os(iOS)
+    func testTopLeftChatOptionsReusesSettingsAndPreservesRecipientHeader() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let menu = app.buttons["chat-options"], recipient = app.buttons["lane-recipient-header"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        XCTAssertTrue(recipient.exists)
+        XCTAssertLessThan(menu.frame.midX, recipient.frame.minX)
+        XCTAssertEqual(menu.frame.midY, recipient.frame.midY, accuracy: 5)
+        XCTAssertGreaterThanOrEqual(menu.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(menu.frame.height, 44)
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "avoid a second header row")
+        snap("options-one-row")
+        menu.tap()
+        XCTAssertTrue(app.buttons["Build Info"].waitForExistence(timeout: 4))
+        snap("options-open")
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.textFields["instinct-contact"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.textFields["supervisor-endpoint"].exists)
+        snap("options-settings")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(recipient.waitForExistence(timeout: 6))
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
+    }
+
+    func testBuildInfoReadsBundleVersionAndDoesNotGuessInstallDate() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        app.buttons["chat-options"].tap()
+        app.buttons["Build Info"].tap()
+        let rows = app.descendants(matching: .any)
+        let version = rows["build-info-version"].firstMatch, build = rows["build-info-number"].firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 6))
+        XCTAssertEqual(version.label, "Version")
+        XCTAssertEqual(build.label, "Build")
+        XCTAssertNotNil((version.value as? String)?.range(of: #"^\d+(\.\d+){1,2}$"#, options: .regularExpression))
+        XCTAssertNotNil((build.value as? String)?.range(of: #"^\d+(\.\d+){0,2}$"#, options: .regularExpression))
+        XCTAssertEqual(rows["build-info-build-date"].firstMatch.value as? String, "Not recorded")
+        XCTAssertEqual(rows["build-info-last-installed"].firstMatch.value as? String, "Unavailable")
+        snap("options-build-info")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["chat-options"].waitForExistence(timeout: 6))
+    }
+    #endif
+
     private func sendWithFixture(_ mode: String, _ text: String) -> XCUIApplication {
         let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_SEND": mode])
         openTab(app, "Chat")

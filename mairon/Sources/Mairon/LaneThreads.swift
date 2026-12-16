@@ -159,6 +159,13 @@ private struct LaneMessage: Codable, Identifiable {
 
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
+    enum Option { case settings, buildInfo }
+    private let openOption: ((Option) -> Void)?
+
+    init(openOption: ((Option) -> Void)? = nil) {
+        self.openOption = openOption
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var systemOpenURL
     @State private var fixtureOpenReceipt: String?
@@ -452,7 +459,7 @@ struct LaneThreads: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                recipientHeader
+                chatHeader
                 if let lane = selectedLane, !lane.online {
                     HStack(spacing: 8) {
                         Image(systemName: "wifi.slash")
@@ -786,6 +793,35 @@ struct LaneThreads: View {
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
         }
+    }
+
+    @ViewBuilder private var chatHeader: some View {
+        #if os(iOS)
+        if let openOption {
+            HStack(spacing: 0) {
+                Menu {
+                    Button { openOption(.settings) } label: { Label("Settings", systemImage: "gearshape") }
+                    Button { openOption(.buildInfo) } label: { Label("Build Info", systemImage: "info.circle") }
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.primary)
+                        .background(.quaternary, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel("Options")
+                .accessibilityIdentifier("chat-options")
+                recipientHeader
+            }
+            .padding(.leading, 12)
+        } else {
+            recipientHeader
+        }
+        #else
+        recipientHeader
+        #endif
     }
 
     private var recipientHeader: some View {

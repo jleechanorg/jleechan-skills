@@ -194,14 +194,23 @@ private struct ConversationWorkspace: View {
     }
 
     @State private var loadedOrigin = ""
-    @State private var settingsOpen = false
+    private enum InfoSheet: String, Identifiable {
+        case settings, buildInfo
+        var id: Self { self }
+    }
+    @State private var infoSheet: InfoSheet?
 
     var body: some View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
             fixtureChat
         } else {
             TabView {
-                LaneThreads()
+                LaneThreads { option in
+                    switch option {
+                    case .settings: infoSheet = .settings
+                    case .buildInfo: infoSheet = .buildInfo
+                    }
+                }
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                 NavigationStack {
                     List {
@@ -251,7 +260,7 @@ private struct ConversationWorkspace: View {
                         Button("Refresh", systemImage: "arrow.clockwise") { refreshAll() }.disabled(!startedWork)
                         Button("New task", systemImage: "plus.circle.fill") { taskFormOpen = true }
                             .accessibilityIdentifier("new-work")
-                        Button("Settings", systemImage: "gearshape") { settingsOpen = true }
+                        Button("Settings", systemImage: "gearshape") { infoSheet = .settings }
                             .accessibilityIdentifier("connection-settings")
                     }
                     .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
@@ -308,7 +317,12 @@ private struct ConversationWorkspace: View {
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
             }
             .tint(Color(red: 0.015, green: 0.50, blue: 0.48))
-            .sheet(isPresented: $settingsOpen) { settings }
+            .sheet(item: $infoSheet) { sheet in
+                switch sheet {
+                case .settings: settings
+                case .buildInfo: buildInfo
+                }
+            }
             .task {
                 if let state = Self.uiFixtureState {
                     applyUIFixture(state)
@@ -909,9 +923,43 @@ private struct ConversationWorkspace: View {
                 }
             }
             .navigationTitle("Settings")
-            .toolbar { Button("Done") { settingsOpen = false } }
+            .toolbar { Button("Done") { infoSheet = nil } }
         }
         .onDisappear { bearerDraft = "" }
+    }
+
+    private func bundleValue(_ key: String) -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String, !value.isEmpty else {
+            return "Not recorded"
+        }
+        return value
+    }
+
+    private func buildInfoRow(_ label: String, value: String, id: String) -> some View {
+        LabeledContent(label, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
+            .accessibilityIdentifier(id)
+    }
+
+    private var buildInfo: some View {
+        NavigationStack {
+            Form {
+                Section("This app") {
+                    buildInfoRow("Version", value: bundleValue("CFBundleShortVersionString"), id: "build-info-version")
+                    buildInfoRow("Build", value: bundleValue("CFBundleVersion"), id: "build-info-number")
+                    buildInfoRow("Build date", value: "Not recorded", id: "build-info-build-date")
+                }
+                Section {
+                    buildInfoRow("Last installed", value: "Unavailable", id: "build-info-last-installed")
+                } footer: {
+                    Text("The install date isn't available inside Mairon. It isn't the build date or the first time you opened the app.")
+                }
+            }
+            .navigationTitle("Build Info")
+            .toolbar { Button("Done") { infoSheet = nil } }
+        }
     }
 
     private var fixtureChat: some View {
