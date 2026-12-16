@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 def runtime_home(key: str, default: Path) -> Path:
@@ -53,10 +54,23 @@ def project(content: str, shared: str) -> str:
     return before + BEGIN_MARKER + "\n" + shared.rstrip() + "\n" + END_MARKER + rest.split(END_MARKER)[1]
 
 
+def replace_guide(path: Path, expected: str, updated: str) -> None:
+    # A failed or short write must never truncate a live guide.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".up-") as directory:
+        candidate = Path(directory) / "policy"
+        data = updated.encode()
+        if candidate.write_bytes(data) != len(data):
+            raise OSError("short write while staging policy")
+        candidate.chmod(path.stat().st_mode & 0o777)
+        if path.is_symlink() or path.read_bytes() != expected.encode():
+            raise ValueError(f"guide changed during sync: {path}")
+        candidate.replace(path)
+
+
 def sync() -> None:
     # Stage both projections before writing. Preserve local adapters and existing Pi files.
-    if CODEX_PATH.resolve() == CODEXA_PATH.resolve():
-        raise ValueError("cannot sync full policy into the isolated profile")
+    if CODEX_PATH.resolve() in {CODEXA_PATH.resolve(), (HOME / "AGENTS.md").resolve()}:
+        raise ValueError("cannot sync full policy into the isolated profile or home root")
     shared = SHARED_PATH.read_bytes().decode("utf-8")
     if not shared.strip() or BEGIN_MARKER in shared or END_MARKER in shared:
         raise ValueError("expected nonempty, unmarked shared source")
@@ -76,23 +90,18 @@ def sync() -> None:
     report = collect_report(staged)
     if report["errors"]:
         raise ValueError("preflight: " + " | ".join(report["errors"]))
-    if PI_PATH.is_symlink() or PI_PATH.exists():
-        if not PI_PATH.is_symlink() or PI_PATH.resolve() != SHARED_PATH.resolve():
-            raise ValueError("reconcile existing Pi guide before syncing")
-    else:
-        PI_PATH.parent.mkdir(parents=True, exist_ok=True)
-        PI_PATH.symlink_to(SHARED_PATH)
     written = []
     try:
         for path, updated in staged.items():
-            if path.read_bytes() != originals[path].encode():
-                raise ValueError(f"guide changed during sync: {path}")
-            path.write_bytes(updated.encode())
+            replace_guide(path, originals[path], updated)
             written.append(path)
+        if not PI_PATH.is_symlink():
+            PI_PATH.parent.mkdir(parents=True, exist_ok=True)
+            PI_PATH.symlink_to(SHARED_PATH)
     except (OSError, ValueError):
         for path in written:
             if path.read_bytes() == staged[path].encode():
-                path.write_bytes(originals[path].encode())
+                replace_guide(path, staged[path], originals[path])
         raise
 
 
@@ -164,7 +173,7 @@ def active_imports(text: str) -> dict[int, str]:
 
 
 def has_pointer(text: str) -> bool:
-    owner = re.escape(_display_path(SHARED_PATH))
+    owner = re.escape(_display_path(SHARED_PATH) if SHARED_PATH.is_relative_to(HOME) else str(SHARED_PATH))
     absolute = re.escape(str(SHARED_PATH))
     return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
 
@@ -284,23 +293,25 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if not any(p == soul and has_pointer(text) for p, text in hermes_files):
             errors.append("Hermes identity lacks an on-demand SHARED.md pointer")
 
-    opencode_config = next((p for p in (OPENCODE_DIR / "opencode.json", OPENCODE_DIR / "opencode.jsonc") if p.is_file()), None)
-    config = {}
-    if opencode_config is not None:
+    opencode_paths = []
+    configs = [OPENCODE_DIR / name for name in ("opencode.json", "opencode.jsonc", "config.json")]
+    for opencode_config in configs:
+        if not opencode_config.is_file():
+            continue
         try:
             config = json.loads(opencode_config.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
             errors.append("OpenCode config is unreadable JSON")
-    if not isinstance(config, dict):
-        errors.append("OpenCode config must be an object")
-        config = {}
-    configured = config.get("instructions", [])
-    if isinstance(configured, str):
-        configured = [configured]
-    opencode_paths = []
-    if not isinstance(configured, list):
-        errors.append("invalid OpenCode instruction list")
-    else:
+            continue
+        if not isinstance(config, dict):
+            errors.append("OpenCode config must be an object")
+            continue
+        configured = config.get("instructions", [])
+        if isinstance(configured, str):
+            configured = [configured]
+        if not isinstance(configured, list):
+            errors.append("invalid OpenCode instruction list")
+            continue
         for item in configured:
             if not isinstance(item, str):
                 errors.append("OpenCode instruction entry has an unsupported type")
@@ -323,7 +334,11 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         opencode_paths.append(local_agent)
     home_agent = HOME / "AGENTS.md"
     opencode_paths = list(dict.fromkeys(opencode_paths))
-    if opencode_config is not None or local_agent.exists():
+    if any(p.exists() for p in configs) or local_agent.exists():
+        if not local_agent.is_file():
+            errors.append("OpenCode global AGENTS.md missing; Claude fallback requires review")
+            if CLAUDE_PATH.is_file():
+                opencode_paths.append(CLAUDE_PATH)
         opencode_files = [(p, text) for p in opencode_paths if (text := required(p, "OpenCode")) is not None]
         surfaces.append(_surface("OpenCode", opencode_files, configured=bool(opencode_files)))
         if not opencode_files:

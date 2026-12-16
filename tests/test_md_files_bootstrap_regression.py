@@ -127,6 +127,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
         ).replace(
             "md_files/CLAUDE.adapter.md", str(SRC_DIR / "CLAUDE.adapter.md")
         )
+        cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
         cls.scan = _find_unique_bash_block(blocks, "portable: clean")
 
     # ----- Bootstrap: idempotent re-run preserves mtime -----
@@ -383,7 +384,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="md_scan_missing_")
         try:
             patched = self.scan.replace(
-                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)",
+                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)",
                 "files=(/nonexistent/foo.md)",
             )
             r = _run(patched, env={}, cwd=tmp)
@@ -680,7 +681,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             as_dir = f"{tmp}/fakefile.md"
             os.makedirs(as_dir)  # Path is a directory; grep exits 2 on it.
             patched = self.scan.replace(
-                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)",
+                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)",
                 f"files=({as_dir})",
             )
             r = _run(patched, env={}, cwd=tmp)
@@ -860,6 +861,7 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         cls.bootstrap = _find_unique_bash_block(blocks, "backup_and_write")
         for source in ("AGENTS.shared.md", "CLAUDE.adapter.md"):
             cls.bootstrap = cls.bootstrap.replace(f"md_files/{source}", str(SRC_DIR / source))
+        cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
         cls.scan = _find_unique_bash_block(blocks, "portable: clean")
 
     def setUp(self):

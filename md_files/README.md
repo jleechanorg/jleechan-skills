@@ -141,6 +141,7 @@ if not shared or text.splitlines().count(include) != 1:
     raise SystemExit("empty policy or invalid Claude adapter")
 if claude_home != Path.home() / ".claude":
     text = text.replace(include, "@" + str(claude_home / "SHARED.md").replace(" ", r"\ "))
+    text = text.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
     adapter.write_text(text)
 begin = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 end = "<!-- END SHARED: ~/.claude/SHARED.md -->"
@@ -175,7 +176,8 @@ if override.is_file():
     display = "~/" + owner[len(str(Path.home()))+1:] if owner.startswith(str(Path.home()) + "/") else owner
     if policy.strip() and not any(re.search(r"(?<![\w/])" + re.escape(path) + r"(?=$|[\s`),;:]|\.(?:\s|$))", policy) for path in (owner, display)):
         raise SystemExit("review the active override and add the shared owner pointer")
-    lines.append(len(policy.splitlines()))
+    if policy.strip():
+        lines.append(len(policy.splitlines()))
 if max(lines) >= 200 or gemini.stat().st_size >= 24000:
     raise SystemExit("startup policy exceeds the line or byte budget")
 PYTHON
@@ -227,7 +229,7 @@ backup_and_write "$claude_tmp" "$CLAUDE_HOME/CLAUDE.md" "$ts"
 backup_and_write "$gemini_tmp" "$GEMINI_HOME/GEMINI.md" "$ts"
 [ -L "$pi_link" ] || ln -s "$CLAUDE_HOME/SHARED.md" "$pi_link" || exit 1
 active="$CODEX_HOME/AGENTS.md"
-if [ -s "$CODEX_HOME/AGENTS.override.md" ]; then active="$CODEX_HOME/AGENTS.override.md"; fi
+if [ -s "$CODEX_HOME/AGENTS.override.md" ] && grep -q "[^[:space:]]" "$CODEX_HOME/AGENTS.override.md"; then active="$CODEX_HOME/AGENTS.override.md"; fi
 echo "Codex policy: OK ($active; $(awk 'END {print NR}' "$active") effective lines)"
 
 # 5. Sanity check: the SOURCE files under md_files/ must not contain

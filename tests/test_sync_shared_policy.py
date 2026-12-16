@@ -199,13 +199,28 @@ class EffectivePolicyReportTests(unittest.TestCase):
         original = POLICY.CODEX_PATH.read_bytes()
         write = Path.write_bytes
         def write_projection(path, data):
-            if path == POLICY.GEMINI_PATH:
+            if path.parent.parent == POLICY.GEMINI_PATH.parent:
+                write(path, data[:3])
                 raise OSError("write failed")
             return write(path, data)
         self._write(".claude/SHARED.md", "updated\n")
         with patch.object(Path, "write_bytes", write_projection), self.assertRaises(OSError):
             POLICY.sync()
         self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+        self.assertEqual(POLICY.GEMINI_PATH.read_bytes(), original)
+
+    def test_opencode_combines_both_configuration_files(self):
+        self._write("extra/AGENTS.md", "x\n" * 199)
+        self._write(".config/opencode/opencode.jsonc", '{"instructions": ["~/extra/AGENTS.md"]}')
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_configured_opencode_extras_do_not_remove_fallback(self):
+        self._write("extra/AGENTS.md", "~/.claude/SHARED.md\n" * 199)
+        self._write("other/opencode.json", '{"instructions": ["~/extra/AGENTS.md"]}')
+        with patch.object(POLICY, "OPENCODE_DIR", self.home / "other"):
+            report = POLICY.collect_report()
+        self.assertFalse(report["ok"])
+        self.assertGreater(next(s["effective_lines"] for s in report["surfaces"] if s["name"] == "OpenCode"), 199)
 
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):

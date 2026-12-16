@@ -126,7 +126,8 @@ The checker uses Python 3.10+ and PyYAML for rule frontmatter. Extra imports and
    Do not replace unrelated adapter content or assume the active override changed.
 3. Keep each CLI's combined shared startup Markdown **under 200 lines** (the
    stricter local rule). Count imports where expanded and all always-on layers
-   together. Include mandatory follow-up reads. Distinguish unloaded on-demand
+   together. Read each pointer in context and add mandatory follow-up reads
+   manually. The checker measures automatic files and cannot infer prose obligations. Distinguish unloaded on-demand
    references, project guidance and private memory. Keep each Gemini policy
    file below 24,000 bytes. Move detailed procedures to named on-demand
    references while retaining autonomy, safety, and escalation in the startup text.
