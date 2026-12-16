@@ -105,7 +105,7 @@ at that owner; prior apparent success does not establish instruction authority.
 |---|---|
 | Claude | `~/.claude/CLAUDE.md` imports `@~/.claude/SHARED.md` once. |
 | Regular Codex | Check the active Codex home. A nonempty `AGENTS.override.md` takes precedence over the generated `AGENTS.md`. Review the compact guide separately, including the pointer to the full policy. Keep normal project and skill discovery. |
-| Minimal Codex (codexa), if installed | Preserve the isolated `~/.codex/codexa/AGENTS.md`. Keep disk rules and on-demand pointers. Do not copy the full policy, enable the picker or preload project guides. |
+| Minimal Codex (codexa), if installed | Preserve the isolated `~/.codex/codexa/AGENTS.md`. Keep disk rules and on-demand pointers. Preserve the documented blank benchmark variant only with its regular config link. Do not copy the full policy, enable the picker or preload project guides. |
 | Gemini and Antigravity | `~/.gemini/GEMINI.md` contains a generated block. Include always-on rules in `~/.gemini/config/rules/` in the Antigravity total. |
 | Pi | `~/.pi/agent/AGENTS.md` links directly to the shared owner. |
 | Cursor | Check all always-applied `~/.cursor/rules/*.mdc` files together. Keep the policy pointer in `env-preferences.mdc`. |

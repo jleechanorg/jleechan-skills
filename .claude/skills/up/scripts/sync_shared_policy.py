@@ -14,7 +14,10 @@ from pathlib import Path
 
 def runtime_home(key: str, default: Path) -> Path:
     value = os.environ.get(key)
-    return Path(value).expanduser().absolute() if value else default
+    path = Path(value).expanduser() if value else default
+    if not path.is_absolute():
+        raise ValueError(f"{key} must be absolute")
+    return path
 
 
 HOME = Path.home()
@@ -198,6 +201,10 @@ def active_imports(text: str) -> dict[int, str]:
 
 
 def has_pointer(text: str) -> bool:
+    # Frontmatter, comments and code examples do not deliver a pointer.
+    text = re.sub(r"\A---[ \t]*\r?\n.*?^---[ \t]*\r?$", "", text, count=1, flags=re.M | re.S)
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
+    text = re.sub(r"^[ ]{0,3}(```+|~~~+).*?(?:^[ ]{0,3}\1[ \t]*$|\Z)", "", text, flags=re.M | re.S)
     owner = re.escape(_display_path(SHARED_PATH) if SHARED_PATH.is_relative_to(HOME) else str(SHARED_PATH))
     absolute = re.escape(str(SHARED_PATH))
     return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
@@ -265,9 +272,14 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() else None
     if codexa is not None:
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
+        # The documented clean benchmark setup installs an intentionally empty
+        # guide alongside a link to the regular config. Never write to either.
+        config_link = CODEXA_PATH.with_name("config.toml")
+        clean = (codexa == "" and config_link.is_symlink()
+                 and config_link.resolve() == (HOME / ".codex/config.toml").resolve())
         if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
-                or not all(token in codexa for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md"))
-                or any(line.lstrip().startswith("##") for line in codexa.splitlines())
+                or (not clean and not all(token in codexa for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
+                or any(line.lstrip().startswith("#") for line in codexa.strip().splitlines()[1:])
                 or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
             errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
@@ -295,6 +307,10 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             surfaces.append(_surface("Pi", [(PI_PATH, pi)]))
         errors.append("Pi AGENTS.md must point directly to canonical SHARED.md")
 
+    for name in ("AGENTS.md", "AGENTS.override.md", "agents.md"):
+        if (HOME / name).is_file():
+            errors.append(f"home-level {name} is an ambient startup policy; reconcile it with the runtime owner")
+
     # Only block projection writes for the policy consumers being regenerated.
     # The post-write audit still reports every independent runtime failure.
     if staged is not None:
@@ -302,7 +318,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         return {"errors": errors}
 
     cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true")
-    if CURSOR_RULES_DIR.is_dir():
+    if CURSOR_RULES_DIR.is_dir() or CURSOR_RULES_DIR.parent.is_dir():
         surfaces.append(_surface("Cursor", cursor_files))
         if not any(path == CURSOR_RULES_DIR / "env-preferences.mdc" and has_pointer(text) for path, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
@@ -315,7 +331,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         for directory in (HERMES_DIR.parent, HERMES_DIR):
             for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
                 guide = directory / name
-                if guide.is_file() and required(guide, "Hermes"):
+                if guide.is_file() and (required(guide, "Hermes") or "").strip():
                     paths.append(guide)
                     break
             else:
@@ -338,6 +354,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         errors.append("OpenCode custom configuration requires manual verification")
     for opencode_config in configs:
         if not opencode_config.is_file():
+            if opencode_config.exists() or opencode_config.is_symlink():
+                errors.append("OpenCode configuration must be a readable file")
             continue
         try:
             config = json.loads(opencode_config.read_text(encoding="utf-8"))
@@ -373,7 +391,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     local_agent = OPENCODE_DIR / "AGENTS.md"
     if local_agent.is_file():
         opencode_paths.append(local_agent)
-    home_agent = HOME / "AGENTS.md"
     opencode_paths = list(dict.fromkeys(opencode_paths))
     if any(p.exists() for p in configs) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir():
         if not local_agent.is_file():
@@ -386,10 +403,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             errors.append("OpenCode is installed but no global startup instructions are configured")
         elif not any(path == local_agent and has_pointer(text) for path, text in opencode_files):
             errors.append("OpenCode startup instructions lack an on-demand SHARED.md pointer")
-
-    # This file is automatically discovered by several CLIs launched from HOME.
-    if home_agent.is_file():
-        errors.append("home-level AGENTS.md is an ambient startup policy; reconcile it with the runtime owner")
 
     check_limits(surfaces, errors)
 

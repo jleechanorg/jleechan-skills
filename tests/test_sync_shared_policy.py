@@ -266,16 +266,41 @@ class EffectivePolicyReportTests(unittest.TestCase):
 
     def test_legacy_policy_with_deeper_headings_cannot_replace_codexa(self):
         old = (REPO_ROOT / "md_files/AGENTS.shared.md").read_text()
-        self._write(".codex/codexa/AGENTS.md", old.replace("## ", "### "))
-        self.assertFalse(POLICY.collect_report()["ok"])
-        with self.assertRaises(ValueError):
-            POLICY.sync()
+        for heading in ("# ", "## ", "### "):
+            self._write(".codex/codexa/AGENTS.md", old.replace("## ", heading))
+            self.assertFalse(POLICY.collect_report()["ok"])
+            with self.assertRaises(ValueError):
+                POLICY.sync()
 
     def test_cursor_pointer_must_be_in_active_owner(self):
         self._write(".cursor/rules/env-preferences.mdc", "---\nalwaysApply: true\n---\n")
         for name in ("other.md", "other.mdc"):
             self._write(".cursor/rules/" + name, "---\nalwaysApply: true\n---\n~/.claude/SHARED.md")
         self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_clean_benchmark_guide_with_config_link_is_preserved(self):
+        self._write(".codex/codexa/AGENTS.md", "")
+        self._write(".codex/config.toml", "")
+        (self.home / ".codex/codexa/config.toml").symlink_to("../config.toml")
+        POLICY.sync()
+        self.assertTrue(POLICY.collect_report()["ok"])
+        self.assertEqual(POLICY.CODEXA_PATH.read_bytes(), b"")
+
+    def test_cursor_metadata_and_comments_cannot_supply_a_pointer(self):
+        for hidden in ("<!-- ~/.claude/SHARED.md -->", "```\n~/.claude/SHARED.md\n```", ""):
+            self._write(".cursor/rules/env-preferences.mdc",
+                        "---\nalwaysApply: true # ~/.claude/SHARED.md\n---\n" + hidden)
+            self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_whitespace_hermes_override_uses_actual_guide(self):
+        self._write(".hermes/workspace/AGENTS.override.md", "  \n")
+        self._write(".hermes/workspace/AGENTS.md", "x\n" * 200)
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_ambient_override_blocks_writes(self):
+        self._write("AGENTS.override.md", "local")
+        with self.assertRaises(ValueError):
+            POLICY.sync()
 
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
