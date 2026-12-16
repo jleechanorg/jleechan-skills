@@ -369,6 +369,12 @@ private struct ConversationWorkspace: View {
                                 .accessibilityIdentifier("attention-fixture-release")
                             }
                         }
+                        if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_IMMEDIATE_PRESENT"] == "1" {
+                            Section("Local notification presentation fixture · no OS calls") {
+                                Text(attention.fixturePresentationResult)
+                                    .accessibilityIdentifier("attention-fixture-presentation-result")
+                            }
+                        }
                         #endif
                         Section { connectionFooter.font(.footnote).foregroundStyle(.secondary) }
                     }

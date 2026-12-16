@@ -152,6 +152,7 @@ final class ConversationUITests: XCTestCase {
 
     private func attentionFixture(coldTap: Bool = false, denied: Bool = false,
                                   thread: String? = nil, delayed: Bool = false,
+                                  immediatePresentation: Bool = false,
                                   laneReply: Bool = true, state: String = "empty",
                                   tapID: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
@@ -163,6 +164,7 @@ final class ConversationUITests: XCTestCase {
         app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] = "1"
         app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = attentionFixtureSession
         if denied { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DENIED"] = "1" }
+        if immediatePresentation { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_IMMEDIATE_PRESENT"] = "1" }
         if let thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = thread }
         if delayed { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] = "1" }
         if coldTap {
@@ -201,6 +203,18 @@ final class ConversationUITests: XCTestCase {
         XCTAssertEqual(app.tabBars.buttons["Chat"].value as? String, "0 unread")
         XCTAssertEqual(app.alerts.count, 0, "synthetic UI coverage must never show a system permission or alert dialog")
         snap("attention-cold-tap-routed")
+    }
+
+    func testForegroundNotificationCallbackSeesCurrentTargetBeforeSchedule() {
+        let app = attentionFixture(coldTap: true, immediatePresentation: true)
+        openTab(app, "Queue")
+        let result = app.staticTexts["attention-fixture-presentation-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 12))
+        let presented = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "presented"),
+                                                  object: result)
+        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 8), .completed,
+                       "the fake platform invokes the same foreground policy from inside schedule()")
+        XCTAssertEqual(app.alerts.count, 0, "the fixture must never call the OS notification center")
     }
 
     func testUnknownColdStartTapBecomesUnavailableAfterSnapshots() {
@@ -250,6 +264,57 @@ final class ConversationUITests: XCTestCase {
                        "fresh attention accounting must run while the Chat tab is hidden")
         XCTAssertTrue(app.tabBars.buttons["Queue"].isSelected)
         snap("attention-thread-reply-on-queue")
+    }
+
+    func testRestartedThreadCursorCountsTwoArrivalsAsNew() {
+        let restartSession = "22222222-2222-4222-8222-222222222222"
+        func launchRestartFixture(expectPersistedCursor: Bool) -> XCUIApplication {
+            let app = XCUIApplication()
+            app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "empty"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_TWO_REPLIES"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = restartSession
+            app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "attention-restart"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_EXPECT_AFTER_CURSOR"] = expectPersistedCursor ? "1" : "0"
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+            return app
+        }
+
+        let firstLaunch = launchRestartFixture(expectPersistedCursor: false)
+        XCTAssertTrue(firstLaunch.staticTexts["Previously synced reply"].waitForExistence(timeout: 10))
+        openTab(firstLaunch, "Queue")
+        let firstState = firstLaunch.staticTexts["attention-fixture-thread-state"]
+        XCTAssertTrue(firstState.waitForExistence(timeout: 5))
+        let firstCursor = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "waiting-after-persisted-cursor"), object: firstState
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [firstCursor], timeout: 8), .completed)
+        firstLaunch.terminate()
+
+        let secondLaunch = launchRestartFixture(expectPersistedCursor: true)
+        openTab(secondLaunch, "Queue")
+        let secondState = secondLaunch.staticTexts["attention-fixture-thread-state"]
+        XCTAssertTrue(secondState.waitForExistence(timeout: 5))
+        let restoredCursor = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "waiting-after-persisted-cursor"), object: secondState
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [restoredCursor], timeout: 8), .completed,
+                       "restart must continue from the verified pairing/revision cursor instead of fetching newest")
+        secondLaunch.buttons["attention-fixture-release"].tap()
+        let accounted = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "accounted"), object: secondState
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [accounted], timeout: 8), .completed)
+        let chatTab = secondLaunch.tabBars.buttons["Chat"]
+        let twoUnread = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "2 unread"),
+                                                  object: chatTab)
+        XCTAssertEqual(XCTWaiter.wait(for: [twoUnread], timeout: 8), .completed,
+                       "both replies after the restored cursor must stay fresh while Chat is hidden")
+        XCTAssertTrue(secondLaunch.tabBars.buttons["Queue"].isSelected)
+        snap("attention-restart-two-new-replies")
     }
 
     func testDeniedSystemAlertsKeepUnreadAndExposeSettingsRecovery() {

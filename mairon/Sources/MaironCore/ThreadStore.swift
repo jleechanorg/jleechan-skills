@@ -1,5 +1,49 @@
 import Foundation
 
+/// Cache namespace for a relay transcript. Old origin-only keys cannot construct
+/// this identity and therefore cannot be restored into a verified account.
+public struct ThreadCacheIdentity: Hashable, Sendable {
+    public let origin: String
+    public let pairing: String
+    public let revision: String?
+
+    public init(origin: String, pairing: String, revision: String?) {
+        self.origin = origin
+        self.pairing = pairing
+        self.revision = revision
+    }
+
+    public var transcriptKey: String {
+        Self.key(["mairon.thread.v2", origin, pairing, revision ?? ""])
+    }
+
+    public func laneMessagesKey(_ laneID: String) -> String {
+        Self.key(["mairon.threads.v2", origin, pairing, laneID, revision ?? ""])
+    }
+
+    private static func key(_ components: [String]) -> String {
+        components.map { "\($0.utf8.count):\($0)" }.joined()
+    }
+}
+
+/// During a first sync, a cached cursor's `.after` page can contain new replies
+/// even though the cache itself still needs a silent historical baseline.
+public enum ThreadAttentionBaseline {
+    public static func isHistorical(guid: String, cachedGUIDs: Set<String>,
+                                    request: ThreadPageKind, needsBaseline: Bool) -> Bool {
+        guard needsBaseline else { return false }
+        switch request {
+        case .newest, .before: return true
+        case .after, .anchor: return cachedGUIDs.contains(guid)
+        }
+    }
+
+    public static func completes(kind: ThreadPageKind, persisted: Bool,
+                                  stale: Bool, reset: Bool, epochChanged: Bool) -> Bool {
+        persisted && !stale && !reset && !epochChanged && (kind == .newest || kind == .after)
+    }
+}
+
 public struct ThreadReaction: Codable, Sendable, Equatable, Hashable {
     public let type: String
     public let emoji: String?
