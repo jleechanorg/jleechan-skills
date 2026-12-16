@@ -51,7 +51,6 @@ class TaskProcessLifetimeTests(unittest.TestCase):
         self.launcher_pid = self.root / "launcher-pid"
         self.descendant_pid = self.root / "descendant-pid"
         self.stop = self.root / "stop-descendant"
-        self.verify_started = None
         self.verify_finished = None
         self.verify_stop = None
 
@@ -87,15 +86,11 @@ class TaskProcessLifetimeTests(unittest.TestCase):
         self.stop.touch(exist_ok=True)
         if self.verify_stop is not None:
             self.verify_stop.touch(exist_ok=True)
-        for started, finished in (
-            (self.started, self.finished),
-            (self.verify_started, self.verify_finished),
-        ):
-            if started is None or finished is None or not started.exists():
-                continue
-            deadline = time.monotonic() + 4
-            while time.monotonic() < deadline and not finished.exists():
-                time.sleep(0.01)
+        # The launcher may finish before the child writes its first marker.
+        if self.descendant_pid.exists() or self.started.exists():
+            self.wait_for_path(self.finished)
+        if self.verify_finished is not None and (self.root / "verify-spawned-once").exists():
+            self.wait_for_path(self.verify_finished)
         if self.restarted is not None:
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
@@ -209,7 +204,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         start = self.root / "verify-descendant-started"
         finished = self.root / "verify-descendant-finished"
         stop = self.root / "stop-verify-descendant"
-        self.verify_started, self.verify_finished, self.verify_stop = start, finished, stop
+        self.verify_finished, self.verify_stop = finished, stop
         once = self.root / "verify-spawned-once"
         child_code = (
             "import pathlib,sys,time; "
