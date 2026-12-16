@@ -751,6 +751,31 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
     }
 
+    func testUnverifiedPairingKeepsDraftAndAttachments() {
+        let app = fixtureApp("empty", lanes: true, extraEnv: [
+            "MAIRON_UI_FIXTURE_UNVERIFIED_PAIRING": "1",
+            "MAIRON_UI_FIXTURE_UNVERIFIED_ATTACHMENT": "1",
+        ])
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("Keep this unverified draft")
+        let attachment = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "attachment-remove-")
+        ).firstMatch
+        XCTAssertTrue(attachment.waitForExistence(timeout: 5))
+
+        app.buttons["lane-send"].tap()
+
+        XCTAssertEqual(input.value as? String, "Keep this unverified draft")
+        XCTAssertTrue(attachment.exists, "the local attachment must remain with the unsent draft")
+        let status = app.staticTexts["lane-send-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Pairing isn't verified"), status.label)
+        XCTAssertFalse(app.staticTexts["Queued for Instinct"].exists)
+    }
+
     func testChatHeaderIsOneRowAndRecipientChooserStaysReachable() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")

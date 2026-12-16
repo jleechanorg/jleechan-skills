@@ -459,6 +459,7 @@ struct LaneThreads: View {
     @State private var chooseLane = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
+    @State private var destinationSnapshotPairing: String?
     @State private var polling = Set<UUID>()
     private var threadStore: ThreadStore {
         get { threadSyncState.store }
@@ -548,6 +549,8 @@ struct LaneThreads: View {
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
         ]
     }
+
+    private static let destinationSnapshotStore = VerifiedLaneSnapshotStore()
 
     private var linkOpener: OpenURLAction {
         OpenURLAction { url in
@@ -752,6 +755,10 @@ struct LaneThreads: View {
 
     /// The note's id is the draft's MAIRON correlation id, so the Messages row can be recognised in the thread.
     private func handOffToMessages() {
+        guard messageCacheIdentity(laneID: "instinct") != nil else {
+            uploadNoticeByLane["instinct"] = "Pairing isn't verified. Your draft and attachments are still saved; reconnect before sending."
+            return
+        }
         let id = UUID()
         guard let url = InstinctMessageHandoff.url(contact: instinctContact, message: draft,
                                                    id: id.uuidString.lowercased()) else { return }
@@ -944,6 +951,7 @@ struct LaneThreads: View {
 
     private var fixtureCachePairing: String? {
         guard Self.uiFixtureLanes != nil else { return nil }
+        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_UNVERIFIED_PAIRING"] != "1" else { return nil }
         let session = Self.outgoingRegressionRun
             ?? ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SESSION"]
             ?? origin
@@ -1771,6 +1779,7 @@ struct LaneThreads: View {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
+                    .accessibilityIdentifier("lane-send-status")
             }
             if showsMessagesHandoff {
                 Button { handOffToMessages() } label: {
@@ -1876,6 +1885,20 @@ struct LaneThreads: View {
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
+            #if MAIRON_UI_TEST_FIXTURES
+            if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_UNVERIFIED_ATTACHMENT"] == "1",
+               draftAttachments.isEmpty {
+                do {
+                    let attachment = try ThreadAttachmentStore.prepare(
+                        data: Data("fixture attachment".utf8), name: "draft.txt", kind: "file",
+                        contentType: "text/plain", scope: selectedScope
+                    )
+                    saveDraftAttachments([attachment], scope: selectedScope)
+                } catch {
+                    uploadNoticeByLane[selectedLaneID] = "Fixture attachment could not be prepared."
+                }
+            }
+            #endif
             if let binding = currentAttentionBinding {
                 await attention.activate(binding: binding)
                 let fixtureReportsFreshReply = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] == "1"
@@ -1896,6 +1919,7 @@ struct LaneThreads: View {
             await attention.deactivate()
             threadSyncOwner.restore(identity: nil)
             messagesByLane = [:]
+            destinationSnapshotPairing = nil
             client = nil
             replyLinkSession.bind(nil)
             lanes = []
@@ -1904,15 +1928,17 @@ struct LaneThreads: View {
         }
         let nextOrigin = next.origin
         let requestedPairing = next.currentReplyPairing
-        let pairingChanged = client?.currentReplyPairing != requestedPairing
+        let pairingChanged = destinationSnapshotPairing != requestedPairing
         replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin || pairingChanged {
             resetAttentionForNewBinding()
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
-            let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
-            let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
+            let prior = requestedPairing.flatMap {
+                Self.destinationSnapshotStore.load(origin: origin, pairing: $0)
+            } ?? []
+            destinationSnapshotPairing = requestedPairing
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
                          attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
@@ -1942,7 +1968,10 @@ struct LaneThreads: View {
             } else {
                 await attention.deactivate()
             }
-            UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
+            destinationSnapshotPairing = requestedPairing
+            if let requestedPairing {
+                Self.destinationSnapshotStore.save(available, origin: origin, pairing: requestedPairing)
+            }
             for lane in available where messagesByLane[lane.id] == nil {
                 messagesByLane[lane.id] = loadMessages(laneID: lane.id)
             }
@@ -2104,6 +2133,10 @@ struct LaneThreads: View {
         guard canSend, let lane = selectedLane else { return }
         guard attachment == nil || lane.attachments == true else {
             uploadNoticeByLane[lane.id] = "This assistant does not support attachments. Choose a supported lane."
+            return
+        }
+        guard messageCacheIdentity(laneID: lane.id) != nil else {
+            uploadNoticeByLane[lane.id] = "Pairing isn't verified. Your draft and attachments are still saved; reconnect before sending."
             return
         }
         let scope = selectedScope
