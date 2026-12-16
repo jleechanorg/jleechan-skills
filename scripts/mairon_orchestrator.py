@@ -1035,18 +1035,22 @@ class TaskRunner:
                     record["result"] = {"passed": False, "error": type(exc).__name__}
                     self._event(record, "failed", "failed", error=type(exc).__name__)
 
-    def _git(self, *args, cwd):
+    def _git(self, *args, cwd, pass_fds=()):
         return subprocess.run(
             ["git", "-c", "user.name=mairon", "-c", "user.email=mairon@localhost", *args],
             cwd=cwd, capture_output=True, text=True, timeout=120, check=False,
+            pass_fds=pass_fds,
         )
 
-    def _worktree(self, record):
+    def _worktree(self, record, pass_fds=()):
         path = self.owner.ledger.directory / "worktrees" / record["id"]
         if path.is_dir():
             return path
         path.parent.mkdir(mode=0o700, exist_ok=True)
-        made = self._git("worktree", "add", "--detach", str(path), "HEAD", cwd=self.owner.repo)
+        made = self._git(
+            "worktree", "add", "--detach", str(path), "HEAD", cwd=self.owner.repo,
+            pass_fds=pass_fds,
+        )
         if made.returncode:
             return None
         return path
@@ -1055,10 +1059,36 @@ class TaskRunner:
         record = self._load(identifier)
         if not record or record["state"] != "accepted":
             return
+        lock_path = self.directory / (identifier + ".lock")
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+        task_lock = os.open(lock_path, flags, 0o600)
+        try:
+            info = os.fstat(task_lock)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077
+            ):
+                raise AdapterError("task lock is unsafe")
+            try:
+                fcntl.flock(task_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self._event(
+                    record, "resume_deferred", "interrupted",
+                    note="previous task process is still active",
+                )
+                return
+            self._run_locked(identifier, record, task_lock)
+        finally:
+            os.close(task_lock)
+
+    def _run_locked(self, identifier, record, task_lock):
         owner, spec = self.owner, record["spec"]
         record["state"] = "running"
         self._save(record)
-        tree = self._worktree(record)
+        inherited_lock = (task_lock,)
+        tree = self._worktree(record, pass_fds=inherited_lock)
         if tree is None:
             record["result"] = {"passed": False, "error": "worktree unavailable"}
             self._event(record, "failed", "failed", error="worktree unavailable")
@@ -1086,6 +1116,7 @@ class TaskRunner:
                 result = owner.run(
                     owner._command(output, record["thread"], prompt), cwd=tree, input=prompt,
                     capture_output=True, text=True, timeout=None, check=False,
+                    pass_fds=inherited_lock,
                 )
                 reply, thread, limit = owner._interpret(result, output)
             except (OSError, subprocess.SubprocessError, UnicodeError):
@@ -1108,14 +1139,14 @@ class TaskRunner:
             try:
                 check = self.verify_run(
                     command, cwd=tree, capture_output=True, text=True,
-                    timeout=600, check=False,
+                    timeout=600, check=False, pass_fds=inherited_lock,
                 )
                 passed, code = check.returncode == 0, check.returncode
                 last_output = ((check.stdout or "") + (check.stderr or ""))[-OUTPUT_TAIL:]
             except (OSError, subprocess.SubprocessError) as exc:
                 passed, code, last_output = False, None, type(exc).__name__
             if passed:
-                self._finish_success(record, tree, last_output)
+                self._finish_success(record, tree, last_output, inherited_lock)
                 return
             self._event(record, "verify_failed", attempt=number, exit=code, output=last_output)
             if record["attempts"] < spec["max_attempts"]:
@@ -1123,15 +1154,18 @@ class TaskRunner:
         record["result"] = {"passed": False, "attempts": record["attempts"], "output": last_output}
         self._event(record, "failed", "failed", attempts=record["attempts"])
 
-    def _finish_success(self, record, tree, output):
+    def _finish_success(self, record, tree, output, pass_fds=()):
         commit = None
-        self._git("add", "-A", cwd=tree)
-        if self._git("diff", "--cached", "--quiet", cwd=tree).returncode:
-            self._git("commit", "-q", "-m", "mairon task " + record["id"], cwd=tree)
-        head = self._git("rev-parse", "HEAD", cwd=tree).stdout.strip()
+        self._git("add", "-A", cwd=tree, pass_fds=pass_fds)
+        if self._git("diff", "--cached", "--quiet", cwd=tree, pass_fds=pass_fds).returncode:
+            self._git("commit", "-q", "-m", "mairon task " + record["id"], cwd=tree, pass_fds=pass_fds)
+        head = self._git("rev-parse", "HEAD", cwd=tree, pass_fds=pass_fds).stdout.strip()
         if head:
             commit = head
-            self._git("update-ref", "refs/mairon/tasks/" + record["id"], head, cwd=self.owner.repo)
+            self._git(
+                "update-ref", "refs/mairon/tasks/" + record["id"], head,
+                cwd=self.owner.repo, pass_fds=pass_fds,
+            )
         record["result"] = {"passed": True, "attempts": record["attempts"], "commit": commit, "output": output}
         self._event(record, "verify_passed", attempt=record["attempts"], output=output)
         self._event(record, "succeeded", "succeeded", commit=commit)

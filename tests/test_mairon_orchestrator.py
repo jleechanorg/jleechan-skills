@@ -1,5 +1,7 @@
 import base64
+import fcntl
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -826,6 +828,7 @@ class AgentLoopTests(unittest.TestCase):
         self.exe.chmod(0o700)
         self.fix_on_attempt = 2
         self.turns = []
+        self.engine_pass_fds = []
         self.die = False
         self.verify = f"{sys.executable} check.py"
 
@@ -837,6 +840,7 @@ class AgentLoopTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         if self.die:
             raise SystemExit
+        self.engine_pass_fds.append(kwargs.get("pass_fds"))
         self.turns.append(Path(kwargs["cwd"]))
         if len(self.turns) >= self.fix_on_attempt:
             (Path(kwargs["cwd"]) / "value.txt").write_text("good\n")
@@ -918,6 +922,70 @@ class AgentLoopTests(unittest.TestCase):
         later = [e["type"] for e in restarted.tasks.status(ID1, since=cursor)["events"]]
         self.assertEqual(later[0], "resumed")
         self.assertEqual(later[-1], "succeeded")
+
+    def test_interrupted_task_resume_waits_for_inherited_child_lock(self):
+        self.die = True
+        original = self.service()
+        original.tasks.submit(ID1, "linux", self.spec())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            e["type"] == "attempt_started" for e in original.tasks.status(ID1)["events"]
+        ):
+            time.sleep(0.02)
+        self.assertTrue(any(e["type"] == "attempt_started" for e in original.tasks.status(ID1)["events"]))
+
+        self.die = False
+        restarted = self.service()
+        self.assertEqual(restarted.tasks.status(ID1)["state"], "interrupted")
+
+        # Model an engine child that inherited the per-task advisory lock from
+        # the exited listener. Closing this test process's descriptor leaves
+        # only the child holding the lock.
+        lock_path = restarted.tasks.directory / (ID1 + ".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        child_started = self.root / "task-child-started"
+        child_stop = self.root / "task-child-stop"
+        child_code = (
+            "import pathlib,sys,time;"
+            "pathlib.Path(sys.argv[1]).write_text('started');"
+            "stop=pathlib.Path(sys.argv[2]);"
+            "\nwhile not stop.exists(): time.sleep(.02)"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_code, str(child_started), str(child_stop)],
+            pass_fds=(fd,),
+        )
+        try:
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not child_started.exists():
+                time.sleep(0.02)
+            self.assertTrue(child_started.exists())
+            os.close(fd)
+            fd = None
+
+            restarted.tasks.submit(ID1, "linux", self.spec())
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                value = restarted.tasks.status(ID1)
+                if value["state"] == "interrupted":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(value["state"], "interrupted")
+            self.assertEqual(self.turns, [])
+            self.assertEqual(value["attempts"], 1)
+            self.assertEqual(value["events"][-1]["type"], "resume_deferred")
+            self.assertTrue(child.poll() is None)
+        finally:
+            child_stop.touch()
+            if fd is not None:
+                os.close(fd)
+            child.wait(timeout=3)
+
+        restarted.tasks.submit(ID1, "linux", self.spec())
+        self.assertTrue(self.finish(restarted, "succeeded")["result"]["passed"])
+        self.assertTrue(self.engine_pass_fds)
+        self.assertTrue(all(value for value in self.engine_pass_fds))
 
     def test_http_task_ops_and_unconfigured_decision_delivery(self):
         service = self.service()
