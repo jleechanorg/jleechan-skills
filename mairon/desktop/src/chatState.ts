@@ -228,6 +228,7 @@ export type ThreadPage = {
 export type ThreadMode = "newest" | "after" | "before";
 
 export type ThreadState = {
+  scope: string | null;
   epoch: string | null;
   items: Record<string, ThreadItem>;
   after: string | null;
@@ -245,7 +246,7 @@ const CURSOR_LIMIT = 256;
 const UNSAFE = /[\u0000-\u001f\u007f]/;
 
 export function emptyThread(): ThreadState {
-  return { epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
+  return { scope: null, epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
 }
 
 function fail(): never {
@@ -378,14 +379,15 @@ export function mergeThread(
   state: ThreadState,
   page: ThreadPage,
   mode: ThreadMode,
+  options: { replace?: boolean } = {},
 ): ThreadState {
   if (state.epoch !== null && state.epoch !== page.epoch) {
     // The chat changed under the cache. A partial page cannot rebuild it, so reload the newest page.
     return mode === "newest"
-      ? mergeThread({ ...emptyThread(), epoch: page.epoch }, page, mode)
+      ? mergeThread({ ...emptyThread(), epoch: page.epoch }, page, mode, options)
       : { ...emptyThread(), epoch: page.epoch };
   }
-  const items = { ...state.items };
+  const items = { ...(options.replace ? {} : state.items) };
   const retracted = retractionGUIDs(state);
   const loaded = mode === "before" ? new Set(Object.values(items).map((item) => item.guid)) : null;
   for (const incoming of page.items) if (incoming.retracted) retracted.add(incoming.guid);
@@ -400,14 +402,14 @@ export function mergeThread(
   const next: ThreadState = {
     ...state, epoch: page.epoch,
     items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
-    syncedAt: page.server_time || Date.now(),
+    syncedAt: mode === "before" ? state.syncedAt : page.server_time || Date.now(),
   };
   if (mode === "after") next.after = page.next_after;
-  if (mode === "before" || (mode === "newest" && state.before === null)) {
+  if (mode === "before" || (mode === "newest" && (options.replace || state.before === null))) {
     next.before = page.prev_before;
     next.hasEarlier = page.has_earlier;
   }
-  if (mode === "newest" && state.after === null) next.after = page.next_after;
+  if (mode === "newest" && (options.replace || state.after === null)) next.after = page.next_after;
   return next;
 }
 
@@ -455,6 +457,7 @@ export function loadThread(): ThreadState {
       ? stored.retractedGUIDs.map((guid: unknown) => token(guid, CURSOR_LIMIT)) : [];
     const retracted = retractionGUIDs({ ...emptyThread(), items: cached, retractedGUIDs: prior });
     return {
+      scope: typeof stored.scope === "string" ? stored.scope : null,
       epoch: stored.epoch,
       items: redactRetiredQuotes(cached, retracted),
       retractedGUIDs: [...retracted],

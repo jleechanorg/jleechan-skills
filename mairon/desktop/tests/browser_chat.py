@@ -485,7 +485,7 @@ async def run():
 
 
 LANES = [
-    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False, "revision": "synthetic-instinct-revision"},
     {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
 ]
 GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
@@ -517,6 +517,10 @@ async def run_thread():
     violations = []
     sent_turn = {}
     closed = asyncio.Event()
+    fail_latest_next = False
+    hold_latest_next = False
+    latest_started = asyncio.Event()
+    latest_release = asyncio.Event()
     older = [
         thread_item(
             f"g-old-{index + 1}",
@@ -542,6 +546,7 @@ async def run_thread():
         return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
 
     async def route(request, *, receive_deltas=True):
+        nonlocal fail_latest_next, hold_latest_next
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -560,7 +565,21 @@ async def run_thread():
             if body.get("before"):
                 await request.fulfill(json=thread_page(older, None, before=None, earlier=False))
             elif "after" not in body:
-                await request.fulfill(json=newest())
+                if fail_latest_next:
+                    fail_latest_next = False
+                    await request.fulfill(status=503, json={"error": "synthetic latest failure"})
+                elif hold_latest_next:
+                    hold_latest_next = False
+                    latest_started.set()
+                    await latest_release.wait()
+                    try:
+                        delayed = newest()
+                        delayed["items"].append(thread_item("g-jump-only", base_ts + 999_999, "Cancelled latest response"))
+                        await request.fulfill(json=delayed)
+                    except Exception:
+                        pass
+                else:
+                    await request.fulfill(json=newest())
             else:
                 if body.get("wait_ms") != 6000:
                     violations.append("incremental thread poll did not long-poll")
@@ -631,11 +650,49 @@ async def run_thread():
         order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
         assert order == [item["guid"] for item in GOLDEN["items"]], order
 
+        scroll = page.locator(".chat-thread__scroll")
+        await scroll.evaluate("node => { node.scrollTop = 0; }")
+        jump = page.get_by_test_id("thread-jump-latest")
+        await jump.wait_for()
+        anchor_guid = await items.nth(1).get_attribute("data-guid")
+        anchor = page.locator(f'[data-guid="{anchor_guid}"]')
+        anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
+        sends_before_jump = len(sends)
+        fail_latest_next = True
+        await jump.click()
+        retry_latest = page.get_by_role("button", name="Retry latest")
+        await retry_latest.wait_for()
+        assert abs((await anchor.evaluate("node => node.getBoundingClientRect().top")) - anchor_top) < 2
+        assert len(sends) == sends_before_jump
+        await retry_latest.click()
+        await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
+        await page.wait_for_function("""() => {
+            const node = document.querySelector('.chat-thread__scroll');
+            return node && node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+        }""")
+
+        await scroll.evaluate("node => { node.scrollTop = 0; }")
+        jump = page.get_by_test_id("thread-jump-latest")
+        await jump.wait_for()
+        hold_latest_next = True
+        await jump.click()
+        await latest_started.wait()
+        await scroll.hover()
+        await page.mouse.wheel(0, 120)
+        latest_release.set()
+        await asyncio.sleep(0.1)
+        await jump.wait_for()
+        assert await page.get_by_text("Cancelled latest response", exact=True).count() == 0
+
         # Load earlier pages by the stored cursor and prepends the older message.
+        anchor_guid = await items.nth(1).get_attribute("data-guid")
+        anchor = page.locator(f'[data-guid="{anchor_guid}"]')
+        anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
         await page.get_by_test_id("thread-load-earlier").click()
         await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
         assert await items.count() == len(GOLDEN["items"]) + 99
         assert await items.first.get_attribute("data-guid") == "g-old-1"
+        assert abs((await anchor.evaluate("node => node.getBoundingClientRect().top")) - anchor_top) <= 2
         assert await page.get_by_test_id("thread-load-earlier").count() == 0
         assert thread_requests[-1]["before"] == "v3:5:0"
 

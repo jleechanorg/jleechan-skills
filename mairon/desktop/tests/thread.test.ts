@@ -143,6 +143,45 @@ test("restart converges: cached state caught up equals a fresh store", () => {
   assert.equal(new Set(guids(threadList(cached))).size, 60);
 });
 
+test("fresh head replaces a disconnected cached tail and preserves same-epoch tombstones", () => {
+  const parent = { ...item(1), guid: "retired-parent", text: "private old text" };
+  const child = { ...item(2), guid: "child", reply_to: { guid: parent.guid, excerpt: parent.text } };
+  const disconnected = item(3, { guid: "cached-tail" });
+  const makePage = (items: ThreadItem[], before: string | null, after: string, earlier: boolean) =>
+    parseThreadPage({ ...golden, items, prev_before: before, next_after: after, has_earlier: earlier });
+  let state = mergeThread(emptyThread(), makePage([parent, child, disconnected], "v3:10:0", "v3:20:0", true), "newest");
+  state = mergeThread(state, makePage([{ ...parent, text: null, retracted: true }], "v3:10:0", "v3:20:0", true), "after");
+  const newest = makePage([
+    parent,
+    { ...child, reply_to: { guid: parent.guid, excerpt: parent.text } },
+    item(4, { guid: "fresh-head" }),
+  ], "v3:30:0", "v3:40:0", true);
+  state = mergeThread(state, newest, "newest", { replace: true });
+  const rows = threadList(state);
+  assert.deepEqual(new Set(guids(rows)), new Set(["child", "fresh-head"]));
+  assert.equal(rows.find((row) => row.guid === "child")?.reply_to?.excerpt, null);
+  assert.equal(state.before, "v3:30:0");
+  assert.equal(state.after, "v3:40:0");
+  assert.equal(state.hasEarlier, true);
+  assert.equal(state.retractedGUIDs?.includes(parent.guid), true);
+});
+
+test("backward and forward pages advance independent edges and only forward reads update freshness", () => {
+  const initial = parseThreadPage({ ...golden, server_time: 10 });
+  let state = mergeThread(emptyThread(), initial, "newest");
+  const forward = parseThreadPage({ ...golden, items: [item(40)], next_after: "after-2", prev_before: "before-1", server_time: 20 });
+  state = mergeThread(state, forward, "after");
+  const after = state.after;
+  const before = state.before;
+  const syncedAt = state.syncedAt;
+  const earlier = parseThreadPage({ ...golden, items: [item(1)], next_after: null, prev_before: "before-2", server_time: 30 }, "before");
+  state = mergeThread(state, earlier, "before");
+  assert.equal(state.after, after);
+  assert.notEqual(state.before, before);
+  assert.equal(state.syncedAt, syncedAt);
+  assert.equal(threadList(state).length, initial.items.length + 2);
+});
+
 test("a placeholder turn is replaced in place by the real row, keyed by turn id", () => {
   const turn = golden.items.at(-1);
   let state = mergeThread(emptyThread(), parseThreadPage({ ...golden, items: [turn] }), "newest");

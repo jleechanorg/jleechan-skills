@@ -114,16 +114,18 @@ export function ThreadMessages({
   retractedGUIDs,
   lane,
   laneName,
+  onNavigate,
 }: {
   items: ThreadItem[];
   retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
+  onNavigate?: () => void;
 }) {
-  const jump = (guid: string) =>
-    document
-      .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
-      ?.scrollIntoView({ block: "center" });
+  const jump = (guid: string) => {
+    onNavigate?.();
+    document.querySelector(`.chat-thread__scroll [data-guid="${CSS.escape(guid)}"]`)?.scrollIntoView({ block: "center" });
+  };
   const loaded = new Set(items.map((item) => item.guid));
   const retracted = new Set(retractedGUIDs);
   // The relay does not re-send a turn row when its answer arrives, so the answer row settles it.

@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -119,6 +120,29 @@ function foreground(signal: AbortSignal): Promise<void> {
   });
 }
 
+type ThreadAnchor = { guid: string; offset: number };
+
+function captureThreadAnchors(node: HTMLDivElement): ThreadAnchor[] {
+  const top = node.getBoundingClientRect().top;
+  const bottom = top + node.clientHeight;
+  return [...node.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')]
+    .map((row) => ({ row, rect: row.getBoundingClientRect() }))
+    .filter(({ rect }) => rect.bottom > top && rect.top < bottom)
+    .map(({ row, rect }) => ({ guid: row.dataset.guid!, offset: rect.top - top }));
+}
+
+function restoreThreadAnchor(node: HTMLDivElement, anchors: ThreadAnchor[]): boolean {
+  const top = node.getBoundingClientRect().top;
+  for (const anchor of anchors) {
+    const row = node.querySelector<HTMLElement>(`[data-guid="${CSS.escape(anchor.guid)}"]`);
+    if (!row) continue;
+    const offset = row.getBoundingClientRect().top - top;
+    if (Math.abs(offset - anchor.offset) > 0.5) node.scrollTop += offset - anchor.offset;
+    return true;
+  }
+  return false;
+}
+
 type Children = {
   children?: React.ReactNode;
   className?: string;
@@ -199,13 +223,17 @@ function Image({
   );
 }
 
-type ScrollHandle = { scrollToEnd: (options?: { animated?: boolean }) => void };
+type ScrollHandle = {
+  scrollToEnd: (options?: { animated?: boolean }) => void;
+  getNode: () => HTMLDivElement | null;
+};
 const ScrollView = forwardRef<
   ScrollHandle,
-  Children & { contentContainerClassName?: string }
->(({ children, className, contentContainerClassName }, ref) => {
+  Children & { contentContainerClassName?: string; onScroll?: React.UIEventHandler<HTMLDivElement>; onUserScrollIntent?: () => void }
+>(({ children, className, contentContainerClassName, onScroll, onUserScrollIntent }, ref) => {
   const node = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => ({
+    getNode: () => node.current,
     scrollToEnd: (options) =>
       node.current?.scrollTo({
         top: node.current.scrollHeight,
@@ -213,7 +241,16 @@ const ScrollView = forwardRef<
       }),
   }));
   return (
-    <div ref={node} className={className}>
+    <div
+      ref={node}
+      className={className}
+      onScroll={onScroll}
+      onWheel={() => onUserScrollIntent?.()}
+      onKeyDown={(event) => {
+        if (["ArrowUp", "PageUp", "Home", " "].includes(event.key)) onUserScrollIntent?.();
+      }}
+      tabIndex={-1}
+    >
       <div className={contentContainerClassName}>{children}</div>
     </div>
   );
@@ -353,10 +390,30 @@ export default function Chat({ icon }: { icon: string }) {
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
+  const [threadVerified, setThreadVerified] = useState(() => {
+    const cached = loadThread();
+    return Object.keys(cached.items).length === 0;
+  });
   const [threadSupported, setThreadSupported] = useState(true);
   const [threadStale, setThreadStale] = useState(false);
+  const [threadRetry, setThreadRetry] = useState(0);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlierError, setEarlierError] = useState(false);
+  const [latestError, setLatestError] = useState(false);
+  const [loadingLatest, setLoadingLatest] = useState(false);
+  const [threadReading, setThreadReading] = useState(false);
+  const [unseenThreadItems, setUnseenThreadItems] = useState(0);
+  const [threadAnnouncement, setThreadAnnouncement] = useState("");
   const threadRef = useRef(thread);
+  const threadGenerationRef = useRef(0);
+  const forwardRequestRef = useRef<AbortController | null>(null);
+  const followingThreadRef = useRef(true);
+  const unseenThreadItemsRef = useRef(0);
+  const threadIntentRef = useRef(0);
+  const jumpRequestRef = useRef<AbortController | null>(null);
+  const jumpLockRef = useRef<{ promise: Promise<void>; finish: () => void } | null>(null);
+  const pendingAnchorRef = useRef<ThreadAnchor[] | null>(null);
+  const readingAnchorRef = useRef<ThreadAnchor[]>([]);
 
   // Every writer goes through commitTurns, so the ref is always the newest turns even
   // before React renders; a handler in the same task never builds on a stale copy.
@@ -376,21 +433,79 @@ export default function Chat({ icon }: { icon: string }) {
   const scrollRef = useRef<ScrollHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const invalidateJump = useCallback(() => {
+    threadIntentRef.current += 1;
+    jumpRequestRef.current?.abort();
+    jumpRequestRef.current = null;
+  }, []);
+  const enterThreadReading = useCallback(() => {
+    invalidateJump();
+    if (!followingThreadRef.current) return;
+    followingThreadRef.current = false;
+    setThreadReading(true);
+    setThreadAnnouncement("Reading earlier messages.");
+  }, [invalidateJump]);
+  const onThreadScroll = useCallback(() => {
+    const node = scrollRef.current?.getNode();
+    if (!node || !threadVerified) return;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+    if (atBottom && !followingThreadRef.current) {
+      followingThreadRef.current = true;
+      readingAnchorRef.current = [];
+      setThreadReading(false);
+      unseenThreadItemsRef.current = 0;
+      setUnseenThreadItems(0);
+      setThreadAnnouncement("Showing the latest messages.");
+    } else if (!atBottom && followingThreadRef.current) {
+      enterThreadReading();
+      readingAnchorRef.current = captureThreadAnchors(node);
+    } else if (!atBottom) {
+      readingAnchorRef.current = captureThreadAnchors(node);
+    }
+  }, [enterThreadReading, threadVerified]);
+  const onThreadScrollIntent = useCallback(() => {
+    if (jumpRequestRef.current) invalidateJump();
+    if (followingThreadRef.current) enterThreadReading();
+  }, [enterThreadReading, invalidateJump]);
+
   const lane = lanes.find((item) => item.id === selectedLane);
+  const revision = lane?.revision;
+  const legacyThreadScope = useRef("legacy-instinct:" + newId()).current;
+  const threadScope = revision ?? legacyThreadScope;
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
   const threadMode = selectedLane === THREAD_LANE && threadSupported;
   const threadItems = useMemo(
-    () => (threadMode ? threadList(thread) : []),
-    [thread, threadMode],
+    () => (threadMode && threadVerified ? threadList(thread) : []),
+    [thread, threadMode, threadVerified],
   );
-  const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
+  const scopedLaneTurns = threadMode && revision
+    ? laneTurns.filter((turn) => !turn.revision || turn.revision === revision)
+    : laneTurns;
+  const visibleTurns = threadMode
+    ? uncoveredTurns(scopedLaneTurns, thread).filter((turn) =>
+        threadVerified || turn.state !== "replied",
+      )
+    : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
-    scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
+    if (followingThreadRef.current) scrollRef.current?.scrollToEnd({ animated: false });
+  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid, threadVerified]);
+  useEffect(() => {
+    if (!threadMode) return;
+    const node = scrollRef.current?.getNode();
+    const content = node?.firstElementChild;
+    if (!node || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followingThreadRef.current) scrollRef.current?.scrollToEnd({ animated: false });
+      else restoreThreadAnchor(node, readingAnchorRef.current);
+    });
+    observer.observe(node);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [threadMode]);
   const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
@@ -486,89 +601,214 @@ export default function Chat({ icon }: { icon: string }) {
     setComposerSaveFailed(!saveComposer({ drafts, quotes }));
   }, [drafts, quotes]);
 
-  const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
-    const next = mergeThread(threadRef.current, parseThreadPage(page, mode), mode);
+  const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false) => {
+    const parsed = parseThreadPage(page, mode);
+    const priorGUIDs = new Set(Object.values(threadRef.current.items).map((item) => item.guid));
+    const arrivals = mode === "after"
+      ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid)).length
+      : 0;
+    const previousEpoch = threadRef.current.epoch;
+    const next = { ...mergeThread(threadRef.current, parsed, mode, { replace }), scope: threadScope };
+    if (replace) threadGenerationRef.current += 1;
+    if (previousEpoch !== null && previousEpoch !== parsed.epoch && mode !== "newest") {
+      threadGenerationRef.current += 1;
+      setThreadVerified(false);
+    } else if (mode !== "before") {
+      setThreadVerified(true);
+    }
     threadRef.current = next;
     setThread(next);
     saveThread(next);
-  }, []);
+    if (arrivals && !followingThreadRef.current) {
+      if (unseenThreadItemsRef.current === 0) setThreadAnnouncement("New messages are available.");
+      unseenThreadItemsRef.current += arrivals;
+      setUnseenThreadItems(unseenThreadItemsRef.current);
+    }
+    return { next, page: parsed, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
+  }, [threadScope]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingAnchorRef.current;
+    const node = scrollRef.current?.getNode();
+    if (!anchor || !node) return;
+    restoreThreadAnchor(node, anchor);
+    readingAnchorRef.current = anchor;
+    pendingAnchorRef.current = null;
+  }, [threadItems]);
 
   useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen) return;
+    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen || loadingLanes) return;
     const controller = new AbortController();
     const { signal } = controller;
     const run = async () => {
       let delay = POLL_ERROR_MIN;
       let lastSync = Date.now();
-      let catchUp = false;
+      let draining = false;
       while (!signal.aborted) {
+        const jump = jumpLockRef.current;
+        if (jump) {
+          await jump.promise;
+          continue;
+        }
         if (document.hidden) {
           await foreground(signal);
-          catchUp = Date.now() - lastSync > THREAD_STALE_MS;
+          if (Date.now() - lastSync > THREAD_STALE_MS) draining = true;
           continue;
         }
         const cursor = threadRef.current.after;
-        const mode: ThreadMode = catchUp || !cursor ? "newest" : "after";
+        const mode: ThreadMode = cursor ? "after" : "newest";
+        const generation = threadGenerationRef.current;
+        const request = new AbortController();
+        forwardRequestRef.current = request;
+        const cancelRequest = () => request.abort();
+        signal.addEventListener("abort", cancelRequest, { once: true });
         try {
           const page = await chat<unknown>(
             {
               op: "thread",
               lane: THREAD_LANE,
-              limit: catchUp ? 200 : 100,
-              ...(mode === "after" ? { after: cursor, wait_ms: 6000 } : {}),
+              limit: mode === "after" && draining ? 200 : 100,
+              ...(mode === "after" ? { after: cursor, ...(!draining ? { wait_ms: 6000 } : {}) } : {}),
             },
-            signal,
+            request.signal,
           );
           if (signal.aborted) break;
-          applyThread(page, mode);
-          catchUp = false;
+          if (generation !== threadGenerationRef.current) continue;
+          const parsed = parseThreadPage(page, mode);
+          if (mode === "after" && parsed.has_more && parsed.next_after === cursor) {
+            throw new Error("Thread cursor did not advance");
+          }
+          const applied = applyThread(page, mode, mode === "newest");
+          if (applied.epochChanged && mode !== "newest") {
+            draining = true;
+            continue;
+          }
+          draining = mode === "after" && applied.page.has_more;
           lastSync = Date.now();
           delay = POLL_ERROR_MIN;
           setThreadStale(false);
         } catch (error) {
           if (signal.aborted) break;
+          if (request.signal.aborted) continue;
+          if (generation !== threadGenerationRef.current) continue;
           const failure = error as { status?: number; body?: { error?: string } };
           if (failure.status === 400 && failure.body?.error === "invalid operation") {
             setThreadSupported(false);
             break;
           }
           setThreadStale(true);
+          draining = false;
           await pause(delay, signal);
           delay = Math.min(POLL_MAX, delay * 2);
+        } finally {
+          signal.removeEventListener("abort", cancelRequest);
+          if (forwardRequestRef.current === request) forwardRequestRef.current = null;
         }
       }
     };
     void run();
     return () => controller.abort();
-  }, [selectedLane, threadSupported, savedOpen, applyThread]);
+  }, [selectedLane, threadSupported, savedOpen, applyThread, loadingLanes, threadRetry]);
 
   const loadEarlier = async () => {
     const cursor = threadRef.current.before;
     if (!cursor || loadingEarlier) return;
+    enterThreadReading();
+    const node = scrollRef.current?.getNode();
+    if (node) {
+      const anchors = captureThreadAnchors(node);
+      if (anchors.length) pendingAnchorRef.current = anchors;
+    }
+    const generation = threadGenerationRef.current;
     setLoadingEarlier(true);
+    setEarlierError(false);
     try {
-      applyThread(
-        await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }),
-        "before",
-      );
+      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 });
+      if (generation !== threadGenerationRef.current || threadRef.current.before !== cursor) return;
+      const parsed = parseThreadPage(response, "before");
+      if (parsed.has_earlier && parsed.prev_before === cursor) throw new Error("Earlier cursor did not advance");
+      const { page } = applyThread(response, "before");
+      if (!page.has_earlier) requestAnimationFrame(() => scrollRef.current?.getNode()?.focus({ preventScroll: true }));
     } catch {
-      setThreadStale(true);
+      pendingAnchorRef.current = null;
+      if (generation === threadGenerationRef.current) setEarlierError(true);
     } finally {
-      setLoadingEarlier(false);
+      if (generation === threadGenerationRef.current) setLoadingEarlier(false);
     }
   };
 
-  const revision = lane?.revision;
-  const revisionRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !revision) return;
-    if (revisionRef.current && revisionRef.current !== revision) {
-      clearThread();
-      threadRef.current = emptyThread();
-      setThread(threadRef.current);
+  const jumpToLatest = async () => {
+    const intent = ++threadIntentRef.current;
+    jumpRequestRef.current?.abort();
+    jumpLockRef.current?.finish();
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => { finish = resolve; });
+    const lock = { promise, finish };
+    jumpLockRef.current = lock;
+    threadGenerationRef.current += 1;
+    forwardRequestRef.current?.abort();
+    const request = new AbortController();
+    jumpRequestRef.current = request;
+    setLatestError(false);
+    setLoadingLatest(true);
+    try {
+      const response = await chat<unknown>(
+        { op: "thread", lane: THREAD_LANE, limit: 200 },
+        request.signal,
+      );
+      if (request.signal.aborted || intent !== threadIntentRef.current) return;
+      const { epochChanged } = applyThread(response, "newest", true);
+      setThreadStale(false);
+      setLatestError(false);
+      followingThreadRef.current = true;
+      readingAnchorRef.current = [];
+      setThreadReading(false);
+      unseenThreadItemsRef.current = 0;
+      setUnseenThreadItems(0);
+      setThreadAnnouncement("Showing the latest messages.");
+      requestAnimationFrame(() => {
+        if (intent !== threadIntentRef.current) return;
+        scrollRef.current?.scrollToEnd({ animated: false });
+        scrollRef.current?.getNode()?.focus({ preventScroll: true });
+      });
+      if (epochChanged) setThreadVerified(true);
+    } catch {
+      if (!request.signal.aborted && intent === threadIntentRef.current) setLatestError(true);
+    } finally {
+      if (jumpRequestRef.current === request) jumpRequestRef.current = null;
+      if (jumpLockRef.current === lock) jumpLockRef.current = null;
+      finish();
+      if (intent === threadIntentRef.current) setLoadingLatest(false);
     }
-    revisionRef.current = revision;
-  }, [selectedLane, revision]);
+  };
+
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || loadingLanes) return;
+    if (threadRef.current.scope !== threadScope) {
+      threadGenerationRef.current += 1;
+      threadIntentRef.current += 1;
+      forwardRequestRef.current?.abort();
+      jumpRequestRef.current?.abort();
+      jumpLockRef.current?.finish();
+      jumpLockRef.current = null;
+      forwardRequestRef.current = null;
+      jumpRequestRef.current = null;
+      clearThread();
+      threadRef.current = { ...emptyThread(), scope: threadScope };
+      setThread(threadRef.current);
+      setThreadVerified(false);
+      setThreadStale(false);
+      setEarlierError(false);
+      followingThreadRef.current = true;
+      readingAnchorRef.current = [];
+      unseenThreadItemsRef.current = 0;
+      setThreadReading(false);
+      setUnseenThreadItems(0);
+      saveThread(threadRef.current);
+    } else {
+      setThreadVerified(threadRef.current.after !== null || Object.keys(threadRef.current.items).length === 0);
+    }
+  }, [selectedLane, threadScope, loadingLanes]);
 
   const refreshLanes = useCallback(async () => {
     const read = ++laneRead.current;
@@ -733,6 +973,11 @@ export default function Chat({ icon }: { icon: string }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      threadGenerationRef.current += 1;
+      forwardRequestRef.current?.abort();
+      jumpRequestRef.current?.abort();
+      jumpLockRef.current?.finish();
+      jumpLockRef.current = null;
       objectUrlsRef.current.forEach(URL.revokeObjectURL);
       objectUrlsRef.current.clear();
     };
@@ -1111,6 +1356,11 @@ export default function Chat({ icon }: { icon: string }) {
             </Text>
           </View>
         )}
+        {threadMode && threadAnnouncement && (
+          <View className="chat-thread__announcement" role="status" aria-live="polite">
+            <Text>{threadAnnouncement}</Text>
+          </View>
+        )}
         {sendError && (
           <View className="chat-banner chat-banner--notice">
             <Text>{sendError}</Text>
@@ -1126,6 +1376,8 @@ export default function Chat({ icon }: { icon: string }) {
           ref={scrollRef}
           className="chat-thread__scroll"
           contentContainerClassName="chat-thread__content"
+          onScroll={onThreadScroll}
+          onUserScrollIntent={onThreadScrollIntent}
         >
           {visibleTurns.length === 0 && threadItems.length === 0 ? (
             <View className="chat-welcome">
@@ -1162,8 +1414,13 @@ export default function Chat({ icon }: { icon: string }) {
                   disabled={loadingEarlier}
                   onPress={() => void loadEarlier()}
                 >
-                  <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
+                  <Text>{loadingEarlier ? "Loading…" : earlierError ? "Retry earlier" : "Load earlier messages"}</Text>
                 </Pressable>
+              )}
+              {threadMode && !thread.hasEarlier && threadItems.length > 0 && (
+                <View className="chat-thread__beginning" role="status">
+                  <Text>Beginning of available history</Text>
+                </View>
               )}
               {threadMode && (
                 <ThreadMessages
@@ -1171,6 +1428,7 @@ export default function Chat({ icon }: { icon: string }) {
                   retractedGUIDs={thread.retractedGUIDs}
                   lane={THREAD_LANE}
                   laneName={lane?.name ?? "Instinct"}
+                  onNavigate={enterThreadReading}
                 />
               )}
               {visibleTurns.map((turn) => (
@@ -1388,6 +1646,14 @@ export default function Chat({ icon }: { icon: string }) {
             </View>
           )}
         </ScrollView>
+        {threadMode && threadReading && (
+          <div className="chat-thread__latest" role="group" aria-label="Latest messages">
+            {latestError && <span role="status">Latest messages could not be loaded.</span>}
+            <button type="button" data-testid="thread-jump-latest" onClick={() => void jumpToLatest()} disabled={loadingLatest}>
+              {loadingLatest ? "Loading latest…" : latestError ? "Retry latest" : unseenThreadItems > 0 ? "New messages · Jump to latest" : "Jump to latest"}
+            </button>
+          </div>
+        )}
       </View>
       <View className="chat-composer">
         {composerSaveFailed && (
