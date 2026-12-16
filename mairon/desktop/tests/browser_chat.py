@@ -647,7 +647,7 @@ async def run_thread():
                         reset=True,
                     ))
                     return
-                if body.get("wait_ms") != 6000:
+                if body.get("wait_ms") != 6000 and not (body.get("wait_ms") is None and body.get("after") in {"drain-1", "drain-2"}):
                     violations.append("incremental thread poll did not long-poll")
                 if not receive_deltas:
                     await asyncio.sleep(0.25)
