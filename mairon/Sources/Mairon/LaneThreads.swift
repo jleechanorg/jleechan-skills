@@ -205,6 +205,14 @@ struct LaneThreads: View {
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
+    @State private var threadRecovery: ThreadRecoveryScope?
+
+    private struct ThreadRecoveryScope: Equatable {
+        let origin: String
+        let pairingNonce: String
+        let verifiedPairing: String?
+        let laneRevision: String?
+    }
     @State private var readerAnchor = ReaderAnchor()
     @State private var ownSendTick = 0
     @State private var restoreTick = 0
@@ -541,6 +549,9 @@ struct LaneThreads: View {
             }
             .refreshable { await refreshLanes() }
             .task(id: threadSyncKey) { await syncThread() }
+            .onChange(of: threadRecoveryScope) { _, scope in
+                if threadRecovery != scope { threadRecovery = nil }
+            }
             .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -564,6 +575,16 @@ struct LaneThreads: View {
             && (client?.currentReplyPairing != nil || Self.uiSavedHistorySession != nil)
     }
     private var showsThread: Bool { selectedLaneID == "instinct" && !savedHistoryVisible }
+
+    private var threadRecoveryScope: ThreadRecoveryScope {
+        ThreadRecoveryScope(origin: origin, pairingNonce: observedPairingNonce,
+                            verifiedPairing: client?.currentReplyPairing,
+                            laneRevision: lanes.first(where: { $0.id == "instinct" })?.revision)
+    }
+
+    private var showsThreadRecovery: Bool {
+        showsThread && threadRecovery == threadRecoveryScope && threadStore.items.isEmpty && localTurns.isEmpty
+    }
 
     private var localTurns: [LaneMessage] {
         guard showsThread else { return messages }
@@ -627,7 +648,7 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-notice")
         }
-        if threadStore.stale || threadSyncFailing {
+        if (threadStore.stale || threadSyncFailing) && !showsThreadRecovery {
             Label(staleBannerText, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
@@ -719,7 +740,16 @@ struct LaneThreads: View {
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
-        next.apply(page, kind: kind)
+        let result = next.apply(page, kind: kind)
+        if kind == .after, result == .restarted, !threadStore.items.isEmpty, next.items.isEmpty {
+            // Only an observed forward reset that actually dropped rows creates a recovery state.
+            // Don't remember the rows or the epoch, and don't infer recovery from emptiness alone.
+            threadRecovery = threadRecoveryScope
+        } else if kind == .newest || kind == .after, result == .applied, !page.stale,
+                  threadRecovery == threadRecoveryScope {
+            // A stale replacement can supply a cursor; the next successful forward page may end recovery.
+            threadRecovery = nil
+        }
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
@@ -938,6 +968,18 @@ struct LaneThreads: View {
                     Color.clear.frame(height: 1).id("lane-bottom")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
+            }
+            .overlay {
+                if showsThreadRecovery {
+                    Text(threadStore.stale || threadSyncFailing
+                         ? "Couldn’t refresh messages. Retrying…" : "Refreshing messages…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .accessibilityIdentifier("thread-refresh-after-reset")
+                        .allowsHitTesting(false)
+                }
             }
             .coordinateSpace(name: "transcript-scroll")
             .onPreferenceChange(ReaderRowFramesKey.self) { readerAnchor.frames = $0 }
