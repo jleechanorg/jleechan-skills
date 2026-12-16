@@ -5,15 +5,17 @@ import Foundation
 public struct Attention: Codable, Sendable {
     public struct Reply: Decodable {
         public let route: String
+        public let revision: String?
         public let guid: String?
         public let turn: String?
         public let historical: Bool?
         public let read: Bool?
         public let retracted: Bool?
 
-        public init(route: String, guid: String? = nil, turn: String? = nil,
+        public init(route: String, guid: String? = nil, turn: String? = nil, revision: String? = nil,
                     historical: Bool? = nil, read: Bool? = nil, retracted: Bool? = nil) {
             self.route = route
+            self.revision = revision
             self.guid = guid
             self.turn = turn
             self.historical = historical

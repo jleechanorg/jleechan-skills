@@ -73,22 +73,33 @@ public struct AttentionReplyIdentity: Hashable, Sendable {
     public let route: String
     public let guid: String?
     public let turn: String?
+    public let revision: String?
 
-    public init(route: String, guid: String? = nil, turn: String? = nil) {
+    public init(route: String, guid: String? = nil, turn: String? = nil, revision: String? = nil) {
         self.route = route
         self.guid = guid
         self.turn = turn
+        self.revision = revision
+    }
+
+    /// Converts the relay's explicit `<turn UUID>:reply` receipt into a turn-only identity.
+    /// A physical thread GUID can then become canonical through the same turn alias.
+    public static func fromTurnReceipt(route: String, turn: UUID, replyID: String?, revision: String? = nil) -> Self {
+        let turnID = turn.uuidString.lowercased()
+        let syntheticReplyID = "\(turnID):reply"
+        let guid = replyID?.caseInsensitiveCompare(syntheticReplyID) == .orderedSame ? nil : replyID
+        return Self(route: route, guid: guid, turn: turnID, revision: revision)
     }
 
     fileprivate func matches(_ reply: Attention.Reply) -> Bool {
-        guard reply.route == route else { return false }
+        guard reply.route == route, reply.revision == revision else { return false }
         if let guid, reply.guid == guid { return true }
         if let turn, reply.turn == turn { return true }
         return false
     }
 
     fileprivate var reducerValue: Attention.Reply {
-        Attention.Reply(route: route, guid: guid, turn: turn,
+        Attention.Reply(route: route, guid: guid, turn: turn, revision: revision,
                         historical: nil, read: true, retracted: false)
     }
 }
@@ -138,6 +149,16 @@ public struct AttentionLocalAlert: Equatable, Sendable {
     }
 }
 
+/// The foreground notification decision is pure so it can be tested without
+/// touching UserNotifications or requesting platform permissions.
+public enum AttentionNotificationPresentationPolicy {
+    public static func shouldPresent(isForeground: Bool, bindingMatches: Bool,
+                                     optedIn: Bool, authorized: Bool,
+                                     targetIsCurrent: Bool, targetIsVisible: Bool) -> Bool {
+        isForeground && bindingMatches && optedIn && authorized && targetIsCurrent && !targetIsVisible
+    }
+}
+
 public protocol AttentionPlatformDriving: Sendable {
     func authorization() async -> AttentionAuthorization
     func requestAuthorization() async -> AttentionAuthorization
@@ -151,7 +172,7 @@ public extension AttentionPlatformDriving {
 }
 
 public enum AttentionTapDestination: Hashable, Sendable {
-    case chat(route: String, item: String)
+    case chat(route: String, item: String, revision: String? = nil)
     case queue(workflow: String, repository: String, number: Int, head: String)
 }
 
@@ -323,6 +344,7 @@ public actor AttentionCoordinator {
         let observed = (replies ?? []).map { reply in
             rendered.contains(where: { $0.matches(reply) })
                 ? Attention.Reply(route: reply.route, guid: reply.guid, turn: reply.turn,
+                                  revision: reply.revision,
                                   historical: reply.historical, read: true, retracted: reply.retracted)
                 : reply
         }
@@ -429,7 +451,7 @@ public actor AttentionCoordinator {
     private func destination(for item: AttentionAlertItem) -> AttentionTapDestination {
         switch item {
         case .reply(let identity):
-            .chat(route: identity.route, item: identity.guid ?? identity.turn ?? "")
+            .chat(route: identity.route, item: identity.guid ?? identity.turn ?? "", revision: identity.revision)
         case .decision(let identity):
             .queue(workflow: identity.workflow, repository: identity.repository,
                    number: identity.number, head: identity.head)

@@ -24,6 +24,16 @@ struct MaironApp: App {
                 }
             }
             .environmentObject(attention)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !attention.tapStatus.isEmpty {
+                    Text(attention.tapStatus)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.thinMaterial)
+                        .accessibilityIdentifier("attention-tap-status")
+                }
+            }
             #if os(iOS)
             .onAppear { attentionDelegate.attach(attention) }
             #endif
@@ -64,6 +74,21 @@ private final class AttentionNotificationDelegate: NSObject, UIApplicationDelega
 }
 
 extension AttentionNotificationDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let opaqueID = (notification.request.content.userInfo["mairon_id"] as? String)
+            .flatMap(UUID.init(uuidString:))
+        Task { @MainActor [weak self] in
+            guard let self, let opaqueID, let attention = self.attention,
+                  await attention.shouldPresentLocalNotification(opaqueID) else {
+                completionHandler([])
+                return
+            }
+            completionHandler([.banner, .list])
+        }
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -198,6 +223,7 @@ private struct ReviewWorkspace: View {
 
 private struct ConversationWorkspace: View {
     @EnvironmentObject private var attention: AttentionApplicationState
+    @StateObject private var threadSyncOwner = ThreadSyncWorkspaceOwner()
     private enum SupervisorQueueState: Equatable {
         case loading
         case refreshing
@@ -273,13 +299,18 @@ private struct ConversationWorkspace: View {
     @State private var settingsOpen = false
     @State private var selectedTab = MainTab.chat
     @State private var pendingDecisionDestination: DecisionDestination?
+    @State private var visibleDecisionTargets = Set<AttentionDecisionIdentity>()
+    @State private var visibleDecisionRowIDs = Set<String>()
+    #if MAIRON_UI_TEST_FIXTURES
+    @State private var attentionFixtureThreadState = "idle"
+    #endif
 
     var body: some View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
             fixtureChat
         } else {
             TabView(selection: $selectedTab) {
-                LaneThreads(isVisible: selectedTab == .chat)
+                LaneThreads(isVisible: selectedTab == .chat, threadSyncOwner: threadSyncOwner)
                     .tabItem {
                         Label("Chat", systemImage: "bubble.left.and.bubble.right")
                             .accessibilityValue("\(attention.summary?.badge ?? 0) unread")
@@ -327,6 +358,18 @@ private struct ConversationWorkspace: View {
                             NavigationLink { catchUp } label: { Label("Catch up", systemImage: "text.badge.star") }
                                 .accessibilityIdentifier("catch-up")
                         }
+                        #if MAIRON_UI_TEST_FIXTURES
+                        if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] == "1" {
+                            Section("Local attention fixture · no remote actions") {
+                                Text(attentionFixtureThreadState)
+                                    .accessibilityIdentifier("attention-fixture-thread-state")
+                                Button("Release synthetic reply") {
+                                    LaneThreads.releaseAttentionFixtureReply()
+                                }
+                                .accessibilityIdentifier("attention-fixture-release")
+                            }
+                        }
+                        #endif
                         Section { connectionFooter.font(.footnote).foregroundStyle(.secondary) }
                     }
                     .navigationTitle("Queue")
@@ -416,10 +459,17 @@ private struct ConversationWorkspace: View {
                     attention.consumeDestination()
                 }
             }
+            .onAppear { updateNotificationPresentationContext() }
+            .onChange(of: selectedTab) { _, _ in updateNotificationPresentationContext() }
             .sheet(isPresented: $settingsOpen) { settings }
             .task {
                 if let state = Self.uiFixtureState {
                     applyUIFixture(state)
+                    if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION"] == "1" {
+                        let binding = UUID(uuidString: ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_BINDING"]
+                                           ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+                        await updateAttentionDecisions(binding: binding)
+                    }
                     startedWork = true
                     return
                 }
@@ -440,6 +490,7 @@ private struct ConversationWorkspace: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
+                updateNotificationPresentationContext()
                 guard phase == .active, startedWork else { return }
                 refreshAll()
                 if let binding = InstinctChatClient.paired()?.currentReplyPairing.flatMap(UUID.init(uuidString:)) {
@@ -447,6 +498,12 @@ private struct ConversationWorkspace: View {
                 }
             }
             .onChange(of: attention.verificationToken) { _, _ in refreshAll() }
+            #if MAIRON_UI_TEST_FIXTURES
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("Mairon.Attention.UIFixture.ThreadState"))) { notification in
+                guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] == "1" else { return }
+                attentionFixtureThreadState = notification.object as? String ?? "unknown"
+            }
+            #endif
         }
     }
 
@@ -757,6 +814,7 @@ private struct ConversationWorkspace: View {
             supervisorJobs = (try? JSONDecoder().decode([WorkItem].self, from: Data(work.utf8))) ?? []
             let review = #"[{"repository":"example/review","title":"Add the review card","head":"\#(first)","url":"https://github.com/example/review/pull/42","workflow":"Review the exact revision","number":42,"decisions":true,"needsDecision":true,"evidence":["Unit tests passed at this revision"]},{"repository":"example/review","title":"Read only change","head":"\#(second)","url":"https://github.com/example/review/pull/43","workflow":"Informational","number":43,"decisions":false,"needsDecision":false,"evidence":[]}]"#
             cards = (try? JSONDecoder().decode([LiveCard].self, from: Data(review.utf8))) ?? []
+            refreshVisibleDecisionTargets()
             let history = #"[{"repository":"example/review","head":"\#(second)","action":"approve","number":41,"at":\#(now - 3600)}]"#
             records = (try? JSONDecoder().decode([RecordedReview].self, from: Data(history.utf8))) ?? []
             hasReviewSnapshot = true
@@ -806,9 +864,11 @@ private struct ConversationWorkspace: View {
             guard snapshot.errors.isEmpty else {
                 reviewNotice = snapshot.errors.joined(separator: "\n")
                 reviewSnapshotState = hasReviewSnapshot ? .stale : .offline
+                await attention.failDecisionTargets(binding: bridge.currentReplyPairing.flatMap(UUID.init(uuidString:)))
                 return
             }
             cards = snapshot.cards
+            refreshVisibleDecisionTargets()
             records = snapshot.history
             reviewNotice = nil
             hasReviewSnapshot = true
@@ -819,6 +879,7 @@ private struct ConversationWorkspace: View {
             guard current == reloadID else { return }
             reviewNotice = "Couldn’t update reviews. Pull down to retry."
             reviewSnapshotState = hasReviewSnapshot ? .stale : .offline
+            await attention.failDecisionTargets(binding: bridge.currentReplyPairing.flatMap(UUID.init(uuidString:)))
         }
     }
 
@@ -835,13 +896,47 @@ private struct ConversationWorkspace: View {
                 }.padding(.vertical, 5)
             }
             .accessibilityIdentifier("review-card-row-\(card.id)")
+            .onAppear {
+                if card.needsDecision && card.decisions && card.decision == nil {
+                    visibleDecisionRowIDs.insert(card.id)
+                    refreshVisibleDecisionTargets()
+                }
+            }
+            .onDisappear {
+                visibleDecisionRowIDs.remove(card.id)
+                refreshVisibleDecisionTargets()
+            }
         }
+    }
+
+    private func updateNotificationPresentationContext() {
+        let active = scenePhase == .active
+        attention.updatePresentationForeground(active)
+        attention.updateQueueForeground(active && (selectedTab == .queue || selectedTab == .cards))
+        if selectedTab != .queue && selectedTab != .cards {
+            visibleDecisionRowIDs.removeAll()
+            visibleDecisionTargets.removeAll()
+            attention.updateVisibleDecisions([])
+        }
+    }
+
+    private func refreshVisibleDecisionTargets() {
+        visibleDecisionTargets = Set(cards.compactMap { card in
+            guard visibleDecisionRowIDs.contains(card.id), card.needsDecision,
+                  card.decisions, card.decision == nil else { return nil }
+            return AttentionDecisionIdentity(workflow: card.workflow, repository: card.repository,
+                                             number: card.number, head: card.head)
+        })
+        attention.updateVisibleDecisions(visibleDecisionTargets)
     }
 
     private func updateAttentionDecisions(binding: UUID?) async {
         guard let binding else { return }
         await attention.activate(binding: binding)
-        guard reviewSnapshotState == .loaded, reviewsFresh else { return }
+        guard reviewSnapshotState == .loaded, reviewsFresh else {
+            await attention.failDecisionTargets(binding: binding)
+            return
+        }
         let current = cards.filter { $0.needsDecision && $0.decisions && $0.decision == nil }
         let decisions = current.map {
             Attention.Decision(workflow: $0.workflow, repository: $0.repository,
@@ -857,7 +952,11 @@ private struct ConversationWorkspace: View {
             return AttentionAlertCandidate(id: AttentionApplicationState.stableAlertID(binding: binding, item: item),
                                            route: "queue", item: item)
         }
-        await attention.reconcile(binding: binding, decisions: decisions, candidates: candidates)
+        let persisted = await attention.reconcile(binding: binding, decisions: decisions, candidates: candidates)
+        guard persisted else {
+            await attention.failDecisionTargets(binding: binding)
+            return
+        }
         await attention.updateDecisionTargets(targets, binding: binding)
     }
 

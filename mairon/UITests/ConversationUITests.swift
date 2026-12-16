@@ -150,20 +150,25 @@ final class ConversationUITests: XCTestCase {
             .uuidString
     }
 
-    private func attentionFixture(coldTap: Bool = false, denied: Bool = false) -> XCUIApplication {
+    private func attentionFixture(coldTap: Bool = false, denied: Bool = false,
+                                  thread: String? = nil, delayed: Bool = false,
+                                  laneReply: Bool = true, state: String = "empty",
+                                  tapID: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
         app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION"] = "1"
-        app.launchEnvironment["MAIRON_UI_FIXTURE_LANE_REPLY"] = "1"
+        if laneReply { app.launchEnvironment["MAIRON_UI_FIXTURE_LANE_REPLY"] = "1" }
         app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] = "1"
         app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = attentionFixtureSession
         if denied { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DENIED"] = "1" }
+        if let thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = thread }
+        if delayed { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] = "1" }
         if coldTap {
             app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_ALERTS"] = "1"
             app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_COLD_TAP"] = "1"
-            app.launchEnvironment["MAIRON_UI_FIXTURE_COLD_TAP_ID"] = attentionFixtureTapID()
+            app.launchEnvironment["MAIRON_UI_FIXTURE_COLD_TAP_ID"] = tapID ?? attentionFixtureTapID()
         }
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
@@ -196,6 +201,55 @@ final class ConversationUITests: XCTestCase {
         XCTAssertEqual(app.tabBars.buttons["Chat"].value as? String, "0 unread")
         XCTAssertEqual(app.alerts.count, 0, "synthetic UI coverage must never show a system permission or alert dialog")
         snap("attention-cold-tap-routed")
+    }
+
+    func testUnknownColdStartTapBecomesUnavailableAfterSnapshots() {
+        let app = attentionFixture(coldTap: true, thread: "attention", tapID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+        let unavailable = app.staticTexts["attention-tap-status"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.staticTexts["lane-recipient"].label, "Instinct",
+                       "an unknown opaque ID must not navigate to a cached row")
+        XCTAssertEqual(app.alerts.count, 0)
+        snap("attention-unknown-tap-unavailable")
+    }
+
+    func testColdStartTapBecomesUnavailableWhenChatRefreshFails() {
+        let app = attentionFixture(coldTap: true, thread: "attention-offline",
+                                   tapID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        let unavailable = app.staticTexts["attention-tap-status"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 12),
+                      "a failed route refresh must finish the pending tap without a timer")
+        XCTAssertEqual(app.staticTexts["lane-recipient"].label, "Instinct")
+        XCTAssertEqual(app.alerts.count, 0)
+        snap("attention-offline-tap-unavailable")
+    }
+
+    func testFreshThreadReplyCountsWhileChatTabIsHidden() {
+        let app = attentionFixture(thread: "attention", delayed: true, laneReply: false, state: "empty")
+        openTab(app, "Chat")
+        XCTAssertTrue(app.buttons["lane-recipient-header"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Previously synced reply"].waitForExistence(timeout: 8))
+        openTab(app, "Queue")
+        let threadState = app.staticTexts["attention-fixture-thread-state"]
+        XCTAssertTrue(threadState.waitForExistence(timeout: 5))
+        let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "waiting"),
+                                                object: threadState)
+        XCTAssertEqual(XCTWaiter.wait(for: [waiting], timeout: 8), .completed,
+                       "the existing after-page poll must be awaiting its synthetic release on Queue")
+        let releaseReply = app.buttons["attention-fixture-release"]
+        XCTAssertTrue(releaseReply.waitForExistence(timeout: 5))
+        releaseReply.tap()
+        let accounted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "accounted"),
+                                                  object: threadState)
+        XCTAssertEqual(XCTWaiter.wait(for: [accounted], timeout: 8), .completed,
+                       "thread snapshot must reach the attention reducer while Chat is hidden; state=\(threadState.label)")
+        let chatTab = app.tabBars.buttons["Chat"]
+        let unread = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 unread"),
+                                               object: chatTab)
+        XCTAssertEqual(XCTWaiter.wait(for: [unread], timeout: 8), .completed,
+                       "fresh attention accounting must run while the Chat tab is hidden")
+        XCTAssertTrue(app.tabBars.buttons["Queue"].isSelected)
+        snap("attention-thread-reply-on-queue")
     }
 
     func testDeniedSystemAlertsKeepUnreadAndExposeSettingsRecovery() {

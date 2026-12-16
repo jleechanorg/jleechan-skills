@@ -9,6 +9,7 @@ final class AttentionApplicationState: ObservableObject {
     @Published private(set) var consent = AttentionConsent()
     @Published private(set) var pendingDestination: AttentionTapDestination?
     @Published private(set) var status = ""
+    @Published private(set) var tapStatus = ""
     @Published private(set) var permissionStatus = ""
     @Published private(set) var verificationToken = 0
     var isBound: Bool { binding != nil && coordinator != nil }
@@ -22,9 +23,15 @@ final class AttentionApplicationState: ObservableObject {
     private var pendingOpaqueID: UUID?
     private var chatTargetsReady = false
     private var decisionTargetsReady = false
+    private var visibleAttentionReplies = Set<AttentionReplyIdentity>()
+    private var visibleAttentionDecisions = Set<AttentionDecisionIdentity>()
+    private var isForeground = false
+    private var queueIsForeground = false
     private var activationInProgress = false
     private var activationComplete = false
     private var activationGeneration: UInt64 = 0
+    private var activationTask: Task<AttentionSummary, Swift.Error>?
+    private var activationTaskBinding: UUID?
 
     init() {
         if Self.isFixtureEnvironment {
@@ -78,6 +85,10 @@ final class AttentionApplicationState: ObservableObject {
     func activate(binding newBinding: UUID) async {
         if binding != newBinding || coordinator == nil {
             activationGeneration &+= 1
+            activationTask?.cancel()
+            activationTask = nil
+            activationTaskBinding = nil
+            activationInProgress = false
             let oldBinding = binding
             let oldCoordinator = coordinator
             binding = newBinding
@@ -85,6 +96,8 @@ final class AttentionApplicationState: ObservableObject {
             consent = consentStore.load(binding: newBinding)
             chatTargetsReady = false
             decisionTargetsReady = false
+            visibleAttentionReplies.removeAll()
+            visibleAttentionDecisions.removeAll()
             activationComplete = false
             let directory = fixtureDirectory?.appending(path: newBinding.uuidString, directoryHint: .isDirectory)
                 ?? URL.applicationSupportDirectory.appending(path: "Mairon/Attention/\(newBinding.uuidString)",
@@ -98,28 +111,34 @@ final class AttentionApplicationState: ObservableObject {
             }
             await tapRouter.activate(binding: newBinding)
         }
-        guard !activationComplete, !activationInProgress, let next = coordinator else { return }
+        guard !activationComplete, let next = coordinator else { return }
         let attempt = activationGeneration
-        activationInProgress = true
-        defer {
-            if activationGeneration == attempt {
-                activationInProgress = false
-            } else if let currentBinding = binding {
-                Task { await self.activate(binding: currentBinding) }
-            }
+        let task: Task<AttentionSummary, Swift.Error>
+        if let inFlight = activationTask, activationTaskBinding == newBinding {
+            task = inFlight
+        } else {
+            activationInProgress = true
+            task = Task { try await next.activate() }
+            activationTask = task
+            activationTaskBinding = newBinding
         }
         do {
-            let loaded = try await next.activate()
-            guard binding == newBinding else { return }
+            let loaded = try await task.value
+            guard binding == newBinding, activationGeneration == attempt else { return }
             summary = loaded
             activationComplete = true
             status = ""
+            activationInProgress = false
+            activationTask = nil
+            activationTaskBinding = nil
             await resolvePendingNotificationIfReady()
         } catch {
-            if binding == newBinding {
-                activationComplete = false
-                status = "Unread status is unavailable on this device."
-            }
+            guard binding == newBinding, activationGeneration == attempt else { return }
+            activationComplete = false
+            activationInProgress = false
+            activationTask = nil
+            activationTaskBinding = nil
+            status = "Unread status is unavailable on this device."
         }
     }
 
@@ -140,11 +159,18 @@ final class AttentionApplicationState: ObservableObject {
         let oldCoordinator = coordinator
         binding = nil
         coordinator = nil
+        activationTask?.cancel()
+        activationTask = nil
+        activationTaskBinding = nil
         summary = nil
+        if pendingOpaqueID != nil { showUnavailableTap() }
         pendingDestination = nil
         pendingOpaqueID = nil
         chatTargetsReady = false
         decisionTargetsReady = false
+        visibleAttentionReplies.removeAll()
+        visibleAttentionDecisions.removeAll()
+        queueIsForeground = false
         activationComplete = false
         activationInProgress = false
         consent = AttentionConsent()
@@ -156,18 +182,76 @@ final class AttentionApplicationState: ObservableObject {
     func reconcile(binding expectedBinding: UUID, replies: [Attention.Reply]? = nil,
                    decisions: [Attention.Decision]? = nil,
                    rendered: Set<AttentionReplyIdentity> = [],
-                   candidates: [AttentionAlertCandidate] = []) async {
-        guard binding == expectedBinding, let coordinator else { return }
+                   candidates: [AttentionAlertCandidate] = []) async -> Bool {
+        guard binding == expectedBinding, let coordinator else { return false }
         do {
             let updated = try await coordinator.reconcile(binding: expectedBinding, replies: replies,
                                                           decisions: decisions, rendered: rendered,
                                                           candidates: candidates)
-            guard binding == expectedBinding else { return }
+            guard binding == expectedBinding else { return false }
             summary = updated
             status = ""
+            return true
         } catch {
             if binding == expectedBinding { status = "Unread status is unavailable on this device." }
+            return false
         }
+    }
+
+    func isActive(binding expectedBinding: UUID) -> Bool {
+        binding == expectedBinding && coordinator != nil && activationComplete
+    }
+
+    func updateVisibleReplies(_ replies: Set<AttentionReplyIdentity>, binding expectedBinding: UUID) {
+        guard binding == expectedBinding else { return }
+        visibleAttentionReplies = replies
+    }
+
+    func currentVisibleReplies(binding expectedBinding: UUID) -> Set<AttentionReplyIdentity> {
+        guard binding == expectedBinding else { return [] }
+        return visibleAttentionReplies
+    }
+
+    func updatePresentationForeground(_ active: Bool) {
+        isForeground = active
+        if !active { queueIsForeground = false }
+    }
+
+    func updateVisibleDecisions(_ targets: Set<AttentionDecisionIdentity>) {
+        visibleAttentionDecisions = targets
+    }
+
+    func updateQueueForeground(_ active: Bool) {
+        queueIsForeground = active && isForeground
+    }
+
+    func shouldPresentLocalNotification(_ opaqueID: UUID) async -> Bool {
+        guard isForeground, let expectedBinding = binding, coordinator != nil,
+              activationComplete else { return false }
+        let destination = await tapRouter.currentPresentationDestination(opaqueID, binding: expectedBinding)
+        guard binding == expectedBinding, let destination else { return false }
+        let optedIn: Bool
+        let targetIsVisible: Bool
+        switch destination {
+        case .chat(let route, let item, let revision):
+            optedIn = consent.alertsOptedIn && consent.replyAlertsOptedIn
+            targetIsVisible = visibleAttentionReplies.contains {
+                $0.route == route && $0.revision == revision && ($0.guid == item || $0.turn == item)
+            }
+        case .queue(let workflow, let repository, let number, let head):
+            optedIn = consent.alertsOptedIn && consent.decisionAlertsOptedIn
+            let identity = AttentionDecisionIdentity(workflow: workflow, repository: repository,
+                                                     number: number, head: head)
+            targetIsVisible = queueIsForeground && visibleAttentionDecisions.contains(identity)
+        }
+        guard binding == expectedBinding else { return false }
+        let authorization = await platform.authorization()
+        guard binding == expectedBinding else { return false }
+        return AttentionNotificationPresentationPolicy.shouldPresent(
+            isForeground: true, bindingMatches: true, optedIn: optedIn,
+            authorized: authorization.allowsAlert(optedIn: true), targetIsCurrent: true,
+            targetIsVisible: targetIsVisible
+        )
     }
 
     func markRead(_ identity: AttentionReplyIdentity, binding expectedBinding: UUID) async {
@@ -181,12 +265,34 @@ final class AttentionApplicationState: ObservableObject {
         }
     }
 
-    func updateChatTargets(_ targets: Set<AttentionTapDestination>, binding expectedBinding: UUID) async {
+    func updateChatTargets(_ targets: Set<AttentionTapDestination>, binding expectedBinding: UUID,
+                           complete: Bool = true, coveredRoutes: Set<String>? = nil) async {
         guard binding == expectedBinding else { return }
-        await tapRouter.updateChatTargets(targets, binding: expectedBinding)
+        await tapRouter.updateChatTargets(targets, binding: expectedBinding,
+                                          replace: complete, coveredRoutes: coveredRoutes)
+        guard binding == expectedBinding else { return }
+        if complete {
+            chatTargetsReady = true
+        } else if coveredRoutes != nil {
+            chatTargetsReady = false
+        }
+        await resolvePendingNotificationIfReady()
+    }
+
+    func completeChatTargets(binding expectedBinding: UUID) async {
         guard binding == expectedBinding else { return }
         chatTargetsReady = true
         await resolvePendingNotificationIfReady()
+    }
+
+    func invalidateChatTargets(binding expectedBinding: UUID) async {
+        guard binding == expectedBinding else { return }
+        chatTargetsReady = false
+        await tapRouter.updateChatTargets([], binding: expectedBinding, replace: true)
+    }
+
+    func failChatTargets(binding expectedBinding: UUID) async {
+        await updateChatTargets([], binding: expectedBinding, complete: true)
     }
 
     func updateDecisionTargets(_ targets: Set<AttentionTapDestination>, binding expectedBinding: UUID) async {
@@ -195,6 +301,11 @@ final class AttentionApplicationState: ObservableObject {
         guard binding == expectedBinding else { return }
         decisionTargetsReady = true
         await resolvePendingNotificationIfReady()
+    }
+
+    func failDecisionTargets(binding expectedBinding: UUID?) async {
+        guard let expectedBinding else { return }
+        await updateDecisionTargets([], binding: expectedBinding)
     }
 
     func setAlertsOptedIn(_ enabled: Bool) async {
@@ -240,8 +351,7 @@ final class AttentionApplicationState: ObservableObject {
 
     func openNotification(_ opaqueID: UUID) async {
         pendingOpaqueID = opaqueID
-        chatTargetsReady = false
-        decisionTargetsReady = false
+        tapStatus = ""
         verificationToken &+= 1
         await resolvePendingNotificationIfReady()
     }
@@ -249,23 +359,34 @@ final class AttentionApplicationState: ObservableObject {
     func consumeDestination() { pendingDestination = nil }
 
     func showUnavailableTap() {
-        status = "That notification is no longer available. Open Mairon to refresh."
+        let message = "That notification is no longer available. Open Mairon to refresh."
+        status = message
+        tapStatus = message
         pendingDestination = nil
     }
 
     private func resolvePendingNotificationIfReady() async {
         guard let opaqueID = pendingOpaqueID, let expectedBinding = binding,
-              let coordinator,
-              let isChat = await tapRouter.destinationIsChat(opaqueID, binding: expectedBinding),
-              (isChat ? chatTargetsReady : decisionTargetsReady) else { return }
+              let coordinator else { return }
+        let isChat = await tapRouter.destinationIsChat(opaqueID, binding: expectedBinding)
         guard binding == expectedBinding, pendingOpaqueID == opaqueID else { return }
+        guard let isChat else {
+            guard chatTargetsReady, decisionTargetsReady else { return }
+            pendingOpaqueID = nil
+            showUnavailableTap()
+            return
+        }
+        let currentTarget = await tapRouter.hasCurrentTarget(opaqueID, binding: expectedBinding)
+        guard binding == expectedBinding, pendingOpaqueID == opaqueID else { return }
+        guard currentTarget || (isChat ? chatTargetsReady : decisionTargetsReady) else { return }
         pendingOpaqueID = nil
         let destination = await coordinator.resolveTap(opaqueID)
         guard binding == expectedBinding else { return }
         if let destination {
+            tapStatus = ""
             pendingDestination = destination
         } else {
-            status = "That notification is no longer available. Open Mairon to refresh."
+            showUnavailableTap()
         }
     }
 
@@ -285,6 +406,7 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
         let kind: Kind
         let route: String?
         let item: String?
+        let revision: String?
         let workflow: String?
         let repository: String?
         let number: Int?
@@ -292,10 +414,11 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
 
         init(_ destination: AttentionTapDestination) {
             switch destination {
-            case .chat(let route, let item):
+            case .chat(let route, let item, let revision):
                 kind = .chat
                 self.route = route
                 self.item = item
+                self.revision = revision
                 workflow = nil
                 repository = nil
                 number = nil
@@ -304,6 +427,7 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
                 kind = .queue
                 route = nil
                 item = nil
+                revision = nil
                 self.workflow = workflow
                 self.repository = repository
                 self.number = number
@@ -315,7 +439,7 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
             switch kind {
             case .chat:
                 guard let route, let item else { return nil }
-                return .chat(route: route, item: item)
+                return .chat(route: route, item: item, revision: revision)
             case .queue:
                 guard let workflow, let repository, let number, let head else { return nil }
                 return .queue(workflow: workflow, repository: repository, number: number, head: head)
@@ -350,10 +474,21 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
         if persistent { defaults.removeObject(forKey: Self.key(binding)) }
     }
 
-    func updateChatTargets(_ targets: Set<AttentionTapDestination>, binding: UUID) {
+    func updateChatTargets(_ targets: Set<AttentionTapDestination>, binding: UUID, replace: Bool = true,
+                           coveredRoutes: Set<String>? = nil) {
         guard self.binding == binding else { return }
-        chatTargets = targets
-        prune(binding: binding, matching: targets, chatOnly: true)
+        if replace {
+            chatTargets = targets
+            prune(binding: binding, matching: targets, chatOnly: true)
+        } else if let coveredRoutes {
+            chatTargets = chatTargets.filter { destination in
+                guard case .chat(let route, _, _) = destination else { return true }
+                return !coveredRoutes.contains(route)
+            }.union(targets)
+            prune(binding: binding, matching: targets, chatOnly: true, coveredRoutes: coveredRoutes)
+        } else {
+            chatTargets.formUnion(targets)
+        }
     }
 
     func updateDecisionTargets(_ targets: Set<AttentionTapDestination>, binding: UUID) {
@@ -385,10 +520,26 @@ private actor IOSAttentionTapRouter: AttentionTapResolving {
         return destination.isChat
     }
 
-    private func prune(binding: UUID, matching targets: Set<AttentionTapDestination>, chatOnly: Bool) {
+    func hasCurrentTarget(_ opaqueID: UUID, binding: UUID) -> Bool {
+        guard self.binding == binding, let destination = load(binding)[opaqueID.uuidString]?.value else { return false }
+        let allowed = destination.isChat ? chatTargets : decisionTargets
+        return allowed.contains(destination)
+    }
+
+    func currentPresentationDestination(_ opaqueID: UUID, binding: UUID) -> AttentionTapDestination? {
+        guard self.binding == binding, let destination = load(binding)[opaqueID.uuidString]?.value else { return nil }
+        let allowed = destination.isChat ? chatTargets : decisionTargets
+        return allowed.contains(destination) ? destination : nil
+    }
+
+    private func prune(binding: UUID, matching targets: Set<AttentionTapDestination>, chatOnly: Bool,
+                       coveredRoutes: Set<String>? = nil) {
         var routes = load(binding)
         routes = routes.filter { _, stored in
             guard let value = stored.value, value.isChat == chatOnly else { return true }
+            if let coveredRoutes, case .chat(let route, _, _) = value, !coveredRoutes.contains(route) {
+                return true
+            }
             return targets.contains(value)
         }
         save(routes, binding: binding)

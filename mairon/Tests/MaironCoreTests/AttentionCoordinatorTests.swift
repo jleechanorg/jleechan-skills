@@ -3,6 +3,25 @@ import XCTest
 @testable import MaironCore
 
 final class AttentionCoordinatorTests: XCTestCase {
+    func testForegroundPresentationRequiresAuthorizedCurrentOffscreenTarget() {
+        func allows(foreground: Bool = true, binding: Bool = true,
+                    optedIn: Bool = true, authorized: Bool = true,
+                    current: Bool = true, visible: Bool = false) -> Bool {
+            AttentionNotificationPresentationPolicy.shouldPresent(
+                isForeground: foreground, bindingMatches: binding, optedIn: optedIn,
+                authorized: authorized, targetIsCurrent: current, targetIsVisible: visible
+            )
+        }
+
+        XCTAssertTrue(allows())
+        XCTAssertFalse(allows(foreground: false))
+        XCTAssertFalse(allows(binding: false))
+        XCTAssertFalse(allows(optedIn: false))
+        XCTAssertFalse(allows(authorized: false))
+        XCTAssertFalse(allows(current: false))
+        XCTAssertFalse(allows(visible: true))
+    }
+
     func testReadSurvivesRestartAndStaleSnapshotsHoldLastBadge() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -271,6 +290,80 @@ final class AttentionCoordinatorTests: XCTestCase {
         XCTAssertEqual(separate.alerts, 1)
         let state = await platform.snapshot()
         XCTAssertEqual(state.alerts.count, 2)
+    }
+
+    func testInstinctTurnReplySuffixAliasesPhysicalGUIDWithoutDuplicateAlert() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binding = UUID()
+        let platform = FakePlatform(status: .authorized)
+        let domain = "AttentionCoordinatorInstinctReceiptTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let coordinator = AttentionCoordinator(
+            binding: binding, indexStore: AttentionDeviceStore(directory: root), platform: platform,
+            consent: UserDefaultsAttentionConsentStore(defaults: defaults), tapResolver: FakeTapResolver()
+        )
+        _ = try await coordinator.activate()
+        await coordinator.setAlertsOptedIn(true)
+        _ = try await coordinator.reconcile(binding: binding, replies: try replies([
+            ["route": "origin|instinct|r7", "guid": "old", "historical": true]
+        ]))
+
+        let turnID = UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!
+        let receiptJSON = try JSONSerialization.data(withJSONObject: [
+            "id": turnID.uuidString,
+            "text": "synthetic request",
+            "reply": "synthetic response",
+            "state": "replied",
+            "lane": "instinct",
+            "reply_id": "\(turnID.uuidString.lowercased()):reply"
+        ])
+        let receipt = try JSONDecoder().decode(ChatTurn.self, from: receiptJSON)
+        let route = "origin|instinct|r7"
+        let receiptIdentity = AttentionReplyIdentity.fromTurnReceipt(
+            route: route, turn: receipt.id, replyID: receipt.replyID
+        )
+        XCTAssertNil(receiptIdentity.guid, "the :reply receipt is a turn association, not the canonical message GUID")
+        XCTAssertEqual(receiptIdentity.turn, turnID.uuidString.lowercased())
+        let receiptCandidate = AttentionAlertCandidate(
+            id: UUID(), route: route, item: .reply(receiptIdentity)
+        )
+        let fromReceipt = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([["route": route, "turn": turnID.uuidString.lowercased()]]),
+            candidates: [receiptCandidate]
+        )
+        XCTAssertEqual(fromReceipt.unread, 1)
+        XCTAssertEqual(fromReceipt.alerts, 1)
+
+        let physicalGUID = "physical-message-guid"
+        let fromThread = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([[
+                "route": route, "guid": physicalGUID, "turn": turnID.uuidString.lowercased()
+            ]]),
+            candidates: [AttentionAlertCandidate(
+                id: UUID(), route: route,
+                item: .reply(.init(route: route, guid: physicalGUID, turn: turnID.uuidString.lowercased()))
+            )]
+        )
+        XCTAssertEqual(fromThread.unread, 1)
+        XCTAssertEqual(fromThread.alerts, 0)
+
+        let read = try await coordinator.markRead(
+            .init(route: route, guid: physicalGUID, turn: turnID.uuidString.lowercased()), binding: binding
+        )
+        XCTAssertEqual(read.unread, 0)
+        let retracted = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([[
+                "route": route, "guid": physicalGUID, "turn": turnID.uuidString.lowercased(), "retracted": true
+            ]])
+        )
+        XCTAssertEqual(retracted.unread, 0)
+        let state = await platform.snapshot()
+        XCTAssertEqual(state.alerts.count, 1)
     }
 
     private func directory() throws -> URL {
