@@ -633,6 +633,42 @@ class Imessage:
             return {}
         return found
 
+    def indexed_thread_replies(self, database, guid_map):
+        """Exact native reply edges only: inbound rows Messages marked as replies
+        to one of our dispatched GUIDs via thread_originator_guid (the same raw
+        equality the thread reader uses). Tapbacks, edits and retractions never
+        match; zero, multiple or blank edges stay unresolved."""
+        found = {}
+        if not self.peer or not guid_map:
+            return found
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                for guid, identifier in guid_map.items():
+                    rows = db.execute(
+                        """SELECT m.text, m.attributedBody FROM message m
+                           JOIN chat_message_join j ON j.message_id = m.rowid
+                           JOIN chat c ON c.rowid = j.chat_id
+                           JOIN handle h ON h.rowid = m.handle_id
+                           WHERE c.chat_identifier = ? AND h.id = ?
+                             AND m.is_from_me = 0 AND m.service = 'iMessage'
+                             AND m.thread_originator_guid = ?
+                             AND COALESCE(m.date_retracted, 0) = 0
+                             AND COALESCE(m.associated_message_type, 0) NOT BETWEEN 2000 AND 3999
+                           ORDER BY m.date ASC, m.rowid ASC LIMIT 2""",
+                        (self.peer, self.peer, guid),
+                    ).fetchall()
+                    if len(rows) != 1:
+                        continue
+                    text, body = rows[0]
+                    text = text or decode_attributed_body(body)
+                    if isinstance(text, str) and text.strip():
+                        found[identifier] = {"reply": text.strip(), "media": []}
+        except sqlite3.Error:
+            return {}
+        return found
+
     def replies(self, identifiers, full=False):
         if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
@@ -825,7 +861,7 @@ def app_history_page(ledger, revision, cursor, secret):
     return 200, result
 
 
-def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
+def reconcile_replies(store, imsg, *, indexed_only=False, full=False, database=None):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
         turn["id"]
@@ -841,6 +877,24 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
         if full
         else imsg.replies(pending)
     )
+    if imsg.run is subprocess.run:
+        guid_map = {}
+        for key, turn in store.snapshot().items():
+            if key != "instinct:" + str(turn.get("id")):
+                continue
+            if turn.get("state") not in ("pending", "uncertain"):
+                continue
+            if turn["id"] not in pending or turn["id"] in matches:
+                continue
+            guid = turn.get("message_guid")
+            if isinstance(guid, str) and guid:
+                guid_map[guid] = turn["id"]
+        if guid_map:
+            edged = imsg.indexed_thread_replies(
+                database or Path.home() / "Library/Messages/chat.db", guid_map
+            )
+            for identifier, reply in edged.items():
+                matches.setdefault(identifier, reply)
     count = 0
     for identifier, reply in matches.items():
         key = "instinct:" + identifier

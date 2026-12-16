@@ -503,6 +503,98 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(reconcile_failures(store, imsg, database=broken), 0)
         self.assertEqual(store.read()["instinct:" + absent]["state"], "pending")
 
+    @staticmethod
+    def _thread_edge_db(path, rows):
+        import sqlite3
+
+        conn = sqlite3.connect(path)
+        conn.execute(
+            "CREATE TABLE message(guid TEXT, text TEXT, attributedBody BLOB, is_from_me INTEGER,"
+            " service TEXT, handle_id INTEGER, date INTEGER, thread_originator_guid TEXT,"
+            " date_retracted INTEGER, associated_message_type INTEGER)"
+        )
+        conn.execute("CREATE TABLE handle(id TEXT)")
+        conn.execute("CREATE TABLE chat(chat_identifier TEXT)")
+        conn.execute("CREATE TABLE chat_message_join(message_id INTEGER, chat_id INTEGER)")
+        conn.execute("INSERT INTO handle(rowid, id) VALUES (1, ?)", (PEER,))
+        conn.execute("INSERT INTO chat(rowid, chat_identifier) VALUES (1, ?)", (PEER,))
+        for i, row in enumerate(rows, start=1):
+            conn.execute(
+                "INSERT INTO message(rowid, guid, text, attributedBody, is_from_me, service,"
+                " handle_id, date, thread_originator_guid, date_retracted,"
+                " associated_message_type) VALUES (?,?,?,?,?,?,1,?,?,?,?)",
+                (i, *row),
+            )
+            conn.execute("INSERT INTO chat_message_join VALUES (?, 1)", (i,))
+        conn.commit()
+        conn.close()
+        return path
+
+    def _edged_store(self, key, guid):
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + key: {
+                "id": key, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None, "message_guid": guid,
+            }
+        })
+        return store
+
+    def test_native_reply_edge_resolves_pending_turn(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        db = self._thread_edge_db(Path(self.tmp.name) / "edge.db", [
+            ("GUID-REPLY", "native answer text", None, 0, "iMessage",
+             int(time.time()), "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 1)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "replied")
+        self.assertEqual(turn["reply"], "native answer text")
+
+    def test_tapback_edit_and_retraction_never_count_as_reply_edges(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        now = int(time.time())
+        db = self._thread_edge_db(Path(self.tmp.name) / "notedge.db", [
+            # Tapback: associated guid points at the parent but no reply edge.
+            ("GUID-TAP", 'Loved "synthetic"', None, 0, "iMessage", now, None, 0, 2000),
+            # Retracted native reply.
+            ("GUID-RET", "taken back", None, 0, "iMessage", now, "GUID-PARENT", now, 0),
+            # Reply edge in a different chat/sender row is excluded by the join.
+            ("GUID-OTHER", "elsewhere", None, 1, "iMessage", now, "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 0)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "pending")
+        self.assertIsNone(turn["reply"])
+
+    def test_multiple_or_blank_reply_edges_stay_unresolved(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        now = int(time.time())
+        db = self._thread_edge_db(Path(self.tmp.name) / "multi.db", [
+            ("GUID-R1", "first", None, 0, "iMessage", now, "GUID-PARENT", 0, 0),
+            ("GUID-R2", "second", None, 0, "iMessage", now + 1, "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 0)
+        self.assertEqual(store.read()["instinct:" + key]["state"], "pending")
+
     def test_background_match_four_out_of_order_with_no_dispatch(self):
         import uuid
 
