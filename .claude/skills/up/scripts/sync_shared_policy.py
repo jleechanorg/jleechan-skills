@@ -399,48 +399,50 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             errors.append("Hermes identity lacks an on-demand SHARED.md pointer")
 
     opencode_paths = []
-    config_errors = []
+    # Unresolved instructions can reference any projection, even during preflight.
     configured_inputs = []
     roots = (OPENCODE_DIR, HOME / ".opencode", MANAGED_OPENCODE)
     configs = [root / name for root in roots for name in ("opencode.json", "opencode.jsonc", "config.json")]
     if any(os.getenv(key) for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT")):
-        config_errors.append("OpenCode custom configuration requires manual verification")
+        errors.append("OpenCode custom configuration requires manual verification")
     for opencode_config in configs:
         if not available(opencode_config):
             if opencode_config.exists() or opencode_config.is_symlink():
-                config_errors.append("OpenCode configuration must be a readable file")
+                errors.append("OpenCode configuration must be a readable file")
             continue
         try:
             config = json.loads(proposed(opencode_config))
         except (OSError, UnicodeError, json.JSONDecodeError):
-            config_errors.append("OpenCode config is unreadable JSON")
+            errors.append("OpenCode config is unreadable JSON")
             continue
         if not isinstance(config, dict):
-            config_errors.append("OpenCode config must be an object")
+            errors.append("OpenCode config must be an object")
             continue
         configured = config.get("instructions", [])
         if isinstance(configured, str):
             configured = [configured]
         if not isinstance(configured, list):
-            config_errors.append("invalid OpenCode instruction list")
+            errors.append("invalid OpenCode instruction list")
             continue
         for item in configured:
             if not isinstance(item, str):
-                config_errors.append("OpenCode instruction entry has an unsupported type")
+                errors.append("OpenCode instruction entry has an unsupported type")
                 continue
             candidate = HOME / item[2:] if item.startswith("~/") else Path(item)
             if candidate.is_absolute():
                 configured_inputs.append(candidate)
-            if not candidate.is_absolute() or candidate.name != "AGENTS.md" or candidate.is_symlink():
-                config_errors.append("OpenCode instruction source is unverified; only absolute AGENTS.md files are audited")
+            # Apply the same link policy to the Pi symlink sync is about to create.
+            link = candidate.is_symlink() or (new_pi and candidate.resolve() == PI_PATH.resolve())
+            if not candidate.is_absolute() or candidate.name != "AGENTS.md" or link:
+                errors.append("OpenCode instruction source is unverified; only absolute AGENTS.md files are audited")
                 continue
             try:
                 candidate.resolve().relative_to(HOME.resolve())
             except (OSError, ValueError):
-                config_errors.append("OpenCode instruction source outside HOME is unverified and was not read")
+                errors.append("OpenCode instruction source outside HOME is unverified and was not read")
                 continue
             if not available(candidate):
-                config_errors.append("configured OpenCode instruction file missing")
+                errors.append("configured OpenCode instruction file missing")
             else:
                 opencode_paths.append(candidate)
     local_agent = OPENCODE_DIR / "AGENTS.md"
@@ -450,8 +452,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     inputs = configs + configured_inputs + [local_agent]
     if not available(local_agent):
         inputs.append(CLAUDE_PATH)
-    if affected(inputs):
-        errors.extend(config_errors)
     installed = any(p.exists() for p in configs) or available(local_agent) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir()
     if installed and affected(inputs):
         if not available(local_agent):

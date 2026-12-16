@@ -381,6 +381,31 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_unresolved_opencode_config_preserves_projections(self):
+        self._write(".config/opencode/opencode.jsonc",
+                    '// generated\n{"instructions":["~/.codex/AGENTS.md"]}')
+        self._write(".config/opencode/AGENTS.md", "~/.claude/SHARED.md\n" + "x\n" * 96)
+        self.assert_opencode_preflight_preserves_files()
+
+    def test_opencode_pi_link_before_and_after_install(self):
+        self._write(".config/opencode/opencode.json",
+                    '{"instructions":["~/.pi/agent/AGENTS.md"]}')
+        self.assertFalse(POLICY.collect_report()["ok"])
+        proposed = self.home / "newpi/AGENTS.md"
+        self._write(".config/opencode/opencode.json",
+                    '{"instructions":["~/newpi/AGENTS.md"]}')
+        with patch.object(POLICY, "PI_PATH", proposed):
+            self.assert_opencode_preflight_preserves_files()
+        self.assertFalse(proposed.is_symlink())
+
+    def assert_opencode_preflight_preserves_files(self):
+        original = {p: p.read_bytes() for p in (POLICY.CODEX_PATH, POLICY.GEMINI_PATH)}
+        self._write(".claude/SHARED.md", "updated\n" * 110)
+        with self.assertRaisesRegex(ValueError, "OpenCode"):
+            POLICY.sync()
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+
     def test_opencode_configured_projection_counts_before_writes(self):
         self._write(".config/opencode/opencode.json", '{"instructions":["~/.codex/AGENTS.md"]}')
         self._write(".config/opencode/AGENTS.md", "~/.claude/SHARED.md\n" + "x\n" * 94)
