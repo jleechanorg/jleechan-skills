@@ -911,6 +911,8 @@ class AgentLoopTests(unittest.TestCase):
                 state.write_text(TOKEN)
                 state.chmod(0o600)
                 service = Orchestrator(state, "linux", self.repo, self.exe, incomplete, engine=engine)
+                # An earlier listener could exit after writing its reply but before cleanup.
+                (service.ledger.directory / (ID1 + ".task-reply")).write_text("prior attempt")
                 service.tasks.submit(ID1, "linux", self.spec(attempts=1))
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:

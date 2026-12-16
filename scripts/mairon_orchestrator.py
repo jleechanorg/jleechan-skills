@@ -138,16 +138,21 @@ def _task_process_start_token(pid):
 
 
 def _task_session_has_other_processes(session_id, exclude_pid):
-    for pid in _task_process_ids():
+    initial = set(_task_process_ids())
+    vanished = False
+    for pid in initial:
         if pid == exclude_pid:
             continue
         try:
             if os.getsid(pid) == session_id:
                 return True
         except ProcessLookupError:
-            continue
-        except PermissionError:
-            continue
+            vanished = True
+    if vanished:
+        # A process can fork a replacement and exit between enumeration and
+        # getsid. A second unresolved membership propagates as uncertain.
+        newcomers = set(_task_process_ids()) - initial
+        return any(os.getsid(pid) == session_id for pid in newcomers if pid != exclude_pid)
     return False
 
 
@@ -1836,7 +1841,7 @@ class TaskRunner:
             )
             if last_output:
                 prompt += f"The last verify run failed with:\n{last_output}\n"
-            output = owner.ledger.directory / (identifier + ".task-reply")
+            output = owner.ledger.directory / f"{identifier}.{uuid.uuid4().hex}.task-reply"
             try:
                 engine_result = _run_task_subprocess(
                     owner.run,
