@@ -208,6 +208,8 @@ struct LaneThreads: View {
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
+    /// Which thread sync session may still settle reply-edge answers (see SyncSessionFence).
+    @State private var edgeFence = SyncSessionFence()
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
     @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
@@ -733,41 +735,89 @@ struct LaneThreads: View {
               let fetch = threadFetcher() else { return }
         let expectedOrigin = origin
         let expectedPairing = client?.currentReplyPairing
+        let expectedRevision = selectedLane?.revision
         restoreThread()
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
-              client?.currentReplyPairing == expectedPairing {
-            let request = threadStore.nextRequest()
-            replyLinkSession.bind(client?.currentReplyPairing)
-            let linkGeneration = replyLinkSession.generation
-            do {
-                let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                if request.kind != .before {
-                    replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+        // Reply-edge asks run beside the feed and end with this sync session (see ReplyEdgeChecker).
+        // The fence makes this session invalid the moment it is cancelled or replaced, even at the same
+        // origin and pairing, and is checked on the main actor at the write itself.
+        let fence = edgeFence
+        let edgeSession = fence.begin()
+        let edgeChecker = ReplyEdgeChecker(
+            status: { [client] id in
+                guard let client else { throw InstinctClientError.invalidResponse }
+                // Paired with a lane revision: one exact request settles ordinary and Saved Mairon turns.
+                if let pairing = expectedPairing, let revision = expectedRevision {
+                    return try await client.threadTurnStatus(id: id, revision: revision, pairing: pairing)
                 }
-                applyThread(page, kind: request.kind)
-                threadSyncFailing = false
-                backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
-            } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
-                var next = threadStore
-                next.invalidateCursors()
-                threadStore = next
-                UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
-                backoff.failed()
-            } catch {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
-                threadSyncFailing = true
-                backoff.failed()
-            }
-            if backoff.delay > 0 { try? await Task.sleep(for: .seconds(backoff.delay)) }
+                // Unpaired: Saved Mairon turns can't be asked about, so only ordinary turns settle here.
+                let turn = try await client.status(id: id, lane: "instinct")
+                return ThreadTurnRef(id: turn.id.uuidString, state: turn.state)
+            },
+            deliver: { id, state in
+                await MainActor.run {
+                    _ = fence.commit(edgeSession) {
+                        settleAnsweredTurn(id, state: state, origin: expectedOrigin, pairing: expectedPairing,
+                                           revision: expectedRevision)
+                    }
+                }
+            })
+        defer {
+            fence.end(edgeSession)
+            Task { await edgeChecker.cancel() }
         }
+        await withTaskCancellationHandler {
+            while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
+                  client?.currentReplyPairing == expectedPairing {
+                let request = threadStore.nextRequest()
+                replyLinkSession.bind(client?.currentReplyPairing)
+                let linkGeneration = replyLinkSession.generation
+                do {
+                    let page = try await fetch(request)
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    if request.kind != .before {
+                        replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    }
+                    applyThread(page, kind: request.kind)
+                    threadSyncFailing = false
+                    backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
+                    await edgeChecker.offer(threadStore.replyEdgeTurns())
+                } catch InstinctClientError.threadInvalid {
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    var next = threadStore
+                    next.invalidateCursors()
+                    threadStore = next
+                    UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+                    backoff.failed()
+                } catch {
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    threadSyncFailing = true
+                    backoff.failed()
+                }
+                if backoff.delay > 0 { try? await Task.sleep(for: .seconds(backoff.delay)) }
+            }
+        } onCancel: {
+            fence.end(edgeSession)
+        }
+    }
+
+    /// Later pages never re-send a cached header, so a turn answered with a native iMessage reply would
+    /// keep reading "no reply yet". The relay's exact answer for one turn lands here on its own, outside
+    /// paging, only inside its sync session's fence; an answer for a hidden or background view, or an
+    /// earlier origin or pairing, is dropped. A reply the relay could not tie to the turn leaves it awaiting.
+    private func settleAnsweredTurn(_ id: UUID, state: String, origin expectedOrigin: String,
+                                    pairing expectedPairing: String?, revision expectedRevision: String?) {
+        guard !Task.isCancelled, showsThread, scenePhase == .active, origin == expectedOrigin,
+              client?.currentReplyPairing == expectedPairing, selectedLane?.revision == expectedRevision else { return }
+        var next = threadStore
+        guard next.settle(turn: id, state: state) else { return }
+        threadStore = next
+        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
     }
 
     private func loadEarlier() {
@@ -1896,7 +1946,7 @@ private struct SavedMaironConversation: View {
     let refreshToken: Int
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var writing: Bool
-    @State private var entries: [SavedHistoryEntry] = []
+    @State private var history = SavedHistoryView()
     @State private var draft = ""
     @State private var reply: Target?
     @State private var confirm: UUID?
@@ -1904,12 +1954,12 @@ private struct SavedMaironConversation: View {
     @State private var pendingDraft: String?
     @State private var busy = false
     @State private var reading = false
-    @State private var ready = false
     @State private var offline = false
     @State private var blocked = false
     @State private var requestGeneration = 0
     @State private var notice = ""
 
+    private static let staleCopy = "Couldn't refresh. Showing the last saved copy."
     private var queueURL: URL {
         URL.applicationSupportDirectory.appending(path: "mairon-app-history-receipt.json")
     }
@@ -1917,6 +1967,8 @@ private struct SavedMaironConversation: View {
         guard let reply, let parent = entries.first(where: { $0.id == reply.id && $0.state == .accepted }) else { return nil }
         return reply.side == .message ? parent.text : parent.answer
     }
+    private var entries: [SavedHistoryEntry] { history.entries }
+    private var ready: Bool { history.ready }
     private var refreshKey: String { "\(active)|\(connected)|\(scenePhase == .active)|\(refreshToken)" }
 
     var body: some View {
@@ -1999,7 +2051,7 @@ private struct SavedMaironConversation: View {
     }
 
     private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
-    private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
+    private func clearHistory() { requestGeneration &+= 1; history.clear(); offline = true; confirm = nil; reading = false }
     private func current(_ generation: Int) -> Bool {
         requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
     }
@@ -2019,25 +2071,28 @@ private struct SavedMaironConversation: View {
         if loadPending() == record { try? FileManager.default.removeItem(at: queueURL) }
         if pending == record { pending = nil }
     }
+    /// Every call reads; the newest complete snapshot wins. A read that started earlier, failed or
+    /// stopped partway leaves what is on screen, so it can neither erase nor bring back a row.
     private func refresh() async {
-        guard active, connected, !busy, !reading else { return }
+        guard active, connected, !busy else { return }
         #if MAIRON_UI_TEST_FIXTURES
         if let fixtureSession {
             let parent = UUID(uuidString: "a0000000-0000-4000-8000-000000000001")!
             let child = UUID(uuidString: "a0000000-0000-4000-8000-000000000002")!
             let removed = UserDefaults.standard.bool(forKey: "mairon.ui.saved-removed." + fixtureSession)
-            entries = [SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
-                                         text: "Saved synthetic parent", answer: "Saved synthetic answer"),
-                       SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
-                                         text: "Saved synthetic nested child")]
-            ready = true; offline = false
+            let read = history.begin()
+            history.accept([SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
+                                              text: "Saved synthetic parent", answer: "Saved synthetic answer"),
+                            SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
+                                              text: "Saved synthetic nested child")], read: read)
+            offline = false
             return
         }
         #endif
         guard let client, client.currentReplyPairing == pairing else { return }
+        let generation = requestGeneration, read = history.begin()
         reading = true
-        let generation = requestGeneration
-        defer { if requestGeneration == generation { reading = false } }
+        defer { if requestGeneration == generation && history.isLatest(read) { reading = false } }
         for attempt in 0...1 {
             do {
                 var assembly = SavedHistoryAssembly(revision: revision), cursor: String?
@@ -2046,15 +2101,16 @@ private struct SavedMaironConversation: View {
                     guard current(generation) else { return }
                     cursor = try assembly.add(page)
                 } while cursor != nil
-                guard current(generation), let snapshot = assembly.complete else { return }
-                entries = snapshot; ready = true; offline = false
+                guard current(generation), history.accept(assembly.complete, read: read) else { return }
+                offline = false
+                if notice == Self.staleCopy { notice = "" }
                 if reply != nil && excerpt == nil { reply = nil; blocked = true }
                 return
             } catch {
                 guard current(generation) else { return }
-                entries = []; ready = false
                 if attempt == 0, case InstinctClientError.server(409) = error { continue }
-                offline = true; return
+                if history.isLatest(read) { offline = !ready; if ready { notice = Self.staleCopy } }
+                return
             }
         }
     }
