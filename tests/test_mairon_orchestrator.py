@@ -898,6 +898,28 @@ class AgentLoopTests(unittest.TestCase):
     def kinds(self, value):
         return [event["type"] for event in value["events"]]
 
+    def test_unreadable_codex_task_reply_cannot_authorize_verification(self):
+        def invalid_reply(command, **kwargs):
+            if "-o" in command:
+                self.turns.append(Path(kwargs["cwd"]))
+                (self.turns[-1] / "value.txt").write_text("good\n")
+                Path(command[command.index("-o") + 1]).write_bytes(b"\xff")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        service = Orchestrator(self.state, "linux", self.repo, self.exe, invalid_reply, engine="codex")
+        service.tasks.submit(ID1, "linux", self.spec(attempts=1))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            value = service.tasks.status(ID1)
+            if value["state"] not in ("accepted", "running"):
+                break
+            time.sleep(0.02)
+        self.assertEqual(value["state"], "interrupted", value)
+        self.assertEqual(len(self.turns), 1)
+        self.assertNotIn("verify_started", self.kinds(value))
+        self.assertIsNone(value["result"])
+        self.assertNotIn("explicit resume required", value["events"][-1]["note"])
+
     def test_failing_verify_retries_then_passes_in_a_separate_worktree(self):
         service = self.service()
         service.tasks.submit(ID1, "linux", self.spec())

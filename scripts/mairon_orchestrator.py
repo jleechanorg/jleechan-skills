@@ -1647,6 +1647,10 @@ class TaskRunner:
         inherited_lock = (task_lock,)
 
         def interrupt_uncertain(phase, note):
+            if record["attempts"] >= record["max_attempts"]:
+                note += "; no attempts remain"
+            else:
+                note += "; explicit resume required"
             try:
                 self._event(record, "interrupted", "interrupted", phase=phase, note=note)
             except Exception as exc:
@@ -1687,14 +1691,17 @@ class TaskRunner:
                 )
                 if engine_result.descendants_active:
                     interrupt_uncertain(
-                        "engine", "engine process group still active; explicit resume required",
+                        "engine", "engine process group still active",
                     )
                     return
                 result = engine_result.completed
-                reply, thread, limit = owner._interpret(result, output)
+                try:
+                    reply, thread, limit = owner._interpret(result, output)
+                except (OSError, UnicodeError) as exc:
+                    raise _TaskExecutionAmbiguous("engine reply could not be read") from exc
             except _TaskExecutionAmbiguous as exc:
                 interrupt_uncertain(
-                    "engine", f"engine supervisor result is uncertain ({type(exc).__name__})",
+                    "engine", f"engine result is uncertain ({type(exc).__name__})",
                 )
                 return
             except (OSError, subprocess.SubprocessError, UnicodeError):
@@ -1722,7 +1729,7 @@ class TaskRunner:
                 )
                 if verify_result.descendants_active:
                     interrupt_uncertain(
-                        "verify", "verify process group still active; explicit resume required",
+                        "verify", "verify process group still active",
                     )
                     return
                 check = verify_result.completed
