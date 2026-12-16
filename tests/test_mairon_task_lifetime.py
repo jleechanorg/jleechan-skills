@@ -10,8 +10,9 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
-from scripts.mairon_orchestrator import Orchestrator, _run_task_subprocess
+from scripts.mairon_orchestrator import Orchestrator, TaskRunner, _TaskCommandResult, _run_task_subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -308,6 +309,91 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
                 return
             time.sleep(0.02)
         self.fail("failed supervisor remained alive with the inherited task lock")
+
+    def test_interruption_save_failure_never_runs_verify_or_succeeds(self):
+        verify_marker = self.root / "verify-ran-after-interruption-save-failed"
+        verify = f"{sys.executable} -c \"from pathlib import Path; Path('{verify_marker}').write_text('ran')\""
+        service = Orchestrator(
+            self.state, "linux", self.repo, codex=self.launcher, engine="claude", dispatch=False
+        )
+        service.tasks = TaskRunner(service)
+        original_event = service.tasks._event
+
+        def fail_interruption_save(record, kind, *args, **kwargs):
+            if kind == "interrupted":
+                raise OSError("synthetic ENOSPC while saving interruption")
+            return original_event(record, kind, *args, **kwargs)
+
+        service.tasks._event = fail_interruption_save
+        record = {
+            "id": TASK_ID, "lane": "linux",
+            "spec": {"acceptance": "synthetic", "verify": verify, "max_attempts": 2},
+            "state": "running", "attempts": 1, "max_attempts": 2,
+            "result": None, "thread": None, "events": [],
+        }
+        (service.ledger.directory / "worktrees").mkdir(mode=0o700, exist_ok=True)
+        (service.ledger.directory / "worktrees" / TASK_ID).symlink_to(self.repo)
+        task_lock = service.tasks._claim_task_lock(TASK_ID)
+        with mock.patch(
+            "scripts.mairon_orchestrator._run_task_subprocess",
+            side_effect=[
+                _TaskCommandResult(None, descendants_active=True),
+                _TaskCommandResult(subprocess.CompletedProcess(["verify"], 0, "", "")),
+            ],
+        ) as run_command:
+            service.tasks._run_locked(TASK_ID, record, task_lock)
+        os.close(task_lock)
+
+        self.assertEqual(run_command.call_count, 1)
+        pending = service.tasks.pending_recovery.get(TASK_ID, record)
+        self.assertFalse(verify_marker.exists(), pending)
+        self.assertEqual(pending["state"], "interrupted", pending)
+        self.assertNotIn("succeeded", [event["type"] for event in pending["events"]])
+
+    def test_lost_supervisor_result_keeps_task_interrupted_without_verify(self):
+        verify_marker = self.root / "verify-ran-after-supervisor-eof"
+        verify = f"{sys.executable} -c \"from pathlib import Path; Path('{verify_marker}').write_text('ran')\""
+        service = Orchestrator(
+            self.state, "linux", self.repo, codex=self.launcher, engine="claude"
+        )
+        real_popen = subprocess.Popen
+
+        class LostResultPipe:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def readline(self):
+                self.stream.readline()
+                return ""
+
+            def close(self):
+                self.stream.close()
+
+        lost = False
+
+        def lose_supervisor_result(*args, **kwargs):
+            nonlocal lost
+            process = real_popen(*args, **kwargs)
+            if not lost and len(args[0]) > 2 and "_task_process_supervisor" in args[0][2]:
+                lost = True
+                process.stdout = LostResultPipe(process.stdout)
+            return process
+
+        with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", side_effect=lose_supervisor_result):
+            service.tasks.submit(TASK_ID, "linux", {
+                "acceptance": "synthetic", "verify": verify, "max_attempts": 2,
+            })
+            deadline = time.monotonic() + 5
+            result = None
+            while time.monotonic() < deadline:
+                result = service.tasks.status(TASK_ID)
+                if result and result["state"] in ("interrupted", "succeeded", "failed"):
+                    break
+                time.sleep(0.01)
+
+        self.assertFalse(verify_marker.exists(), result)
+        self.assertEqual(result["state"], "interrupted", result)
+        self.assertNotIn("succeeded", [event["type"] for event in result["events"]])
 
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))

@@ -66,6 +66,10 @@ class _TaskCommandResult:
         self.timed_out = timed_out
 
 
+class _TaskExecutionAmbiguous(subprocess.SubprocessError):
+    """A launched command has no trustworthy supervisor outcome."""
+
+
 def _task_process_group_exists(process_group):
     try:
         os.killpg(process_group, 0)
@@ -226,15 +230,22 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
     finally:
         os.close(config_write)
 
-    line = supervisor.stdout.readline() if supervisor.stdout is not None else ""
-    if supervisor.stdout is not None:
-        supervisor.stdout.close()
-    threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
-    if not line:
-        if write_error is not None:
-            raise write_error
-        raise subprocess.SubprocessError("task process supervisor exited without a result")
-    message = json.loads(line)
+    try:
+        line = supervisor.stdout.readline() if supervisor.stdout is not None else ""
+        if not line:
+            detail = f" ({type(write_error).__name__})" if write_error is not None else ""
+            raise _TaskExecutionAmbiguous("task process supervisor exited without a result" + detail)
+        message = json.loads(line)
+        if not isinstance(message, dict) or not isinstance(message.get("descendants_active"), bool):
+            raise _TaskExecutionAmbiguous("task process supervisor result is incomplete")
+    except _TaskExecutionAmbiguous:
+        raise
+    except (OSError, ValueError, TypeError) as exc:
+        raise _TaskExecutionAmbiguous("task process supervisor result is invalid") from exc
+    finally:
+        if supervisor.stdout is not None:
+            supervisor.stdout.close()
+        threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
     descendants_active = message.get("descendants_active", False)
     timed_out = message.get("timed_out", False)
     if "error" in message:
@@ -1481,6 +1492,15 @@ class TaskRunner:
         record["state"] = "running"
         self._save(record)
         inherited_lock = (task_lock,)
+
+        def interrupt_uncertain(phase, note):
+            try:
+                self._event(record, "interrupted", "interrupted", phase=phase, note=note)
+            except Exception as exc:
+                self._remember_interrupted(
+                    record, f"{note}; interruption status could not be saved ({type(exc).__name__})"
+                )
+
         tree = self._worktree(record, pass_fds=inherited_lock)
         if tree is None:
             record["result"] = {"passed": False, "error": "worktree unavailable"}
@@ -1513,13 +1533,17 @@ class TaskRunner:
                     task_lock_fd=task_lock, pass_fds=inherited_lock,
                 )
                 if engine_result.descendants_active:
-                    self._event(
-                        record, "interrupted", "interrupted", phase="engine",
-                        note="engine process group still active; explicit resume required",
+                    interrupt_uncertain(
+                        "engine", "engine process group still active; explicit resume required",
                     )
                     return
                 result = engine_result.completed
                 reply, thread, limit = owner._interpret(result, output)
+            except _TaskExecutionAmbiguous as exc:
+                interrupt_uncertain(
+                    "engine", f"engine supervisor result is uncertain ({type(exc).__name__})",
+                )
+                return
             except (OSError, subprocess.SubprocessError, UnicodeError):
                 result, reply, thread, limit = None, "", None, None
             finally:
@@ -1544,14 +1568,18 @@ class TaskRunner:
                     timeout=600, check=False, task_lock_fd=task_lock, pass_fds=inherited_lock,
                 )
                 if verify_result.descendants_active:
-                    self._event(
-                        record, "interrupted", "interrupted", phase="verify",
-                        note="verify process group still active; explicit resume required",
+                    interrupt_uncertain(
+                        "verify", "verify process group still active; explicit resume required",
                     )
                     return
                 check = verify_result.completed
                 passed, code = check.returncode == 0, check.returncode
                 last_output = ((check.stdout or "") + (check.stderr or ""))[-OUTPUT_TAIL:]
+            except _TaskExecutionAmbiguous as exc:
+                interrupt_uncertain(
+                    "verify", f"verify supervisor result is uncertain ({type(exc).__name__})",
+                )
+                return
             except (OSError, subprocess.SubprocessError) as exc:
                 passed, code, last_output = False, None, type(exc).__name__
             if passed:
