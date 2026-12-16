@@ -138,22 +138,21 @@ def _task_process_start_token(pid):
 
 
 def _task_session_has_other_processes(session_id, exclude_pid):
-    initial = set(_task_process_ids())
-    vanished = False
-    for pid in initial:
-        if pid == exclude_pid:
-            continue
-        try:
-            if os.getsid(pid) == session_id:
-                return True
-        except ProcessLookupError:
-            vanished = True
-    if vanished:
-        # A process can fork a replacement and exit between enumeration and
-        # getsid. A second unresolved membership propagates as uncertain.
-        newcomers = set(_task_process_ids()) - initial
-        return any(os.getsid(pid) == session_id for pid in newcomers if pid != exclude_pid)
-    return False
+    # A process can fork a replacement and exit before getsid. Check newly
+    # observed PIDs after such a race, without counting unrelated churn as work.
+    seen = {exclude_pid}
+    while True:
+        candidates = set(_task_process_ids()) - seen
+        vanished = False
+        for pid in candidates:
+            try:
+                if os.getsid(pid) == session_id:
+                    return True
+            except ProcessLookupError:
+                vanished = True
+        if not vanished:
+            return False
+        seen.update(candidates)
 
 
 def _task_session_has_other_processes_safely(session_id, exclude_pid):

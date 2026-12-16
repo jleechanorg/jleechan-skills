@@ -911,6 +911,12 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
              mock.patch.object(os, "getsid", side_effect=PermissionError()):
             self.assertTrue(mairon_orchestrator._task_session_has_other_processes_safely(10, 10))
 
+    def test_unrelated_short_lived_processes_do_not_interrupt_the_task(self):
+        with mock.patch.object(mairon_orchestrator, "_task_process_ids",
+                               side_effect=[[10, 11], [10, 12], [10, 13]]), \
+             mock.patch.object(os, "getsid", side_effect=[ProcessLookupError(), ProcessLookupError(), 42]):
+            self.assertFalse(mairon_orchestrator._task_session_has_other_processes_safely(10, 10))
+
     def test_task_session_scan_excludes_self_and_pid_reuse(self):
         current_pid = os.getpid()
         session_id = os.getsid(0)
