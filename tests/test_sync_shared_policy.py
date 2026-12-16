@@ -266,7 +266,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
 
     def test_legacy_policy_with_deeper_headings_cannot_replace_codexa(self):
         old = (REPO_ROOT / "md_files/AGENTS.shared.md").read_text()
-        for heading in ("# ", "## ", "### "):
+        for heading in ("# ", "## ", "### ", ""):
             self._write(".codex/codexa/AGENTS.md", old.replace("## ", heading))
             self.assertFalse(POLICY.collect_report()["ok"])
             with self.assertRaises(ValueError):
@@ -321,6 +321,16 @@ class EffectivePolicyReportTests(unittest.TestCase):
 
     def test_comment_is_not_a_claude_import(self):
         self._write(".claude/CLAUDE.md", "<!--\n@~/.claude/SHARED.md\n-->\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_pi_cannot_add_a_rule_after_preflight(self):
+        path = self.home / ".claude/rules/AGENTS.md"
+        with patch.object(POLICY, "PI_PATH", path), self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertFalse(path.exists())
+
+    def test_inline_comment_example_does_not_hide_import(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nUse `<!--`.\n@other.md\n")
         self.assertFalse(POLICY.collect_report()["ok"])
 
     def test_alternate_home(self):

@@ -128,6 +128,8 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             "md_files/CLAUDE.adapter.md", str(SRC_DIR / "CLAUDE.adapter.md")
         )
         cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
+        helper = ".claude/skills/up/scripts/sync_shared_policy.py"
+        cls.bootstrap = cls.bootstrap.replace(helper, str(REPO_ROOT / helper))
         cls.scan = _find_unique_bash_block(blocks, "portable: clean")
 
     # ----- Bootstrap: idempotent re-run preserves mtime -----
@@ -862,6 +864,8 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         for source in ("AGENTS.shared.md", "CLAUDE.adapter.md"):
             cls.bootstrap = cls.bootstrap.replace(f"md_files/{source}", str(SRC_DIR / source))
         cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
+        helper = ".claude/skills/up/scripts/sync_shared_policy.py"
+        cls.bootstrap = cls.bootstrap.replace(helper, str(REPO_ROOT / helper))
         cls.scan = _find_unique_bash_block(blocks, "portable: clean")
 
     def setUp(self):
@@ -931,6 +935,17 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(mtimes, [path.stat().st_mtime_ns for path in targets])
         self.assertIn(str(override), second.stdout)
+
+    def test_linked_rule_prevents_oversize_install(self):
+        guide = self.codex / "AGENTS.md"
+        guide.parent.mkdir()
+        guide.write_text("local\n")
+        rules = self.claude / "rules"
+        rules.mkdir(parents=True)
+        (rules / "linked.md").symlink_to(guide)
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(guide.read_text(), "local\n")
+        self.assertFalse((self.claude / "SHARED.md").exists())
 
     def test_private_guide_modes_survive_initial_and_repeat_install(self):
         guides = [self.codex / "AGENTS.md", self.gemini / "GEMINI.md"]

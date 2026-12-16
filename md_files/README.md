@@ -84,7 +84,7 @@ $ grep -cE '^## (Authorization, scope|Do not offload|Act, don.t ask|A required a
 
 ## Reproducing this layout on a fresh machine
 
-Run this bootstrap from the repository root on a fresh machine only. For configured homes use the checker and preserve local adapters. It installs the
+Requires Python 3.10+, markdown-it-py and PyYAML. Run this bootstrap from the repository root on a fresh machine only. For configured homes use the checker and preserve local adapters. It installs the
 shared source, Claude adapter, and generated Codex and Gemini copies. It backs
 up divergent regular files before replacing them. It leaves an existing Codex
 `AGENTS.override.md` alone and checks the effective Codex startup budget.
@@ -119,25 +119,25 @@ for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md" "md_files/CO
 done
 tmp_root="$(mktemp -d)" || exit 1
 [ -n "$tmp_root" ] && [ -d "$tmp_root" ] && [ "$tmp_root" != / ] || exit 1
-trap 'rm -f "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp"; rmdir "$tmp_root/codex" "$tmp_root/gemini" "$tmp_root"' EXIT
-mkdir -p "$tmp_root/codex" "$tmp_root/gemini" || exit 1
 shared_tmp="$tmp_root/SHARED.md"
 claude_tmp="$tmp_root/CLAUDE.md"
 codex_tmp="$tmp_root/codex/AGENTS.md"
 gemini_tmp="$tmp_root/gemini/GEMINI.md"
-if ! install -m 0644 md_files/AGENTS.shared.md "$shared_tmp"; then
+trap 'rm -f "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp"; rmdir "$tmp_root/codex" "$tmp_root/gemini" "$tmp_root"' EXIT
+mkdir -p "$tmp_root/codex" "$tmp_root/gemini" || exit 1
+if ! install -m 0644 "md_files/AGENTS.shared.md" "$shared_tmp"; then
   echo "bootstrap: ERROR -- cannot stage shared policy" >&2
   exit 1
 fi
-if ! install -m 0644 md_files/CLAUDE.adapter.md "$claude_tmp"; then
+if ! install -m 0644 "md_files/CLAUDE.adapter.md" "$claude_tmp"; then
   echo "bootstrap: ERROR -- cannot stage Claude adapter" >&2
   exit 1
 fi
 # Validate all payloads before writing any live file.
-if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_HOME" "$CODEX_HOME" "$GEMINI_HOME" "md_files/CODEX.adapter.md" <<'PYTHON'
+if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_HOME" "$CODEX_HOME" "$GEMINI_HOME" "md_files/CODEX.adapter.md" "$PI_HOME" <<'PYTHON'
 from pathlib import Path
 import sys
-src, adapter, codex, gemini, claude_home, codex_home, gemini_home, codex_adapter = map(Path, sys.argv[1:])
+src, adapter, codex, gemini, claude_home, codex_home, gemini_home, codex_adapter, pi_home = map(Path, sys.argv[1:])
 shared = src.read_text().rstrip()
 text = adapter.read_text()
 include = "@~/.claude/SHARED.md"
@@ -165,55 +165,16 @@ for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEM
     elif tmp == codex:
         block += "\n\n" + codex_adapter.read_text()
     tmp.write_text(block.rstrip() + "\n")
-override = codex_home / "AGENTS.override.md"
-# The standalone bootstrap conservatively counts every local rule.
-import os
-def rule_files(directory, suffixes):
-    # Path.rglob can silently ignore directory access errors.
-    try:
-        directory.lstat()
-    except FileNotFoundError:
-        return
-
-    def fail(error):
-        raise error
-
-    seen = set()
-    for root, children, files in os.walk(directory, onerror=fail, followlinks=True):
-        target = Path(root).resolve(strict=True)
-        if target in seen:
-            raise ValueError(f"duplicate rule directory or cycle: {root}")
-        seen.add(target)
-        children.sort()
-        for name in sorted(files):
-            path = Path(root) / name
-            if path.suffix in suffixes:
-                if not path.is_file():
-                    raise ValueError(f"invalid rule file: {path}")
-                yield path
-
-
-claude_rules = rule_files(claude_home / "rules", {".md"})
-gemini_rules = list(rule_files(gemini_home / "config/rules", {".md", ".mdc"}))
-if any(p.stat().st_size >= 24000 for p in gemini_rules):
-    raise SystemExit("Gemini rule exceeds the byte budget")
-lines = [len(src.read_text().splitlines()) + len(text.splitlines()) - 1
-         + sum(len(p.read_text().splitlines()) for p in claude_rules),
-         len(codex.read_text().splitlines()), len(gemini.read_text().splitlines())
-         + sum(len(p.read_text().splitlines()) for p in gemini_rules)]
-if override.is_file():
-    import re
-    policy = override.read_text()
-    owner = str(claude_home / "SHARED.md")
-    display = "~/" + owner[len(str(Path.home()))+1:] if owner.startswith(str(Path.home()) + "/") else owner
-    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", policy, flags=re.S)
-    visible = "\n".join(line for line in visible.splitlines() if not line.startswith(("    ", "\t")))
-    if policy.strip() and not any(re.search(r"(?<![\w/])" + re.escape(path) + r"(?=$|[\s`),;:]|\.(?:\s|$))", visible) for path in (owner, display)):
-        raise SystemExit("review the active override and add the shared owner pointer")
-    if policy.strip():
-        lines.append(len(policy.splitlines()))
-if max(lines) >= 200 or gemini.stat().st_size >= 24000:
-    raise SystemExit("startup policy exceeds the line or byte budget")
+# Use the same proposed bytes and rule discovery as subsequent syncs.
+import os, runpy
+os.environ.update(CLAUDE_CONFIG_DIR=str(claude_home), CODEX_HOME=str(codex_home),
+                  PI_CODING_AGENT_DIR=str(pi_home))
+policy = runpy.run_path(".claude/skills/up/scripts/sync_shared_policy.py")
+staged = {claude_home / "SHARED.md": src.read_text(), claude_home / "CLAUDE.md": text,
+          codex_home / "AGENTS.md": codex.read_text(), gemini_home / "GEMINI.md": gemini.read_text()}
+report = policy["collect_report"](staged)
+if report["errors"]:
+    raise SystemExit(" | ".join(report["errors"]))
 PYTHON
 then
   echo "bootstrap: ERROR -- cannot stage runtime policies" >&2

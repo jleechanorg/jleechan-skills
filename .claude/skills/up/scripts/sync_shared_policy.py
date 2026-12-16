@@ -11,6 +11,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from markdown_it import MarkdownIt
 
 def runtime_home(key: str, default: Path) -> Path:
     value = os.environ.get(key)
@@ -110,13 +111,6 @@ def sync() -> None:
         raise
 
 
-def _read(path: Path) -> str | None:
-    try:
-        return path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeError):
-        return None
-
-
 def _display_path(path: Path) -> str:
     try:
         return "~/" + path.relative_to(HOME).as_posix()
@@ -187,30 +181,36 @@ def _always_on_markdown(directory: Path, key: str, value: str, proposed=None) ->
     return result
 
 
-def active_imports(text: str) -> dict[int, str]:
-    fence = ""
-    imports = {}
-    text = re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m[0].count("\n"), text, flags=re.S)
-    for index, line in enumerate(text.splitlines()):
-        stripped = line.strip()
-        if fence:
-            if stripped.startswith(fence) and not stripped.strip(fence[0]):
-                fence = ""
-        elif line.startswith(("    ", "\t")):
+def markdown_lines(text: str, include_code=False):
+    # Keep source indices for the single line replaced during Claude expansion.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\A---[ \t]*\n.*?^---[ \t]*(?=\n|$)",
+                  lambda m: "\n" * m[0].count("\n"), text, count=1, flags=re.M | re.S)
+    for token in MarkdownIt("commonmark").parse(text):
+        if token.type != "inline" or not token.map:
             continue
-        elif stripped.startswith(("```", "~~~")):
-            fence = stripped[:len(stripped) - len(stripped.lstrip(stripped[0]))]
-        elif re.search(r"(?<!\S)@\S", re.sub(r"`[^`]*`", " ", stripped)):
-            imports[index] = stripped
-    return imports
+        index = token.map[0]
+        parts = []
+        for child in token.children:
+            if child.type in ("softbreak", "hardbreak"):
+                yield index, "".join(parts)
+                index += 1
+                parts = []
+            elif child.type == "text" or (include_code and child.type == "code_inline"):
+                parts.append(child.content)
+            else:
+                parts.append(" ")
+        yield index, "".join(parts)
+
+
+def active_imports(text: str) -> dict[int, str]:
+    lines = text.splitlines()
+    return {i: lines[i].strip() for i, line in markdown_lines(text)
+            if re.search(r"(?<!\S)@\S", line)}
 
 
 def visible_text(text: str) -> str:
-    # Frontmatter, comments and code examples do not deliver a pointer.
-    text = re.sub(r"\A---[ \t]*\r?\n.*?^---[ \t]*\r?$", "", text, count=1, flags=re.M | re.S)
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
-    text = re.sub(r"^[ ]{0,3}(```+|~~~+).*?(?:^[ ]{0,3}\1[ \t]*$|\Z)", "", text, flags=re.M | re.S)
-    return "\n".join(line for line in text.splitlines() if not line.startswith(("    ", "\t")))
+    return "\n".join(line for _, line in markdown_lines(text, include_code=True))
 
 
 def has_pointer(text: str) -> bool:
@@ -229,7 +229,6 @@ def check_limits(surfaces: list, errors: list) -> None:
 def collect_report(staged: dict[Path, str] | None = None) -> dict:
     errors: list[str] = []
     surfaces: list[dict] = []
-    shared = _read(SHARED_PATH)
 
     projections = {p.resolve(): text for p, text in (staged or {}).items()}
 
@@ -246,6 +245,14 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if text is None:
             errors.append(f"{runtime} startup file missing or unreadable: {_display_path(path)}")
         return text
+
+    shared = required(SHARED_PATH, "shared")
+    new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
+    if new_pi and shared:
+        projections[PI_PATH.resolve()] = shared
+        for directory in (CLAUDE_PATH.parent / "rules", GEMINI_RULES_DIR, CURSOR_RULES_DIR):
+            if PI_PATH.resolve().is_relative_to(directory.resolve()):
+                errors.append("Pi policy destination overlaps a runtime rules directory")
 
     if not shared or not shared.strip() or BEGIN_MARKER in shared or END_MARKER in shared:
         errors.append("expected a readable, nonempty, unmarked shared source")
@@ -299,7 +306,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                  and config_link.resolve() == (HOME / ".codex/config.toml").resolve())
         if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
                 or (not clean and not all(token in visible_text(codexa) for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
-                or any(line.lstrip().startswith("#") for line in codexa.strip().splitlines()[1:])
+                or any(not line.startswith("- ") for line in codexa.strip().splitlines()[1:] if line.strip())
                 or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
             errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
@@ -315,7 +322,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     if gemini_files:
         surfaces.append(_surface("Gemini and AGY", gemini_files))
 
-    new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
     if new_pi and PI_PATH.resolve() in {(HOME / "AGENTS.md").resolve(), CODEXA_PATH.resolve()}:
         errors.append("Pi guide would replace the home or isolated policy")
     if new_pi or (PI_PATH.is_symlink() and PI_PATH.resolve() == SHARED_PATH.resolve()):
@@ -429,7 +435,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     common_codex = None
     if codex is not None:
         runtime_section = "## Codex-only runtime configuration and delegation"
-        common_codex = codex.split(runtime_section, 1)[0] if active else shared
+        common_codex = re.split("^" + re.escape(runtime_section) + "$", codex, maxsplit=1, flags=re.M)[0] if active else shared
     return {
         "schema": 1,
         "shared_policy": {"lines": count_lines(shared) if shared is not None else None,
