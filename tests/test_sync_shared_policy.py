@@ -26,7 +26,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nclaude\n")
         self._write(".codex/AGENTS.md", self._synced(self.shared))
         self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md\n")
-        self._write(".codex/codexa/AGENTS.md", "minimal\n")
+        self._write(".codex/codexa/AGENTS.md", "diskm worktree-new, diskm scratch-new, SKILL.md\n")
         self._write(".gemini/GEMINI.md", self._synced(self.shared))
         self._write(".gemini/config/rules/runtime.md", "---\ntrigger: always_on\n---\nruntime\n")
         self._write(".cursor/rules/shared.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
@@ -52,6 +52,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
             patch.object(POLICY, "PI_PATH", self.pi),
             patch.object(POLICY, "CURSOR_RULES_DIR", self.home / ".cursor/rules"),
             patch.object(POLICY, "HERMES_DIR", self.home / ".hermes/workspace"),
+            patch.object(POLICY, "MANAGED_OPENCODE", self.home / "managed"),
             patch.object(POLICY, "OPENCODE_DIR", self.home / ".config/opencode"),
         ]
         for item in self.patches:
@@ -125,7 +126,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.assertEqual(POLICY.CODEX_PATH.read_text(), self._synced(self.shared))
         bad.write_text(self._synced(self.shared))
         POLICY.sync()
-        self.assertEqual(POLICY.CODEXA_PATH.read_text(), "minimal\n")
+        self.assertEqual(POLICY.CODEXA_PATH.read_text(), "diskm worktree-new, diskm scratch-new, SKILL.md\n")
         self.assertTrue(POLICY.collect_report()["ok"])
 
 
@@ -181,7 +182,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
     def test_empty_isolated_guide_and_wrong_pointer_are_rejected(self):
         self._write(".codex/codexa/AGENTS.md", "")
         self.assertFalse(POLICY.collect_report()["ok"])
-        self._write(".codex/codexa/AGENTS.md", "minimal\n")
+        self._write(".codex/codexa/AGENTS.md", "diskm worktree-new, diskm scratch-new, SKILL.md\n")
         self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md.bak")
         self.assertFalse(POLICY.collect_report()["ok"])
 
@@ -221,6 +222,32 @@ class EffectivePolicyReportTests(unittest.TestCase):
             report = POLICY.collect_report()
         self.assertFalse(report["ok"])
         self.assertGreater(next(s["effective_lines"] for s in report["surfaces"] if s["name"] == "OpenCode"), 199)
+
+    def test_linked_hermes_guide_counts_in_each_directory(self):
+        (self.home / ".hermes/AGENTS.md").symlink_to("workspace/AGENTS.md")
+        self._write(".hermes/workspace/AGENTS.md", "x\n" * 99)
+        report = POLICY.collect_report()
+        self.assertEqual(next(s["effective_lines"] for s in report["surfaces"] if s["name"] == "Hermes"), 200)
+        self.assertFalse(report["ok"])
+
+    def test_managed_opencode_and_hidden_home_are_counted(self):
+        self._write("extra/AGENTS.md", "x\n" * 199)
+        for directory in ("managed", ".opencode"):
+            config = self._write(directory + "/opencode.json", '{"instructions":["~/extra/AGENTS.md"]}')
+            self.assertFalse(POLICY.collect_report()["ok"])
+            config.write_text("{}")
+
+    def test_old_policy_and_shared_override_are_not_isolated(self):
+        self._write(".codex/codexa/AGENTS.md", "# Shared\n## Policy\nold\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+        linked = self.home / "isolated.md"
+        linked.symlink_to(POLICY.CODEX_OVERRIDE_PATH)
+        with patch.object(POLICY, "CODEXA_PATH", linked):
+            self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_peer_must_report_success(self):
+        report = POLICY.collect_report()
+        self.assertTrue(POLICY.compare_reports(report, dict(report, ok=False)))
 
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):

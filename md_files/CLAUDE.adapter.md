@@ -13,7 +13,7 @@ Confirm a delegated result against its own artifact before repeating its claim t
 
 Gemini Model Invariant: Never use Gemini 3.1 Pro (or older Gemini Pro models). When using the `agy` CLI, always pass `--model gemini-4-hydrogen-high` (or `gemini-4-hydrogen-medium` / `gemini-4-hydrogen`); when spawning subagents via `invoke_subagent` in Antigravity, always pass `Model: "flash"` (or `"flash_lite"`), never `Model: "inherit"`.
 
-Resource admission gate: before spawning lanes, fleets, or CLI delegations, compute available RAM from `vm_stat` ((free+inactive+purgeable+speculative)×page_size) and check `kern.memorystatus_vm_pressure_level`; for memory, defer only when available <4GB or pressure=4, and attribute pressure to its top-RSS source first. CPU load has its own cap on heavy lanes (§ CPU tier in the skill below). Never gate on the `vm.swapusage` ratio (macOS sizes swap dynamically). Never fork a multi-minute CLI delegation (agy/codex/claude -p) as foreground Bash: always background, with a timeout and captured output. Thresholds and source of truth: `~/.claude/skills/parallelize-to-ceiling/SKILL.md` § Resource admission gate.
+Check available memory and CPU using the current platform’s tools before dispatch. Respect local resource limits.
 
 ## User-facing language — Opus 5 calibration
 
@@ -47,9 +47,9 @@ Write plainly: name the thing and say why it matters in one sentence. Prefer "th
 
 These are voice rules and nothing more. They never license omitting a failing test, an error, an unverified claim, a security warning, or a destructive-action confirmation, and they relax no gate in this file. Brevity is how a true report is delivered, never a reason to shorten one into a false one.
 
-## Destructive-path guard (Claude-specific enforcement; incident jleechan-lwn, 2026-10-18)
+## Destructive-path guard for Claude
 
-Canonical rule: `~/.claude/SHARED.md` § "Destructive-path guard". Claude-specific enforcement: `~/.claude/hooks/destructive-path-guard.sh` is a PreToolUse hook on Bash that blocks `rm -r`, `rsync --delete`, `find -delete`, and `mv` onto a computed or root-like destination. Treat its block as a real stop, not an obstacle to rephrase around. When the hook is unavailable, or when you write a script for later execution, self-check with `~/.claude/hooks/lib/destructive_path_guard.py --check '<cmd>'`. Never run `rsync -a --delete "$SRC/" "$DST/"` with an unvalidated `$DST`: `set -u`, require non-empty and not `/` (`${DST:?unset}`), and never `--delete` onto a computed destination. Scratch space is allocated per [`~/.claude/skills/scratch-space/SKILL.md`](~/.claude/skills/scratch-space/SKILL.md) via `diskm scratch-new <repo-path> <purpose> --kind build|evidence` for repo dirs and `~/.claude/skills/scratch-space/scripts/scratch-dir.sh [subpath]` for ad-hoc temp files (or `mktemp -d` inside scratch for tiny non-git file scratch only; never `git worktree add $(mktemp -d)` — all git worktrees must live under `~/.worktrees/<repo>/<name>` via `diskm worktree-new`, except roots explicitly listed in `~/.config/guards/worktree-allowlist`, enforced by `diskm guard-worktree-add` and `~/.local/bin/guards/git`), never hardcoding OS mountpoints or a fixed `/tmp/<name>` you then delete. Incident record: `br show jleechan-lwn`.
+Follow the destructive-path guard in the imported shared policy. Check configured local enforcement before relying on hooks.
 
 
 ## Reply footer
@@ -63,20 +63,9 @@ For disposable build output, test fixtures, ephemeral workspaces, and evidence:
 - **Repo build & evidence directories**: Allocate via `diskm scratch-new <repo-path> <purpose> --kind build|evidence` (enforces admission control, lease registration, and 48-hour recency; add `--owner-pid PID` for long-lived producers).
 - **Ad-hoc helper files, PR bodies, logs & ephemeral scripts**: Resolve via `~/.claude/skills/scratch-space/scripts/scratch-dir.sh [subpath]`.
 
-Both dynamically resolve the host's configured Scratch volume (`diskm volume path scratch`) and fall back to `/tmp` only when unconfigured. Never hardcode OS-specific mountpoints (`/Volumes/diskm-scratch`, `~/Scratch`) or fixed `/tmp/<name>`. A registered but unavailable, full, or mismatched volume refuses new work; report that result without writing beneath an unmounted mountpoint or silently routing to host temp.
+Resolve the configured scratch volume before use. Never write under an unavailable mount point.
 Invariants: Git worktrees still use `~/.worktrees/<repo>/<name>` through `diskm worktree-new`; durable human-readable reports stay in `~/roadmap/`; credentials, transcripts, and mutable tool state stay in `$HOME`. Do not remap global `TMPDIR` or replace host `/tmp`.
 
 ## Default skill installation targets
 
-For future requested skill installations or updates, the default target set is
-the personal cloud skill registry, this Mac, and the existing authorized Ubuntu
-host. Apply only the selected reviewed packages and report each host separately.
-Keep one live canonical package source at `~/.claude/skills`; filesystem discovery
-links in `.agents/skills` must point directly there. Preserve local edits, unique
-helpers and private undo outside discovery. Do not add `.codex` user projections,
-release snapshots, credentials, grants or a new access route. Verify the existing
-route and package provenance for each operation; an unavailable target remains
-blocked while independent targets continue. Cloud installation uses its documented
-personal-registry workflow. This default does not authorize recurring runs or
-expanding the selected package scope.
-
+Install only requested packages to authorized targets. Verify the active skill root and preserve local changes. Check each configured peer separately.

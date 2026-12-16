@@ -34,6 +34,8 @@ CURSOR_RULES_DIR = HOME / ".cursor" / "rules"
 HERMES_DIR = runtime_home("HERMES_HOME", HOME / ".hermes") / "workspace"
 OPENCODE_DIR = runtime_home("XDG_CONFIG_HOME", HOME / ".config") / "opencode"
 
+MANAGED_OPENCODE = Path("/etc/opencode")
+
 BEGIN_MARKER = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 END_MARKER = "<!-- END SHARED: ~/.claude/SHARED.md -->"
 CLAUDE_INCLUDE = ("@~/.claude/SHARED.md" if CLAUDE_HOME == HOME / ".claude"
@@ -240,9 +242,12 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() else None
     if codexa is not None:
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
-        if (not codexa.strip() or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
+        if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
+                or not all(token in codexa for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md"))
+                or any(line.startswith("## ") for line in codexa.splitlines())
+                or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
-            errors.append("isolated codexa profile is empty, overridden or a full policy projection")
+            errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
 
     gemini = projection(GEMINI_PATH, "Gemini")
     gemini_files = [(GEMINI_PATH, gemini)] if gemini is not None else []
@@ -283,8 +288,18 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     soul = HERMES_DIR.parent / "SOUL.md"
     if soul.exists() or HERMES_DIR.is_dir():
         paths = [soul]
+        # Discovery uses the first nonempty guide per directory, even for linked copies.
+        for directory in (HERMES_DIR.parent, HERMES_DIR):
+            for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
+                guide = directory / name
+                if guide.is_file() and required(guide, "Hermes"):
+                    paths.append(guide)
+                    break
+            else:
+                if directory == HERMES_DIR and directory.is_dir():
+                    errors.append("Hermes workspace guide missing or empty")
         if HERMES_DIR.is_dir():
-            paths.extend(HERMES_DIR / name for name in ("AGENTS.md", "USER.md"))
+            paths.append(HERMES_DIR / "USER.md")
             workspace_soul = HERMES_DIR / "SOUL.md"
             if workspace_soul.resolve() != soul.resolve():
                 paths.append(workspace_soul)
@@ -294,7 +309,10 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             errors.append("Hermes identity lacks an on-demand SHARED.md pointer")
 
     opencode_paths = []
-    configs = [OPENCODE_DIR / name for name in ("opencode.json", "opencode.jsonc", "config.json")]
+    roots = (OPENCODE_DIR, HOME / ".opencode", MANAGED_OPENCODE)
+    configs = [root / name for root in roots for name in ("opencode.json", "opencode.jsonc", "config.json")]
+    if any(os.getenv(key) for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT")):
+        errors.append("OpenCode custom configuration requires manual verification")
     for opencode_config in configs:
         if not opencode_config.is_file():
             continue
@@ -343,7 +361,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         surfaces.append(_surface("OpenCode", opencode_files, configured=bool(opencode_files)))
         if not opencode_files:
             errors.append("OpenCode is installed but no global startup instructions are configured")
-        elif not any(has_pointer(text) for _, text in opencode_files):
+        elif not any(path == local_agent and has_pointer(text) for path, text in opencode_files):
             errors.append("OpenCode startup instructions lack an on-demand SHARED.md pointer")
 
     # This file is automatically discovered by several CLIs launched from HOME.
@@ -373,6 +391,8 @@ def compare_reports(local: dict, peer: dict) -> list[str]:
     errors = []
     if not isinstance(peer, dict) or peer.get("schema") != 1 or not isinstance(peer.get("surfaces"), list):
         return ["peer report has unsupported schema"]
+    if peer.get("ok") is not True or not isinstance(peer.get("errors"), list):
+        errors.append("peer audit did not report success")
     for key in ("shared_policy", "codexa_policy"):
         if local.get(key, {}).get("sha256") != peer.get(key, {}).get("sha256"):
             errors.append(f"host drift: {key} differs")
