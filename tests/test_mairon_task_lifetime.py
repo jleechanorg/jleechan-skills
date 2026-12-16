@@ -577,9 +577,12 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
 
     def test_untrustworthy_supervisor_response_shapes_are_ambiguous(self):
         responses = (
-            '{"returncode":false,"stdout":"","stderr":"","descendants_active":false,"timed_out":false}\n',
-            '{"returncode":0,"stdout":"%%%","stderr":"","descendants_active":false,"timed_out":false}\n',
-            '{"returncode":0,"stderr":"","descendants_active":false,"timed_out":false}\n',
+            '{"returncode":false,"stdout":"","stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
+            '{"returncode":0,"stdout":"%%%","stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
+            '{"returncode":0,"stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
+            '{"returncode":0,"stdout":"","stderr":"","descendants_active":false,"capture_output":true}\n',
+            '{"returncode":0,"stdout":null,"stderr":null,"descendants_active":false,"timed_out":false,"capture_output":true}\n',
+            '{"returncode":0,"stdout":"","stderr":"","descendants_active":false,"timed_out":false,"capture_output":false}\n',
         )
         for response in responses:
             with self.subTest(response=response):
@@ -603,6 +606,53 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
                         )
                 finally:
                     os.close(lock_fd)
+
+    def test_result_delivery_oserror_closes_pipe_and_keeps_monitoring(self):
+        config_read, config_write = os.pipe()
+        os.write(config_write, json.dumps({
+            "command": ["synthetic-engine"], "cwd": str(self.root),
+            "input": None, "capture_output": False,
+            "timeout": None, "pass_fds": [],
+        }).encode())
+        os.close(config_write)
+
+        class FakeChild:
+            pid = 54321
+            returncode = 0
+            stdin = None
+
+            def wait(self, **kwargs):
+                return self.returncode
+
+        class FailingStdout:
+            closed = False
+
+            def write(self, value):
+                raise OSError(5, "synthetic result delivery failure")
+
+            def flush(self):
+                raise AssertionError("flush must not run after write failed")
+
+            def close(self):
+                self.closed = True
+
+        writer = FailingStdout()
+        group_exists = mock.Mock(side_effect=(True, True, False))
+        try:
+            with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", return_value=FakeChild()), \
+                 mock.patch("scripts.mairon_orchestrator._task_process_group_exists", group_exists), \
+                 mock.patch("scripts.mairon_orchestrator.time.sleep"), \
+                 mock.patch("scripts.mairon_orchestrator.sys.stdout", writer), \
+                 self.assertRaises(OSError):
+                _task_process_supervisor(config_read, -1)
+        finally:
+            try:
+                os.close(config_read)
+            except OSError:
+                pass
+
+        self.assertTrue(writer.closed, "failed delivery must close the pipe so its reader sees EOF")
+        self.assertEqual(group_exists.call_count, 3, "monitoring must continue after the delivery error")
 
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))
