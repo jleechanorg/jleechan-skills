@@ -2,14 +2,32 @@ import Foundation
 
 public struct AttentionConsent: Codable, Equatable, Sendable {
     public var alertsOptedIn: Bool
+    public var replyAlertsOptedIn: Bool
+    public var decisionAlertsOptedIn: Bool
     public var badgeOptedIn: Bool
     public var permissionRequested: Bool
 
-    public init(alertsOptedIn: Bool = false, badgeOptedIn: Bool = false,
+    private enum CodingKeys: String, CodingKey {
+        case alertsOptedIn, replyAlertsOptedIn, decisionAlertsOptedIn, badgeOptedIn, permissionRequested
+    }
+
+    public init(alertsOptedIn: Bool = false, replyAlertsOptedIn: Bool = true,
+                decisionAlertsOptedIn: Bool = true, badgeOptedIn: Bool = false,
                 permissionRequested: Bool = false) {
         self.alertsOptedIn = alertsOptedIn
+        self.replyAlertsOptedIn = replyAlertsOptedIn
+        self.decisionAlertsOptedIn = decisionAlertsOptedIn
         self.badgeOptedIn = badgeOptedIn
         self.permissionRequested = permissionRequested
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        alertsOptedIn = try values.decodeIfPresent(Bool.self, forKey: .alertsOptedIn) ?? false
+        replyAlertsOptedIn = try values.decodeIfPresent(Bool.self, forKey: .replyAlertsOptedIn) ?? true
+        decisionAlertsOptedIn = try values.decodeIfPresent(Bool.self, forKey: .decisionAlertsOptedIn) ?? true
+        badgeOptedIn = try values.decodeIfPresent(Bool.self, forKey: .badgeOptedIn) ?? false
+        permissionRequested = try values.decodeIfPresent(Bool.self, forKey: .permissionRequested) ?? false
     }
 }
 
@@ -95,7 +113,7 @@ public enum AttentionAlertItem: Hashable, Sendable {
     case decision(AttentionDecisionIdentity)
 }
 
-/// The opaque ID is stable for one item and is also the only value put in a notification.
+/// The opaque ID identifies one local notification and is the only value put in it.
 public struct AttentionAlertCandidate: Sendable {
     public let id: UUID
     public let route: String
@@ -125,15 +143,21 @@ public protocol AttentionPlatformDriving: Sendable {
     func requestAuthorization() async -> AttentionAuthorization
     func setBadge(_ count: Int) async
     func schedule(_ alert: AttentionLocalAlert) async
+    func clearPendingAlerts() async
 }
 
-public enum AttentionTapDestination: Equatable, Sendable {
+public extension AttentionPlatformDriving {
+    func clearPendingAlerts() async {}
+}
+
+public enum AttentionTapDestination: Hashable, Sendable {
     case chat(route: String, item: String)
     case queue(workflow: String, repository: String, number: Int, head: String)
 }
 
 /// Implementations recheck the active binding, route authorization and item state.
 public protocol AttentionTapResolving: Sendable {
+    func register(_ opaqueID: UUID, destination: AttentionTapDestination, binding: UUID) async
     func resolve(_ opaqueID: UUID, binding: UUID) async -> AttentionTapDestination?
 }
 
@@ -200,6 +224,18 @@ public actor AttentionCoordinator {
         return try await activateLocked(binding: newBinding, generation: activation)
     }
 
+    public func deactivate(binding expectedBinding: UUID) async {
+        guard binding == expectedBinding else { return }
+        generation &+= 1
+        index = nil
+        await enterOperation()
+        defer { leaveOperation() }
+        guard binding == expectedBinding else { return }
+        try? await indexStore.revoke(binding: expectedBinding)
+        await platform.setBadge(0)
+        await platform.clearPendingAlerts()
+    }
+
     private func activateLocked(binding newBinding: UUID, generation activation: UInt64) async throws -> AttentionSummary {
         var loaded = try await indexStore.activate(binding: newBinding)
         guard activation == generation, binding == newBinding else { throw Error.bindingChanged }
@@ -211,6 +247,18 @@ public actor AttentionCoordinator {
         await updateBadge(value)
         guard activation == generation, binding == newBinding else { throw Error.bindingChanged }
         return AttentionSummary(value, stale: false)
+    }
+
+    @discardableResult
+    public func refreshAuthorization(binding expectedBinding: UUID) async -> Bool {
+        guard binding == expectedBinding, var activeIndex = index else { return false }
+        let expectedGeneration = generation
+        guard await refreshAuthorization(for: expectedBinding, generation: expectedGeneration),
+              binding == expectedBinding, generation == expectedGeneration else { return false }
+        let value = activeIndex.apply()
+        await updateBadge(value)
+        guard binding == expectedBinding, generation == expectedGeneration else { return false }
+        return true
     }
 
     /// Called only from an explicit Settings action. Persist the one-shot choice before awaiting the OS.
@@ -242,6 +290,16 @@ public actor AttentionCoordinator {
         guard await refreshAuthorization(for: expectedBinding, generation: expectedGeneration),
               var activeIndex = index else { return }
         await updateBadge(activeIndex.apply())
+    }
+
+    public func setReplyAlertsOptedIn(_ enabled: Bool) {
+        consent.replyAlertsOptedIn = enabled
+        consentStore.save(consent, binding: binding)
+    }
+
+    public func setDecisionAlertsOptedIn(_ enabled: Bool) {
+        consent.decisionAlertsOptedIn = enabled
+        consentStore.save(consent, binding: binding)
     }
 
     public func reconcile(binding expectedBinding: UUID,
@@ -280,6 +338,11 @@ public actor AttentionCoordinator {
         if consent.alertsOptedIn && authorization.allowsAlert(optedIn: true) {
             for (_, group) in Dictionary(grouping: unattempted, by: \.route).sorted(by: { $0.key < $1.key }) {
                 guard let candidate = group.last else { continue }
+                await tapResolver.register(candidate.id, destination: destination(for: candidate.item),
+                                           binding: expectedBinding)
+                guard binding == expectedBinding, generation == expectedGeneration else {
+                    throw Error.bindingChanged
+                }
                 await platform.schedule(AttentionLocalAlert(opaqueID: candidate.id))
                 guard binding == expectedBinding, generation == expectedGeneration else { throw Error.bindingChanged }
             }
@@ -329,6 +392,13 @@ public actor AttentionCoordinator {
         var seen = Set<Key>()
         var fresh: [AttentionAlertCandidate] = []
         for candidate in candidates {
+            switch candidate.item {
+            case .reply(_) where !consent.replyAlertsOptedIn,
+                 .decision(_) where !consent.decisionAlertsOptedIn:
+                continue
+            default:
+                break
+            }
             var probe = prior
             var dedupeItem = candidate.item
             switch candidate.item {
@@ -354,6 +424,16 @@ public actor AttentionCoordinator {
             }
         }
         return fresh
+    }
+
+    private func destination(for item: AttentionAlertItem) -> AttentionTapDestination {
+        switch item {
+        case .reply(let identity):
+            .chat(route: identity.route, item: identity.guid ?? identity.turn ?? "")
+        case .decision(let identity):
+            .queue(workflow: identity.workflow, repository: identity.repository,
+                   number: identity.number, head: identity.head)
+        }
     }
 
     private func updateBadge(_ value: (unread: Int, decisions: Int, alerts: Int)) async {

@@ -1,21 +1,87 @@
 import Foundation
 import MaironCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+import UserNotifications
+#endif
 
 @main
 struct MaironApp: App {
     @StateObject private var reviews = FixtureReviews()
+    @StateObject private var attention = AttentionApplicationState()
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(AttentionNotificationDelegate.self) private var attentionDelegate
+    #endif
 
     var body: some Scene {
         WindowGroup("Mairon") {
-            if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil {
-                ConversationWorkspace()
-            } else {
-                ReviewWorkspace(reviews: reviews)
+            Group {
+                if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] == nil {
+                    ConversationWorkspace()
+                } else {
+                    ReviewWorkspace(reviews: reviews)
+                }
             }
+            .environmentObject(attention)
+            #if os(iOS)
+            .onAppear { attentionDelegate.attach(attention) }
+            #endif
         }
     }
 }
+
+#if os(iOS)
+@MainActor
+private final class AttentionNotificationDelegate: NSObject, UIApplicationDelegate {
+    weak var attention: AttentionApplicationState?
+    private var pendingResponses: [UUID] = []
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if !AttentionApplicationState.isFixtureEnvironment {
+            UNUserNotificationCenter.current().delegate = self
+        }
+        #if MAIRON_UI_TEST_FIXTURES
+        if AttentionApplicationState.isFixtureEnvironment,
+           let rawID = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_COLD_TAP_ID"],
+           let opaqueID = UUID(uuidString: rawID) {
+            pendingResponses.append(opaqueID)
+        }
+        #endif
+        return true
+    }
+
+    func attach(_ attention: AttentionApplicationState) {
+        self.attention = attention
+        let pending = pendingResponses
+        pendingResponses.removeAll()
+        for opaqueID in pending {
+            Task { await attention.openNotification(opaqueID) }
+        }
+    }
+
+}
+
+extension AttentionNotificationDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let opaqueID = (response.notification.request.content.userInfo["mairon_id"] as? String)
+            .flatMap(UUID.init(uuidString:))
+        Task { @MainActor [weak self] in
+            if let opaqueID {
+                if let attention = self?.attention {
+                    await attention.openNotification(opaqueID)
+                } else {
+                    self?.pendingResponses.append(opaqueID)
+                }
+            }
+        }
+        completionHandler()
+    }
+}
+#endif
 
 private final class FixtureReviews: ObservableObject {
     private static let demo = ReviewCard(
@@ -131,6 +197,7 @@ private struct ReviewWorkspace: View {
 }
 
 private struct ConversationWorkspace: View {
+    @EnvironmentObject private var attention: AttentionApplicationState
     private enum SupervisorQueueState: Equatable {
         case loading
         case refreshing
@@ -146,6 +213,15 @@ private struct ConversationWorkspace: View {
         case stale
         case offline
         case loaded
+    }
+
+    private enum MainTab: Hashable { case chat, queue, cards, history }
+    private struct DecisionDestination: Hashable, Identifiable {
+        let workflow: String
+        let repository: String
+        let number: Int
+        let head: String
+        var id: String { "\(workflow)|\(repository)|\(number)|\(head)" }
     }
 
     @State private var conversation: Conversation
@@ -195,14 +271,21 @@ private struct ConversationWorkspace: View {
 
     @State private var loadedOrigin = ""
     @State private var settingsOpen = false
+    @State private var selectedTab = MainTab.chat
+    @State private var pendingDecisionDestination: DecisionDestination?
 
     var body: some View {
         if ProcessInfo.processInfo.environment["MAIRON_FIXTURE_SCENARIO"] != nil {
             fixtureChat
         } else {
-            TabView {
-                LaneThreads()
-                    .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+            TabView(selection: $selectedTab) {
+                LaneThreads(isVisible: selectedTab == .chat)
+                    .tabItem {
+                        Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                            .accessibilityValue("\(attention.summary?.badge ?? 0) unread")
+                    }
+                    .tag(MainTab.chat)
+                    .badge(attention.summary?.badge ?? 0)
                 NavigationStack {
                     List {
                         Section {
@@ -255,6 +338,17 @@ private struct ConversationWorkspace: View {
                             .accessibilityIdentifier("connection-settings")
                     }
                     .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
+                    .navigationDestination(item: $pendingDecisionDestination) { target in
+                        if let card = cards.first(where: {
+                            $0.workflow == target.workflow && $0.repository == target.repository
+                                && $0.number == target.number && $0.head == target.head
+                        }) {
+                            reviewDetail(card)
+                        } else {
+                            ContentUnavailableView("Decision unavailable", systemImage: "checkmark.seal",
+                                                   description: Text("Refresh the queue to verify this decision."))
+                        }
+                    }
                     .sheet(isPresented: $taskFormOpen) {
                         NavigationStack {
                             workForm
@@ -263,6 +357,7 @@ private struct ConversationWorkspace: View {
                     }
                 }
                 .tabItem { Label("Queue", systemImage: "tray.full") }
+                .tag(MainTab.queue)
                 NavigationStack {
                     List {
                         Section("Pull requests") {
@@ -276,6 +371,7 @@ private struct ConversationWorkspace: View {
                     .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
                 .tabItem { Label("Cards", systemImage: "rectangle.stack") }
+                .tag(MainTab.cards)
                 NavigationStack {
                     List {
                         Section("Review decisions") {
@@ -306,8 +402,20 @@ private struct ConversationWorkspace: View {
                     .refreshable { if startedWork { await loadReviews(); refreshLiveWork() } }
                 }
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+                .tag(MainTab.history)
             }
             .tint(Color(red: 0.015, green: 0.50, blue: 0.48))
+            .onChange(of: attention.pendingDestination) { _, destination in
+                guard let destination else { return }
+                switch destination {
+                case .chat: selectedTab = .chat
+                case .queue(let workflow, let repository, let number, let head):
+                    selectedTab = .queue
+                    pendingDecisionDestination = DecisionDestination(workflow: workflow, repository: repository,
+                                                                     number: number, head: head)
+                    attention.consumeDestination()
+                }
+            }
             .sheet(isPresented: $settingsOpen) { settings }
             .task {
                 if let state = Self.uiFixtureState {
@@ -318,6 +426,9 @@ private struct ConversationWorkspace: View {
                 if !(await importPairing()) { resumeLiveWork() }
                 startedWork = true
                 if let bridge = InstinctChatClient.paired() { Task { try? await bridge.ping() } }
+                if let pairing = InstinctChatClient.paired()?.currentReplyPairing.flatMap(UUID.init(uuidString:)) {
+                    await attention.activate(binding: pairing)
+                }
                 await loadReviews()
             }
             .onChange(of: supervisorEndpoint) { _, value in
@@ -329,8 +440,13 @@ private struct ConversationWorkspace: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active && startedWork { refreshAll() }
+                guard phase == .active, startedWork else { return }
+                refreshAll()
+                if let binding = InstinctChatClient.paired()?.currentReplyPairing.flatMap(UUID.init(uuidString:)) {
+                    Task { await attention.refreshAuthorization(binding: binding) }
+                }
             }
+            .onChange(of: attention.verificationToken) { _, _ in refreshAll() }
         }
     }
 
@@ -698,6 +814,7 @@ private struct ConversationWorkspace: View {
             hasReviewSnapshot = true
             reviewSnapshotState = .loaded
             reviewsFresh = true
+            await updateAttentionDecisions(binding: bridge.currentReplyPairing.flatMap(UUID.init(uuidString:)))
         } catch {
             guard current == reloadID else { return }
             reviewNotice = "Couldn’t update reviews. Pull down to retry."
@@ -719,6 +836,29 @@ private struct ConversationWorkspace: View {
             }
             .accessibilityIdentifier("review-card-row-\(card.id)")
         }
+    }
+
+    private func updateAttentionDecisions(binding: UUID?) async {
+        guard let binding else { return }
+        await attention.activate(binding: binding)
+        guard reviewSnapshotState == .loaded, reviewsFresh else { return }
+        let current = cards.filter { $0.needsDecision && $0.decisions && $0.decision == nil }
+        let decisions = current.map {
+            Attention.Decision(workflow: $0.workflow, repository: $0.repository,
+                               number: $0.number, head: $0.head, actionable: true)
+        }
+        let targets = Set(current.map {
+            AttentionTapDestination.queue(workflow: $0.workflow, repository: $0.repository,
+                                          number: $0.number, head: $0.head)
+        })
+        let candidates = current.map { card in
+            let item = AttentionAlertItem.decision(.init(workflow: card.workflow, repository: card.repository,
+                                                         number: card.number, head: card.head))
+            return AttentionAlertCandidate(id: AttentionApplicationState.stableAlertID(binding: binding, item: item),
+                                           route: "queue", item: item)
+        }
+        await attention.reconcile(binding: binding, decisions: decisions, candidates: candidates)
+        await attention.updateDecisionTargets(targets, binding: binding)
     }
 
     private func reviewDetail(_ card: LiveCard) -> some View {
@@ -887,6 +1027,47 @@ private struct ConversationWorkspace: View {
     private var settings: some View {
         NavigationStack {
             Form {
+                Section("Notifications") {
+                    Toggle("Show badge", isOn: Binding(
+                        get: { attention.consent.badgeOptedIn },
+                        set: { enabled in Task { await attention.setBadgeOptedIn(enabled) } }
+                    ))
+                    .accessibilityIdentifier("attention-badge-opt-in")
+                    .disabled(!attention.isBound)
+                    Toggle("Local alerts", isOn: Binding(
+                        get: { attention.consent.alertsOptedIn },
+                        set: { enabled in Task { await attention.setAlertsOptedIn(enabled) } }
+                    ))
+                    .accessibilityIdentifier("attention-alerts-opt-in")
+                    .disabled(!attention.isBound)
+                    Toggle("Reply alerts", isOn: Binding(
+                        get: { attention.consent.replyAlertsOptedIn },
+                        set: { enabled in Task { await attention.setReplyAlertsOptedIn(enabled) } }
+                    ))
+                    .accessibilityIdentifier("attention-reply-alerts-opt-in")
+                    .disabled(!attention.isBound || !attention.consent.alertsOptedIn)
+                    Toggle("Decision alerts", isOn: Binding(
+                        get: { attention.consent.decisionAlertsOptedIn },
+                        set: { enabled in Task { await attention.setDecisionAlertsOptedIn(enabled) } }
+                    ))
+                    .accessibilityIdentifier("attention-decision-alerts-opt-in")
+                    .disabled(!attention.isBound || !attention.consent.alertsOptedIn)
+                    Text("Mairon asks for system alert permission once after you enable local alerts. Replies and decisions stay on this device.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    #if os(iOS)
+                    if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                        Link("Open iOS notification settings", destination: settingsURL)
+                            .accessibilityIdentifier("attention-system-settings")
+                    }
+                    #endif
+                    if !attention.permissionStatus.isEmpty {
+                        Text(attention.permissionStatus).font(.caption)
+                            .accessibilityIdentifier("attention-permission-status")
+                    }
+                    if !attention.status.isEmpty {
+                        Text(attention.status).font(.caption).accessibilityIdentifier("attention-status")
+                    }
+                }
                 Section("Instinct · Messages") {
                     TextField("Instinct phone number or address", text: $instinctContact)
                         .autocorrectionDisabled()

@@ -10,6 +10,16 @@ public struct Attention: Codable, Sendable {
         public let historical: Bool?
         public let read: Bool?
         public let retracted: Bool?
+
+        public init(route: String, guid: String? = nil, turn: String? = nil,
+                    historical: Bool? = nil, read: Bool? = nil, retracted: Bool? = nil) {
+            self.route = route
+            self.guid = guid
+            self.turn = turn
+            self.historical = historical
+            self.read = read
+            self.retracted = retracted
+        }
     }
 
     public struct Decision: Decodable {
@@ -18,6 +28,14 @@ public struct Attention: Codable, Sendable {
         public let number: Int
         public let head: String
         public let actionable: Bool
+
+        public init(workflow: String, repository: String, number: Int, head: String, actionable: Bool) {
+            self.workflow = workflow
+            self.repository = repository
+            self.number = number
+            self.head = head
+            self.actionable = actionable
+        }
     }
 
     private struct Seen: Codable, Sendable {

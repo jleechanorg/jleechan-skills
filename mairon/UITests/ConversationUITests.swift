@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 
 final class ConversationUITests: XCTestCase {
     func testOperatingWorkspace() {
@@ -132,6 +133,87 @@ final class ConversationUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
+    }
+
+    private let attentionFixtureSession = "11111111-1111-4111-8111-111111111111"
+
+    private func attentionFixtureTapID() -> String {
+        let binding = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+        let route = "https://ui-fixture-\(attentionFixtureSession).invalid|mac"
+        let turn = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        let digestInput = "\(binding)|reply|\(route)|fixture-offlane-reply|\(turn)"
+        var bytes = Array(SHA256.hash(data: Data(digestInput.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x50
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+            .uuidString
+    }
+
+    private func attentionFixture(coldTap: Bool = false, denied: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANE_REPLY"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = attentionFixtureSession
+        if denied { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DENIED"] = "1" }
+        if coldTap {
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_ALERTS"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_COLD_TAP"] = "1"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_COLD_TAP_ID"] = attentionFixtureTapID()
+        }
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+        return app
+    }
+
+    func testOffLaneReplyStaysUnreadUntilItsRowIsVisible() {
+        let app = attentionFixture()
+        openTab(app, "Chat")
+        let chatTab = app.tabBars.buttons["Chat"]
+        XCTAssertEqual(chatTab.value as? String, "1 unread")
+        XCTAssertFalse(app.staticTexts["Synthetic off-lane reply"].exists,
+                       "opening Chat while another destination is selected must not mark its reply read")
+        snap("attention-offlane-unread")
+
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.staticTexts["Synthetic off-lane reply"].waitForExistence(timeout: 8))
+        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0 unread"),
+                                             object: chatTab)
+        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 8), .completed,
+                       "the exact visible reply row should clear its local unread count")
+        snap("attention-offlane-read")
+    }
+
+    func testColdStartTapWaitsForAuthorizedOffLaneSnapshot() {
+        let app = attentionFixture(coldTap: true)
+        let reply = app.staticTexts["Synthetic off-lane reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.staticTexts["lane-recipient"].label, "Mac orchestrator")
+        XCTAssertEqual(app.tabBars.buttons["Chat"].value as? String, "0 unread")
+        XCTAssertEqual(app.alerts.count, 0, "synthetic UI coverage must never show a system permission or alert dialog")
+        snap("attention-cold-tap-routed")
+    }
+
+    func testDeniedSystemAlertsKeepUnreadAndExposeSettingsRecovery() {
+        let app = attentionFixture(denied: true)
+        openTab(app, "Chat")
+        let chatTab = app.tabBars.buttons["Chat"]
+        XCTAssertEqual(chatTab.value as? String, "1 unread")
+        openTab(app, "Queue")
+        app.buttons["connection-settings"].tap()
+
+        let alerts = app.switches["attention-alerts-opt-in"]
+        XCTAssertTrue(alerts.waitForExistence(timeout: 5))
+        alerts.tap()
+        XCTAssertTrue(app.staticTexts["attention-permission-status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.links["attention-system-settings"].exists)
+        XCTAssertEqual(chatTab.value as? String, "1 unread", "denied OS permission must preserve in-app unread state")
+        XCTAssertEqual(app.alerts.count, 0, "the injected denied adapter cannot open a system prompt")
+        snap("attention-denied-settings")
     }
 
     private func snap(_ name: String) {

@@ -41,5 +41,10 @@ public final class AttentionSystemNotificationAdapter: AttentionPlatformDriving,
         )
         try? await center.add(request)
     }
+
+    public func clearPendingAlerts() async {
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+    }
 }
 #endif

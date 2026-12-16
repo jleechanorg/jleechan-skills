@@ -7,6 +7,21 @@ import UIKit
 import AppKit
 #endif
 
+private struct ThreadAttentionGeometry: Equatable {
+    var viewport: CGRect?
+    var rows: [String: CGRect] = [:]
+}
+
+private struct ThreadAttentionGeometryKey: PreferenceKey {
+    static let defaultValue = ThreadAttentionGeometry()
+
+    static func reduce(value: inout ThreadAttentionGeometry, nextValue: () -> ThreadAttentionGeometry) {
+        let next = nextValue()
+        if let viewport = next.viewport { value.viewport = viewport }
+        value.rows.merge(next.rows, uniquingKeysWith: { _, newer in newer })
+    }
+}
+
 // Keep links as distinct native controls, including for accessibility activation.
 private struct ChatLinkFlow: Layout {
     private func plan(_ proposal: ProposedViewSize, _ views: Subviews) -> (CGSize, [(CGRect, ProposedViewSize)]) {
@@ -159,6 +174,8 @@ private struct LaneMessage: Codable, Identifiable {
 
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
+    var isVisible = true
+    @EnvironmentObject private var attention: AttentionApplicationState
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var systemOpenURL
     @State private var fixtureOpenReceipt: String?
@@ -208,6 +225,14 @@ struct LaneThreads: View {
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
+    @State private var renderedAttentionReplies = Set<AttentionReplyIdentity>()
+    @State private var readAttentionReplies = Set<AttentionReplyIdentity>()
+    @State private var attentionScrollID: String?
+    @State private var historicalAttentionGUIDs = Set<String>()
+    @State private var attentionNeedsBaseline = false
+    @State private var laneAttentionNeedsBaseline = true
+    @State private var attentionGeometry = ThreadAttentionGeometry()
+    @State private var routingAttentionDestination = false
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
     @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
@@ -290,6 +315,10 @@ struct LaneThreads: View {
                                                      text: "Latest synced fixture reply")],
                                   nextAfter: "v3:20:0000000000000000", epoch: "downgrade-fixture")
             }
+        }
+        if fixture == "attention" {
+            let relay = UIFixtureAttentionThread()
+            return { try await relay.serve($0) }
         }
         #endif
         return { UIFixtureThread.serve($0, includeLinks: Self.chatLinkFixture, includeUncertain: fixture == "uncertain") }
@@ -532,9 +561,29 @@ struct LaneThreads: View {
             }
             .refreshable { await refreshLanes() }
             .task(id: threadSyncKey) { await syncThread() }
-            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
+            .onChange(of: observedPairingNonce) { _, _ in
+                replyLinkSession.bind(client?.currentReplyPairing)
+                Task { await refreshLanes() }
+            }
+            .onChange(of: attention.verificationToken) { _, _ in
+                threadStore.invalidateCursors()
+                attentionNeedsBaseline = true
+                Task { await refreshLanes() }
+            }
+            .onChange(of: attention.pendingDestination) { _, destination in
+                guard let destination else { return }
+                if case .chat = destination { openAttentionDestination(destination) }
+            }
+            .onChange(of: isVisible) { _, visible in
+                if visible { updateVisibleAttentionRows(attentionGeometry) }
+                else { renderedAttentionReplies.removeAll() }
+            }
             .onChange(of: scenePhase) { _, phase in
-                guard phase == .active else { return }
+                guard phase == .active else {
+                    renderedAttentionReplies.removeAll()
+                    return
+                }
+                updateVisibleAttentionRows(attentionGeometry)
                 recheckPendingMessages()
                 Task { await refreshLanes() }
             }
@@ -542,7 +591,11 @@ struct LaneThreads: View {
                 foregroundSubmission = nil
                 restoreLaneMessages()
                 recheckPendingMessages()
-                flushQueuedMessages()
+                if routingAttentionDestination {
+                    routingAttentionDestination = false
+                } else {
+                    flushQueuedMessages()
+                }
             }
             .background(Color.clear)
         }
@@ -579,10 +632,56 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
+        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")|\(attention.verificationToken)"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
+
+    private var currentAttentionBinding: UUID? {
+        if Self.uiFixtureLanes != nil,
+           ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION"] == "1" {
+            return UUID(uuidString: ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_BINDING"]
+                        ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        }
+        return client?.currentReplyPairing.flatMap(UUID.init(uuidString:))
+    }
+
+    private func openAttentionDestination(_ destination: AttentionTapDestination) {
+        guard case .chat(let route, let item) = destination else {
+            attention.showUnavailableTap()
+            attention.consumeDestination()
+            return
+        }
+        let targetLane: String
+        if route == "instinct" {
+            targetLane = "instinct"
+        } else if route.hasPrefix(origin + "|") {
+            targetLane = String(route.dropFirst(origin.count + 1))
+        } else {
+            attention.showUnavailableTap()
+            attention.consumeDestination()
+            return
+        }
+        guard lanes.contains(where: { $0.id == targetLane }) else {
+            attention.showUnavailableTap()
+            attention.consumeDestination()
+            return
+        }
+        routingAttentionDestination = selectedLaneID != targetLane
+        selectedLaneID = targetLane
+        showSavedHistory = false
+        if targetLane == "instinct",
+           let row = threadStore.items.first(where: { $0.guid == item || $0.turn?.answers?.lowercased() == item.lowercased() }) {
+            attentionScrollID = row.guid
+        } else if let message = messagesByLane[targetLane]?.first(where: {
+            $0.id.uuidString.lowercased() == item.lowercased() || $0.replyID == item
+        }) {
+            attentionScrollID = message.id.uuidString
+        } else {
+            attention.showUnavailableTap()
+            attention.consumeDestination()
+        }
+    }
 
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
         let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
@@ -652,6 +751,10 @@ struct LaneThreads: View {
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .environment(\.openURL, linkOpener)
+            .background(GeometryReader { geometry in
+                Color.clear.preference(key: ThreadAttentionGeometryKey.self,
+                                       value: ThreadAttentionGeometry(rows: [item.guid: geometry.frame(in: .global)]))
+            })
             .id(item.guid)
         }
         let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
@@ -733,22 +836,37 @@ struct LaneThreads: View {
               let fetch = threadFetcher() else { return }
         let expectedOrigin = origin
         let expectedPairing = client?.currentReplyPairing
+        let expectedAttentionBinding = currentAttentionBinding
         restoreThread()
         var backoff = ThreadBackoff()
         while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
               client?.currentReplyPairing == expectedPairing {
             let request = threadStore.nextRequest()
+            let previousEpoch = threadStore.epoch
             replyLinkSession.bind(client?.currentReplyPairing)
             let linkGeneration = replyLinkSession.generation
             do {
                 let page = try await fetch(request)
                 guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                      client?.currentReplyPairing == expectedPairing,
+                      currentAttentionBinding == expectedAttentionBinding else { return }
                 if request.kind != .before {
                     replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 }
                 applyThread(page, kind: request.kind)
                 threadSyncFailing = false
+                let epochChanged = previousEpoch != nil && previousEpoch != page.epoch
+                if page.stale || page.reset || epochChanged {
+                    attentionNeedsBaseline = true
+                    if page.reset || (epochChanged && request.kind != .newest) {
+                        threadStore.invalidateCursors()
+                        UserDefaults.standard.set(try? JSONEncoder().encode(threadStore.persisted()), forKey: threadKey)
+                    }
+                } else if let binding = expectedAttentionBinding {
+                    await Task.yield()
+                    await reconcileThreadAttention(binding: binding, baseline: attentionNeedsBaseline)
+                    if request.kind == .newest { attentionNeedsBaseline = false }
+                }
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
                 guard !Task.isCancelled, origin == expectedOrigin,
@@ -775,12 +893,24 @@ struct LaneThreads: View {
         threadLoadingEarlier = true
         threadNotice = nil
         let expectedOrigin = origin
+        let expectedPairing = client?.currentReplyPairing
         Task {
             defer { threadLoadingEarlier = false }
             do {
                 let page = try await fetch(request)
-                guard origin == expectedOrigin else { return }
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                if !page.stale && !page.reset {
+                    historicalAttentionGUIDs.formUnion(page.items.map(\.guid))
+                }
                 applyThread(page, kind: .before)
+                if !page.stale && !page.reset,
+                   let binding = currentAttentionBinding {
+                    await Task.yield()
+                    await reconcileThreadAttention(binding: binding, baseline: attentionNeedsBaseline)
+                } else if page.stale || page.reset {
+                    attentionNeedsBaseline = true
+                }
             } catch {
                 guard origin == expectedOrigin else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
@@ -865,7 +995,153 @@ struct LaneThreads: View {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
                 }
             }
+            .background(GeometryReader { geometry in
+                Color.clear.preference(key: ThreadAttentionGeometryKey.self,
+                                       value: ThreadAttentionGeometry(viewport: geometry.frame(in: .global)))
+            })
+            .onPreferenceChange(ThreadAttentionGeometryKey.self) { geometry in
+                attentionGeometry = geometry
+                updateVisibleAttentionRows(geometry)
+            }
+            .onChange(of: attentionScrollID) { _, target in
+                guard let target else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    guard threadStore.contains(guid: target)
+                            || messagesByLane[selectedLaneID]?.contains(where: {
+                                $0.id.uuidString.lowercased() == target.lowercased() || $0.replyID == target
+                            }) == true else {
+                        attention.showUnavailableTap()
+                        attention.consumeDestination()
+                        attentionScrollID = nil
+                        return
+                    }
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                    attentionScrollID = nil
+                    attention.consumeDestination()
+                }
+            }
         }
+    }
+
+    private func updateVisibleAttentionRows(_ geometry: ThreadAttentionGeometry) {
+        attentionGeometry = geometry
+        guard let viewport = geometry.viewport else { return }
+        let visibleGUIDs = Set(geometry.rows.compactMap { guid, frame in
+            frame.intersects(viewport) ? guid : nil
+        })
+        let visibleThreadReplies = Set(threadStore.items.compactMap { item -> AttentionReplyIdentity? in
+            guard visibleGUIDs.contains(item.guid), !item.fromMe, !item.retracted,
+                  !item.isPlaceholder else { return nil }
+            let turn = item.turn?.answers.flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
+            return AttentionReplyIdentity(route: "instinct", guid: item.guid, turn: turn)
+        })
+        var visibleLaneReplies = Set<AttentionReplyIdentity>()
+        for message in messagesByLane.values.joined() where message.hasCachedAnswer {
+            guard let key = laneReplyGeometryKey(message), visibleGUIDs.contains(key) else { continue }
+            visibleLaneReplies.insert(laneReplyIdentity(message))
+        }
+        renderedAttentionReplies = isVisible && scenePhase == .active
+            ? visibleThreadReplies.union(visibleLaneReplies) : []
+        guard isVisible, scenePhase == .active, selectedLane?.online == true,
+              let binding = currentAttentionBinding else { return }
+        var readable = visibleLaneReplies
+        if showsThread, !threadStore.stale, !threadSyncFailing, threadLastSync != nil {
+            readable.formUnion(visibleThreadReplies)
+        }
+        let newlyRead = readable.subtracting(readAttentionReplies)
+        readAttentionReplies.formUnion(newlyRead)
+        for identity in newlyRead {
+            Task { await attention.markRead(identity, binding: binding) }
+        }
+    }
+
+    private func reconcileThreadAttention(binding: UUID, baseline: Bool = false) async {
+        guard isVisible, scenePhase == .active, showsThread, selectedLane?.online == true,
+              currentAttentionBinding == binding, !threadStore.stale, !threadSyncFailing else { return }
+        let replies = threadStore.items.compactMap { item -> Attention.Reply? in
+            guard !item.fromMe, !item.isPlaceholder else { return nil }
+            let turn = item.turn?.answers.flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
+            return Attention.Reply(route: "instinct", guid: item.guid, turn: turn,
+                                   historical: baseline || historicalAttentionGUIDs.contains(item.guid),
+                                   read: nil, retracted: item.retracted)
+        }
+        let laneReplies = laneAttentionReplies(historical: laneAttentionNeedsBaseline)
+        let allReplies = replies + laneReplies
+        let liveIdentities = allReplies.filter { $0.retracted != true }
+            .map { AttentionReplyIdentity(route: $0.route, guid: $0.guid, turn: $0.turn) }
+        let candidates = liveIdentities.map { identity in
+            let item = AttentionAlertItem.reply(identity)
+            return AttentionAlertCandidate(id: AttentionApplicationState.stableAlertID(binding: binding, item: item),
+                                           route: identity.route, item: item)
+        }
+        let destinations = Set(liveIdentities.flatMap { identity -> [AttentionTapDestination] in
+            var values: [AttentionTapDestination] = []
+            if let guid = identity.guid { values.append(.chat(route: identity.route, item: guid)) }
+            if let turn = identity.turn { values.append(.chat(route: identity.route, item: turn)) }
+            return values
+        })
+        await attention.reconcile(binding: binding, replies: allReplies,
+                                  rendered: renderedAttentionReplies, candidates: candidates)
+        await attention.updateChatTargets(destinations, binding: binding)
+        laneAttentionNeedsBaseline = false
+    }
+
+    private func laneReplyGeometryKey(_ message: LaneMessage) -> String? {
+        guard message.delivery == .replied, message.hasCachedAnswer else { return nil }
+        return "lane-reply|\(message.laneID)|\(message.id.uuidString.lowercased())"
+    }
+
+    private func laneReplyIdentity(_ message: LaneMessage) -> AttentionReplyIdentity {
+        AttentionReplyIdentity(route: message.laneID == "instinct" ? "instinct" : "\(origin)|\(message.laneID)",
+                               guid: message.replyID, turn: message.id.uuidString.lowercased())
+    }
+
+    private func laneAttentionReplies(historical: Bool) -> [Attention.Reply] {
+        messagesByLane.values.flatMap { messages in
+            messages.compactMap { message -> Attention.Reply? in
+                guard message.delivery == .replied, message.hasCachedAnswer,
+                      message.outgoingRetracted != true else { return nil }
+                let identity = laneReplyIdentity(message)
+                return Attention.Reply(route: identity.route, guid: identity.guid, turn: identity.turn,
+                                       historical: historical, read: nil, retracted: false)
+            }
+        }
+    }
+
+    private func reconcileLaneAttention(binding: UUID, historical: Bool) async {
+        guard currentAttentionBinding == binding else { return }
+        let replies = laneAttentionReplies(historical: historical)
+        let identities = replies.map { AttentionReplyIdentity(route: $0.route, guid: $0.guid, turn: $0.turn) }
+        let candidates: [AttentionAlertCandidate] = historical ? [] : identities.map { identity in
+            let item = AttentionAlertItem.reply(identity)
+            return AttentionAlertCandidate(id: AttentionApplicationState.stableAlertID(binding: binding, item: item),
+                                           route: identity.route, item: item)
+        }
+        let currentThreadIdentities: [AttentionReplyIdentity] = showsThread && selectedLane?.online == true
+            && !threadStore.stale && !threadSyncFailing && threadLastSync != nil
+            ? threadStore.items.compactMap { item in
+                guard !item.fromMe, !item.retracted, !item.isPlaceholder else { return nil }
+                return AttentionReplyIdentity(route: "instinct", guid: item.guid,
+                    turn: item.turn?.answers.flatMap { UUID(uuidString: $0)?.uuidString.lowercased() })
+            } : []
+        let targets = Set((identities + currentThreadIdentities).flatMap { identity -> [AttentionTapDestination] in
+            var values: [AttentionTapDestination] = []
+            if let guid = identity.guid { values.append(.chat(route: identity.route, item: guid)) }
+            if let turn = identity.turn { values.append(.chat(route: identity.route, item: turn)) }
+            return values
+        })
+        await attention.reconcile(binding: binding, replies: replies,
+                                  rendered: renderedAttentionReplies, candidates: candidates)
+        await attention.updateChatTargets(targets, binding: binding)
+    }
+
+    private func resetAttentionForNewBinding() {
+        renderedAttentionReplies.removeAll()
+        readAttentionReplies.removeAll()
+        historicalAttentionGUIDs.removeAll()
+        attentionNeedsBaseline = true
+        laneAttentionNeedsBaseline = true
     }
 
     /// In-app threading only. Replies are tracked by relay message ID and sent as ordinary flat messages.
@@ -956,6 +1232,14 @@ struct LaneThreads: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(entry.depth > 0 ? "lane-thread-child" : "lane-thread-root")
+        .background {
+            if showAnswer, let key = laneReplyGeometryKey(entry.message) {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: ThreadAttentionGeometryKey.self,
+                                           value: ThreadAttentionGeometry(rows: [key: geometry.frame(in: .global)]))
+                }
+            }
+        }
     }
 
     @ViewBuilder private func replyMenuItem(_ message: LaneMessage, incoming: Bool) -> some View {
@@ -1190,6 +1474,15 @@ struct LaneThreads: View {
                 for lane in fixture {
                     messagesByLane[lane.id] = Self.outgoingRegressionRun == nil ? [] : loadMessages(laneID: lane.id)
                 }
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION"] == "1",
+                   ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANE_REPLY"] == "1" {
+                    let id = UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!
+                    messagesByLane["mac"] = [LaneMessage(
+                        id: id, laneID: "mac", text: "Synthetic request", createdAt: Date(timeIntervalSince1970: 1_700_000_001),
+                        delivery: .replied, reply: "Synthetic off-lane reply", replyMedia: [],
+                        messageID: "fixture-offlane-turn", replyID: "fixture-offlane-reply"
+                    )]
+                }
                 if Self.outgoingRegressionRun != nil {
                     restoreThread()
                     outgoingFixtureStep = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".step")
@@ -1226,9 +1519,24 @@ struct LaneThreads: View {
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
+            if let binding = currentAttentionBinding {
+                await attention.activate(binding: binding)
+                let fixtureReportsFreshReply = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] == "1"
+                    || ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_COLD_TAP"] == "1"
+                if fixtureReportsFreshReply {
+                    await attention.reconcile(binding: binding, replies: [])
+                }
+                await reconcileLaneAttention(binding: binding,
+                                             historical: laneAttentionNeedsBaseline && !fixtureReportsFreshReply)
+                laneAttentionNeedsBaseline = false
+            } else {
+                await attention.deactivate()
+            }
             return
         }
         guard let next = InstinctChatClient.paired() else {
+            if client?.currentReplyPairing != nil { resetAttentionForNewBinding() }
+            await attention.deactivate()
             client = nil
             replyLinkSession.bind(nil)
             lanes = []
@@ -1237,8 +1545,10 @@ struct LaneThreads: View {
         }
         let nextOrigin = next.origin
         let requestedPairing = next.currentReplyPairing
+        let pairingChanged = client?.currentReplyPairing != requestedPairing
         replyLinkSession.bind(next.currentReplyPairing)
-        if origin != nextOrigin {
+        if origin != nextOrigin || pairingChanged {
+            resetAttentionForNewBinding()
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
@@ -1259,6 +1569,11 @@ struct LaneThreads: View {
             guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
             client = next
             lanes = available
+            if let binding = next.currentReplyPairing.flatMap(UUID.init(uuidString:)) {
+                await attention.activate(binding: binding)
+            } else {
+                await attention.deactivate()
+            }
             UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
             for lane in available where messagesByLane[lane.id] == nil {
                 messagesByLane[lane.id] = loadMessages(laneID: lane.id)
@@ -1267,6 +1582,12 @@ struct LaneThreads: View {
             savedHistoryRefresh &+= 1
             restoreLaneMessages()
             migrateLegacyInstinctHistory()
+            if let binding = requestedPairing.flatMap(UUID.init(uuidString:)) {
+                await reconcileLaneAttention(binding: binding, historical: laneAttentionNeedsBaseline)
+                laneAttentionNeedsBaseline = false
+            } else {
+                await attention.deactivate()
+            }
             recheckPendingMessages()
             flushQueuedMessages()
         } catch {
@@ -1565,6 +1886,7 @@ struct LaneThreads: View {
 
     private func send(_ item: LaneMessage, using client: InstinctChatClient?,
                       expectedOrigin: String, laneName: String) {
+        let expectedBinding = currentAttentionBinding
         let task = Task {
             defer {
                 sendingIDs.remove(item.id)
@@ -1641,8 +1963,12 @@ struct LaneThreads: View {
             do {
                 let turn = try await client.send(id: item.id, text: item.text,
                                                  lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
-                guard origin == expectedOrigin else { return }
+                guard origin == expectedOrigin, currentAttentionBinding == expectedBinding else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
+                if turn.state == "replied", let expectedBinding {
+                    await Task.yield()
+                    await reconcileLaneAttention(binding: expectedBinding, historical: false)
+                }
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
@@ -1700,6 +2026,7 @@ struct LaneThreads: View {
     private func startPolling(id: UUID, laneID: String, client: InstinctChatClient,
                               origin expectedOrigin: String) {
         guard polling.insert(id).inserted else { return }
+        let expectedBinding = currentAttentionBinding
         Task {
             defer { polling.remove(id) }
             let baseDelay = laneID == "instinct" ? 0.5 : 3.0
@@ -1707,10 +2034,12 @@ struct LaneThreads: View {
             var delay = baseDelay
             while !Task.isCancelled, scenePhase == .active, origin == expectedOrigin {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                guard origin == expectedOrigin, scenePhase == .active,
+                guard origin == expectedOrigin, currentAttentionBinding == expectedBinding,
+                      scenePhase == .active,
                       messagesByLane[laneID]?.contains(where: { $0.id == id && $0.delivery != .replied }) == true
                 else { return }
-                switch await checkStatus(for: id, laneID: laneID, schedulePolling: false) {
+                switch await checkStatus(for: id, laneID: laneID, expectedBinding: expectedBinding,
+                                         schedulePolling: false) {
                 case .replied: return
                 case .pending: delay = baseDelay
                 case .failed: delay = min(maximumDelay, max(baseDelay, delay * 2))
@@ -1719,21 +2048,27 @@ struct LaneThreads: View {
         }
     }
 
-    private func checkStatus(for id: UUID, laneID: String,
+    private func checkStatus(for id: UUID, laneID: String, expectedBinding: UUID?,
                              schedulePolling: Bool = true) async -> LaneStatusCheck {
-        guard let client else { return .failed }
+        guard let client, currentAttentionBinding == expectedBinding else { return .failed }
         let expectedOrigin = origin
         do {
             let turn = try await client.status(id: id, lane: laneID)
-            guard origin == expectedOrigin else { return .failed }
+            guard origin == expectedOrigin, currentAttentionBinding == expectedBinding else { return .failed }
             apply(turn, laneID: laneID, origin: expectedOrigin)
-            if turn.state == "replied" { return .replied }
+            if turn.state == "replied" {
+                if let expectedBinding {
+                    await Task.yield()
+                    await reconcileLaneAttention(binding: expectedBinding, historical: false)
+                }
+                return .replied
+            }
             if schedulePolling {
                 startPolling(id: id, laneID: laneID, client: client, origin: expectedOrigin)
             }
             return .pending
         } catch {
-            guard origin == expectedOrigin else { return .failed }
+            guard origin == expectedOrigin, currentAttentionBinding == expectedBinding else { return .failed }
             update(id, laneID: laneID) {
                 if $0.delivery != .replied { $0.statusNote = "Checking again when connected. No resend." }
             }
@@ -1841,6 +2176,35 @@ private enum UIFixtureThread {
         }
     }
 }
+
+#if MAIRON_UI_TEST_FIXTURES
+private actor UIFixtureAttentionThread {
+    private var cursor = "v3:20:0000000000000000"
+    private var delivered = false
+
+    func serve(_ request: ThreadRequest) -> ThreadPage {
+        switch request.kind {
+        case .newest, .anchor:
+            return ThreadPage(items: [
+                ThreadItem(guid: "attention-fixture-history", ts: 1_700_000_000_000,
+                           text: "Previously synced reply")
+            ], nextAfter: cursor, epoch: "attention-fixture")
+        case .before:
+            return ThreadPage(items: [], nextAfter: nil, hasEarlier: false, epoch: "attention-fixture")
+        case .after:
+            guard !delivered else {
+                return ThreadPage(items: [], nextAfter: cursor, epoch: "attention-fixture")
+            }
+            delivered = true
+            cursor = "v3:21:0000000000000000"
+            return ThreadPage(items: [
+                ThreadItem(guid: "attention-fixture-new-reply", ts: 1_700_000_001_000,
+                           text: "New foreground reply", turn: ThreadTurnRef(answers: "0a1b2c3d-0000-4000-8000-000000000001"))
+            ], nextAfter: "v3:21:0000000000000000", epoch: "attention-fixture")
+        }
+    }
+}
+#endif
 
 #if MAIRON_UI_TEST_FIXTURES
 private actor UIFixtureRecoveringThread {

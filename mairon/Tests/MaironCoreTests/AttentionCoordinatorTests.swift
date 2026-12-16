@@ -92,9 +92,8 @@ final class AttentionCoordinatorTests: XCTestCase {
         })
         XCTAssertEqual(platformState.alerts.map(\.opaqueID).count, 2)
         let tappedID = platformState.alerts[0].opaqueID
-        await resolver.set(tappedID, binding: binding, destination: .chat(route: "route-a", item: "latest"))
         let destination = await coordinator.resolveTap(tappedID)
-        XCTAssertEqual(destination, .chat(route: "route-a", item: "latest"))
+        XCTAssertEqual(destination, .chat(route: "route-a", item: "a2"))
         let otherBinding = UUID()
         _ = try await coordinator.activate(binding: otherBinding)
         let revokedDestination = await coordinator.resolveTap(tappedID)
@@ -173,6 +172,107 @@ final class AttentionCoordinatorTests: XCTestCase {
         XCTAssertEqual(current.unread, 0)
     }
 
+    func testReplyAlertPreferenceKeepsUnreadBadgeAndMigratesOlderConsent() async throws {
+        let old = try XCTUnwrap(JSONDecoder().decode(
+            AttentionConsent.self,
+            from: Data(#"{"alertsOptedIn":true,"badgeOptedIn":true,"permissionRequested":true}"#.utf8)
+        ))
+        XCTAssertTrue(old.alertsOptedIn)
+        XCTAssertTrue(old.replyAlertsOptedIn)
+        XCTAssertTrue(old.decisionAlertsOptedIn)
+
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binding = UUID()
+        let platform = FakePlatform(status: .authorized)
+        let domain = "AttentionCoordinatorCategoryTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let consent = UserDefaultsAttentionConsentStore(defaults: defaults)
+        let coordinator = AttentionCoordinator(
+            binding: binding, indexStore: AttentionDeviceStore(directory: root),
+            platform: platform, consent: consent, tapResolver: FakeTapResolver()
+        )
+        _ = try await coordinator.activate()
+        await coordinator.setBadgeOptedIn(true)
+        await coordinator.setAlertsOptedIn(true)
+        await coordinator.setReplyAlertsOptedIn(false)
+        _ = try await coordinator.reconcile(binding: binding, replies: try replies([
+            ["route": "instinct", "guid": "historic", "historical": true]
+        ]))
+        let candidate = AttentionAlertCandidate(
+            id: UUID(), route: "instinct", item: .reply(.init(route: "instinct", guid: "new-reply"))
+        )
+        let result = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([["route": "instinct", "guid": "new-reply"]]),
+            candidates: [candidate]
+        )
+        XCTAssertEqual(result.unread, 1)
+        let state = await platform.snapshot()
+        XCTAssertTrue(state.alerts.isEmpty)
+        XCTAssertEqual(state.badges.last, 1)
+    }
+
+    func testOffLaneTurnReceiptAliasesItsExactReplyGUIDAndScopesSameGUIDByRoute() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binding = UUID()
+        let platform = FakePlatform(status: .authorized)
+        let domain = "AttentionCoordinatorOffLaneTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let coordinator = AttentionCoordinator(
+            binding: binding, indexStore: AttentionDeviceStore(directory: root), platform: platform,
+            consent: UserDefaultsAttentionConsentStore(defaults: defaults), tapResolver: FakeTapResolver()
+        )
+        _ = try await coordinator.activate()
+        await coordinator.setAlertsOptedIn(true)
+        _ = try await coordinator.reconcile(binding: binding, replies: try replies([
+            ["route": "origin|mac", "guid": "old", "historical": true]
+        ]))
+
+        let turn = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        let receipt = AttentionReplyIdentity(route: "origin|mac", turn: turn)
+        let receiptCandidate = AttentionAlertCandidate(
+            id: UUID(), route: receipt.route, item: .reply(receipt)
+        )
+        let first = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([["route": receipt.route, "turn": turn]]),
+            candidates: [receiptCandidate]
+        )
+        XCTAssertEqual(first.unread, 1)
+        XCTAssertEqual(first.alerts, 1)
+
+        let canonical = AttentionReplyIdentity(route: receipt.route, guid: "reply-guid", turn: turn)
+        let duplicateCandidate = AttentionAlertCandidate(
+            id: UUID(), route: canonical.route, item: .reply(canonical)
+        )
+        let aliased = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([["route": canonical.route, "guid": "reply-guid", "turn": turn]]),
+            candidates: [duplicateCandidate]
+        )
+        XCTAssertEqual(aliased.unread, 1)
+        XCTAssertEqual(aliased.alerts, 0)
+
+        let otherRoute = "origin|linux"
+        let other = AttentionReplyIdentity(route: otherRoute, guid: "reply-guid")
+        let separate = try await coordinator.reconcile(
+            binding: binding,
+            replies: try replies([
+                ["route": canonical.route, "guid": "reply-guid", "turn": turn],
+                ["route": otherRoute, "guid": "reply-guid"]
+            ]),
+            candidates: [AttentionAlertCandidate(id: UUID(), route: otherRoute, item: .reply(other))]
+        )
+        XCTAssertEqual(separate.unread, 2)
+        XCTAssertEqual(separate.alerts, 1)
+        let state = await platform.snapshot()
+        XCTAssertEqual(state.alerts.count, 2)
+    }
+
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -224,7 +324,7 @@ private actor FakeTapResolver: AttentionTapResolving {
     var routes: [Key: AttentionTapDestination] = [:]
     private(set) var lastResolvedBinding: UUID?
 
-    func set(_ id: UUID, binding: UUID, destination: AttentionTapDestination) {
+    func register(_ id: UUID, destination: AttentionTapDestination, binding: UUID) async {
         routes[Key(id: id, binding: binding)] = destination
     }
 
