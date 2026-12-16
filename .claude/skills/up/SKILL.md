@@ -7,12 +7,10 @@ description: "Use when the user invokes /up or asks to persist a coding-agent ru
 
 ## Core contract
 
-**Default scope is the active repo, not `~/.claude/`.** A rule lives in the
-repo's Markdown files (CLAUDE.md / AGENTS.md / README.md / docs/**) where it
-naturally applies — with one canonical copy and tight cross-references,
-*not* scattered duplicates. The shared cross-runtime `~/.codex/AGENTS.md` owner is
-reached only when a rule must apply across every coding-agent surface in
-every session, or when the operator passes `--global`.
+The active repository owns its guidance by default. Keep one editable source
+per rule. For a universal rule, edit `~/.claude/SHARED.md` once. Treat marked
+runtime copies as generated output. A request to inspect or recommend changes
+does not authorize edits.
 
 ## Flags
 
@@ -21,7 +19,7 @@ every session, or when the operator passes `--global`.
 - `/up --global` — update the narrow shared owner or runtime adapter required by
   the request; it is not a blanket rewrite of every runtime surface.
 - Every repo should keep `AGENTS.md` as the canonical real instruction file and `CLAUDE.md` as a symlink to `AGENTS.md`; reconcile existing repo ownership before changing either.
-- `/up --both` — repo **plus** the narrowest needed `~/.codex/AGENTS.md`
+- `/up --both` — repo **plus** the narrowest needed shared or runtime
   pointer (the common "this rule is repo-canonical but also useful globally"
   case). The repo file gets the full text; the `~` file gets a
   one-line pointer that names the repo owner.
@@ -42,8 +40,8 @@ every session, or when the operator passes `--global`.
      `.claude/skills/...` or the repo's own skills dir; check what the
      repo already does.
    - Cross-runtime invariant needed in every session across machines:
-     canonical copy in `~/.codex/AGENTS.md`; Claude imports it through
-     `~/.claude/CLAUDE.md`. Keep runtime-only rules in their own adapters.
+     edit `~/.claude/SHARED.md` and follow the projection steps below.
+     Keep runtime-only rules outside generated blocks.
      This is the *fallback*, not the default.
    - Runtime-only behavior: only that runtime's surface.
 3. Back up the target file before editing. Update the canonical copy once.
@@ -51,14 +49,14 @@ every session, or when the operator passes `--global`.
    spot — never duplicate the body.
 4. Keep slash commands as thin dispatchers to skills. Update Hermes
    resolver metadata only when command routing changes.
-5. Machine-local content: never touch per-machine files in another
-   machine's home; if a rule is non-machine-specific, sync the same
-   ownership structure through `/mac` or `/linux`. Report unreachable hosts.
+5. Preserve each host’s local rules. Compare authorized peers before and after
+   shared changes. Apply only the agreed portable edits on each host and
+   regenerate there. Report unreachable or out-of-scope hosts separately.
 
 ## Reusable skill source and scoped host sync
 
 For every skill change in the shared catalog, make the change in
-the `jleechanorg/jleechan-skills` repository and publish it through an
+the owning skills repository and publish it through an
 independent PR. Include skill files, their helpers, and dispatchers governed by
 the skill. Do not treat a live `~/.claude/skills/` edit as the final source.
 When a task explicitly requires host propagation, use the canonical
@@ -84,9 +82,7 @@ conflicts untouched and report the exact missing decision. Verify the resulting
 bytes on the target host. If the host or a scoped path is unavailable, report
 the exact failed route and leave the PR intact.
 
-Only mapped paths go through `sync-live-config apply`. Shared-policy exports
-such as `md_files/AGENTS.shared.md` use their declared canonical projection
-owner; apply the scoped policy change there without replacing unrelated rules.
+Use `sync-live-config apply` only for mapped paths. Never bootstrap over configured homes.
 
 ## Repo-Markdown catalog (default surfaces)
 
@@ -101,23 +97,21 @@ If the repo has both `CLAUDE.md` and `AGENTS.md`, resolve their declared scope,
 symlink/import relationship and current owner. Reconcile a real contradiction
 at that owner; prior apparent success does not establish instruction authority.
 
-## Cross-runtime surfaces (only when `--global` or `--both`)
+## Shared startup files (only for `--global` or `--both`)
 
-| Runtime | Surface |
-|---|---|
-| Claude | `~/.claude/CLAUDE.md` |
-| Codex | `~/.codex/AGENTS.md` |
-| Gemini | `~/.gemini/GEMINI.md` |
-| Cursor | `~/.cursor/rules/env-preferences.mdc` |
-| Hermes | `~/.hermes/workspace/SOUL.md`, only for Hermes behavior |
-| Hermes routing | `~/.hermes/skills/RESOLVER.md`, only for command or skill routing |
-
-
-## Reference - authoritative sources (researched 2026-10-12)
-
-- **Claude Code memory docs**: https://code.claude.com/docs/en/memory (updated 2026-10-08) - load order: managed policy -> user (`~/.claude/CLAUDE.md`) -> project (`./CLAUDE.md` or `./.claude/CLAUDE.md`); Claude Code can read a repo's `AGENTS.md` in place of CLAUDE.md.
-- **`@` import semantics** (same page, "Import additional files"): `@path/to/file` expands into context at launch; relative paths resolve against the **importing file**, not the cwd; recursive imports cap at **4 hops**; spaces need backslash escapes; code spans/fences are skipped. Imports do **not** reduce context cost.
-- **Sizing/scoping**: target **under 200 lines** per CLAUDE.md; prefer path-scoped `.claude/rules/` (load only for matching files) over imports; run `/doctor prompt-audit` (v2.1.283+) to find stale/conflicting instructions.
+1. Inspect the actual home files and back up the source. Edit universal rules once in
+   `~/.claude/SHARED.md`. Claude imports it once and Pi links to it. Never create `~/AGENTS.md`.
+2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check --json` on each host
+   before and after changes (Python 3.10+, PyYAML). Compare source hashes and on-disk totals. Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
+3. Run the same command without flags to update existing marked Codex and Gemini blocks.
+   It backs up changed files in `~/.local/state/up-backups/`. Preserve host adapters and overrides.
+   Keep [codexa](references/codexa.md) separate, with no preloaded catalog or repo guides.
+4. The standard count includes Claude rules, the selected Codex guide, Gemini/AGY and Cursor
+   always-on rules, Hermes root/workspace guides and OpenCode’s global guide. For extra imports,
+   nonstandard homes, linked rules or extra config, audit the actual inputs separately before
+   writing or claiming coverage. Review adapters with fences before the managed block manually.
+5. Verify activation separately using fresh `codex debug prompt-input` and `codexa debug prompt-input`
+   probes in a repo. Report which runtimes were checked only on disk.
 
 ## Brief-report contract (operational table goes in Markdown, not chat)
 
@@ -146,7 +140,7 @@ reply.** A two-line pointer in chat is enough.
 ## Verification
 
 - Grep the *canonical* surface (and pointers, if any) for the distinctive
-  phrase. There must be exactly one full semantic copy.
+  phrase. Keep one editable source and check its generated copies.
 - Confirm every pointer exists in the targeted runtime files.
 - After changing a skill, verify YAML frontmatter begins with `---`.
 - Smoke `codex debug prompt-input` when available.
