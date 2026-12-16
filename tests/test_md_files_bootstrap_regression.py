@@ -932,6 +932,18 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(mtimes, [path.stat().st_mtime_ns for path in targets])
         self.assertIn(str(override), second.stdout)
 
+    def test_private_guide_modes_survive_initial_and_repeat_install(self):
+        guides = [self.codex / "AGENTS.md", self.gemini / "GEMINI.md"]
+        for guide in guides:
+            guide.parent.mkdir(parents=True, exist_ok=True)
+            guide.write_text("private\n")
+            guide.chmod(0o600)
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for guide in guides:
+                self.assertEqual(guide.stat().st_mode & 0o777, 0o600)
+
     def test_divergent_files_are_backed_up_before_replacement(self):
         originals = ((self.claude / "SHARED.md", "shared local\n"), (self.claude / "CLAUDE.md", "Claude local\n"), (self.codex / "AGENTS.md", "Codex local\n"), (self.gemini / "GEMINI.md", "Gemini local\n"))
         for path, content in originals:

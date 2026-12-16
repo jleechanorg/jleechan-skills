@@ -1,6 +1,6 @@
 # Shared Global Policy
 
-This live shared guide is canonical. Edit it once, then regenerate marked Codex and Gemini blocks. Claude imports this file once and Pi links to it. Keep each combined startup guide under 200 lines. Never create `~/AGENTS.md`. Keep project instructions in their repository.
+Edit only the canonical shared owner `~/.claude/SHARED.md`, then regenerate marked Codex and Gemini blocks. Claude imports this file once and Pi links to it. Keep each combined startup guide under 200 lines. Never create `~/AGENTS.md`. Keep project instructions in their repository.
 
 ## Reading a cmux terminal before deciding (full-buffer rule)
 Before classifying, assessing, steering, or nudging any cmux surface, read its FULL available history (`cmux capture-pane --workspace <ws> --surface <sf> --scrollback --lines 1500`, headless only — never select/focus; `~/.claude/skills/cmux-steer/SKILL.md`), checking deep scrollback first and the last ~15 lines second (`grep` is a pre-filter only). Before any idle/stalled/blocked verdict, capture twice 20–30s apart via `mktemp` (**screen changed => `WORKING`**) and confirm absence of post-footer output, live timer growth, CPU in `top_flat.tsv`, and trailing session `.jsonl` growth; if unreadable, mark `UNVERIFIED`.
@@ -29,7 +29,7 @@ User-only gates: merge approval (`MERGE APPROVED`/`merge approved` or obvious ty
 Use async handles while jobs run, do safe parallel work, yield foreground checks within cadence, background multi-minute CLI delegations with timeouts and captured logs, and never end a turn merely because an active job is still running.
 
 ## Credentials and environment
-Never read or edit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Never export OPENAI_API_KEY. Confirm authentication failures with a low-cost check before requesting login. Do not change shell wrappers unasked. Use the project’s documented toolchain.
+Never read, create, edit or commit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Never export OPENAI_API_KEY. Confirm authentication failures with a low-cost check before requesting login. Do not change shell wrappers unasked. Use the project’s documented toolchain.
 
 ## Workspace and method fidelity
 Follow requested workflows. Default to Rust for new tools unless the project or platform dictates otherwise. Use `diskm worktree-new <repo> <branch>` for worktrees and verify the returned checkout. Use `diskm scratch-new` for disposable work and finish each lease. Never remap TMPDIR. Report missing prerequisites before affected actions.

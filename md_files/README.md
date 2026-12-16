@@ -147,6 +147,8 @@ if claude_home != Path.home() / ".claude":
     text = text.replace(include, "@" + str(claude_home / "SHARED.md").replace(" ", r"\ "))
     text = text.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
     adapter.write_text(text)
+    shared = shared.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
+    src.write_text(shared + "\n")
 begin = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 end = "<!-- END SHARED: ~/.claude/SHARED.md -->"
 for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEMINI.md")]:
@@ -204,7 +206,9 @@ if override.is_file():
     policy = override.read_text()
     owner = str(claude_home / "SHARED.md")
     display = "~/" + owner[len(str(Path.home()))+1:] if owner.startswith(str(Path.home()) + "/") else owner
-    if policy.strip() and not any(re.search(r"(?<![\w/])" + re.escape(path) + r"(?=$|[\s`),;:]|\.(?:\s|$))", policy) for path in (owner, display)):
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", policy, flags=re.S)
+    visible = "\n".join(line for line in visible.splitlines() if not line.startswith(("    ", "\t")))
+    if policy.strip() and not any(re.search(r"(?<![\w/])" + re.escape(path) + r"(?=$|[\s`),;:]|\.(?:\s|$))", visible) for path in (owner, display)):
         raise SystemExit("review the active override and add the shared owner pointer")
     if policy.strip():
         lines.append(len(policy.splitlines()))
@@ -232,7 +236,11 @@ backup_and_write() {
     echo "backed up $dst -> $dst.bak.$ts"
   fi
   if [ ! -f "$dst" ] || ! cmp -s "$intended" "$dst"; then
-    if ! install -m 0644 "$intended" "$dst"; then
+    local mode=0600
+    if [ -f "$dst" ]; then
+      mode=$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "04o"))' "$dst") || exit 1
+    fi
+    if ! install -m "$mode" "$intended" "$dst"; then
       echo "bootstrap: ERROR -- install of $intended to $dst failed; aborting" >&2
       exit 1
     fi

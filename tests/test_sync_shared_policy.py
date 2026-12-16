@@ -302,6 +302,27 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_linked_rule_budget_uses_proposed_bytes(self):
+        rules = self.home / ".claude/rules"
+        rules.mkdir()
+        (rules / "linked.md").symlink_to(POLICY.CODEX_PATH)
+        original = POLICY.CODEX_PATH.read_bytes()
+        self._write(".claude/SHARED.md", "x\n" * 110)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+
+    def test_hidden_text_cannot_establish_an_active_profile(self):
+        self._write(".codex/codexa/AGENTS.md", "<!-- diskm worktree-new diskm scratch-new SKILL.md -->")
+        self.assertFalse(POLICY.collect_report()["ok"])
+        self._write(".codex/codexa/AGENTS.md", "")
+        (self.home / ".codex/codexa/config.toml").symlink_to("../config.toml")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_comment_is_not_a_claude_import(self):
+        self._write(".claude/CLAUDE.md", "<!--\n@~/.claude/SHARED.md\n-->\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
             self.assertEqual(POLICY.runtime_home("CODEX_HOME", self.home), self.home / "other")

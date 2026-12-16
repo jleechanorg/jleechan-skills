@@ -21,7 +21,7 @@ def runtime_home(key: str, default: Path) -> Path:
 
 
 HOME = Path.home()
-CLAUDE_HOME = runtime_home("CLAUDE_CONFIG_DIR", runtime_home("CLAUDE_HOME", HOME / ".claude"))
+CLAUDE_HOME = runtime_home("CLAUDE_CONFIG_DIR" if os.getenv("CLAUDE_CONFIG_DIR") else "CLAUDE_HOME", HOME / ".claude")
 CODEX_HOME = runtime_home("CODEX_HOME", HOME / ".codex")
 ISOLATED = HOME / ".codex" / "codexa"
 
@@ -162,10 +162,12 @@ def rule_files(directory, suffixes):
                 yield path
 
 
-def _always_on_markdown(directory: Path, key: str, value: str) -> list[tuple[Path, str]]:
+def _always_on_markdown(directory: Path, key: str, value: str, proposed=None) -> list[tuple[Path, str]]:
     result = []
     for path in rule_files(directory, {".mdc"} if key == "alwaysApply" else {".md", ".mdc"}):
-        text = path.read_bytes().decode("utf-8")
+        text = proposed(path) if proposed else path.read_bytes().decode("utf-8")
+        if key == "trigger" and len(text.encode()) >= 24000 and not text.startswith("---"):
+            raise ValueError(f"Gemini rule reaches byte cap: {_display_path(path)}")
         if not text.startswith("---"):
             continue
         parts = re.split(r"(?m)^---[ \t]*\r?$", text, maxsplit=2)
@@ -180,12 +182,15 @@ def _always_on_markdown(directory: Path, key: str, value: str) -> list[tuple[Pat
             raise ValueError(f"invalid rule metadata: {_display_path(path)}") from exc
         if str(fields.get(key)).lower() == value:
             result.append((path, text))
+        elif key == "trigger" and len(text.encode()) >= 24000:
+            raise ValueError(f"Gemini rule reaches byte cap: {_display_path(path)}")
     return result
 
 
 def active_imports(text: str) -> dict[int, str]:
     fence = ""
     imports = {}
+    text = re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m[0].count("\n"), text, flags=re.S)
     for index, line in enumerate(text.splitlines()):
         stripped = line.strip()
         if fence:
@@ -200,11 +205,16 @@ def active_imports(text: str) -> dict[int, str]:
     return imports
 
 
-def has_pointer(text: str) -> bool:
+def visible_text(text: str) -> str:
     # Frontmatter, comments and code examples do not deliver a pointer.
     text = re.sub(r"\A---[ \t]*\r?\n.*?^---[ \t]*\r?$", "", text, count=1, flags=re.M | re.S)
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
     text = re.sub(r"^[ ]{0,3}(```+|~~~+).*?(?:^[ ]{0,3}\1[ \t]*$|\Z)", "", text, flags=re.M | re.S)
+    return "\n".join(line for line in text.splitlines() if not line.startswith(("    ", "\t")))
+
+
+def has_pointer(text: str) -> bool:
+    text = visible_text(text)
     owner = re.escape(_display_path(SHARED_PATH) if SHARED_PATH.is_relative_to(HOME) else str(SHARED_PATH))
     absolute = re.escape(str(SHARED_PATH))
     return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
@@ -221,8 +231,18 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     surfaces: list[dict] = []
     shared = _read(SHARED_PATH)
 
+    projections = {p.resolve(): text for p, text in (staged or {}).items()}
+
+    def proposed(path):
+        if projections and path.resolve() in projections:
+            return projections[path.resolve()]
+        return path.read_bytes().decode("utf-8")
+
     def required(path: Path, runtime: str) -> str | None:
-        text = staged[path] if staged and path in staged else _read(path)
+        try:
+            text = proposed(path)
+        except (OSError, UnicodeError):
+            text = None
         if text is None:
             errors.append(f"{runtime} startup file missing or unreadable: {_display_path(path)}")
         return text
@@ -242,7 +262,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         layers = [(SHARED_PATH, shared), (CLAUDE_PATH, adapter)]
         # Count all user rules conservatively, including path-scoped rules.
         for path in rule_files(CLAUDE_PATH.parent / "rules", {".md"}):
-            layers.append((path, path.read_text(encoding="utf-8")))
+            layers.append((path, proposed(path)))
         for path, text in layers:
             if active_imports(text):
                 errors.append(f"additional Claude import unverified in {_display_path(path)}")
@@ -275,10 +295,10 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         # The documented clean benchmark setup installs an intentionally empty
         # guide alongside a link to the regular config. Never write to either.
         config_link = CODEXA_PATH.with_name("config.toml")
-        clean = (codexa == "" and config_link.is_symlink()
+        clean = (codexa == "" and config_link.is_symlink() and config_link.is_file()
                  and config_link.resolve() == (HOME / ".codex/config.toml").resolve())
         if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
-                or (not clean and not all(token in codexa for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
+                or (not clean and not all(token in visible_text(codexa) for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
                 or any(line.lstrip().startswith("#") for line in codexa.strip().splitlines()[1:])
                 or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
@@ -286,7 +306,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     gemini = projection(GEMINI_PATH, "Gemini")
     gemini_files = [(GEMINI_PATH, gemini)] if gemini is not None else []
-    gemini_files.extend(_always_on_markdown(GEMINI_RULES_DIR, "trigger", "always_on"))
+    gemini_files.extend(_always_on_markdown(GEMINI_RULES_DIR, "trigger", "always_on", proposed))
     for path, text in gemini_files:
         if active_imports(text):
             errors.append(f"additional Gemini import unverified in {_display_path(path)}")
@@ -325,7 +345,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     # Hermes startup reads AGENTS, SOUL, and USER; detailed common rules stay on demand.
     soul = HERMES_DIR.parent / "SOUL.md"
-    if soul.exists() or HERMES_DIR.is_dir():
+    if soul.exists() or HERMES_DIR.parent.is_dir():
         paths = [soul]
         # Discovery uses the first nonempty guide per directory, even for linked copies.
         for directory in (HERMES_DIR.parent, HERMES_DIR):
