@@ -615,6 +615,20 @@ struct LaneThreads: View {
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
+    private enum TranscriptRow: Identifiable {
+        case relay(ThreadItem)
+        case anchored(LaneMessage)
+        case local(ThreadEntry)
+
+        var id: String {
+            switch self {
+            case .relay(let row): return "relay:" + row.guid
+            case .anchored(let row): return "local:" + row.id.uuidString
+            case .local(let entry): return "local:" + entry.message.id.uuidString
+            }
+        }
+    }
+
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
         let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
         if !links.isEmpty {
@@ -654,6 +668,35 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-stale-banner")
         }
+        ForEach(chronologicalThreadRows) { row in
+            switch row {
+            case .relay(let item):
+                ThreadItemRow(
+                    item: item,
+                    answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                    quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
+                    showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
+                    onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
+                )
+                .environment(\.openURL, linkOpener)
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: ReaderRowFramesKey.self,
+                                           value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
+                })
+                .id(item.guid)
+            case .anchored(let message):
+                messageRow(message, showAnswer: false).id(message.id)
+            case .local(let entry):
+                let message = entry.message
+                let visibility = Self.threadVisibility(message, by: threadStore)
+                threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                            showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                    .id(message.id)
+            }
+        }
+    }
+
+    private var chronologicalThreadRows: [TranscriptRow] {
         let visibleLocalTurns = localTurns
         let outgoing = visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).outgoing }
         let outgoingIDs = Set(outgoing.map(\.id))
@@ -671,32 +714,36 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
-            if let local = outgoingAnchors[item.guid] {
-                messageRow(local, showAnswer: false).id(local.id)
-            }
-            ThreadItemRow(
-                item: item,
-                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
-                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
-                showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
-            )
-            .environment(\.openURL, linkOpener)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: ReaderRowFramesKey.self,
-                                       value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
-            })
-            .id(item.guid)
-        }
-        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+        // Standalone accepted waits keep their original place. The timestamp is
+        // used only for placement, never to infer delivery, reply or coverage.
+        let layout = threadLayout(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) })
+        var timeline: [ThreadEntry] = [], fallback: [ThreadEntry] = []
+        for entry in layout {
             let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+            if message.delivery == .waiting, !message.hasCachedAnswer, !threadStore.answered(turn: message.id),
+               entry.depth == 0, entry.replyCount == 0, message.inReplyTo == nil {
+                timeline.append(entry)
+            } else { fallback.append(entry) }
         }
+        timeline.sort { a, b in
+            (a.message.createdAt, a.message.id.uuidString) < (b.message.createdAt, b.message.id.uuidString)
+        }
+        var result: [TranscriptRow] = []
+        var next = timeline.startIndex
+        for item in relayRows {
+            // When earlier pages aren't loaded, older waits appear at the
+            // leading boundary. Additional pages naturally refine that position.
+            let time = Date(timeIntervalSince1970: Double(item.ts) / 1000)
+            while next < timeline.endIndex, timeline[next].message.createdAt < time {
+                result.append(.local(timeline[next]))
+                next += 1
+            }
+            if let local = outgoingAnchors[item.guid] { result.append(.anchored(local)) }
+            result.append(.relay(item))
+        }
+        result.append(contentsOf: timeline[next...].map(TranscriptRow.local))
+        result.append(contentsOf: fallback.map(TranscriptRow.local))
+        return result
     }
 
     /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
