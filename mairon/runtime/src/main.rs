@@ -1,3 +1,5 @@
+mod decision;
+mod decision_binding;
 mod gateway;
 mod placement;
 mod proposal;

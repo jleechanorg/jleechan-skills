@@ -1201,3 +1201,16 @@ extension ConversationUITests {
         }
     }
 }
+
+extension ConversationUITests {
+    func testLocalDecisionPreview() {
+        let app = fixtureApp("decision-queue")
+        openTab(app, "Cards")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "DecisionPreview"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(app.staticTexts["Confirm fallback checkout"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["If unanswered: Wait without changing files."].exists)
+    }
+}
