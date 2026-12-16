@@ -918,8 +918,12 @@ export default function Chat({ icon }: { icon: string }) {
         beginThreadRecovery(parsed.epoch);
         return;
       }
+      if (parsed.stale) {
+        applyThread(response, "before", false, true);
+        setEarlierError(true);
+        return;
+      }
       if (parsed.has_earlier && parsed.prev_before === cursor) throw new Error("Earlier cursor did not advance");
-      if (parsed.stale) throw new Error("Earlier page was stale");
       const node = scrollRef.current?.getNode();
       if (node) pendingAnchorRef.current = captureThreadAnchors(node);
       const { page } = applyThread(response, "before");
