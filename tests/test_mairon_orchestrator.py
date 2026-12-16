@@ -1063,7 +1063,7 @@ class AgentLoopTests(unittest.TestCase):
                 self.assertEqual(service.tasks.queue.qsize(), 0)
         self.assertEqual(self.turns, [])
 
-    def test_enqueue_failure_does_not_accept_fresh_or_resumed_task(self):
+    def test_enqueue_failure_does_not_accept_fresh_task(self):
         fresh = self.service()
         with patch.object(fresh.tasks.queue, "put", side_effect=MemoryError("synthetic queue full")):
             with self.assertRaises(AdapterError):
@@ -1071,6 +1071,7 @@ class AgentLoopTests(unittest.TestCase):
         self.assertIsNone(fresh.tasks.status(ID1))
         self.assertEqual(fresh.tasks.queue.qsize(), 0)
 
+    def test_enqueue_failure_preserves_interrupted_task(self):
         self.die = True
         original = self.service()
         original.tasks.submit(ID2, "linux", self.spec())
