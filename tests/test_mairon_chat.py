@@ -707,6 +707,344 @@ class BridgeTests(unittest.TestCase):
             Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]["reply"], "typed"
         )
 
+    def test_app_history_skips_oversized_first_reply_across_cli_status_and_poll(self):
+        from mairon_chat import poll_tick, reconcile_replies
+
+        oversized = ("é" * 32768) + "x"
+        valid = "é" * 32768
+        self.assertEqual(len(oversized.encode("utf-8")), 65537)
+        self.assertEqual(len(valid.encode("utf-8")), 65536)
+
+        rows_state = {"rows": []}
+
+        def runner(command, **_kwargs):
+            if command[1] == "send":
+                if UPLOAD_IDS[0] in command[-1]:
+                    raise subprocess.CalledProcessError(1, command)
+                return self.runner(command)
+            if command[1] == "history":
+                return CompletedProcess(
+                    command, 0, "\n".join(map(json.dumps, rows_state["rows"])), ""
+                )
+            return self.runner(command)
+
+        url = self.start_additional(None, runner=runner)
+        revision = next(
+            row["revision"]
+            for row in self.post_at(url, {"op": "lanes"})[1]["lanes"]
+            if row["id"] == "instinct"
+        )
+        scope = {"lane": "instinct", "revision": revision}
+        uncertain_id = UPLOAD_IDS[0]
+        pending_id = UPLOAD_IDS[1]
+        self.assertEqual(
+            self.post_at(
+                url,
+                {**scope, "op": "app_send", "id": uncertain_id, "text": "Uncertain turn"},
+            )[1]["state"],
+            "uncertain",
+        )
+        self.assertEqual(
+            self.post_at(
+                url,
+                {**scope, "op": "app_send", "id": pending_id, "text": "Pending turn"},
+            )[1]["state"],
+            "pending",
+        )
+
+        # Phase 1: one oversized reply only (plus wrong-sender / wrong-id admissible noise).
+        rows_state["rows"] = [
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {uncertain_id} | {oversized}"},
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {pending_id} | {oversized}"},
+            {"sender": "+15550000000", "is_from_me": False, "text": f"MAIRON {uncertain_id} | wrong sender"},
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {OTHER_MESSAGE_ID} | wrong id"},
+        ]
+        self.assertEqual(
+            self.post_at(url, {**scope, "op": "status", "id": uncertain_id})[1]["state"],
+            "uncertain",
+        )
+        store = Store(Path(self.tmp.name))
+        imsg = Imessage(PEER, run=runner)
+        self.assertEqual(reconcile_replies(store, imsg, full=True), 0)
+        self.assertEqual(poll_tick(store, imsg), 0)
+        self.assertEqual(
+            [row["id"] for row in self.post_at(url, {**scope, "op": "app_history"})[1]["entries"]],
+            [pending_id],
+        )
+
+        # Phase 2: admissible answer arrives behind the oversized first match.
+        rows_state["rows"].extend([
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {uncertain_id} | {valid}"},
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {pending_id} | {valid}"},
+        ])
+        code, status_uncertain = self.post_at(
+            url, {**scope, "op": "status", "id": uncertain_id}
+        )
+        self.assertEqual((code, status_uncertain["state"]), (200, "replied"))
+        self.assertEqual(status_uncertain["reply_id"], uncertain_id + ":reply")
+
+        self.assertEqual(poll_tick(store, imsg), 1)
+        history_entries = {
+            row["id"]: row
+            for row in self.post_at(url, {**scope, "op": "app_history"})[1]["entries"]
+        }
+        self.assertEqual(history_entries[uncertain_id]["answer"], valid)
+        self.assertEqual(history_entries[pending_id]["answer"], valid)
+
+        # Phase 3: conflicting replay must preserve the previously accepted answer.
+        rows_state["rows"] = [
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {uncertain_id} | replacement"},
+            {"sender": PEER, "is_from_me": False, "text": f"MAIRON {pending_id} | replacement"},
+        ]
+        self.assertEqual(reconcile_replies(store, imsg, full=True), 0)
+        self.assertEqual(poll_tick(store, imsg), 0)
+        self.assertEqual(
+            self.post_at(url, {**scope, "op": "status", "id": uncertain_id})[1]["state"],
+            "replied",
+        )
+        final_entries = {
+            row["id"]: row
+            for row in self.post_at(url, {**scope, "op": "app_history"})[1]["entries"]
+        }
+        self.assertEqual(final_entries[uncertain_id]["answer"], valid)
+        self.assertEqual(final_entries[pending_id]["answer"], valid)
+
+    def test_app_history_indexed_read_skips_oversized_and_falls_back(self):
+        from contextlib import closing
+        from mairon_chat import poll_tick, reconcile_replies
+
+        oversized = ("é" * 32768) + "x"
+        valid = "é" * 32768
+        home = Path(self.tmp.name) / "isolated-home"
+        db = home / "Library" / "Messages" / "chat.db"
+        db.parent.mkdir(parents=True)
+
+        def init_db(rows):
+            with closing(sqlite3.connect(db)) as conn:
+                conn.executescript("""
+                    CREATE TABLE IF NOT EXISTS chat(chat_identifier TEXT, service_name TEXT, style INT);
+                    CREATE TABLE IF NOT EXISTS handle(id TEXT);
+                    CREATE TABLE IF NOT EXISTS chat_message_join(chat_id INT, message_id INT);
+                    CREATE TABLE IF NOT EXISTS message(text TEXT, is_from_me INT, service TEXT,
+                        cache_has_attachments INT, handle_id INT, date INT, attributedBody BLOB);
+                    DELETE FROM chat;
+                    DELETE FROM handle;
+                    DELETE FROM chat_message_join;
+                    DELETE FROM message;
+                """)
+                conn.execute("INSERT INTO chat VALUES (?, 'iMessage', 45)", (PEER,))
+                conn.executemany("INSERT INTO handle VALUES (?)", [(PEER,), ("+15550000000",)])
+                for rowid, (sender_id, text) in enumerate(rows, start=1):
+                    conn.execute(
+                        "INSERT INTO message(rowid, text, is_from_me, service, cache_has_attachments,"
+                        " handle_id, date, attributedBody) VALUES (?, ?, 0, 'iMessage', 0, ?, ?, NULL)",
+                        (rowid, text, sender_id, rowid),
+                    )
+                    conn.execute("INSERT INTO chat_message_join VALUES (1, ?)", (rowid,))
+                conn.commit()
+
+        history_rows = []
+
+        def fake_subprocess_run(command, **_kwargs):
+            if command[1] == "history":
+                return CompletedProcess(
+                    command, 0, "\n".join(map(json.dumps, history_rows)), ""
+                )
+            return self.runner(command)
+
+        with mock.patch.dict("os.environ", {"HOME": str(home)}), \
+             mock.patch.object(Path, "home", return_value=home), \
+             mock.patch("mairon_chat.subprocess.run", fake_subprocess_run):
+            # Subtest A: indexed read finds valid reply behind oversized row within LIMIT 4.
+            app_id = UPLOAD_IDS[2]
+            init_db([
+                (1, f"MAIRON {app_id} | {oversized}"),
+                (2, f"MAIRON {app_id} | wrong sender"),
+            ])
+            store = Store(Path(self.tmp.name) / "state-a")
+            store.write({
+                "instinct:" + app_id: {
+                    "id": app_id, "lane": "instinct", "text": "q", "reply": None,
+                    "state": "pending", "app_history": True,
+                    "lane_config": {"kind": "imessage", "endpoint": None},
+                    "timeline": {"accepted": 1},
+                }
+            })
+            imsg = Imessage(PEER, run=fake_subprocess_run)
+            self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 0)
+            self.assertEqual(store.read()["instinct:" + app_id]["state"], "pending")
+
+            init_db([
+                (1, f"MAIRON {app_id} | {oversized}"),
+                (2, f"MAIRON {app_id} | wrong sender"),
+                (1, f"MAIRON {app_id} | {valid}"),
+            ])
+            self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 1)
+            self.assertEqual(store.read()["instinct:" + app_id]["reply"], valid)
+
+            # Subtest B: status over HTTP resolves via indexed read without CLI history.
+            state_b = Path(self.tmp.name) / "state-b"
+            state_b.mkdir()
+            url = (
+                f"http://127.0.0.1:"
+                + str(
+                    self._start_real_runner_handler(state_b, fake_subprocess_run).server_port
+                )
+                + "/v1/chat"
+            )
+            revision = next(
+                row["revision"]
+                for row in self.post_at(url, {"op": "lanes"})[1]["lanes"]
+                if row["id"] == "instinct"
+            )
+            scope = {"lane": "instinct", "revision": revision}
+            status_id = UPLOAD_IDS[3]
+            self.assertEqual(
+                self.post_at(url, {**scope, "op": "app_send", "id": status_id, "text": "Indexed status"})[0],
+                200,
+            )
+            init_db([(1, f"MAIRON {status_id} | {oversized}")])
+            history_rows[:] = [
+                {"sender": PEER, "is_from_me": False, "text": f"MAIRON {status_id} | {oversized}"}
+            ]
+            self.assertEqual(
+                self.post_at(url, {**scope, "op": "status", "id": status_id})[1]["state"],
+                "pending",
+            )
+            init_db([
+                (1, f"MAIRON {status_id} | {oversized}"),
+                (1, f"MAIRON {status_id} | {valid}"),
+            ])
+            history_rows[:] = []  # CLI history empty; must succeed from indexed chat.db alone.
+            self.assertEqual(
+                self.post_at(url, {**scope, "op": "status", "id": status_id})[1]["state"],
+                "replied",
+            )
+            self.assertEqual(
+                self.post_at(url, {**scope, "op": "app_history"})[1]["entries"][0]["answer"],
+                valid,
+            )
+
+            # Subtest C: LIMIT 4 exhausted by oversized rows falls back to CLI history via status and poll_tick.
+            state_c_http = Path(self.tmp.name) / "state-c-http"
+            state_c_http.mkdir()
+            url_c = (
+                "http://127.0.0.1:"
+                + str(
+                    self._start_real_runner_handler(state_c_http, fake_subprocess_run).server_port
+                )
+                + "/v1/chat"
+            )
+            fallback_id = UPLOAD_IDS[4]
+            init_db([(1, f"MAIRON {fallback_id} | {oversized}")] * 4)
+            history_rows[:] = [
+                {"sender": PEER, "is_from_me": False, "text": f"MAIRON {fallback_id} | {oversized}"},
+            ] * 4 + [
+                {"sender": PEER, "is_from_me": False, "text": f"MAIRON {fallback_id} | {valid}"},
+            ]
+            self.assertEqual(
+                self.post_at(url_c, {**scope, "op": "app_send", "id": fallback_id, "text": "Fallback turn"})[0],
+                200,
+            )
+            self.assertEqual(
+                self.post_at(url_c, {**scope, "op": "status", "id": fallback_id})[1]["state"],
+                "replied",
+            )
+            entries_c = {
+                row["id"]: row
+                for row in self.post_at(url_c, {**scope, "op": "app_history"})[1]["entries"]
+            }
+            self.assertEqual(entries_c[fallback_id]["answer"], valid)
+
+            poll_id = OTHER_MESSAGE_ID
+            init_db([(1, f"MAIRON {poll_id} | {oversized}")] * 4)
+            history_rows[:] = [
+                {"sender": PEER, "is_from_me": False, "text": f"MAIRON {poll_id} | {oversized}"},
+            ] * 4 + [
+                {"sender": PEER, "is_from_me": False, "text": f"MAIRON {poll_id} | {valid}"},
+            ]
+            store_c = Store(Path(self.tmp.name) / "state-c")
+            store_c.write({
+                "instinct:" + poll_id: {
+                    "id": poll_id, "lane": "instinct", "text": "p", "reply": None,
+                    "state": "pending", "app_history": True,
+                    "lane_config": {"kind": "imessage", "endpoint": None},
+                    "timeline": {"accepted": 1},
+                }
+            })
+            self.assertEqual(poll_tick(store_c, Imessage(PEER, run=fake_subprocess_run)), 1)
+            self.assertEqual(store_c.read()["instinct:" + poll_id]["reply"], valid)
+
+    def _start_real_runner_handler(self, state, runner):
+        from http.server import ThreadingHTTPServer
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(state, TOKEN, PEER, runner),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        return server
+
+    def test_non_app_turn_still_accepts_oversized_first_reply(self):
+        from contextlib import closing
+        from mairon_chat import reconcile_replies
+
+        oversized = ("é" * 32768) + "x"
+        valid = "é" * 32768
+        home = Path(self.tmp.name) / "isolated-home-non-app"
+        db = home / "Library" / "Messages" / "chat.db"
+        db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE chat(chat_identifier TEXT, service_name TEXT, style INT);
+                CREATE TABLE handle(id TEXT);
+                CREATE TABLE chat_message_join(chat_id INT, message_id INT);
+                CREATE TABLE message(text TEXT, is_from_me INT, service TEXT,
+                    cache_has_attachments INT, handle_id INT, date INT, attributedBody BLOB);
+            """)
+            conn.execute("INSERT INTO chat VALUES (?, 'iMessage', 45)", (PEER,))
+            conn.execute("INSERT INTO handle VALUES (?)", (PEER,))
+            for rowid, answer in enumerate((oversized, valid), start=1):
+                conn.execute(
+                    "INSERT INTO message(rowid, text, is_from_me, service, cache_has_attachments,"
+                    " handle_id, date, attributedBody) VALUES (?, ?, 0, 'iMessage', 0, 1, ?, NULL)",
+                    (rowid, f"MAIRON {MESSAGE_ID} | {answer}", rowid),
+                )
+                conn.execute("INSERT INTO chat_message_join VALUES (1, ?)", (rowid,))
+            conn.commit()
+
+        # Indexed read on non-app turn keeps first oversized match.
+        self.assertEqual(
+            Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]["reply"],
+            oversized,
+        )
+
+        # CLI / status on non-app turn keeps first oversized match.
+        def cli_runner(command, **_kwargs):
+            if command[1] == "history":
+                rows = [
+                    {"sender": PEER, "is_from_me": False, "text": f"MAIRON {MESSAGE_ID} | {oversized}"},
+                    {"sender": PEER, "is_from_me": False, "text": f"MAIRON {MESSAGE_ID} | {valid}"},
+                ]
+                return CompletedProcess(command, 0, "\n".join(map(json.dumps, rows)), "")
+            return self.runner(command)
+
+        url = self.start_additional(None, runner=cli_runner)
+        self.assertEqual(
+            self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Legacy turn"})[0],
+            200,
+        )
+        code, status = self.post_at(url, {"op": "status", "id": MESSAGE_ID})
+        self.assertEqual((code, status["state"], status["reply"]), (200, "replied", oversized))
+        self.assertEqual(
+            reconcile_replies(Store(Path(self.tmp.name)), Imessage(PEER, run=cli_runner), full=True),
+            0,
+        )
+
     def test_attachment_only_private_delivery_and_retry(self):
         upload_paths = []
 
