@@ -1181,6 +1181,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
+      if (!document.hidden) setAppRefresh((value) => value + 1);
     } catch {
       if (read !== laneRead.current) return;
       setRelayReachable(false);
@@ -1701,7 +1702,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
           <Pressable
             className="chat-icon-button"
             accessibilityLabel="Refresh destinations"
-            onPress={() => { setAppRefresh(value => value + 1); void refreshLanes(); }}
+              onPress={() => void refreshLanes()}
           >
             <RefreshCw size={17} />
           </Pressable>
