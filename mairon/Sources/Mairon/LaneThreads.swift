@@ -210,6 +210,17 @@ struct LaneThreads: View {
     @State private var threadLastSync: Date?
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
+    @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
+    @State private var foregroundSubmission: ForegroundSubmission?
+
+    private struct ForegroundSubmission {
+        let id: UUID
+        let origin: String
+        let lane: String
+        let revision: String?
+        let pairing: String
+        let originalText: String
+    }
 
     private static var uiSavedHistorySession: String? {
         #if MAIRON_UI_TEST_FIXTURES
@@ -392,6 +403,7 @@ struct LaneThreads: View {
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
         Binding(get: { draft }, set: { value in
+            if value != draft { foregroundSubmission = nil }
             draft = value
             guard !origin.isEmpty else { return }
             UserDefaults.standard.set(value, forKey: draftKey)
@@ -511,6 +523,7 @@ struct LaneThreads: View {
                 Task { await refreshLanes() }
             }
             .onChange(of: selectedLaneID) { _, _ in
+                foregroundSubmission = nil
                 restoreLaneMessages()
                 recheckPendingMessages()
                 flushQueuedMessages()
@@ -1394,6 +1407,7 @@ struct LaneThreads: View {
     }
 
     private func sendDraft() {
+        let originalText = draft
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachment = draftAttachments.first ?? (Self.outgoingRegressionRun?.hasSuffix("-mixed") == true
             ? ThreadAttachment(name: "fixture.txt", kind: "file", byteCount: 8) : nil)
@@ -1411,10 +1425,23 @@ struct LaneThreads: View {
                                   statusNote: lane.online ? nil : "Queued · \(lane.name) is offline",
                                   attachment: attachment, revision: lane.revision,
                                   additionalAttachments: Array(draftAttachments.dropFirst()), inReplyTo: replyDraft)
+        #if os(iOS)
+        foregroundSubmission = lane.online ? ForegroundSubmission(id: message.id, origin: origin, lane: lane.id,
+            revision: lane.revision, pairing: composerPairingNonce, originalText: originalText) : nil
+        #endif
         selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
+        #if MAIRON_UI_TEST_FIXTURES
+        if Self.uiFixtureLanes != nil, let outcome = ProcessInfo.processInfo.environment["MAIRON_UI_KEYBOARD_OUTCOME"] {
+            if outcome == "accepted" { outgoingFixtureAck(message, state: "pending") }
+            if outcome == "not-sent" {
+                markForegroundFailure(message, origin: origin, note: "Fixture: Nothing was sent.")
+            }
+            return
+        }
+        #endif
         if Self.outgoingRegressionRun != nil {
             outgoingFixtureSends += 1
             UserDefaults.standard.set(outgoingFixtureSends, forKey: outgoingFixtureKey + ".sends")
@@ -1425,6 +1452,33 @@ struct LaneThreads: View {
         }
         // The keyboard stays up until the relay accepts the send; see send(_:).
         if lane.online { flushQueuedMessages() }
+    }
+
+    private func ownsForegroundComposer(_ item: LaneMessage, origin expectedOrigin: String) -> Bool {
+        guard let record = foregroundSubmission else { return false }
+        return record.id == item.id && record.origin == expectedOrigin && origin == expectedOrigin
+            && record.lane == item.laneID && selectedLaneID == item.laneID
+            && record.revision == selectedLane?.revision && record.pairing == composerPairingNonce
+            && draft.isEmpty && replyDraft == nil && draftAttachments.isEmpty
+    }
+
+    @discardableResult
+    private func markForegroundFailure(_ item: LaneMessage, origin expectedOrigin: String, note: String) -> Bool {
+        guard origin == expectedOrigin else { return false }
+        let effect = ForegroundChatSendDecision.effect(confirmation: .notSent,
+                                                       ownsComposer: ownsForegroundComposer(item, origin: expectedOrigin))
+        update(item.id, laneID: item.laneID) { $0.delivery = .failed; $0.statusNote = note }
+        guard effect == .restore, let record = foregroundSubmission else { return false }
+        foregroundSubmission = nil
+        // The failed outbox record is non-dispatchable before restoring the draft.
+        // Preserve attachment files; move their references, not copies, back into the composer.
+        draft = record.originalText
+        UserDefaults.standard.set(draft, forKey: draftKey)
+        selectReply(item.inReplyTo)
+        saveDraftAttachments(item.files, scope: selectedScope)
+        uploadNoticeByLane[item.laneID] = note
+        mutateMessages(laneID: item.laneID) { $0.removeAll(where: { $0.id == item.id }) }
+        return true
     }
 
     private func cancelQueued(_ id: UUID) {
@@ -1454,36 +1508,6 @@ struct LaneThreads: View {
         for attachment in item.files {
             ThreadAttachmentStore.remove(attachment, scope: AttachmentScope(origin: origin, laneID: item.laneID))
         }
-    }
-
-    /// Only an accepted turn (pending/replied) dismisses the keyboard, and never over a newer draft.
-    private func dismissKeyboardIfAccepted(state: String, laneID: String) {
-        guard state == "pending" || state == "replied", laneID == selectedLaneID, draft.isEmpty else { return }
-        composerFocused = false
-    }
-
-    /// A definite not-sent failure moves the message back into an idle composer (text, attachments,
-    /// reply target) and removes the failed bubble, so exactly one recoverable copy exists and it is
-    /// persisted. If the composer is already in use, the failed bubble stays as the durable record.
-    private func recoverFailedSend(_ item: LaneMessage) {
-        guard item.laneID == selectedLaneID, draft.isEmpty, draftAttachments.isEmpty, replyDraft == nil,
-              !item.text.isEmpty || !item.files.isEmpty else { return }
-        mutateMessages(laneID: item.laneID) { $0.removeAll { $0.id == item.id } }
-        persistMessages()
-        draft = item.text
-        UserDefaults.standard.set(item.text, forKey: draftKey)
-        selectReply(item.inReplyTo)
-        if !item.files.isEmpty { saveDraftAttachments(item.files, scope: selectedScope) }
-        composerFocused = true
-    }
-
-    /// Handler fixture only (never a real relay): MAIRON_UI_FIXTURE_SEND = accept | notsent | uncertain.
-    private static var fixtureSendMode: String? {
-        #if MAIRON_UI_TEST_FIXTURES
-        return uiFixtureLanes == nil ? nil : ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SEND"]
-        #else
-        return nil
-        #endif
     }
 
     private func flushQueuedMessages() {
@@ -1519,10 +1543,8 @@ struct LaneThreads: View {
                target.target.lane != item.laneID || !lanes.contains(where: {
                    $0.id == item.laneID && $0.threadedReplies == true && $0.revision == target.revision
                }) {
-                update(item.id, laneID: item.laneID) {
-                    $0.delivery = .failed
-                    $0.statusNote = "The selected reply target is unavailable. Nothing was sent."
-                }
+                markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "The selected reply target is unavailable. Nothing was sent.")
                 return
             }
             var uploads: [ChatUpload] = []
@@ -1532,10 +1554,8 @@ struct LaneThreads: View {
                       // negotiated per-message cap before import/send.
                       item.files.count <= lane.attachmentLimit,
                       item.files.allSatisfy({ lane.attachmentKinds?.contains($0.kind) != false }) else {
-                    update(item.id, laneID: item.laneID) {
-                        $0.delivery = .failed
-                        $0.statusNote = "This recipient no longer supports these attachments. Nothing was sent."
-                    }
+                    markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "This recipient no longer supports these attachments. Nothing was sent.")
                     return
                 }
                 guard origin == expectedOrigin else { return }
@@ -1550,10 +1570,8 @@ struct LaneThreads: View {
                 } catch {
                     if Task.isCancelled { return }
                     guard origin == expectedOrigin else { return }
-                    update(item.id, laneID: item.laneID) {
-                        $0.delivery = .failed
-                        $0.statusNote = "An attachment is unavailable. Remove and attach again."
-                    }
+                    markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "An attachment is unavailable. Remove and attach again.")
                     return
                 }
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
@@ -1576,9 +1594,13 @@ struct LaneThreads: View {
                         $0.statusNote = "Recipient or request changed. Review the destination before sending."
                     }
                 }
-                // Same shared decision as the real relay receipt; "uncertain" models a 200 state=uncertain.
-                dismissKeyboardIfAccepted(state: mode == "uncertain" ? "uncertain" : "pending", laneID: item.laneID)
-                if mode == "notsent" { recoverFailedSend(item) }
+                if (mode == "accept" || mode == "delayed"), ownsForegroundComposer(item, origin: expectedOrigin) {
+                    foregroundSubmission = nil
+                    composerFocused = false
+                }
+                if mode == "notsent" {
+                    markForegroundFailure(item, origin: expectedOrigin, note: "Fixture: Nothing was sent.")
+                }
                 return
             }
             #endif
@@ -1588,8 +1610,6 @@ struct LaneThreads: View {
                                                  lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
                 guard origin == expectedOrigin else { return }
                 apply(turn, laneID: item.laneID, origin: expectedOrigin)
-                // A late receipt must not blur or clear a newer draft the user is typing.
-                dismissKeyboardIfAccepted(state: turn.state, laneID: item.laneID)
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
@@ -1599,12 +1619,15 @@ struct LaneThreads: View {
                     $0.delivery = .failed
                     $0.statusNote = "Recipient or request changed. Review the destination before sending."
                 }
-                recoverFailedSend(item)
             } catch InstinctClientError.notSent {
                 guard origin == expectedOrigin else { return }
-                update(item.id, laneID: item.laneID) {
-                    $0.delivery = .queued
-                    $0.statusNote = "Queued · \(laneName) is offline"
+                if ownsForegroundComposer(item, origin: expectedOrigin) {
+                    markForegroundFailure(item, origin: expectedOrigin, note: "Nothing was sent. \(laneName) is offline.")
+                } else {
+                    update(item.id, laneID: item.laneID) {
+                        $0.delivery = .queued
+                        $0.statusNote = "Queued · \(laneName) is offline"
+                    }
                 }
                 setLaneOnline(laneID: item.laneID, online: false)
             } catch InstinctClientError.server(422) {
@@ -1613,7 +1636,6 @@ struct LaneThreads: View {
                     $0.delivery = .failed
                     $0.statusNote = item.inReplyTo == nil ? "This assistant does not support this attachment. Nothing was sent." : "This recipient can’t accept that reply. Nothing was sent."
                 }
-                recoverFailedSend(item)
             } catch {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
@@ -1704,6 +1726,11 @@ struct LaneThreads: View {
             }
         }
         if turn.state == "pending" || turn.state == "replied" {
+            if ForegroundChatSendDecision.effect(confirmation: .accepted,
+                                                 ownsComposer: ownsForegroundComposer(existing, origin: expectedOrigin)) == .dismiss {
+                foregroundSubmission = nil
+                composerFocused = false
+            }
             for file in existing.files {
                 ThreadAttachmentStore.remove(file, scope: AttachmentScope(origin: expectedOrigin, laneID: laneID))
             }

@@ -928,4 +928,32 @@ extension ConversationUITests {
         XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
         XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
     }
+
+    func testIPhoneKeyboardDismissesOnlyAfterSuccessfulChatSend() {
+        for accepted in [true, false] {
+            let app = fixtureApp("populated", lanes: true, extraEnv: [
+                "MAIRON_UI_KEYBOARD_OUTCOME": accepted ? "accepted" : "not-sent",
+                "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString
+            ])
+            openTab(app, "Chat")
+            let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+            let message = accepted ? "Synthetic successful keyboard send" : "Synthetic unsent draft"
+            XCTAssertTrue(input.waitForExistence(timeout: 8))
+            input.tap(); input.typeText(message)
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 7))
+            app.buttons["lane-send"].tap()
+            if accepted {
+                XCTAssertTrue(app.staticTexts[message].waitForExistence(timeout: 7))
+                let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
+                XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+            } else {
+                XCTAssertTrue(app.staticTexts["Fixture: Nothing was sent."].waitForExistence(timeout: 7))
+                XCTAssertTrue(keyboard.exists)
+                XCTAssertEqual(input.value as? String, message)
+                XCTAssertFalse(app.staticTexts[message].exists)
+            }
+            app.terminate()
+        }
+    }
 }

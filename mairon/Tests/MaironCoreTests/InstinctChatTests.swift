@@ -513,4 +513,12 @@ extension InstinctChatTests {
         XCTAssertEqual(after.dropLast(), before.dropLast())
         print("Swift synthetic actual relay: \(pages) chunks, \(bytes) encoded bytes, final marker after removal, stale cursor rejected.")
     }
+
+    func testForegroundSendKeyboardPolicyRequiresAcknowledgementAndCurrentComposer() {
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .accepted, ownsComposer: true), .dismiss)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: true), .restore)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .uncertain, ownsComposer: true), .unchanged)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .accepted, ownsComposer: false), .unchanged)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: false), .unchanged)
+    }
 }

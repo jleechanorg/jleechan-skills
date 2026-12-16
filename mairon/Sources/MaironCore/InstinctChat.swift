@@ -696,3 +696,18 @@ public struct InstinctChatClient: Sendable {
         return request
     }
 }
+
+/// The composer reacts only to an acknowledged outcome for its unchanged submission.
+public enum ForegroundChatSendDecision {
+    public enum Confirmation { case accepted, notSent, uncertain }
+    public enum Effect: Equatable { case dismiss, restore, unchanged }
+
+    public static func effect(confirmation: Confirmation, ownsComposer: Bool) -> Effect {
+        guard ownsComposer else { return .unchanged }
+        switch confirmation {
+        case .accepted: return .dismiss
+        case .notSent: return .restore
+        case .uncertain: return .unchanged
+        }
+    }
+}
