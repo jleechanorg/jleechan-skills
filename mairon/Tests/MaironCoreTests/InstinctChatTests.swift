@@ -415,3 +415,69 @@ extension InstinctChatTests {
         XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).last?.entry.parentKind, .answer)
     }
 }
+
+extension InstinctChatTests {
+    /// Opt-in integration; only the disposable relay created by the edge harness is used.
+    func testSyntheticLoopbackLargeSavedHistoryAndFinalRemoval() async throws {
+        guard let rawPort = ProcessInfo.processInfo.environment["MAIRON_APP_HISTORY_FIXTURE_PORT"],
+              let port = UInt16(rawPort), port > 1024,
+              let endpoint = URL(string: "http://127.0.0.1:\(port)/v1/chat")
+        else { throw XCTSkip("Requires the private synthetic app-history relay harness") }
+        struct Wire {
+            let endpoint: URL
+            func post(_ body: [String: String]) async throws -> (Data, Int) {
+                var request = URLRequest(url: endpoint, timeoutInterval: 20)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue("Bearer test-token-that-is-at-least-thirty-two-characters", forHTTPHeaderField: "Authorization")
+                request.httpBody = try JSONEncoder().encode(body)
+                let (data, result) = try await URLSession.shared.data(for: request)
+                guard let response = result as? HTTPURLResponse, response.url == endpoint else { throw URLError(.badServerResponse) }
+                return (data, response.statusCode)
+            }
+        }
+        let wire = Wire(endpoint: endpoint)
+        let (lanesData, lanesStatus) = try await wire.post(["op": "lanes"])
+        XCTAssertEqual(lanesStatus, 200)
+        let lane = try XCTUnwrap(try InstinctChatClient.decodeLanes(lanesData).first(where: { $0.id == "instinct" }))
+        let revision = try XCTUnwrap(lane.revision)
+        let base = ["lane": "instinct", "revision": revision, "op": "app_history"]
+        func recover() async throws -> ([SavedHistoryEntry], Int, Int, String?) {
+            var assembly = SavedHistoryAssembly(revision: revision), cursor: String?, first: String?
+            var total = 0, pages = 0
+            repeat {
+                var request = base
+                if let cursor { request["cursor"] = cursor }
+                let (data, status) = try await wire.post(request)
+                XCTAssertEqual(status, 200)
+                XCTAssertLessThanOrEqual(data.count, 1536 * 1024)
+                let page = try JSONDecoder().decode(SavedHistoryPage.self, from: data)
+                cursor = try assembly.add(page)
+                if pages == 0 { first = cursor }
+                pages += 1; total += data.count
+            } while cursor != nil
+            return (try XCTUnwrap(assembly.complete), total, pages, first)
+        }
+        let (before, bytes, pages, first) = try await recover()
+        XCTAssertGreaterThan(bytes, 4 * 1024 * 1024)
+        XCTAssertGreaterThan(pages, 2)
+        let final = try XCTUnwrap(before.last)
+        XCTAssertTrue(final.text?.hasPrefix("Must not appear after cancellation") == true)
+        var remove = base
+        remove["op"] = "app_remove"; remove["id"] = final.id.uuidString.lowercased()
+        let (removal, removedStatus) = try await wire.post(remove)
+        XCTAssertEqual(removedStatus, 200)
+        XCTAssertEqual(try JSONDecoder().decode(SavedHistoryReceipt.self, from: removal).state, "removed")
+        var stale = base; stale["cursor"] = try XCTUnwrap(first)
+        let (_, staleStatus) = try await wire.post(stale)
+        XCTAssertEqual(staleStatus, 409)
+        let (after, _, _, _) = try await recover()
+        XCTAssertEqual(before.count, after.count)
+        XCTAssertEqual(after.last?.id, final.id)
+        XCTAssertEqual(after.last?.state, .removed)
+        XCTAssertNil(after.last?.text)
+        XCTAssertNil(after.last?.answer)
+        XCTAssertEqual(after.dropLast(), before.dropLast())
+        print("Swift synthetic actual relay: \(pages) chunks, \(bytes) encoded bytes, final marker after removal, stale cursor rejected.")
+    }
+}
