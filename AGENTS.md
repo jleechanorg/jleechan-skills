@@ -68,7 +68,9 @@ Use one writer for the Mac's private install ledger at `~/.local/state/mairon-na
 - **Mac** — rebuild the desktop web assets, then run `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it. Keep the install pending until the replacement is in the installed location and verified.
 - **iPhone** — build and sign for the owner's already-paired iPhone and install in place with `xcrun devicectl`. Match the install receipt to fresh app inventory on that device. Do not drive the phone UI, launch the app or take screenshots on the phone.
 
-Record the full source SHA, version, build number and verified outcome separately for each platform. A staged bundle, simulator result or preview with local changes cannot satisfy an exact main install. If a host or device is unavailable, report the pending work and complete what is possible on the other target. Check for pending work and skip verified installs per platform. Report historical gaps without rolling a device back.
+Record the full source SHA, version, build number and verified outcome separately for each platform. A staged bundle, simulator result or preview with local changes cannot satisfy an exact main install. If a host or device is unavailable, report the pending work and complete what is possible on the other target.
+
+Before skipping an install as current, compare the installed Mac bundle or fresh iPhone inventory with that platform's receipt for the target SHA. Require the same app, version and build number. A later replacement invalidates the previous current status. Report the actual build and any pending work or historical gaps without rolling a device back.
 
 This grant does not cover:
 
