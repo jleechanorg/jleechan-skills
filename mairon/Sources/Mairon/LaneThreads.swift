@@ -205,6 +205,9 @@ struct LaneThreads: View {
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
+    @State private var readerAnchor = ReaderAnchor()
+    @State private var ownSendTick = 0
+    @State private var restoreTick = 0
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
@@ -280,6 +283,10 @@ struct LaneThreads: View {
         #if MAIRON_UI_TEST_FIXTURES
         if fixture == "relay-recovers" {
             let relay = UIFixtureRecoveringThread()
+            return { try await relay.serve($0) }
+        }
+        if fixture == "scroll-away" {
+            let relay = UIFixtureScrollThread()
             return { try await relay.serve($0) }
         }
         if fixture == "relay-downgrade" {
@@ -580,6 +587,7 @@ struct LaneThreads: View {
         "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.count)"
     }
 
+
     private var threadSyncKey: String {
         "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
     }
@@ -654,6 +662,10 @@ struct LaneThreads: View {
                 onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
             )
             .environment(\.openURL, linkOpener)
+            .background(GeometryReader { geometry in
+                Color.clear.preference(key: ReaderRowFramesKey.self,
+                                       value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
+            })
             .id(item.guid)
         }
         let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
@@ -696,6 +708,15 @@ struct LaneThreads: View {
             .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
     }
 
+    #if MAIRON_UI_TEST_FIXTURES
+    /// UI-test readback only: records which synthetic first/last rows the store has committed.
+    private static func markAppliedForUITest(_ store: ThreadStore) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty else { return }
+        if let last = store.items.last?.guid { FileManager.default.createFile(atPath: dir + "/applied-last-\(last)", contents: Data()) }
+        if let first = store.items.first?.guid { FileManager.default.createFile(atPath: dir + "/applied-first-\(first)", contents: Data()) }
+    }
+    #endif
+
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
         next.apply(page, kind: kind)
@@ -703,6 +724,9 @@ struct LaneThreads: View {
         guard next != threadStore else { return }
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+        #if MAIRON_UI_TEST_FIXTURES
+        Self.markAppliedForUITest(next)
+        #endif
         if let original = messagesByLane["instinct"] {
             var changed = false
             let retained = original.compactMap { message -> LaneMessage? in
@@ -825,13 +849,27 @@ struct LaneThreads: View {
         threadLoadingEarlier = true
         threadNotice = nil
         let expectedOrigin = origin
+        let expectedLane = selectedLaneID
+        readerAnchor.remember()
+        let token = readerAnchor.generation
+        let anchorGuid = readerAnchor.pendingGuid
         Task {
             defer { threadLoadingEarlier = false }
             do {
                 let page = try await fetch(request)
-                guard origin == expectedOrigin else { return }
+                // Page acceptance is unchanged: the page is applied whenever the origin still matches.
+                guard origin == expectedOrigin else { readerAnchor.invalidate(); return }
+                // Live pre/post state around this one application: the old head must survive the same store
+                // and a different row must now be first. A restarted store or an unrelated head change fails this.
+                let headNow = threadStore.items.first?.guid
                 applyThread(page, kind: .before)
+                if selectedLaneID == expectedLane, readerAnchor.generation == token,
+                   let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow,
+                   threadStore.contains(guid: anchorGuid ?? "") {
+                    restoreTick += 1
+                } else { readerAnchor.invalidate() }
             } catch {
+                readerAnchor.invalidate()
                 guard origin == expectedOrigin else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
@@ -901,20 +939,55 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
+            .coordinateSpace(name: "transcript-scroll")
+            .onPreferenceChange(ReaderRowFramesKey.self) { readerAnchor.frames = $0 }
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { readerAnchor.viewportHeight = geometry.size.height }
+                    .onChange(of: geometry.size.height) { _, height in readerAnchor.viewportHeight = height }
+            })
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in readerAnchor.invalidate() }.onEnded { gesture in
                 let delta = gesture.translation
                 if composerFocused && delta.height > 64 && delta.height > abs(delta.width) {
                     composerFocused = false
                 }
             })
-            .onChange(of: transcriptTail) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("lane-bottom", anchor: .bottom)
+            // Only the reader's own send (an explicit event, not a change in the local fallback list) and a lane
+            // switch go to the bottom. A row arriving from elsewhere leaves the view alone:
+            // defaultScrollAnchor(.bottom) keeps a reader who is at the bottom there.
+            .onChange(of: selectedLaneID) { _, _ in
+                readerAnchor.invalidate()
+                scrollToTranscriptBottom(proxy)
+            }
+            .onChange(of: origin) { _, _ in readerAnchor.invalidate() }
+            .onDisappear { readerAnchor.invalidate() }
+            .onChange(of: ownSendTick) { _, _ in
+                readerAnchor.invalidate()
+                scrollToTranscriptBottom(proxy)
+            }
+            // Restore the reading position only for one exact successful older-page prepend that the reader
+            // has not interacted with since it was requested.
+            .onChange(of: restoreTick) { _, _ in
+                guard let pending = readerAnchor.takePending() else { return }
+                let room = readerAnchor.viewportHeight - pending.height
+                let unit = room > 1 ? min(max(pending.minY / room, 0), 1) : 0
+                DispatchQueue.main.async {
+                    // One-shot ownership: any drag, send, lane/origin change, view disappearance or newer
+                    // capture bumped the generation after this restore was scheduled.
+                    guard readerAnchor.generation == pending.generation else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(pending.guid, anchor: UnitPoint(x: 0.5, y: unit)) }
                 }
             }
+        }
+    }
+
+    private func scrollToTranscriptBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo("lane-bottom", anchor: .bottom)
         }
     }
 
@@ -1506,6 +1579,12 @@ struct LaneThreads: View {
         selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
+        ownSendTick += 1
+        #if MAIRON_UI_TEST_FIXTURES
+        if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
+            FileManager.default.createFile(atPath: dir + "/local-turn-id", contents: Data(message.id.uuidString.utf8))
+        }
+        #endif
         persistMessages()
         #if MAIRON_UI_TEST_FIXTURES
         if Self.uiFixtureLanes != nil, let outcome = ProcessInfo.processInfo.environment["MAIRON_UI_KEYBOARD_OUTCOME"] {
@@ -1921,6 +2000,60 @@ private actor UIFixtureRecoveringThread {
         }
     }
 }
+
+/// UI-test only: synthetic rows m101...m120, then one forward row per release file the XCUITest writes.
+private actor UIFixtureScrollThread {
+    private var forwardRequests = 0
+    private let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] ?? ""
+    private let base = 1_700_100_000_000
+    private let epoch = "scroll-fixture"
+    private let holdBefore = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] == "1"
+    private let tallOldest = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TALL_OLDEST"] == "1"
+    private let promoteLocal = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] == "1"
+
+    private func row(_ n: Int) -> ThreadItem {
+        let filler = (n == 101 && tallOldest)
+            ? " " + Array(repeating: "tall synthetic filler line for the oldest row.", count: 60).joined(separator: " ")
+            : ""
+        return ThreadItem(guid: "m\(n)", ts: base + n * 1000, fromMe: n % 2 == 0,
+                          text: "Synthetic row m\(n)" + filler)
+    }
+
+    func serve(_ request: ThreadRequest) async throws -> ThreadPage {
+        switch request.kind {
+        case .newest, .anchor:
+            return ThreadPage(items: (101...120).map(row), nextAfter: "v3:20:0000000000000000",
+                              prevBefore: "v3:10:0000000000000000", hasEarlier: true, epoch: epoch)
+        case .before:
+            // Overlaps the existing oldest row m101 with identical content on purpose.
+            while holdBefore && !dir.isEmpty && !FileManager.default.fileExists(atPath: dir + "/release-before") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return ThreadPage(items: (91...101).map(row), hasEarlier: false, epoch: epoch)
+        case .after:
+            forwardRequests += 1
+            let n = forwardRequests
+            guard n <= 2, !dir.isEmpty else {
+                try await Task.sleep(for: .seconds(2))
+                return ThreadPage(items: [], nextAfter: "v3:\(20 + 2):0000000000000000", epoch: epoch)
+            }
+            while !FileManager.default.fileExists(atPath: dir + "/release-\(n)") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            var item = row(120 + n)
+            if promoteLocal, n == 1,
+               let data = FileManager.default.contents(atPath: dir + "/local-turn-id"),
+               let id = String(data: data, encoding: .utf8) {
+                // The relay now holds the reader's own send under the same durable turn ID as the local fallback.
+                item = ThreadItem(guid: "m121", ts: base + 121_000, fromMe: true, text: "Synthetic own send probe",
+                                  origin: "mairon", turn: ThreadTurnRef(id: id, state: "replied"))
+            }
+            let page = ThreadPage(items: [item], nextAfter: "v3:\(20 + n):0000000000000000", epoch: epoch)
+            FileManager.default.createFile(atPath: dir + "/served-\(n)", contents: Data())
+            return page
+        }
+    }
+}
 #endif
 
 private extension View {
@@ -1930,6 +2063,38 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+/// Viewport bookkeeping for the Messages transcript. Not observed state: reading it never re-renders.
+private final class ReaderAnchor {
+    struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let generation: Int }
+    var frames: [String: CGRect] = [:]
+    var viewportHeight: CGFloat = 0
+    /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
+    /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
+    private(set) var generation = 0
+    private var pending: Pending?
+    var pendingGuid: String? { pending?.guid }
+
+    /// Anchor on the topmost row that is fully inside the viewport and shorter than it, so the restore never
+    /// has to place a clipped or taller-than-viewport row. If no row qualifies, there is no anchor and the
+    /// transcript is left alone.
+    func remember() {
+        generation += 1
+        let usable = frames.filter { $0.value.minY >= 0 && $0.value.maxY <= viewportHeight && $0.value.height < viewportHeight }
+        guard let top = usable.min(by: { $0.value.minY < $1.value.minY }) else { pending = nil; return }
+        pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, generation: generation)
+    }
+
+    func invalidate() { generation += 1; pending = nil }
+    func takePending() -> Pending? { defer { pending = nil }; return pending }
+}
+
+private struct ReaderRowFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 

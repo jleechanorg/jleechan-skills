@@ -362,6 +362,235 @@ final class ConversationUITests: XCTestCase {
         snap("history-recovery-earlier")
     }
 
+    // MARK: scroll position while reading older history (synthetic fixture, no relay, no device)
+
+    private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false) -> (XCUIApplication, String) {
+        let dir = "/tmp/mairon-scroll-fixture-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "scroll-away"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_RELEASE_DIR"] = dir
+        if holdBefore { app.launchEnvironment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] = "1" }
+        if promoteLocal { app.launchEnvironment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] = "1" }
+        if tallOldest { app.launchEnvironment["MAIRON_UI_FIXTURE_TALL_OLDEST"] = "1" }
+        if ownSendFixture {
+            app.launchEnvironment["MAIRON_UI_KEYBOARD_OUTCOME"] = "accepted"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = UUID().uuidString
+        }
+        app.launch()
+        return (app, dir)
+    }
+
+    private func syntheticRow(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row \(id)")).firstMatch
+    }
+
+    private func waitForMarker(_ dir: String, _ name: String, timeout: TimeInterval = 15) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !FileManager.default.fileExists(atPath: dir + "/" + name) && Date() < deadline { usleep(100_000) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir + "/" + name), "app never committed \(name)")
+    }
+
+    /// Releases forward page n and waits until the app itself reports the row committed to its store.
+    private func release(_ dir: String, _ n: Int, app: XCUIApplication) {
+        FileManager.default.createFile(atPath: dir + "/release-\(n)", contents: Data())
+        waitForMarker(dir, "applied-last-m\(120 + n)")
+    }
+
+    /// Waits until an element's frame stops moving (three equal reads 150ms apart).
+    private func settledMinY(_ element: XCUIElement) -> CGFloat {
+        var last = element.frame.minY, stable = 0, reads = 0
+        while stable < 3 && reads < 40 {
+            usleep(150_000); reads += 1
+            let now = element.frame.minY
+            stable = abs(now - last) < 0.5 ? stable + 1 : 0
+            last = now
+        }
+        return last
+    }
+
+    func testScrollAwayFromBottomKeepsReadingAnchorWhenNewRowArrives() {
+        let (app, dir) = scrollFixtureApp()
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let anchor = syntheticRow(app, "m104")
+        var swipes = 0
+        while !(anchor.exists && anchor.isHittable) && swipes < 12 { app.swipeDown(velocity: .slow); swipes += 1 }
+        XCTAssertTrue(anchor.exists && anchor.isHittable, "could not scroll m104 into view")
+        let before = settledMinY(anchor)
+        snap("scroll-away-before")
+        release(dir, 1, app: app)
+        let after = settledMinY(anchor)
+        snap("scroll-away-after")
+        XCTAssertTrue(anchor.exists, "reading anchor m104 left the screen when a new row arrived")
+        XCTAssertEqual(after, before, accuracy: 44, "view jumped away from the reading anchor")
+        // The new row must still be reachable exactly once at the bottom.
+        var down = 0
+        while !syntheticRow(app, "m121").exists && down < 30 { app.swipeUp(); down += 1 }
+        XCTAssertTrue(syntheticRow(app, "m121").exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row m121")).count, 1)
+    }
+
+    func testLoadEarlierKeepsReadingAnchorAndShowsOverlapOnce() {
+        let (app, dir) = scrollFixtureApp()
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !(earlier.exists && earlier.isHittable) && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.exists && earlier.isHittable)
+        let top = syntheticRow(app, "m101")
+        XCTAssertTrue(top.waitForExistence(timeout: 5))
+        let before = settledMinY(top)
+        earlier.tap()
+        waitForMarker(dir, "applied-first-m91")
+        let after = settledMinY(top)
+        snap("load-earlier-after")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row m101")).count, 1,
+                       "overlap row m101 duplicated")
+        XCTAssertTrue(top.exists, "previously visible oldest row m101 left the screen after prepend")
+        XCTAssertEqual(after, before, accuracy: 44, "prepend moved the reading position")
+        // Earlier rows are reachable by ordinary navigation.
+        var up = 0
+        while !syntheticRow(app, "m95").exists && up < 20 { app.swipeDown(); up += 1 }
+        XCTAssertTrue(syntheticRow(app, "m95").exists, "earlier rows not reachable")
+    }
+
+    /// A reader who drags after asking for earlier rows must not be pulled back to the position captured at the tap.
+    func testReaderDragAfterLoadEarlierTapIsNotOverriddenByRestore() {
+        let (app, dir) = scrollFixtureApp(holdBefore: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !(earlier.exists && earlier.isHittable) && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.exists && earlier.isHittable)
+        let top = syntheticRow(app, "m101")
+        XCTAssertTrue(top.waitForExistence(timeout: 5))
+        let captured = settledMinY(top)
+        earlier.tap()                       // request is held by the fixture; anchor captured now
+        app.swipeUp(velocity: .slow)        // the reader moves while the request is pending
+        let afterDrag = settledMinY(top)
+        XCTAssertGreaterThan(abs(afterDrag - captured), 100, "the drag must actually move the view")
+        FileManager.default.createFile(atPath: dir + "/release-before", contents: Data())
+        waitForMarker(dir, "applied-first-m91")
+        sleep(1)
+        let final = settledMinY(top)
+        snap("drag-after-tap-final")
+        // A restore would put m101 back at its captured position; the reader's own move must win.
+        XCTAssertGreaterThan(abs(final - captured), 44,
+                             "restore overrode the reader: m101 captured=\(captured) afterDrag=\(afterDrag) final=\(final)")
+    }
+
+    /// A send while an older page is still held invalidates the pending restore: the reader stays at the bottom.
+    func testOwnSendWhileEarlierPageHeldIsNotPulledBackByRestore() {
+        let (app, dir) = scrollFixtureApp(ownSendFixture: true, holdBefore: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !(earlier.exists && earlier.isHittable) && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.exists && earlier.isHittable)
+        earlier.tap()
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap(); input.typeText("Synthetic held send probe")
+        app.buttons["lane-send"].tap()
+        let sent = app.staticTexts["Synthetic held send probe"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertTrue(sent.isHittable, "own send must be at the bottom before the held page arrives")
+        FileManager.default.createFile(atPath: dir + "/release-before", contents: Data())
+        waitForMarker(dir, "applied-first-m91")
+        sleep(1)
+        XCTAssertTrue(sent.isHittable, "a stale restore pulled the reader away from their own send")
+        snap("held-send-final")
+    }
+
+    /// A relay row with the same durable turn ID replaces the local fallback while the reader is parked above the bottom.
+    func testLocalFallbackPromotedByRelayWhileParkedDoesNotMoveReader() {
+        let (app, dir) = scrollFixtureApp(ownSendFixture: true, promoteLocal: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap(); input.typeText("Synthetic own send probe")
+        app.buttons["lane-send"].tap()
+        let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic own send probe"))
+        XCTAssertTrue(sent.firstMatch.waitForExistence(timeout: 8))
+        waitForMarker(dir, "local-turn-id")
+        // Park above the bottom, then let the relay promote the local fallback.
+        let anchor = syntheticRow(app, "m104")
+        var swipes = 0
+        while !(anchor.exists && anchor.isHittable) && swipes < 20 { app.swipeDown(velocity: .slow); swipes += 1 }
+        XCTAssertTrue(anchor.exists && anchor.isHittable, "could not park at m104")
+        let before = settledMinY(anchor)
+        release(dir, 1, app: app)
+        let after = settledMinY(anchor)
+        snap("promote-local-parked")
+        XCTAssertTrue(anchor.exists)
+        XCTAssertEqual(after, before, accuracy: 44, "relay promotion of the local fallback moved the parked reader")
+        // And the send is shown exactly once at the bottom.
+        var down = 0
+        while !sent.firstMatch.isHittable && down < 30 { app.swipeUp(); down += 1 }
+        XCTAssertEqual(sent.count, 1, "promoted send must not be duplicated")
+    }
+
+    /// The oldest row is taller than the viewport: there is no safe anchor, so the view must be left alone.
+    func testTallOldestRowHasNoAnchorAndEarlierRowsStillLoad() {
+        let (app, dir) = scrollFixtureApp(tallOldest: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !(earlier.exists && earlier.isHittable) && swipes < 40 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.exists && earlier.isHittable)
+        earlier.tap()
+        waitForMarker(dir, "applied-first-m91")
+        sleep(1)
+        var up = 0
+        while !syntheticRow(app, "m95").exists && up < 30 { app.swipeDown(); up += 1 }
+        XCTAssertTrue(syntheticRow(app, "m95").exists, "earlier rows must remain reachable")
+        let tall = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic row m101")).count
+        XCTAssertEqual(tall, 1, "overlap row m101 must appear once")
+        snap("tall-oldest")
+    }
+
+    func testOwnSendFromParkedPositionGoesToBottom() {
+        let (app, _) = scrollFixtureApp(ownSendFixture: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let anchor = syntheticRow(app, "m104")
+        var swipes = 0
+        while !(anchor.exists && anchor.isHittable) && swipes < 12 { app.swipeDown(velocity: .slow); swipes += 1 }
+        XCTAssertTrue(anchor.exists && anchor.isHittable)
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap(); input.typeText("Synthetic own send probe")
+        app.buttons["lane-send"].tap()
+        let sent = app.staticTexts["Synthetic own send probe"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertTrue(sent.isHittable, "the reader's own send must be brought into view")
+        snap("own-send-bottom")
+    }
+
+    func testFollowsBottomWhenReaderIsAlreadyThere() {
+        let (app, dir) = scrollFixtureApp()
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        release(dir, 1, app: app)
+        XCTAssertTrue(syntheticRow(app, "m121").waitForExistence(timeout: 5))
+        XCTAssertTrue(syntheticRow(app, "m121").isHittable, "m121 not visible at bottom")
+        release(dir, 2, app: app)
+        XCTAssertTrue(syntheticRow(app, "m122").waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(syntheticRow(app, "m122").isHittable, "reader at the bottom was not carried to m122")
+        snap("follow-bottom")
+    }
+
     func testInstinctThreadShowsMessagesSentOutsideMaironAndPagesEarlier() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")
