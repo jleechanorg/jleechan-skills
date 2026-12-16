@@ -105,12 +105,13 @@ struct ThreadItemRow: View {
         }
     }
 
-    /// Thread timestamps are relay-emitted unix milliseconds; an hour-old pending
-    /// turn is reported with its age instead of a bare "Sent".
+    /// Thread timestamps are relay-emitted unix milliseconds. Mac acceptance is
+    /// not confirmed delivery, so an hour-old pending turn is reported with its
+    /// age instead of a bare "Sent".
     private var pendingLabel: String {
         let ageSeconds = Date().timeIntervalSince1970 - Double(item.ts) / 1000
-        guard ageSeconds >= 3600 else { return "Sent · awaiting reply" }
-        return "Sent · awaiting reply · \(Int(ageSeconds / 3600))h, no reply yet"
+        guard ageSeconds >= 3600 else { return "Accepted · awaiting reply" }
+        return "Accepted · awaiting reply · \(Int(ageSeconds / 3600))h, no reply yet"
     }
 
     private static func symbol(_ reaction: ThreadReaction) -> String {

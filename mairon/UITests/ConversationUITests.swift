@@ -787,11 +787,17 @@ final class ConversationUITests: XCTestCase {
         input.tap()
         input.typeText("Disposable outgoing visibility fixture")
         app.buttons["lane-send"].tap()
-        step.tap()
-        step.tap()
+        var guardCount = 0
+        while !step.label.hasPrefix("Fixture stage 2 ·") && guardCount < 5 {
+            step.tap()
+            guardCount += 1
+        }
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
+                      "reached visible fixture stage, got \(step.label)")
         XCTAssertTrue(app.staticTexts["Not delivered"].waitForExistence(timeout: 5),
                       "a failed turn must say it was not delivered")
         step.tap()
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 3 ·"), "reached tombstone stage, got \(step.label)")
         XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists,
                       "correlated tombstone is shown")
         XCTAssertFalse(app.staticTexts["Not delivered"].exists,
@@ -815,11 +821,16 @@ final class ConversationUITests: XCTestCase {
         input.tap()
         input.typeText("Disposable outgoing visibility fixture")
         app.buttons["lane-send"].tap()
-        step.tap()
-        step.tap()
+        var taps = 0
+        while !step.label.hasPrefix("Fixture stage 2 ·") && taps < 5 {
+            step.tap()
+            taps += 1
+        }
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
+                      "reached visible fixture stage, got \(step.label)")
         let aged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no reply yet"))
         XCTAssertTrue(aged.firstMatch.waitForExistence(timeout: 5),
-                      "an old pending turn shows its age instead of a bare Sent")
+                      "an old pending turn shows its age instead of implying delivery")
     }
 
     func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
