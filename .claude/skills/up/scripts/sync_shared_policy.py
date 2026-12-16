@@ -245,6 +245,9 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     projections = {p.resolve(): text for p, text in (staged or {}).items()}
 
+    def available(path):
+        return path.is_file() or path.resolve() in projections
+
     def proposed(path):
         if projections and path.resolve() in projections:
             return projections[path.resolve()]
@@ -305,7 +308,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         return text
 
     generated = projection(CODEX_PATH, "Codex")
-    override = required(CODEX_OVERRIDE_PATH, "Main Codex") if CODEX_OVERRIDE_PATH.exists() else None
+    override = required(CODEX_OVERRIDE_PATH, "Main Codex") if available(CODEX_OVERRIDE_PATH) else None
     active = bool(override and override.strip())
     codex = override if active else generated
     if codex is not None:
@@ -313,7 +316,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if active and not has_pointer(codex):
             errors.append("Main Codex override lacks the shared policy pointer")
 
-    codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() else None
+    codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() or available(CODEXA_PATH) else None
     if codexa is not None:
         codexa = codexa.replace("\r\n", "\n").replace("\r", "\n")
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
@@ -354,16 +357,13 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         errors.append("Pi AGENTS.md must point directly to canonical SHARED.md")
 
     for name in ("AGENTS.md", "AGENTS.override.md", "agents.md"):
-        if (HOME / name).is_file():
+        if available(HOME / name):
             errors.append(f"home-level {name} is an ambient startup policy; reconcile it with the runtime owner")
 
     # Validate all consumers of proposed bytes, including symlink aliases.
     # Unrelated optional installations are still audited by the final check.
     def affected(paths):
         return staged is None or any(p.resolve() in projections for p in paths)
-
-    def available(path):
-        return path.is_file() or path.resolve() in projections
 
     cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true", proposed, projections)
     if (CURSOR_RULES_DIR.is_dir() or CURSOR_RULES_DIR.parent.is_dir()) and affected(p for p, _ in cursor_files):

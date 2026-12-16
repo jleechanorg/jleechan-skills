@@ -903,6 +903,23 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_bootstrap_cannot_activate_a_dangling_home_alias(self):
+        for name in ("AGENTS.md", "AGENTS.override.md", "agents.md"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as home:
+                root = Path(home)
+                guide = root / ".codex/AGENTS.md"
+                alias = root / name
+                alias.symlink_to(guide)
+                env = dict(self.env, HOME=home, CODEX_HOME=str(guide.parent),
+                           CLAUDE_HOME=str(root / ".claude"))
+                result = _run(self.bootstrap, env, str(REPO_ROOT))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(alias.is_symlink())
+                self.assertFalse(alias.exists())
+                self.assertFalse(guide.exists())
+                self.assertFalse((root / ".claude/SHARED.md").exists())
+                self.assertFalse((root / ".gemini/GEMINI.md").exists())
+
     def test_new_guide_cannot_become_a_rule_through_a_linked_directory(self):
         rules = self.claude / "rules"
         rules.mkdir(parents=True)
