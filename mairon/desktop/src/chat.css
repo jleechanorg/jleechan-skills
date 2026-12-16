@@ -911,4 +911,11 @@
 .app-history p, .app-history__target { overflow-wrap: anywhere; white-space: pre-wrap; }
 .app-history form { display: grid; gap: .35rem; }
 .app-history textarea { width: 100%; min-height: 3rem; box-sizing: border-box; }
+.app-history__reply-menu {
+  position: fixed; z-index: 30; width: 6.5rem; padding: .25rem;
+  border: 1px solid #91aaa3; border-radius: .45rem;
+  background: #f4faf8; color: #103f36; box-shadow: 0 .125rem .5rem #0003;
+}
+.app-history__reply-menu button { width: 100%; text-align: start; }
+.app-history__reply-menu button:is(:hover, :focus-visible) { background: #e2edeb; }
 .app-history__confirm { border: 1px solid #91aaa3; padding: .6rem; border-radius: .45rem; }

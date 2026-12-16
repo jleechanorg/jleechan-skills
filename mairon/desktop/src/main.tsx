@@ -39,6 +39,9 @@ import {
   type Attachment,
 } from "./model";
 import type { CmuxWorkspace, CmuxWorkspaceSnapshot } from "./api";
+import { DesktopAttentionRuntime, attentionDecisionKey } from "./attentionRuntime.ts";
+import type { AttentionContext, AttentionSnapshot, AttentionUpdate, ChatAttentionContext } from "./attentionRuntime.ts";
+import { attentionGeneration, nativeOpenMessage, nativePermissionEvent, sendNativeAttention } from "./nativeAttention.ts";
 import Chat from "./Chat";
 import "./style.css";
 
@@ -326,6 +329,26 @@ function App() {
   const [page, go] = useState<Page>(nav[0].name),
     [selected, select] = useState<Display>(),
     [brief, catchUp] = useState(false);
+  const attentionGenerationRef = useRef<string>("");
+  if (!attentionGenerationRef.current) attentionGenerationRef.current = attentionGeneration();
+  const attentionRuntimeRef = useRef<DesktopAttentionRuntime | null>(null);
+  if (!attentionRuntimeRef.current) {
+    attentionRuntimeRef.current = new DesktopAttentionRuntime({
+      storage: localStorage,
+      generation: attentionGenerationRef.current,
+      scope: "",
+      sendNative: sendNativeAttention,
+    });
+  }
+  const [attentionSnapshot, setAttentionSnapshot] = useState<AttentionSnapshot>(
+    () => attentionRuntimeRef.current!.snapshot(),
+  );
+  const [attentionContext, setAttentionContext] = useState<AttentionContext>({scope: "", available: false, routes: [], decisions: []});
+  const attentionContextRef = useRef(attentionContext);
+  const refreshedAttentionScopes = useRef(new Set<string>());
+  const decisionKeys = useRef<string[]>([]);
+  const [attentionRoute, setAttentionRoute] = useState("");
+  const pendingAttentionOpen = useRef<{id: string; scope: string} | null>(null);
   const [data, set] = useState<Snapshot>({
       cards: [],
       history: [],
@@ -342,6 +365,7 @@ function App() {
   const [jobState, setJobState] = useState<"loading" | "ready" | "stale" | "offline">("loading");
   const hasJobSnapshot = useRef(false);
   const [cardState, setCardState] = useState<"loading" | "ready" | "partial" | "stale" | "offline">("loading");
+  const [cardSnapshotScope, setCardSnapshotScope] = useState("");
   const hasCardSnapshot = useRef(false);
   const [sync, setSync] = useState(false),
     [err, warn] = useState(""),
@@ -365,8 +389,47 @@ function App() {
   } | null>(() =>
     JSON.parse(localStorage.getItem("mairon.pendingWork") || "null"),
   );
+  function attentionContextFromChat(context: ChatAttentionContext) {
+    const runtime = attentionRuntimeRef.current!;
+    const previous = attentionContextRef.current;
+    // An empty failed startup response cannot prove the previous pairing was revoked.
+    // Keep its last confirmed count until an authoritative destination list arrives.
+    const nextContext = !context.available && !context.scope && previous.scope
+      ? {...context, scope: previous.scope, routes: []}
+      : context;
+    const scopeChanged = nextContext.scope !== previous.scope;
+    const availabilityChanged = nextContext.available !== previous.available;
+    if (scopeChanged) {
+      decisionKeys.current = [];
+      setCardSnapshotScope("");
+      if (nextContext.scope) runtime.setScope(nextContext.scope);
+      else runtime.clearBinding();
+    }
+    const next = {...nextContext, decisions: decisionKeys.current};
+    attentionContextRef.current = next;
+    setAttentionContext(next);
+    setAttentionSnapshot(runtime.snapshot());
+    if (scopeChanged || availabilityChanged) runtime.synchronize();
+    if (next.scope && next.available && scopeChanged && !refreshedAttentionScopes.current.has(next.scope)) {
+      refreshedAttentionScopes.current.add(next.scope);
+      void refresh();
+    }
+    if (next.scope && next.available) queueMicrotask(drainPendingAttentionOpen);
+  }
+  function attentionRepliesFromChat(update: AttentionUpdate) {
+    const context = attentionContextRef.current;
+    const runtime = attentionRuntimeRef.current!;
+    if (update.scope !== context.scope || !context.available) return;
+    const replies = update.replies?.filter((reply) => context.routes.includes(reply.route));
+    if (update.replies?.length && !replies?.length) return;
+    setAttentionSnapshot(runtime.apply({...update, ...(replies ? {replies} : {})}));
+  }
+  function setAttentionPreference(change: Partial<AttentionSnapshot["preferences"]>) {
+    setAttentionSnapshot(attentionRuntimeRef.current!.setPreferences(change));
+  }
   async function refresh() {
     const t = ++clock.current;
+    const attentionScopeAtStart = attentionContextRef.current.scope;
     const cmuxRequest = ++cmuxClock.current;
     setSync(true);
     const errors: string[] = [];
@@ -376,6 +439,7 @@ function App() {
           if (t === clock.current) {
             set(r);
             hasCardSnapshot.current = true;
+            setCardSnapshotScope(attentionScopeAtStart);
             setCardState(r.errors.length ? "partial" : "ready");
             errors.push(...r.errors);
           }
@@ -443,6 +507,30 @@ function App() {
     }, 45000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const scope = attentionContext.scope;
+    if (!scope) return;
+    const runtime = attentionRuntimeRef.current!;
+    const authoritative = cardSnapshotScope === scope && cardState === "ready" && data.errors.length === 0;
+    const decisions = authoritative
+      ? data.cards.map((card) => ({
+          workflow: card.workflow,
+          repository: card.repository,
+          number: card.number,
+          head: card.head,
+          actionable: requiresHumanDecision(card),
+        }))
+      : undefined;
+    decisionKeys.current = authoritative
+      ? decisions!.filter((decision) => decision.actionable).map(attentionDecisionKey)
+      : [];
+    setAttentionContext((current) => ({...current, decisions: decisionKeys.current}));
+    setAttentionSnapshot(runtime.apply(authoritative
+      ? {scope, decisionsSnapshot: decisions!}
+      : {scope, stale: true}));
+  }, [attentionContext.scope, cardSnapshotScope, cardState, data]);
+
   const pending = cardState === "ready" ? data.cards.filter(requiresHumanDecision) : [];
   const live = jobs.filter(active),
     queued = jobs.filter((j) => j.status === "queued"),
@@ -460,6 +548,67 @@ function App() {
     filter("");
     catchUp(false);
   }
+  function openAttention(id: string, scope: string) {
+    const runtime = attentionRuntimeRef.current!;
+    const context = attentionContextRef.current;
+    if (!context.available) {
+      pendingAttentionOpen.current = {id, scope};
+      return;
+    }
+    pendingAttentionOpen.current = null;
+    if (scope !== context.scope) {
+      report("This Mairon alert belongs to a previous connection. Refresh to check again.");
+      return;
+    }
+    const target = runtime.resolveNotification(id, {
+      scope: context.scope,
+      available: context.available,
+      routes: context.available ? context.routes : [],
+      decisions: decisionKeys.current,
+    });
+    if (!target) {
+      report("This Mairon alert is no longer current. Refresh to check again.");
+      return;
+    }
+    if (target.page === "Chat") {
+      setAttentionRoute(target.route);
+      navigate("Chat");
+      return;
+    }
+    const card = data.cards.find((item) => attentionDecisionKey({
+      workflow: item.workflow, repository: item.repository, number: item.number, head: item.head, actionable: true,
+    }) === target.key && requiresHumanDecision(item));
+    if (!card) {
+      report("This Mairon decision is no longer current. Refresh to check again.");
+      return;
+    }
+    go("Cards");
+    open(card);
+    catchUp(false);
+  }
+  function drainPendingAttentionOpen() {
+    const pending = pendingAttentionOpen.current;
+    if (pending && attentionContextRef.current.available) openAttention(pending.id, pending.scope);
+  }
+  useEffect(() => {
+    const permission = (event: Event) => {
+      const value = nativePermissionEvent(event, attentionGenerationRef.current, attentionRuntimeRef.current!.currentScope);
+      if (value) setAttentionSnapshot(attentionRuntimeRef.current!.setPermission(value));
+    };
+    const open = (event: Event) => {
+      const target = nativeOpenMessage(event, attentionGenerationRef.current);
+      if (target) openAttention(target.id, target.scope);
+    };
+    window.addEventListener("mairon-native-permission", permission);
+    window.addEventListener("mairon-native-open", open);
+    attentionRuntimeRef.current!.synchronize();
+    sendNativeAttention({version: 1, generation: attentionGenerationRef.current,
+      scope: attentionRuntimeRef.current!.currentScope, type: "ready"});
+    return () => {
+      window.removeEventListener("mairon-native-permission", permission);
+      window.removeEventListener("mairon-native-open", open);
+    };
+  }, [data, attentionContext, cardState]);
   async function submit() {
     const req = pinned || {
       id: crypto.randomUUID(),
@@ -798,10 +947,49 @@ function App() {
                 {name === "Cards" && pending.length > 0 && (
                   <em>{pending.length}</em>
                 )}
+                {name === "Chat" && attentionSnapshot.badge > 0 && (
+                  <em aria-label={`${attentionSnapshot.badge} unread replies and decisions`}>
+                    {attentionSnapshot.badge === 99 ? "99+" : attentionSnapshot.badge}
+                  </em>
+                )}
               </div>
             </button>
           ))}
         </nav>
+        <details className="attention-settings">
+          <summary>Attention settings</summary>
+          <label>
+            <input type="checkbox" checked={attentionSnapshot.preferences.dockBadge}
+              onChange={(event) => setAttentionPreference({dockBadge: event.currentTarget.checked})} />
+            Show Dock badge
+          </label>
+          <label>
+            <input type="checkbox" checked={attentionSnapshot.preferences.replyAlerts}
+              onChange={(event) => setAttentionPreference({replyAlerts: event.currentTarget.checked})} />
+            Reply alerts
+          </label>
+          <label>
+            <input type="checkbox" checked={attentionSnapshot.preferences.decisionAlerts}
+              onChange={(event) => setAttentionPreference({decisionAlerts: event.currentTarget.checked})} />
+            Decision alerts
+          </label>
+          <label>
+            <input type="checkbox" checked={attentionSnapshot.preferences.systemAlerts}
+              onChange={(event) => setAttentionPreference({systemAlerts: event.currentTarget.checked})} />
+            macOS alerts
+          </label>
+          <small>System alerts are optional. The in-app count remains available if macOS permission is denied.</small>
+          {attentionSnapshot.permission === "denied" && (
+            <button type="button" onClick={() => attentionRuntimeRef.current!.openSystemSettings()}>
+              Open macOS notification settings
+            </button>
+          )}
+          {attentionSnapshot.permission === "authorized" && attentionSnapshot.preferences.systemAlerts && (
+            <button type="button" onClick={() => attentionRuntimeRef.current!.testNotification()}>
+              Send test alert
+            </button>
+          )}
+        </details>
         <div className="railfoot">
           <span className={"dot " + (ok ? "online" : "")} />
           {sync ? "Updating…" : ok ? "Connected" : "Check connection"}
@@ -809,7 +997,9 @@ function App() {
       </aside>
       <main className="workspace">
         <div className="chatMount" hidden={page !== "Chat"}>
-          <Chat icon={icon.src} />
+          <Chat icon={icon.src} active={page === "Chat"} attentionRoute={attentionRoute}
+            onAttentionContext={attentionContextFromChat} onAttentionReplies={attentionRepliesFromChat}
+            onAttentionRouteConsumed={() => setAttentionRoute("")} />
         </div>
         {page !== "Chat" && (
           <div className="scroll">

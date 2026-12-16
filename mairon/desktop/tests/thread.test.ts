@@ -453,5 +453,39 @@ test("app history rejects an intervening deletion or superseded same-origin read
   }, () => current), AppHistoryChanged);
   const after = await collectAppHistory(rev, async () => ({...first, entries: [{...entry, text: undefined,
     answer: undefined, state: "removed"}], next: null}), () => true);
-  assert.equal(after[0].text, undefined);
+  assert.equal(after.entries[0].text, undefined);
+});
+
+test("app history reuses an unchanged snapshot and fetches changed or re-paired pages", async () => {
+  const { collectAppHistory } = await import("../src/appHistory.ts");
+  const entry = (id: string, text: string) => ({id, accepted_at: 1, parent_id: null, parent_kind: null,
+    state: "accepted" as const, text, answer: null});
+  const rev = "test-revision";
+  const page1 = {revision: rev, snapshot: "same", entries: [entry("00000000-0000-0000-0000-000000000001", "one")],
+    next: "cursor-1"};
+  const page2 = {...page1, entries: [entry("00000000-0000-0000-0000-000000000002", "two")], next: null};
+  let calls = 0;
+  const original = await collectAppHistory(rev, async (cursor) => { calls++; return cursor ? page2 : page1; }, () => true);
+  assert.equal(calls, 2);
+  calls = 0;
+  const unchanged = await collectAppHistory(rev, async () => { calls++; return page1; }, () => true, original);
+  assert.equal(calls, 1);
+  assert.equal(unchanged, original);
+
+  const changed1 = {...page1, snapshot: "changed", entries: [entry("00000000-0000-0000-0000-000000000001", "updated")]};
+  const changed2 = {...page2, snapshot: "changed"};
+  calls = 0;
+  const changed = await collectAppHistory(rev, async (cursor) => { calls++; return cursor ? changed2 : changed1; },
+    () => true, original);
+  assert.equal(calls, 2);
+  assert.equal(changed.entries[0].text, "updated");
+
+  const otherRevision = "re-paired-revision";
+  const paired1 = {...page1, revision: otherRevision};
+  const paired2 = {...page2, revision: otherRevision};
+  calls = 0;
+  const paired = await collectAppHistory(otherRevision, async (cursor) => { calls++; return cursor ? paired2 : paired1; },
+    () => true, original);
+  assert.equal(calls, 2);
+  assert.equal(paired.revision, otherRevision);
 });

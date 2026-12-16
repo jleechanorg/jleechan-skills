@@ -57,6 +57,8 @@ import {
 } from "./chatState";
 import "./chat.css";
 import {AppConversation} from "./AppConversation";
+import type {AttentionUpdate, ChatAttentionContext} from "./attentionRuntime.ts";
+import type {Reply as AttentionReply} from "./attention.ts";
 
 type Lane = {
   revision?: string;
@@ -82,11 +84,22 @@ type TurnResponse = {
   message_id?: string;
   reply_id?: string;
   reply_to?: ChatReplyTarget;
+  revision?: string;
 };
 type AttachmentInput = { kind: string; name: string; data: string };
 type DeliveryError = Error & { notSent?: boolean };
 type Upload = { file: File; preview?: string };
 type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
+type AttentionCallbacks = {
+  active?: boolean;
+  attentionRoute?: string;
+  onAttentionContext?: (context: ChatAttentionContext) => void;
+  onAttentionReplies?: (update: AttentionUpdate) => void;
+  onAttentionRouteConsumed?: () => void;
+};
+const validLaneRevision = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
+const attentionRouteFor = (lane: Lane) => lane.revision!;
 
 function threadItemKey(item: ThreadItem): string {
   return item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid;
@@ -377,7 +390,8 @@ function formatTime(timestamp: number): string {
   }).format(timestamp);
 }
 
-export default function Chat({ icon }: { icon: string }) {
+export default function Chat({ icon, active = true, attentionRoute = "", onAttentionContext,
+  onAttentionReplies, onAttentionRouteConsumed }: {icon: string} & AttentionCallbacks) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const lanesRef = useRef(lanes);
   const [selectedLane, setSelectedLane] = useState("instinct");
@@ -413,6 +427,19 @@ export default function Chat({ icon }: { icon: string }) {
   const [threadRetry, setThreadRetry] = useState(0);
   const [threadRecovery, setThreadRecovery] = useState<"none" | "required" | "blocked">("none");
   const [threadRecoveryWake, setThreadRecoveryWake] = useState(0);
+  const historicalThreadGUIDs = useRef(new Set<string>());
+  const attentionContextCallback = useRef(onAttentionContext);
+  const attentionRepliesCallback = useRef(onAttentionReplies);
+  const attentionRouteConsumed = useRef(onAttentionRouteConsumed);
+  const attentionReadReceipts = useRef(new Set<string>());
+  const attentionActiveRef = useRef(active);
+  attentionActiveRef.current = active;
+  useEffect(() => { attentionContextCallback.current = onAttentionContext; }, [onAttentionContext]);
+  useEffect(() => { attentionRepliesCallback.current = onAttentionReplies; }, [onAttentionReplies]);
+  useEffect(() => { attentionRouteConsumed.current = onAttentionRouteConsumed; }, [onAttentionRouteConsumed]);
+  const markVisibleAttentionReplies = useCallback((scope: string, replies: AttentionReply[]) => {
+    attentionRepliesCallback.current?.({scope, replies});
+  }, []);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const loadingEarlierRef = useRef(false);
   const [earlierError, setEarlierError] = useState(false);
@@ -462,6 +489,13 @@ export default function Chat({ icon }: { icon: string }) {
   const revision = lane?.revision;
   const legacyThreadScope = useRef("legacy-instinct:" + newId()).current;
   const threadScope = revision ?? legacyThreadScope;
+  const attentionLanes = useMemo(
+    () => lanes.filter((item): item is Lane & {revision: string} => validLaneRevision(item.revision)),
+    [lanes],
+  );
+  const attentionRoutes = useMemo(() => [...new Set(attentionLanes.map(attentionRouteFor))].sort(), [attentionLanes]);
+  const attentionScope = attentionRoutes.length ? JSON.stringify(attentionRoutes) : "";
+  const attentionAvailable = relayReachable && !loadingLanes;
 
   const invalidateJump = useCallback(() => {
     threadIntentRef.current += 1;
@@ -597,6 +631,7 @@ export default function Chat({ icon }: { icon: string }) {
     () => (threadMode && threadVerified ? threadList(thread) : []),
     [thread, threadMode, threadVerified],
   );
+  const attentionThreadItems = useMemo(() => threadList(thread), [thread]);
   const scopedLaneTurns = threadMode ? turnsForRevision(laneTurns, revision) : laneTurns;
   const visibleTurns = threadMode
     ? uncoveredTurns(scopedLaneTurns, thread)
@@ -721,10 +756,17 @@ export default function Chat({ icon }: { icon: string }) {
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false, scrubOnlyStale = false) => {
     const parsed = parseThreadPage(page, mode);
-    if (parsed.reset) throw new Error("Thread reset recovery required before merge");
+    if (parsed.reset) {
+      attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
+      throw new Error("Thread reset recovery required before merge");
+    }
+    if (parsed.stale) attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
     const priorItems = Object.values(threadRef.current.items);
     const priorGUIDs = new Set(priorItems.map((item) => item.guid));
     const priorKeys = new Set(priorItems.map(threadItemKey));
+    if (!parsed.stale && mode === "before") {
+      for (const item of parsed.items) if (!priorGUIDs.has(item.guid)) historicalThreadGUIDs.current.add(item.guid);
+    }
     const arrivals = mode === "after" && !parsed.stale
       ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid) && !priorKeys.has(threadItemKey(item))).length
       : 0;
@@ -763,7 +805,30 @@ export default function Chat({ icon }: { icon: string }) {
       setUnseenThreadItems(unseenThreadItemsRef.current);
     }
     return { next, page: parsed, mode, saved, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
-  }, [threadScope]);
+  }, [attentionScope, threadScope]);
+
+  useEffect(() => {
+    const callback = attentionRepliesCallback.current;
+    if (!callback || !attentionScope) return;
+    if (!attentionAvailable || threadStale || !threadVerified || threadRecovery !== "none" ||
+        selectedLane !== THREAD_LANE || savedOpen) {
+      callback({scope: attentionScope, stale: true});
+      return;
+    }
+    const instinct = lanes.find((item) => item.id === THREAD_LANE && validLaneRevision(item.revision));
+    if (!instinct) return;
+    const route = attentionRouteFor(instinct);
+    const replies = attentionThreadItems.filter((item) => !item.from_me).map((item) => ({
+      route,
+      guid: item.guid,
+      ...(item.turn?.answers ? {turn: item.turn.answers} : {}),
+      ...(historicalThreadGUIDs.current.has(item.guid) ? {historical: true} : {}),
+      retracted: item.retracted,
+    }));
+    callback({scope: attentionScope, replies});
+    historicalThreadGUIDs.current.clear();
+  }, [attentionScope, attentionAvailable, attentionThreadItems, lanes, savedOpen, selectedLane,
+    threadRecovery, threadStale, threadVerified]);
 
   const recoverCleanHead = useCallback(async (signal: AbortSignal, expectedEpoch: string | null) => {
     try {
@@ -974,6 +1039,7 @@ export default function Chat({ icon }: { icon: string }) {
       });
     } catch {
       pendingAnchorRef.current = null;
+      attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
       if (generation === threadGenerationRef.current && !request.signal.aborted) setEarlierError(true);
     } finally {
       if (earlierRequestRef.current === request) earlierRequestRef.current = null;
@@ -1096,6 +1162,8 @@ export default function Chat({ icon }: { icon: string }) {
     }
   }, [selectedLane, threadScope, revision, loadingLanes, beginThreadRecovery]);
 
+  useEffect(() => { historicalThreadGUIDs.current.clear(); }, [threadScope]);
+
   const refreshLanes = useCallback(async () => {
     const read = ++laneRead.current;
     try {
@@ -1121,6 +1189,19 @@ export default function Chat({ icon }: { icon: string }) {
     return () => { ++laneRead.current; window.clearInterval(interval); };
   }, [refreshLanes]);
 
+  useEffect(() => {
+    attentionContextCallback.current?.({scope: attentionScope, available: attentionAvailable, routes: attentionRoutes});
+  }, [attentionScope, attentionAvailable, attentionRoutes]);
+
+  useEffect(() => {
+    if (!attentionRoute || loadingLanes || !relayReachable) return;
+    const destination = lanes.find((item) => item.revision === attentionRoute);
+    if (!destination || !attentionRoutes.includes(attentionRoute)) return;
+    setSelectedLane(destination.id);
+    setSavedSelected(false);
+    attentionRouteConsumed.current?.();
+  }, [attentionRoute, attentionRoutes, lanes, loadingLanes, relayReachable]);
+
   const updateTurn = useCallback(
     (laneId: string, id: string, change: Partial<ChatTurn>) => {
       commitTurns((current) => {
@@ -1142,8 +1223,18 @@ export default function Chat({ icon }: { icon: string }) {
       if (typeof result.message_id === "string") change.messageId = result.message_id;
       if (typeof result.reply_id === "string") change.replyId = result.reply_id;
       updateTurn(laneId, id, change);
+      const destination = lanes.find((item) => item.id === laneId);
+      const turn = turnsRef.current[laneId]?.find((item) => item.id === id);
+      if (result.state === "replied" && result.reply?.trim() && destination &&
+          validLaneRevision(destination.revision) && turn?.revision === destination.revision &&
+          (!result.revision || result.revision === destination.revision)) {
+        attentionRepliesCallback.current?.({scope: attentionScope, replies: [{
+          route: attentionRouteFor(destination),
+          turn: id,
+        }], suppressAlerts: laneId === THREAD_LANE && !threadVerified});
+      }
     },
-    [updateTurn],
+    [updateTurn, lanes, attentionScope, threadVerified],
   );
 
   useEffect(() => {
@@ -1553,6 +1644,36 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
 
+  useEffect(() => { attentionReadReceipts.current.clear(); }, [attentionScope]);
+  useEffect(() => {
+    if (!active || !attentionAvailable || !attentionScope || document.visibilityState !== "visible" ||
+        typeof IntersectionObserver === "undefined") return;
+    const scrollRoot = scrollRef.current?.getNode() ?? null;
+    const observer = new IntersectionObserver((entries) => {
+      if (!attentionActiveRef.current || document.visibilityState !== "visible") return;
+      const replies: AttentionReply[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !entry.target.isConnected) continue;
+        const node = entry.target as HTMLElement;
+        const rect = node.getBoundingClientRect();
+        const bounds = scrollRoot?.getBoundingClientRect() ?? {
+          left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight,
+        };
+        const width = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left));
+        const height = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
+        if (!rect.width || !rect.height || width * height / (rect.width * rect.height) < 0.5) continue;
+        const route = node.dataset.attentionRoute;
+        const turn = node.dataset.attentionTurn;
+        if (!route || !turn || !attentionRoutes.includes(route) || attentionReadReceipts.current.has(route + ":" + turn)) continue;
+        attentionReadReceipts.current.add(route + ":" + turn);
+        replies.push({route, turn, ...(node.dataset.attentionGuid ? {guid: node.dataset.attentionGuid} : {}), read: true});
+      }
+      if (replies.length) attentionRepliesCallback.current?.({scope: attentionScope, replies});
+    }, {root: scrollRoot, threshold: [0.5]});
+    document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]').forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [active, attentionAvailable, attentionRoutes, attentionScope, laneTurns.length, selectedLane]);
+
   return (
     <View className="mairon-chat">
       <View className="chat-topbar">
@@ -1747,11 +1868,17 @@ export default function Chat({ icon }: { icon: string }) {
               )}
               {threadMode && (
                 <ThreadMessages
+                  key={revision ?? "legacy"}
                   items={threadItems}
                   retractedGUIDs={thread.retractedGUIDs}
                   lane={THREAD_LANE}
                   laneName={lane?.name ?? "Instinct"}
                   onNavigate={enterThreadReading}
+                  attentionRoute={validLaneRevision(revision) ? revision : undefined}
+                  attentionScope={attentionScope}
+                  attentionActive={active && document.visibilityState === "visible" && threadVerified &&
+                    selectedLane === THREAD_LANE && !savedOpen && !threadStale && threadRecovery === "none"}
+                  onVisibleReplies={markVisibleAttentionReplies}
                 />
               )}
               {visibleTurns.map((turn) => (
@@ -1806,6 +1933,9 @@ export default function Chat({ icon }: { icon: string }) {
                     </View>
                   )}
                   {turn.state === "replied" && turn.reply && (
+                    <div data-attention-receipt="true"
+                      data-attention-route={validLaneRevision(lane?.revision) && turn.revision === lane.revision ? lane.revision : undefined}
+                      data-attention-turn={turn.id} data-attention-guid={turn.replyId || undefined}>
                     <View className="chat-message chat-message--incoming">
                       <View className="chat-message__sender">
                         <View className="chat-avatar">
@@ -1933,6 +2063,7 @@ export default function Chat({ icon }: { icon: string }) {
                         )}
                       </View>
                     </View>
+                    </div>
                   )}
                   {turn.state === "queued" && (
                     <div className="chat-delivery-note">
