@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {chat} from "./api";
-import {appRows, collectAppHistory, AppHistoryChanged} from "./appHistory";
+import {appRows, collectAppHistory, AppHistoryChanged, SnapshotReads} from "./appHistory";
 import type {AppEntry, AppSide} from "./appHistory";
 
 type Reply = {id: string; side: AppSide};
@@ -16,6 +16,7 @@ function pendingFor(revision: string): string | null {
   } catch { /* No stored request established. */ }
   return null;
 }
+const STALE_COPY = "Couldn't refresh. Showing the last saved copy.";
 
 export function AppConversation({revision, active, connected, refreshKey, reconnect}: {
   revision: string; active: boolean; connected: boolean; refreshKey: number; reconnect: () => void;
@@ -43,9 +44,14 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     generation.current++;
     scanning.current?.abort(); scanning.current = null;
   }, []);
+  const phaseRef = useRef(phase); phaseRef.current = phase;
+  const reads = useRef(new SnapshotReads());
+  // The newest read wins: it supersedes one in flight, so a later refresh is never dropped and an
+  // older answer can't land over a newer one. A failed or partial read keeps the snapshot on screen.
   const refresh = useCallback(async () => {
-    if (!activeRef.current || operation.current || scanning.current) return;
-    const controller = new AbortController(); scanning.current = controller;
+    if (!activeRef.current || operation.current) return;
+    scanning.current?.abort();
+    const controller = new AbortController(), read = reads.current.begin(); scanning.current = controller;
     const check = () => alive.current && activeRef.current && !controller.signal.aborted && scanning.current === controller;
     const fence = generation.current;
     try {
@@ -53,13 +59,16 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
         try {
           const snapshot = await collectAppHistory(revision, (cursor) => chat({op: "app_history", ...scope,
             ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current);
-          if (check() && fence === generation.current) { setEntries(snapshot); setPhase("ready"); }
+          if (check() && fence === generation.current && reads.current.accept(read)) {
+            setEntries(snapshot); setPhase("ready"); setNotice(text => text === STALE_COPY ? "" : text);
+          }
           return;
         } catch (error) {
           if (!check() || fence !== generation.current) return;
-          setEntries([]);
           if (attempt === 0 && ((error as Failure).status === 409 || error instanceof AppHistoryChanged)) continue;
-          setPhase("offline"); return;
+          if (phaseRef.current === "ready") setNotice(STALE_COPY);
+          else setPhase("offline");
+          return;
         }
       }
     } finally { if (scanning.current === controller) scanning.current = null; }

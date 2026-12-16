@@ -80,3 +80,15 @@ export function appRows(entries: AppEntry[]): HistoryRow[] {
   for (const row of sorted) if (!visited.has(row.id)) visit(row, true); // Corrupt cycle: retain text without guessing a root link.
   return result;
 }
+
+/** Which saved snapshot a view shows. Only a complete read that started after the one on screen
+ * replaces it, as a unit; a failed, partial, older or duplicate read changes nothing. */
+export class SnapshotReads {
+  private started = 0;
+  private shown = 0;
+  begin(): number { return ++this.started; }
+  accept(read: number): boolean {
+    if (read <= this.shown || read > this.started) return false;
+    this.shown = read; return true;
+  }
+}
