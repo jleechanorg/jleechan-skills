@@ -737,7 +737,7 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testCorrelatedPendingRetractionDoesNotShowSentFooter() {
-        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Sent · awaiting reply")
+        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Accepted · awaiting reply")
     }
 
     func testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain() {
