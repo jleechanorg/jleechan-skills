@@ -132,6 +132,23 @@ async def exercise(dist: Path):
             assert await page.get_by_text(UNAVAILABLE, exact=True).count() == 0
             assert await box.input_value() == draft
             assert len(state["sends"]) == 1
+
+            state["lane_mode"] = "fail"
+            sends_before_cold_start = len(state["sends"])
+            cold_context = await browser.new_context(service_workers="block")
+            cold = await cold_context.new_page()
+            cold.set_default_timeout(12000)
+            await cold.route("**/v1/**", route)
+            await cold.goto(base)
+            await cold.get_by_role("button", name="Chat", exact=True).click()
+            await cold.get_by_text(UNAVAILABLE, exact=True).wait_for()
+            await cold.get_by_text("No destinations yet", exact=True).wait_for()
+            assert await cold.get_by_role("tab", name="Instinct", exact=False).count() == 0
+            await cold.get_by_role("button", name="Retry", exact=True).click()
+            await cold.get_by_text(UNAVAILABLE, exact=True).wait_for(state="detached")
+            await cold.get_by_role("tab", name="Instinct", exact=False).wait_for()
+            assert len(state["sends"]) == sends_before_cold_start
+            await cold_context.close()
             await browser.close()
 
 
