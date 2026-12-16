@@ -946,6 +946,30 @@ class AgentLoopTests(unittest.TestCase):
         self.assertIsNone(value["result"])
         self.assertNotIn("explicit resume required", value["events"][-1]["note"])
 
+    def test_failed_git_persistence_cannot_report_the_prior_commit_as_success(self):
+        self.fix_on_attempt = 1
+        service = self.service()
+        git_run = service.tasks._git
+
+        def reject_commit(*args, **kwargs):
+            if args[0] == "commit":
+                return subprocess.CompletedProcess(args, 1, "", "synthetic commit failure")
+            return git_run(*args, **kwargs)
+
+        with patch.object(service.tasks, "_git", side_effect=reject_commit):
+            service.tasks.submit(ID1, "linux", self.spec())
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                result = service.tasks.status(ID1)
+                if result["state"] not in ("accepted", "running"):
+                    break
+                time.sleep(0.02)
+        self.assertEqual(result["state"], "failed", result)
+        self.assertNotIn("succeeded", self.kinds(result))
+        self.assertFalse(result["result"]["passed"])
+        self.assertEqual(self.turns[0].joinpath("value.txt").read_text().strip(), "good")
+        self.assertEqual(len(self.turns), 1)
+
     def test_failing_verify_retries_then_passes_in_a_separate_worktree(self):
         service = self.service()
         service.tasks.submit(ID1, "linux", self.spec())

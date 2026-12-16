@@ -1912,17 +1912,21 @@ class TaskRunner:
         self._event(record, "failed", "failed", attempts=record["attempts"])
 
     def _finish_success(self, record, tree, output, pass_fds=()):
-        commit = None
-        self._git("add", "-A", cwd=tree, pass_fds=pass_fds)
-        if self._git("diff", "--cached", "--quiet", cwd=tree, pass_fds=pass_fds).returncode:
-            self._git("commit", "-q", "-m", "mairon task " + record["id"], cwd=tree, pass_fds=pass_fds)
-        head = self._git("rev-parse", "HEAD", cwd=tree, pass_fds=pass_fds).stdout.strip()
-        if head:
-            commit = head
+        self._git("add", "-A", cwd=tree, pass_fds=pass_fds).check_returncode()
+        staged = self._git("diff", "--cached", "--quiet", cwd=tree, pass_fds=pass_fds)
+        if staged.returncode == 1:
             self._git(
-                "update-ref", "refs/mairon/tasks/" + record["id"], head,
-                cwd=self.owner.repo, pass_fds=pass_fds,
-            )
+                "commit", "-q", "-m", "mairon task " + record["id"], cwd=tree, pass_fds=pass_fds,
+            ).check_returncode()
+        else:
+            staged.check_returncode()
+        head = self._git("rev-parse", "--verify", "HEAD", cwd=tree, pass_fds=pass_fds)
+        head.check_returncode()
+        commit = head.stdout.strip()
+        self._git(
+            "update-ref", "refs/mairon/tasks/" + record["id"], commit,
+            cwd=self.owner.repo, pass_fds=pass_fds,
+        ).check_returncode()
         record["result"] = {"passed": True, "attempts": record["attempts"], "commit": commit, "output": output}
         self._event(record, "verify_passed", attempt=record["attempts"], output=output)
         self._event(record, "succeeded", "succeeded", commit=commit)
