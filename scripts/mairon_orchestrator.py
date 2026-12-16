@@ -99,13 +99,16 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         os.close(config_fd)
         command = config["command"]
         capture_output = bool(config.get("capture_output"))
+        input_value = config.get("input")
+        encoding = config.get("encoding") or locale.getpreferredencoding(False)
+        encoded_input = input_value.encode(encoding) if isinstance(input_value, str) else input_value
         stdout_file = tempfile.TemporaryFile() if capture_output else None
         stderr_file = tempfile.TemporaryFile() if capture_output else None
         try:
             child = subprocess.Popen(
                 command,
                 cwd=config["cwd"],
-                stdin=subprocess.PIPE if config.get("input") is not None else None,
+                stdin=subprocess.PIPE if encoded_input is not None else None,
                 stdout=stdout_file if capture_output else subprocess.DEVNULL,
                 stderr=stderr_file if capture_output else subprocess.DEVNULL,
                 pass_fds=tuple(config.get("pass_fds", ())),
@@ -114,12 +117,9 @@ def _task_process_supervisor(config_fd, task_lock_fd):
             process_group = child.pid
             timed_out = False
             try:
-                input_value = config.get("input")
-                if input_value is None:
+                if encoded_input is None:
                     child.wait(timeout=config.get("timeout"))
                 else:
-                    encoding = config.get("encoding") or locale.getpreferredencoding(False)
-                    encoded_input = input_value.encode(encoding) if isinstance(input_value, str) else input_value
                     child.communicate(input=encoded_input, timeout=config.get("timeout"))
             except subprocess.TimeoutExpired:
                 timed_out = True
@@ -144,12 +144,20 @@ def _task_process_supervisor(config_fd, task_lock_fd):
                 "timed_out": timed_out,
                 "descendants_active": _task_process_group_exists(process_group),
             }
-        except OSError as exc:
-            result = {
-                "error": {"type": type(exc).__name__, "errno": exc.errno, "message": str(exc)},
-                "launched": process_group is not None,
-                "descendants_active": process_group is not None and _task_process_group_exists(process_group),
-            }
+        except BaseException:
+            if process_group is not None and child.stdin is not None:
+                try:
+                    child.stdin.close()
+                except OSError:
+                    pass
+            if process_group is not None and child.poll() is None:
+                try:
+                    child.kill()
+                except ProcessLookupError:
+                    pass
+            if process_group is not None:
+                child.wait()
+            raise
         finally:
             if stdout_file is not None:
                 stdout_file.close()
@@ -257,27 +265,33 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
         error = message["error"]
         if message.get("launched") is not False:
             raise _TaskExecutionAmbiguous("task command launched but supervisor could not capture its result")
+        if not isinstance(error, dict):
+            raise _TaskExecutionAmbiguous("task process supervisor error result is invalid")
         if error.get("errno") is not None:
             raise OSError(error["errno"], error.get("message", "task subprocess failed"))
         raise subprocess.SubprocessError(error.get("message", "task subprocess failed"))
-    if timed_out and descendants_active:
-        return _TaskCommandResult(None, descendants_active=True, timed_out=True)
-    if timed_out:
-        raise subprocess.TimeoutExpired(
-            command, config["timeout"],
-            output=base64.b64decode(message["stdout"]) if message["stdout"] is not None else None,
-            stderr=base64.b64decode(message["stderr"]) if message["stderr"] is not None else None,
-        )
-    stdout = base64.b64decode(message["stdout"]) if message["stdout"] is not None else None
-    stderr = base64.b64decode(message["stderr"]) if message["stderr"] is not None else None
-    text = config["text"]
     try:
+        if type(timed_out) is not bool or type(message.get("returncode")) is not int:
+            raise _TaskExecutionAmbiguous("task process supervisor result is incomplete")
+        if not all(key in message and (message[key] is None or isinstance(message[key], str)) for key in ("stdout", "stderr")):
+            raise _TaskExecutionAmbiguous("task process supervisor output is invalid")
+        stdout = base64.b64decode(message["stdout"], validate=True) if message["stdout"] is not None else None
+        stderr = base64.b64decode(message["stderr"], validate=True) if message["stderr"] is not None else None
+        if timed_out and descendants_active:
+            return _TaskCommandResult(None, descendants_active=True, timed_out=True)
+        if timed_out:
+            raise subprocess.TimeoutExpired(
+                command, config["timeout"], output=stdout, stderr=stderr,
+            )
+        text = config["text"]
         stdout = _decode_task_capture(stdout, text=text, encoding=config["encoding"], errors=config["errors"])
         stderr = _decode_task_capture(stderr, text=text, encoding=config["encoding"], errors=config["errors"])
-    except UnicodeError:
+    except _TaskExecutionAmbiguous:
+        raise
+    except (KeyError, TypeError, ValueError, UnicodeError) as exc:
         if descendants_active:
             return _TaskCommandResult(None, descendants_active=True)
-        raise
+        raise _TaskExecutionAmbiguous("task process supervisor output is untrustworthy") from exc
     completed = subprocess.CompletedProcess(
         command,
         message["returncode"],
