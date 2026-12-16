@@ -903,6 +903,27 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_crlf_bootstrap_passes_installed_audit(self):
+        source = SRC_DIR / "AGENTS.shared.md"
+        crlf = Path(self.home) / "shared-crlf.md"
+        crlf.write_bytes(source.read_text().replace("\n", "\r\n").encode())
+        result = self.install(self.bootstrap.replace(str(source), str(crlf)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        helper = REPO_ROOT / ".claude/skills/up/scripts/sync_shared_policy.py"
+        check = subprocess.run(["python3", str(helper), "--check"], env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_bootstrap_checks_created_workspace(self):
+        root = Path(self.home) / ".hermes"
+        root.mkdir()
+        (root / "SOUL.md").write_text("See ~/.claude/SHARED.md\n")
+        self.env.update(HERMES_HOME=str(root))
+        result = self.install('export PI_CODING_AGENT_DIR="$HOME/.hermes/workspace"\n' + self.bootstrap)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("USER.md", result.stderr)
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+
     def test_bootstrap_cannot_activate_a_dangling_home_alias(self):
         for name in ("AGENTS.md", "AGENTS.override.md", "agents.md"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as home:

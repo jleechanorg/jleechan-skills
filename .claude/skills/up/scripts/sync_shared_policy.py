@@ -362,11 +362,18 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     # Validate all consumers of proposed bytes, including symlink aliases.
     # Unrelated optional installations are still audited by the final check.
-    def affected(paths):
-        return staged is None or any(p.resolve() in projections for p in paths)
+    created = {parent for path in projections for parent in path.parents if not parent.is_dir()}
+
+    def directory_exists(path):
+        return path.is_dir() or path.resolve() in created
+
+    def affected(paths, directories):
+        return (staged is None or any(p.resolve() in created for p in directories)
+                or any(p.resolve() in projections for p in paths))
 
     cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true", proposed, projections)
-    if (CURSOR_RULES_DIR.is_dir() or CURSOR_RULES_DIR.parent.is_dir()) and affected(p for p, _ in cursor_files):
+    cursor_dirs = (CURSOR_RULES_DIR, CURSOR_RULES_DIR.parent)
+    if any(map(directory_exists, cursor_dirs)) and affected((p for p, _ in cursor_files), cursor_dirs):
         surfaces.append(_surface("Cursor", cursor_files))
         if not any(path == CURSOR_RULES_DIR / "env-preferences.mdc" and has_pointer(text) for path, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
@@ -376,7 +383,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     hermes_inputs = [soul, HERMES_DIR / "SOUL.md", HERMES_DIR / "USER.md"]
     hermes_inputs.extend(directory / name for directory in (HERMES_DIR.parent, HERMES_DIR)
                          for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"))
-    if (available(soul) or HERMES_DIR.parent.is_dir()) and affected(hermes_inputs):
+    hermes_dirs = (HERMES_DIR.parent, HERMES_DIR)
+    if directory_exists(HERMES_DIR.parent) and affected(hermes_inputs, hermes_dirs):
         paths = [soul]
         # Discovery uses the first nonempty guide per directory, even for linked copies.
         for directory in (HERMES_DIR.parent, HERMES_DIR):
@@ -386,9 +394,9 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                     paths.append(guide)
                     break
             else:
-                if directory == HERMES_DIR and directory.is_dir():
+                if directory == HERMES_DIR and directory_exists(directory):
                     errors.append("Hermes workspace guide missing or empty")
-        if HERMES_DIR.is_dir():
+        if directory_exists(HERMES_DIR):
             paths.append(HERMES_DIR / "USER.md")
             workspace_soul = HERMES_DIR / "SOUL.md"
             if workspace_soul.resolve() != soul.resolve():
@@ -452,8 +460,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     inputs = configs + configured_inputs + [local_agent]
     if not available(local_agent):
         inputs.append(CLAUDE_PATH)
-    installed = any(p.exists() for p in configs) or available(local_agent) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir()
-    if installed and affected(inputs):
+    installed = any(p.exists() for p in configs) or available(local_agent) or any(map(directory_exists, roots[:2]))
+    if installed and affected(inputs, roots[:2]):
         if not available(local_agent):
             errors.append("OpenCode global AGENTS.md missing; Claude fallback requires review")
             if CLAUDE_PATH.is_file():

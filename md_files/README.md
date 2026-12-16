@@ -146,9 +146,9 @@ if not shared or text.splitlines().count(include) != 1:
 if claude_home != Path.home() / ".claude":
     text = text.replace(include, "@" + str(claude_home / "SHARED.md").replace(" ", r"\ "))
     text = text.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
-    adapter.write_text(text)
     shared = shared.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
-    src.write_text(shared + "\n")
+adapter.write_text(text)
+src.write_text(shared + "\n")
 begin = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 end = "<!-- END SHARED: ~/.claude/SHARED.md -->"
 for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEMINI.md")]:

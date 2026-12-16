@@ -381,6 +381,20 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_sync_checks_created_runtime_directories(self):
+        for relative, runtime in (("new-hermes/workspace", "Hermes"),
+                                  ("new-cursor/profile", "Cursor"),
+                                  ("new-opencode/profile", "OpenCode")):
+            with (self.subTest(runtime=runtime),
+                patch.object(POLICY, "HERMES_DIR", self.home / "new-hermes/workspace"),
+                patch.object(POLICY, "CURSOR_RULES_DIR", self.home / "new-cursor/rules"),
+                patch.object(POLICY, "OPENCODE_DIR", self.home / "new-opencode"),
+                patch.object(POLICY, "PI_PATH", self.home / relative / "AGENTS.md"),
+            ):
+                with self.assertRaisesRegex(ValueError, runtime):
+                    POLICY.sync()
+                self.assertFalse(POLICY.PI_PATH.exists())
+
     def test_unresolved_opencode_config_preserves_projections(self):
         self._write(".config/opencode/opencode.jsonc",
                     '// generated\n{"instructions":["~/.codex/AGENTS.md"]}')
