@@ -1005,20 +1005,50 @@ class TaskRunner:
                 if record["spec"] != identity:
                     raise ValueError("id already belongs to a different task")
                 if record["state"] == "interrupted":
-                    self._event(record, "resumed", "accepted", attempts_done=record["attempts"])
-                    self.queue.put(identifier)
+                    task_lock = self._claim_task_lock(identifier)
+                    if task_lock is None:
+                        try:
+                            self._event(
+                                record, "resume_deferred",
+                                note="previous task process is still active",
+                            )
+                            return self.view(record)
+                        except Exception as exc:
+                            durable = self._load(identifier)
+                            if durable is not None:
+                                logging.getLogger(__name__).error(
+                                    "Task %s remains interrupted; could not persist resume status (%s)",
+                                    identifier, type(exc).__name__,
+                                )
+                                return self.view(durable)
+                            raise LaneUnavailable("task status is unavailable") from exc
+                    try:
+                        self._event(
+                            record, "resumed", "accepted", attempts_done=record["attempts"]
+                        )
+                        self.queue.put((identifier, task_lock))
+                    except Exception as exc:
+                        os.close(task_lock)
+                        raise LaneUnavailable("task could not be queued") from exc
                 return self.view(record)
             if self.owner.ledger.unavailable(lane):
                 raise LaneUnavailable(
                     "configured Codex lane is unavailable; operator recheck required"
                 )
+            task_lock = self._claim_task_lock(identifier)
+            if task_lock is None:
+                raise LaneUnavailable("task lock is already held")
             record = {
                 "id": identifier, "lane": lane, "spec": identity, "state": "accepted",
                 "attempts": 0, "max_attempts": attempts, "result": None,
                 "thread": None, "events": [],
             }
-            self._event(record, "accepted", verify=verify)
-            self.queue.put(identifier)
+            try:
+                self._event(record, "accepted", verify=verify)
+                self.queue.put((identifier, task_lock))
+            except Exception as exc:
+                os.close(task_lock)
+                raise LaneUnavailable("task state could not be saved") from exc
             return self.view(record)
 
     def status(self, identifier, since=0):
@@ -1027,9 +1057,9 @@ class TaskRunner:
 
     def _work(self):
         while True:
-            identifier = self.queue.get()
+            identifier, task_lock = self.queue.get()
             try:
-                self._run(identifier)
+                self._run(identifier, task_lock)
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
                 try:
                     record = self._load(identifier)
@@ -1046,6 +1076,36 @@ class TaskRunner:
                         "Task %s failed (%s); could not persist failure status (%s)",
                         identifier, type(exc).__name__, type(persist_exc).__name__,
                     )
+            finally:
+                os.close(task_lock)
+
+    def _claim_task_lock(self, identifier):
+        lock_path = self.directory / (identifier + ".lock")
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+        try:
+            fd = os.open(lock_path, flags, 0o600)
+        except OSError as exc:
+            raise LaneUnavailable("task lock is unavailable") from exc
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077
+            ):
+                raise LaneUnavailable("task lock is unsafe")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+                return None
+            except OSError as exc:
+                raise LaneUnavailable("task lock is unavailable") from exc
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
 
     def _git(self, *args, cwd, pass_fds=()):
         return subprocess.run(
@@ -1067,33 +1127,11 @@ class TaskRunner:
             return None
         return path
 
-    def _run(self, identifier):
+    def _run(self, identifier, task_lock):
         record = self._load(identifier)
         if not record or record["state"] != "accepted":
             return
-        lock_path = self.directory / (identifier + ".lock")
-        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
-        task_lock = os.open(lock_path, flags, 0o600)
-        try:
-            info = os.fstat(task_lock)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_nlink != 1
-                or stat.S_IMODE(info.st_mode) & 0o077
-            ):
-                raise AdapterError("task lock is unsafe")
-            try:
-                fcntl.flock(task_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                self._event(
-                    record, "resume_deferred", "interrupted",
-                    note="previous task process is still active",
-                )
-                return
-            self._run_locked(identifier, record, task_lock)
-        finally:
-            os.close(task_lock)
+        self._run_locked(identifier, record, task_lock)
 
     def _run_locked(self, identifier, record, task_lock):
         owner, spec = self.owner, record["spec"]

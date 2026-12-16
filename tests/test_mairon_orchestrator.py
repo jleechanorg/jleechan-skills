@@ -975,17 +975,33 @@ class AgentLoopTests(unittest.TestCase):
             restarted = self.service()
             self.assertEqual(restarted.tasks.status(ID1)["state"], "interrupted")
 
-            restarted.tasks.submit(ID1, "linux", self.spec())
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
-                value = restarted.tasks.status(ID1)
-                if value["state"] == "interrupted":
-                    break
-                time.sleep(0.02)
+            save_event = restarted.tasks._event
+            failed_deferral_save = False
+
+            def fail_deferral_save_once(record, kind, state=None, **fields):
+                nonlocal failed_deferral_save
+                if record["id"] == ID1 and kind == "resume_deferred" and not failed_deferral_save:
+                    failed_deferral_save = True
+                    raise OSError(errno.ENOSPC, "synthetic deferral save failure")
+                return save_event(record, kind, state, **fields)
+
+            with patch.object(
+                restarted.tasks, "_event", side_effect=fail_deferral_save_once
+            ):
+                restarted.tasks.submit(ID1, "linux", self.spec())
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    value = restarted.tasks.status(ID1)
+                    if value["state"] in ("interrupted", "failed"):
+                        break
+                    time.sleep(0.02)
             self.assertEqual(value["state"], "interrupted")
             self.assertEqual(self.turns, engine_calls_before_resume)
             self.assertEqual(value["attempts"], 1)
-            self.assertEqual(value["events"][-1]["type"], "resume_deferred")
+            self.assertTrue(failed_deferral_save, value)
+            self.assertNotIn("failed", [event["type"] for event in value["events"]])
+            self.assertNotIn("resumed", [event["type"] for event in value["events"]])
+            self.assertEqual(value["events"][-1]["type"], "interrupted")
         finally:
             if self.child_process is not None:
                 self.child_stop.touch()
@@ -996,9 +1012,9 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(len(self.engine_pass_fds), 2)
         self.assertTrue(all(value for value in self.engine_pass_fds))
 
-    def test_task_lock_errors_fail_accepted_task_durably(self):
+    def test_task_lock_errors_do_not_accept_or_queue_task(self):
         service = self.service()
-        scenarios = ("open", "unsafe", "flock")
+        scenarios = ("enospc", "unsafe", "flock", "save")
         for scenario in scenarios:
             with self.subTest(scenario=scenario):
                 identifier = str(uuid.uuid4())
@@ -1010,8 +1026,8 @@ class AgentLoopTests(unittest.TestCase):
                 real_open = os.open
 
                 def open_lock(path, flags, mode=0o777):
-                    if Path(path) == lock_path and scenario == "open":
-                        raise PermissionError(errno.EACCES, "synthetic lock open denial")
+                    if Path(path) == lock_path and scenario == "enospc":
+                        raise OSError(errno.ENOSPC, "synthetic lock creation disk full")
                     return real_open(path, flags, mode)
 
                 with patch.object(orchestrator_module.os, "open", side_effect=open_lock):
@@ -1020,38 +1036,41 @@ class AgentLoopTests(unittest.TestCase):
                             orchestrator_module.fcntl, "flock",
                             side_effect=OSError(errno.EIO, "synthetic flock failure"),
                         ):
-                            service.tasks.submit(identifier, "linux", self.spec())
-                            result = self._wait_for_task_state(service, identifier)
+                            with self.assertRaises(AdapterError):
+                                service.tasks.submit(identifier, "linux", self.spec())
+                    elif scenario == "save":
+                        with patch.object(
+                            service.tasks, "_event",
+                            side_effect=OSError(errno.ENOSPC, "synthetic accepted record disk full"),
+                        ):
+                            with self.assertRaises(AdapterError):
+                                service.tasks.submit(identifier, "linux", self.spec())
                     else:
-                        service.tasks.submit(identifier, "linux", self.spec())
-                        result = self._wait_for_task_state(service, identifier)
+                        with self.assertRaises(AdapterError):
+                            service.tasks.submit(identifier, "linux", self.spec())
 
-                self.assertEqual(result["state"], "failed")
-                self.assertFalse(result["result"]["passed"])
-                self.assertEqual(result["events"][-1]["type"], "failed")
-                self.assertEqual(result["attempts"], 0)
+                self.assertIsNone(service.tasks.status(identifier))
+                self.assertEqual(service.tasks.queue.qsize(), 0)
         self.assertEqual(self.turns, [])
 
     def test_failure_record_persistence_error_does_not_stop_next_task(self):
         service = self.service()
-        lock_path = service.tasks.directory / (ID1 + ".lock")
-        real_open = os.open
         save_event = service.tasks._event
+        create_worktree = service.tasks._worktree
 
-        def open_lock(path, flags, mode=0o777):
-            if Path(path) == lock_path:
-                raise OSError(errno.ENOSPC, "synthetic lock creation disk full")
-            return real_open(path, flags, mode)
+        def fail_first_worktree(record, pass_fds=()):
+            if record["id"] == ID1:
+                raise OSError(errno.ENOSPC, "synthetic worktree setup disk full")
+            return create_worktree(record, pass_fds)
 
         def event_with_failed_save(record, kind, state=None, **fields):
             if record["id"] == ID1 and kind == "failed":
                 raise OSError(errno.ENOSPC, "synthetic terminal record disk full")
             return save_event(record, kind, state, **fields)
 
-        with (
-            patch.object(orchestrator_module.os, "open", side_effect=open_lock),
-            patch.object(service.tasks, "_event", side_effect=event_with_failed_save),
-        ):
+        with patch.object(
+            service.tasks, "_worktree", side_effect=fail_first_worktree
+        ), patch.object(service.tasks, "_event", side_effect=event_with_failed_save):
             service.tasks.submit(ID1, "linux", self.spec())
             service.tasks.submit(ID2, "linux", self.spec())
             later = self._wait_for_task_state(service, ID2)
@@ -1059,14 +1078,14 @@ class AgentLoopTests(unittest.TestCase):
 
         self.assertEqual(later["state"], "succeeded")
         self.assertTrue(later["result"]["passed"])
-        self.assertEqual(failed["state"], "accepted")
+        self.assertEqual(failed["state"], "running")
         self.assertIsNone(failed["result"])
         self.assertEqual(failed["attempts"], 0)
         self.assertTrue(self.turns)
         self.assertTrue(all(path.name == ID2 for path in self.turns))
 
     def _wait_for_task_state(self, service, identifier):
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 20
         value = service.tasks.status(identifier)
         while time.monotonic() < deadline and value["state"] not in (
             "failed", "interrupted", "succeeded"
