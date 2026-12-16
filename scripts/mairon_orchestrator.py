@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import ctypes
 import fcntl
 import hashlib
 import hmac
@@ -81,6 +82,103 @@ def _task_process_group_exists(process_group):
         return True
 
 
+def _task_process_ids():
+    if sys.platform.startswith("linux"):
+        return [int(entry.name) for entry in Path("/proc").iterdir() if entry.name.isdigit()]
+    if sys.platform == "darwin":
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        libproc.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+        size = libproc.proc_listpids(1, 0, None, 0)
+        if size < 0:
+            raise OSError(ctypes.get_errno(), "could not enumerate processes")
+        while True:
+            buffer = (ctypes.c_int * (size // ctypes.sizeof(ctypes.c_int) + 64))()
+            capacity = ctypes.sizeof(buffer)
+            actual = libproc.proc_listpids(1, 0, buffer, capacity)
+            if actual < 0:
+                raise OSError(ctypes.get_errno(), "could not enumerate processes")
+            if actual < capacity:
+                return [pid for pid in buffer[:actual // ctypes.sizeof(ctypes.c_int)] if pid > 0]
+            size = actual
+    raise OSError("task session monitoring is unsupported on this platform")
+
+
+def _task_process_start_token(pid):
+    if sys.platform.startswith("linux"):
+        try:
+            stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        except FileNotFoundError:
+            return None
+        fields = stat_line[stat_line.rfind(")") + 2:].split()
+        return fields[19]
+    if sys.platform == "darwin":
+        class ProcBsdInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("status", ctypes.c_uint32),
+                ("xstatus", ctypes.c_uint32), ("pid", ctypes.c_uint32),
+                ("ppid", ctypes.c_uint32), ("uid", ctypes.c_uint32),
+                ("gid", ctypes.c_uint32), ("ruid", ctypes.c_uint32),
+                ("rgid", ctypes.c_uint32), ("svuid", ctypes.c_uint32),
+                ("svgid", ctypes.c_uint32), ("rfu", ctypes.c_uint32),
+                ("comm", ctypes.c_char * 16), ("name", ctypes.c_char * 32),
+                ("nfiles", ctypes.c_uint32), ("pgid", ctypes.c_uint32),
+                ("pjobc", ctypes.c_uint32), ("tdev", ctypes.c_uint32),
+                ("tpgid", ctypes.c_uint32), ("nice", ctypes.c_int32),
+                ("start_sec", ctypes.c_uint64), ("start_usec", ctypes.c_uint64),
+            ]
+        info = ProcBsdInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        libproc.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        size = ctypes.sizeof(info)
+        actual = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), size)
+        if actual != size:
+            return None
+        return f"{info.start_sec}:{info.start_usec}"
+    raise OSError("task session identity is unsupported on this platform")
+
+
+def _task_session_has_other_processes(session_id, exclude_pid):
+    for pid in _task_process_ids():
+        if pid == exclude_pid:
+            continue
+        try:
+            if os.getsid(pid) == session_id:
+                return True
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            continue
+    return False
+
+
+def _task_session_has_other_processes_safely(session_id, exclude_pid):
+    try:
+        return _task_session_has_other_processes(session_id, exclude_pid)
+    except OSError:
+        return True
+
+
+def _write_task_session_lease(task_lock_fd, session_id, start_token):
+    payload = f"{session_id}:{start_token}\n".encode("ascii")
+    os.ftruncate(task_lock_fd, 0)
+    if os.pwrite(task_lock_fd, payload, 0) != len(payload):
+        raise OSError("could not persist task session lease")
+
+
+def _read_task_session_lease(task_lock_fd):
+    value = os.pread(task_lock_fd, 128, 0).decode("ascii").strip()
+    if not value:
+        return None
+    try:
+        raw_session, start_token = value.split(":", 1)
+        session_id = int(raw_session)
+        if session_id < 1 or not start_token:
+            raise ValueError
+        return session_id, start_token
+    except ValueError as exc:
+        raise LaneUnavailable("task session lease is invalid") from exc
+
+
 def _read_task_command_config(config_fd):
     chunks = []
     while True:
@@ -94,6 +192,7 @@ def _read_task_command_config(config_fd):
 def _task_process_supervisor(config_fd, task_lock_fd):
     """Run one task command; retain the task lock until its process group ends."""
     process_group = None
+    session_id = None
     try:
         config = _read_task_command_config(config_fd)
         os.close(config_fd)
@@ -102,6 +201,11 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         input_value = config.get("input")
         encoding = config.get("encoding") or locale.getpreferredencoding(False)
         encoded_input = input_value.encode(encoding) if isinstance(input_value, str) else input_value
+        session_id = os.getsid(0)
+        session_start = _task_process_start_token(os.getpid())
+        if session_start is None:
+            raise OSError("could not identify task supervisor session")
+        _write_task_session_lease(task_lock_fd, session_id, session_start)
         stdout_file = tempfile.TemporaryFile() if capture_output else None
         stderr_file = tempfile.TemporaryFile() if capture_output else None
         try:
@@ -112,7 +216,7 @@ def _task_process_supervisor(config_fd, task_lock_fd):
                 stdout=stdout_file if capture_output else subprocess.DEVNULL,
                 stderr=stderr_file if capture_output else subprocess.DEVNULL,
                 pass_fds=tuple(config.get("pass_fds", ())),
-                start_new_session=True,
+                process_group=0,
             )
             process_group = child.pid
             timed_out = False
@@ -142,7 +246,10 @@ def _task_process_supervisor(config_fd, task_lock_fd):
                 "stderr": base64.b64encode(stderr or b"").decode("ascii") if stderr is not None else None,
                 "capture_output": capture_output,
                 "timed_out": timed_out,
-                "descendants_active": _task_process_group_exists(process_group),
+                "descendants_active": (
+                    _task_process_group_exists(process_group)
+                    or _task_session_has_other_processes_safely(session_id, os.getpid())
+                ),
             }
         except BaseException:
             if process_group is not None and child.stdin is not None:
@@ -167,7 +274,10 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         result = {
             "error": {"type": type(exc).__name__, "errno": getattr(exc, "errno", None), "message": str(exc)},
             "launched": process_group is not None,
-            "descendants_active": process_group is not None and _task_process_group_exists(process_group),
+            "descendants_active": process_group is not None and (
+                _task_process_group_exists(process_group)
+                or _task_session_has_other_processes_safely(session_id, os.getpid())
+            ),
         }
 
     try:
@@ -190,6 +300,8 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         if process_group is not None:
             while _task_process_group_exists(process_group):
                 time.sleep(0.025)
+            while _task_session_has_other_processes_safely(session_id, os.getpid()):
+                time.sleep(1)
 
 
 def _decode_task_capture(value, *, text, encoding, errors):
@@ -1606,6 +1718,18 @@ class TaskRunner:
                 return None
             except OSError as exc:
                 raise LaneUnavailable("task lock is unavailable") from exc
+            lease = _read_task_session_lease(fd)
+            if lease is not None:
+                session_id, start_token = lease
+                current_start = _task_process_start_token(session_id)
+                if current_start is not None and current_start != start_token:
+                    # The session leader PID was reused after its session ended.
+                    os.ftruncate(fd, 0)
+                elif _task_session_has_other_processes_safely(session_id, os.getpid()):
+                    os.close(fd)
+                    return None
+                else:
+                    os.ftruncate(fd, 0)
             return fd
         except BaseException:
             os.close(fd)
