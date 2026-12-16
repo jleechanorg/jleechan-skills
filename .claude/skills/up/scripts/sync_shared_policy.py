@@ -186,7 +186,7 @@ def _always_on_markdown(paths, key: str, value: str, proposed) -> list[tuple[Pat
     return result
 
 
-def markdown_lines(text: str, include_code=False):
+def inline_tokens(text: str):
     # Keep source indices for the single line replaced during Claude expansion.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     # A pair of Markdown horizontal rules is not necessarily frontmatter.
@@ -202,6 +202,11 @@ def markdown_lines(text: str, include_code=False):
     for token in MarkdownIt("commonmark").parse(text):
         if token.type != "inline" or not token.map:
             continue
+        yield token
+
+
+def markdown_lines(text: str):
+    for token in inline_tokens(text):
         index = token.map[0]
         parts = []
         for child in token.children:
@@ -209,7 +214,7 @@ def markdown_lines(text: str, include_code=False):
                 yield index, "".join(parts)
                 index += 1
                 parts = []
-            elif child.type == "text" or (include_code and child.type == "code_inline"):
+            elif child.type == "text":
                 parts.append(child.content)
             else:
                 parts.append(" ")
@@ -222,15 +227,27 @@ def active_imports(text: str) -> dict[int, str]:
             if re.search(r"(?<!\S)@\S", line)}
 
 
-def visible_text(text: str) -> str:
-    return "\n".join(line for _, line in markdown_lines(text, include_code=True))
-
-
 def has_pointer(text: str) -> bool:
-    text = visible_text(text)
-    owner = re.escape(_display_path(SHARED_PATH) if SHARED_PATH.is_relative_to(HOME) else str(SHARED_PATH))
-    absolute = re.escape(str(SHARED_PATH))
-    return bool(re.search(r"(?<![\w/.-])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
+    from urllib.parse import unquote
+
+    paths = {_display_path(SHARED_PATH), str(SHARED_PATH)}
+    # Punctuation may terminate prose, but is literal in a link or code span.
+    names = "|".join(map(re.escape, paths))
+    pointer = re.compile(r"(?:^|[\s(])(?:" + names + r")\)?[.,;:]?(?=\s|$)")
+    for token in inline_tokens(text):
+        label = False
+        for child in token.children:
+            if child.type == "link_open":
+                if unquote(child.attrGet("href") or "") in paths:
+                    return True
+                label = True
+            elif child.type == "link_close":
+                label = False
+            elif not label and child.type == "code_inline" and child.content in paths:
+                return True
+            elif not label and child.type == "text" and pointer.search(child.content):
+                return True
+    return False
 
 
 def check_limits(surfaces: list, errors: list) -> None:
@@ -299,7 +316,9 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         for path in rule_files(CLAUDE_PATH.parent / "rules", {".md"}, projections):
             layers.append((path, proposed(path)))
         for path, text in layers:
-            if active_imports(text):
+            # Removing the include can turn later separators into YAML frontmatter.
+            extra = imports.keys() - set(includes) if path == CLAUDE_PATH else active_imports(text)
+            if extra:
                 errors.append(f"additional Claude import unverified in {_display_path(path)}")
         surfaces.append(_surface("Claude", layers))
 

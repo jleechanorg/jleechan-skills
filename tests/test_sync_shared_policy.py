@@ -41,6 +41,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.pi.parent.mkdir(parents=True)
         self.pi.symlink_to(self.home / ".claude/SHARED.md")
         self.patches = [
+            patch.dict("os.environ", OPENCODE_CONFIG="", OPENCODE_CONFIG_DIR="", OPENCODE_CONFIG_CONTENT=""),
             patch.object(POLICY, "HOME", self.home),
             patch.object(POLICY, "CLAUDE_INCLUDE", "@~/.claude/SHARED.md"),
             patch.object(POLICY, "SHARED_PATH", self.home / ".claude/SHARED.md"),
@@ -380,6 +381,31 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self._write(".claude/SHARED.md", "updated\n" * 110)
         with self.assertRaises(ValueError):
             POLICY.sync()
+
+    def test_import_before_separator_cannot_mask_an_extra_import(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\n---\nnotes:\n  - Read @extra.md\n---\n")
+        self._write(".claude/extra.md", "extra\n" * 20)
+        self._write(".claude/SHARED.md", "updated\n" * 185)
+        original = {p: p.read_bytes() for p in (POLICY.CODEX_PATH, POLICY.GEMINI_PATH)}
+        with self.assertRaisesRegex(ValueError, "additional Claude import"):
+            POLICY.sync()
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_pointer_destinations(self):
+        for value in ("Read [policy](~/.claude/SHARED.md)", "See ~/.claude/SHARED.md, then proceed.",
+                      "Read `~/.claude/SHARED.md`.", "See (~/.claude/SHARED.md)."):
+            with self.subTest(value=value):
+                self.assertTrue(POLICY.has_pointer(value))
+
+    def test_misleading_pointer_is_not_canonical(self):
+        for value in ("Read `~/.claude/SHARED.md,old`", "Read ~/.claude/SHARED.md:backup",
+                      "[~/.claude/SHARED.md](other.md)", "Read `~/.claude/SHARED.md.`",
+                      "See [old](~/.claude/SHARED.md,old)"):
+            with self.subTest(value=value):
+                self._write(".codex/AGENTS.override.md", value)
+                with self.assertRaisesRegex(ValueError, "pointer"):
+                    POLICY.sync()
 
     def test_sync_rejects_implicit_codexa_profile(self):
         isolated = self.home / "fresh/codexa"

@@ -877,6 +877,9 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.gemini = Path(self.home) / ".gemini"
         self.pi = Path(self.home) / ".pi/agent"
         self.env = os.environ.copy()
+        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
+                    "OPENCODE_CONFIG_CONTENT", "HERMES_HOME", "XDG_CONFIG_HOME"):
+            self.env.pop(key, None)
         self.env.update(HOME=self.home, CODEX_HOME=str(self.codex), CLAUDE_HOME=str(self.claude))
 
     def install(self, script=None):
