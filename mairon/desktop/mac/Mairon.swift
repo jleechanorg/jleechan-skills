@@ -558,7 +558,9 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 emitAttentionOpen(id: pending.id, scope: pending.scope)
             }
             reportNotificationPermission()
-        case "permission_request": requestNotificationPermission()
+        case "permission_request":
+            guard attentionSettings.systemAlerts else { return }
+            requestNotificationPermission()
         case "open_settings":
             if let settings = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(settings) }
         case "alert": scheduleAttentionAlert(body, scope: scope, test: false)
