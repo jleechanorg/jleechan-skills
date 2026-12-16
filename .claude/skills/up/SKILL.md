@@ -114,6 +114,8 @@ at that owner; prior apparent success does not establish instruction authority.
 
 ### Projection and combined budget
 
+The checker uses Python 3.10+ and PyYAML for rule frontmatter. Extra imports and unsupported OpenCode configuration require manual resolution before claiming verified coverage. Run it outside the isolated profile.
+
 1. Inspect actual launcher paths, home overrides, imports and symlinks. Never
    create `~/AGENTS.md`. If a stale home-root file interferes, back it up,
    verify its contents and ownership, and retire it only with authority.

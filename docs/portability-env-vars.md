@@ -39,6 +39,9 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 | `GITHUB_REPOSITORY` | `owner/repo` the task targets | `gh repo view --json nameWithOwner -q .nameWithOwner` | — |
 | `GITHUB_ORG` | GitHub org/owner for org-wide queries | `${GITHUB_REPOSITORY%%/*}` | — |
 | `CLAUDE_HOME` | Claude Code home | — | `$HOME/.claude` |
+| `CLAUDE_CONFIG_DIR` | Active Claude policy home | — | `CLAUDE_HOME` |
+| `PI_CODING_AGENT_DIR` | Active Pi agent directory | — | `$HOME/.pi/agent` |
+| `XDG_CONFIG_HOME` | Base for OpenCode configuration | — | `$HOME/.config` |
 | `CODEX_HOME` | Codex home | — | `$HOME/.codex` |
 | `ANTIGRAVITY_APP_DATA_DIR` | Antigravity CLI state directory (`brain/`, `conversation_summaries.db`) | — | `$HOME/.gemini/antigravity-cli` |
 | `ROADMAP_DIR` | Durable planning/report repository | — | `$HOME/roadmap` if it exists and is a git repository; otherwise skip roadmap steps |

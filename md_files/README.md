@@ -10,6 +10,7 @@ If you fork or refresh these files, run the path-scan in the "Refreshing" sectio
 |------|---------------------|------------|
 | `AGENTS.shared.md` | copied to `~/.claude/SHARED.md` by bootstrap | Portable source template for shared policy. The live `~/.claude/SHARED.md` is canonical. |
 | `CLAUDE.adapter.md` | `~/.claude/CLAUDE.md` | Claude adapter that imports shared policy with `@~/.claude/SHARED.md`. |
+| `CODEX.adapter.md` | After the generated block in the Codex file | Codex-only defaults for fresh installations. Keep existing local adapters. |
 | Generated Codex policy | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Shared text between sync markers plus a Codex-only adapter. The optional `AGENTS.override.md` takes precedence when present and must keep the effective startup policy under 200 lines. |
 | [`../.codex/agents/`](../.codex/agents/) | `${CODEX_HOME:-$HOME/.codex}/agents/` | Native Codex role configurations, including their effective model pins. |
 
@@ -83,7 +84,7 @@ $ grep -cE '^## (Authorization, scope|Do not offload|Act, don.t ask|A required a
 
 ## Reproducing this layout on a fresh machine
 
-Run this bootstrap from the repository root on a fresh machine. It installs the
+Run this bootstrap from the repository root on a fresh machine only. For configured homes use the checker and preserve local adapters. It installs the
 shared source, Claude adapter, and generated Codex and Gemini copies. It backs
 up divergent regular files before replacing them. It leaves an existing Codex
 `AGENTS.override.md` alone and checks the effective Codex startup budget.
@@ -96,7 +97,13 @@ CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 GEMINI_HOME="$HOME/.gemini"
 PI_HOME="$HOME/.pi/agent"
-mkdir -p "$CODEX_HOME" "$CLAUDE_HOME" "$GEMINI_HOME" "$PI_HOME"
+# Do not use the general bootstrap to provision an isolated profile.
+python3 - "$CODEX_HOME" <<'PYHOME' || exit 1
+from pathlib import Path
+import sys
+if Path(sys.argv[1]).resolve() == (Path.home()/".codex/codexa").resolve():
+    raise SystemExit("bootstrap: ERROR -- isolated profile selected")
+PYHOME
 
 # 2. Stage portable source files and generated runtime projections.
 ts="$(date -u +%Y%m%dT%H%M%SZ).$$"
@@ -107,8 +114,9 @@ for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
   fi
 done
 tmp_root="$(mktemp -d)" || exit 1
+[ -n "$tmp_root" ] && [ -d "$tmp_root" ] && [ "$tmp_root" != / ] || exit 1
 trap 'rm -f "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp"; rmdir "$tmp_root/codex" "$tmp_root/gemini" "$tmp_root"' EXIT
-mkdir -p "$tmp_root/codex" "$tmp_root/gemini"
+mkdir -p "$tmp_root/codex" "$tmp_root/gemini" || exit 1
 shared_tmp="$tmp_root/SHARED.md"
 claude_tmp="$tmp_root/CLAUDE.md"
 codex_tmp="$tmp_root/codex/AGENTS.md"
@@ -122,10 +130,10 @@ if ! install -m 0644 md_files/CLAUDE.adapter.md "$claude_tmp"; then
   exit 1
 fi
 # Validate all payloads before writing any live file.
-if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_HOME" "$CODEX_HOME" "$GEMINI_HOME" <<'PYTHON'
+if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_HOME" "$CODEX_HOME" "$GEMINI_HOME" "md_files/CODEX.adapter.md" <<'PYTHON'
 from pathlib import Path
 import sys
-src, adapter, codex, gemini, claude_home, codex_home, gemini_home = map(Path, sys.argv[1:])
+src, adapter, codex, gemini, claude_home, codex_home, gemini_home, codex_adapter = map(Path, sys.argv[1:])
 shared = src.read_text().rstrip()
 text = adapter.read_text()
 include = "@~/.claude/SHARED.md"
@@ -137,12 +145,18 @@ if claude_home != Path.home() / ".claude":
 begin = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 end = "<!-- END SHARED: ~/.claude/SHARED.md -->"
 for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEMINI.md")]:
+    if live.is_symlink():
+        raise SystemExit("reconcile a linked destination before installing")
     old = live.read_text() if live.is_file() else ""
     block = f"{begin}\n{shared}\n{end}"
     if begin in old or end in old:
         if old.count(begin) != 1 or old.count(end) != 1 or old.index(begin) > old.index(end):
             raise SystemExit("invalid policy markers")
         block = old.split(begin)[0] + block + old.split(end)[1]
+    elif old.strip() and old.strip() != shared:
+        block += "\n\n" + old
+    elif tmp == codex:
+        block += "\n\n" + codex_adapter.read_text()
     tmp.write_text(block.rstrip() + "\n")
 override = codex_home / "AGENTS.override.md"
 lines = [len(shared.splitlines()) + len(text.splitlines()) - 1,
@@ -180,6 +194,13 @@ backup_and_write() {
   fi
 }
 
+for dst in "$CODEX_HOME/AGENTS.md" "$CLAUDE_HOME/SHARED.md" "$CLAUDE_HOME/CLAUDE.md" "$GEMINI_HOME/GEMINI.md"; do
+  if [ -L "$dst" ] || { [ -e "$dst" ] && [ ! -f "$dst" ]; }; then
+    echo "bootstrap: ERROR -- invalid destination $dst" >&2
+    exit 1
+  fi
+done
+mkdir -p "$CODEX_HOME" "$CLAUDE_HOME" "$GEMINI_HOME" "$PI_HOME" || exit 1
 pi_link="$PI_HOME/AGENTS.md"
 if [ -e "$pi_link" ] || [ -L "$pi_link" ]; then
   if [ ! -L "$pi_link" ] || [ "$(readlink "$pi_link")" != "$CLAUDE_HOME/SHARED.md" ]; then
@@ -229,7 +250,7 @@ Notes on the install path:
   skips backups.
 - A custom `CLAUDE_HOME` selects the shared file imported by Claude. Changing
   `CODEX_HOME` moves the generated Codex file and leaves Claude independent.
-  The sync helper targets standard homes. Review any custom destinations
+  The sync helper audits active homes. Review any custom destinations
   separately. For existing installations use the sync workflow instead of
   rerunning this fresh-machine bootstrap.
 - `install`'s exit status is captured explicitly (`if ! install ...`). A

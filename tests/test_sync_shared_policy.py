@@ -32,6 +32,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self._write(".cursor/rules/shared.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
         self._write(".hermes/workspace/AGENTS.md", "shared source ~/.claude/SHARED.md\n")
         self._write(".hermes/workspace/SOUL.md", "~/.claude/SHARED.md\n")
+        (self.home / ".hermes/SOUL.md").symlink_to("workspace/SOUL.md")
         self._write(".hermes/workspace/USER.md", "user\n")
         self._write(".config/opencode/AGENTS.md", "shared source ~/.claude/SHARED.md\n")
         self._write(".config/opencode/opencode.json", "{}\n")
@@ -125,6 +126,45 @@ class EffectivePolicyReportTests(unittest.TestCase):
         POLICY.sync()
         self.assertEqual(POLICY.CODEXA_PATH.read_text(), "minimal\n")
         self.assertTrue(POLICY.collect_report()["ok"])
+
+
+    def test_combined_rule_budget_blocks_writes_first(self):
+        original = POLICY.CODEX_PATH.read_bytes()
+        self._write(".claude/SHARED.md", "new\n" * 194)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+
+    def test_expanded_claude_counts_empty_final_line(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\n" + "line\n"*198 + "\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_additional_import_is_not_a_verified_budget(self):
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\n@other.md\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+
+    def test_isolated_profile_rejects_unmarked_shared_copy(self):
+        self._write(".codex/codexa/AGENTS.md", self.shared)
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_fenced_import_does_not_activate_policy(self):
+        self._write(".claude/CLAUDE.md", "```\n@~/.claude/SHARED.md\n```\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_yaml_comments_and_crlf_byte_budget(self):
+        self._write(".gemini/config/rules/runtime.md",
+                    "---\r\ntrigger: always_on # active\r\n---\r\n" + "x" * 23965)
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_missing_workspace_guide_fails(self):
+        with patch.object(POLICY, "HERMES_DIR", self.home / ".hermes/missing"):
+            (self.home / ".hermes/missing").mkdir()
+            self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_alternate_home(self):
+        with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
+            self.assertEqual(POLICY.runtime_home("CODEX_HOME", self.home), self.home / "other")
 
 
 if __name__ == "__main__":

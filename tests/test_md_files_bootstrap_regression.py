@@ -866,6 +866,14 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
     def install(self, script=None):
         return _run(script or self.bootstrap, self.env, str(REPO_ROOT))
 
+    def test_invalid_late_destination_preserves_existing_guide(self):
+        self.codex.mkdir()
+        guide = self.codex / "AGENTS.md"
+        guide.write_text("original")
+        (self.gemini / "GEMINI.md").mkdir(parents=True)
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(guide.read_text(), "original")
+
     def test_fresh_bootstrap_generates_shared_runtime_files(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -878,6 +886,15 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
             self.assertIn("<!-- END SHARED: ~/.claude/SHARED.md -->", generated)
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
+
+    def test_refuses_to_overwrite_minimal_profile(self):
+        isolated = Path(self.home) / ".codex/codexa"
+        isolated.mkdir(parents=True)
+        guide = isolated / "AGENTS.md"
+        guide.write_text("minimal")
+        self.env["CODEX_HOME"] = str(isolated)
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(guide.read_text(), "minimal")
 
     def test_custom_homes_preserve_override_and_idempotent_files(self):
         override = self.codex / "AGENTS.override.md"
