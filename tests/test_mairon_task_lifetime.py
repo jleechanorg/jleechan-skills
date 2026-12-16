@@ -395,6 +395,51 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         self.assertEqual(result["state"], "interrupted", result)
         self.assertNotIn("succeeded", [event["type"] for event in result["events"]])
 
+    def test_post_launch_capture_error_is_uncertain_and_does_not_verify(self):
+        sitecustomize = self.root / "sitecustomize.py"
+        sitecustomize.write_text(
+            "import os, tempfile\n"
+            "if os.environ.get('MAIRON_TEST_CAPTURE_FAILURE') == '1':\n"
+            "  original = tempfile.TemporaryFile\n"
+            "  class FailingRead:\n"
+            "    def __init__(self, stream): self.stream = stream\n"
+            "    def __getattr__(self, name): return getattr(self.stream, name)\n"
+            "    def read(self, size=-1): raise OSError(5, 'synthetic capture failure after launch')\n"
+            "  tempfile.TemporaryFile = lambda *args, **kwargs: FailingRead(original(*args, **kwargs))\n"
+        )
+        engine = self.root / "completed-engine"
+        engine.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json\n"
+            f"print(json.dumps({{'type':'result','is_error':False,'result':'done','session_id':{SESSION_ID!r}}}), flush=True)\n"
+        )
+        engine.chmod(0o700)
+        verify_marker = self.root / "verify-ran-after-capture-error"
+        verify = f"{sys.executable} -c \"from pathlib import Path; Path('{verify_marker}').write_text('ran')\""
+        service = Orchestrator(
+            self.state, "linux", self.repo, codex=engine, engine="claude"
+        )
+        previous_path = os.environ.get("PYTHONPATH", "")
+        with mock.patch.dict(os.environ, {
+            "PYTHONPATH": str(self.root) + os.pathsep + previous_path,
+            "MAIRON_TEST_CAPTURE_FAILURE": "1",
+        }):
+            service.tasks.submit(TASK_ID, "linux", {
+                "acceptance": "synthetic", "verify": verify, "max_attempts": 2,
+            })
+            deadline = time.monotonic() + 5
+            result = None
+            while time.monotonic() < deadline:
+                result = service.tasks.status(TASK_ID)
+                if result and result["state"] in ("interrupted", "succeeded", "failed"):
+                    break
+                time.sleep(0.01)
+
+        self.assertFalse(verify_marker.exists(), result)
+        self.assertEqual(result["state"], "interrupted", result)
+        self.assertEqual(result["events"][-1].get("phase"), "engine", result)
+        self.assertNotIn("succeeded", [event["type"] for event in result["events"]])
+
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))
         (Path(kwargs["cwd"]) / "value.txt").write_text("good\n")
