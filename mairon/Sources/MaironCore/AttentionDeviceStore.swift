@@ -3,9 +3,10 @@ import Foundation
 /// A persisted index for one verified device binding. The UUID is a stable,
 /// non-secret local identifier supplied by the app, not a token or account label.
 public struct AttentionDeviceIndex: Codable, Sendable {
+    private static let maxAlertAttempts = 1_024
     public let binding: UUID
     private var attention = Attention()
-    private var alertAttempts: Set<UUID> = []
+    private var alertAttempts: [UUID] = []
     fileprivate var writeToken: UUID? = nil
 
     private enum CodingKeys: String, CodingKey {
@@ -24,17 +25,18 @@ public struct AttentionDeviceIndex: Codable, Sendable {
     }
 
     /// A future delivery coordinator must save this before asking the OS to
-    /// schedule. A repeated ID is not a new attempt, even after app restart.
-    /// This slice deliberately does not evict attempts when full. Until a safe
-    /// retention/recovery policy is wired, this error must withhold new alerts.
+    /// schedule. Repeated IDs in the bounded recent-attempt window remain
+    /// deduplicated after app restart; a new ID rotates out the oldest entry.
+    /// The reducer retains already-seen item state after an ID leaves this window.
     public mutating func recordAlertAttempt(_ id: UUID) throws -> Bool {
         if alertAttempts.contains(id) { return false }
-        guard alertAttempts.count < 1_024 else { throw AttentionDeviceStore.Error.attemptIndexFull }
-        return alertAttempts.insert(id).inserted
+        alertAttempts.append(id)
+        if alertAttempts.count > Self.maxAlertAttempts { alertAttempts.removeFirst() }
+        return true
     }
 
     fileprivate var isValidForStorage: Bool {
-        alertAttempts.count <= 1_024 && attention.canPersist(for: binding.uuidString)
+        alertAttempts.count <= Self.maxAlertAttempts && attention.canPersist(for: binding.uuidString)
     }
 }
 
