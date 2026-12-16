@@ -374,6 +374,10 @@ async def run():
         await page.get_by_text("Reply to mac: Slow media switch", exact=True).wait_for()
         await asyncio.wait_for(media_fetch_started.wait(), timeout=8)
         await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        await page.wait_for_function("""() => {
+            const images = [...document.querySelectorAll('.chat-media__image')];
+            return images.length === 1 && images[0].complete && images[0].naturalWidth === 64;
+        }""")
         assert await page.locator(".chat-media__image").count() == 1
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
         media_fetch_release.set()
