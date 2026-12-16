@@ -504,10 +504,10 @@ def thread_item(guid, ts, text, *, from_me=False, **extra):
     }
 
 
-def thread_page(items, after, *, more=False, before=None, earlier=False, stale=False, reset=False):
+def thread_page(items, after, *, more=False, before=None, earlier=False, stale=False, reset=False, epoch=EPOCH):
     return {
         "items": items, "next_after": after, "prev_before": before, "has_earlier": earlier,
-        "has_more": more, "stale": stale, "reset": reset, "epoch": EPOCH, "server_time": 1765739000000,
+        "has_more": more, "stale": stale, "reset": reset, "epoch": epoch, "server_time": 1765739000000,
     }
 
 
@@ -530,12 +530,19 @@ async def run_thread():
     nonadvancing_next_after = False
     clean_after_reset = False
     clean_failure_next = False
+    repeated_reset_next = False
+    stale_clean_next = False
     clean_reads = []
+    clean_reads_changed = asyncio.Event()
+    epoch_clean_next = False
+    epoch_clean_reads = []
     latest_started = asyncio.Event()
     latest_release = asyncio.Event()
     before_started = asyncio.Event()
     before_release = asyncio.Event()
+    before_completed = asyncio.Event()
     active_poll_cancels = []
+    active_poll_changed = asyncio.Event()
     aborted_after_cursors = set()
     older = [
         thread_item(
@@ -549,24 +556,57 @@ async def run_thread():
     current = copy.deepcopy(GOLDEN["items"])
     current_after = "v3:41:0a1b"
     current_revision = LANES[0]["revision"]
+    current_epoch = EPOCH
+
+    def record_clean_read(body):
+        clean_reads.append(body)
+        clean_reads_changed.set()
+
+    async def wait_clean_reads(count):
+        while len(clean_reads) < count:
+            clean_reads_changed.clear()
+            if len(clean_reads) >= count:
+                return
+            await clean_reads_changed.wait()
 
     def key(item):
         turn = item["turn"]
         return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
 
     async def push(page):
-        nonlocal current_after
+        nonlocal current_after, current_epoch
         for item in page["items"]:
             current[:] = [other for other in current if key(other) != key(item) and other["guid"] != item["guid"]]
             current.append(item)
         current_after = page["next_after"]
+        current_epoch = page["epoch"]
         await pushed.put(page)
 
     def newest():
-        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), current_after, before="v3:5:0", earlier=True)
+        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), current_after,
+                           before="v3:5:0", earlier=True, epoch=current_epoch)
+
+    async def wait_for_active_after_cursor(cursor):
+        while True:
+            active = [(active_cursor, cancelled) for active_cursor, cancelled in active_poll_cancels
+                      if not cancelled.is_set()]
+            if any(active_cursor == cursor for active_cursor, _ in active) and all(
+                active_cursor == cursor for active_cursor, _ in active
+            ):
+                return
+            active_poll_changed.clear()
+            active = [(active_cursor, cancelled) for active_cursor, cancelled in active_poll_cancels
+                      if not cancelled.is_set()]
+            if any(active_cursor == cursor for active_cursor, _ in active) and all(
+                active_cursor == cursor for active_cursor, _ in active
+            ):
+                return
+            await active_poll_changed.wait()
 
     async def route(request, *, receive_deltas=True):
-        nonlocal fail_latest_next, hold_latest_next, hold_before_next, stale_next_after, reset_next_after, nonadvancing_next_after, clean_after_reset, clean_failure_next, current_after
+        nonlocal fail_latest_next, hold_latest_next, hold_before_next, stale_next_after, reset_next_after
+        nonlocal nonadvancing_next_after, clean_after_reset, clean_failure_next, repeated_reset_next
+        nonlocal stale_clean_next, epoch_clean_next, current_after, current_epoch
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -584,20 +624,21 @@ async def run_thread():
         elif op == "thread":
             thread_requests.append(body)
             if body.get("before"):
-                if hold_before_next:
-                    hold_before_next = False
-                    before_started.set()
-                    await before_release.wait()
-                if body["before"] == "v3:1:0":
-                    try:
-                        await request.fulfill(json=thread_page(older[:1], None, before=None, earlier=False))
-                    except Exception:
-                        pass
-                else:
-                    try:
-                        await request.fulfill(json=thread_page(older[1:], None, before="v3:1:0", earlier=True))
-                    except Exception:
-                        pass
+                try:
+                    if hold_before_next:
+                        hold_before_next = False
+                        before_started.set()
+                        await before_release.wait()
+                    if body["before"] == "v3:1:0":
+                        await request.fulfill(json=thread_page(older[:1], None, before=None, earlier=False,
+                                                                epoch=current_epoch))
+                    else:
+                        await request.fulfill(json=thread_page(older[1:], None, before="v3:1:0", earlier=True,
+                                                                epoch=current_epoch))
+                except Exception:
+                    pass
+                finally:
+                    before_completed.set()
             elif "after" not in body:
                 if fail_latest_next:
                     fail_latest_next = False
@@ -614,11 +655,35 @@ async def run_thread():
                         pass
                 elif clean_failure_next:
                     clean_failure_next = False
-                    clean_reads.append(body)
+                    record_clean_read(body)
                     await request.fulfill(status=503, json={"error": "synthetic recovery head failure"})
                 elif clean_after_reset:
                     clean_after_reset = False
-                    clean_reads.append(body)
+                    record_clean_read(body)
+                    if repeated_reset_next:
+                        repeated_reset_next = False
+                        clean_after_reset = True
+                        await request.fulfill(json=thread_page(
+                            [thread_item("g-repeated-reset-payload", base_ts + 860_000, "Repeated reset payload")],
+                            "repeated-reset-cursor",
+                            before="repeated-reset-before",
+                            earlier=True,
+                            reset=True,
+                            epoch=current_epoch,
+                        ))
+                        return
+                    if stale_clean_next:
+                        stale_clean_next = False
+                        clean_after_reset = True
+                        await request.fulfill(json=thread_page(
+                            [thread_item("g-stale-clean-payload", base_ts + 870_000, "Stale clean head payload")],
+                            "stale-clean-cursor",
+                            before="stale-clean-before",
+                            earlier=True,
+                            stale=True,
+                            epoch=current_epoch,
+                        ))
+                        return
                     clean_head = thread_item("g-clean-head", base_ts + 850_000, "Clean conversation head")
                     current[:] = [*current, clean_head]
                     current_after = "clean-cursor"
@@ -627,6 +692,17 @@ async def run_thread():
                         "clean-cursor",
                         before="clean-before",
                         earlier=True,
+                        epoch=current_epoch,
+                    ))
+                elif epoch_clean_next:
+                    epoch_clean_next = False
+                    epoch_clean_reads.append(body)
+                    record_clean_read(body)
+                    epoch_head = thread_item("g-epoch-clean-head", base_ts + 880_000, "Fresh head after epoch change")
+                    current[:] = [epoch_head]
+                    current_after = "epoch-clean-cursor"
+                    await request.fulfill(json=thread_page(
+                        [epoch_head], "epoch-clean-cursor", before=None, earlier=False, epoch=current_epoch
                     ))
                 else:
                     await request.fulfill(json=newest())
@@ -646,12 +722,15 @@ async def run_thread():
                     current[:] = [*copy.deepcopy(GOLDEN["items"]), *retained]
                     clean_after_reset = True
                     clean_failure_next = True
+                    repeated_reset_next = True
+                    stale_clean_next = True
                     await request.fulfill(json=thread_page(
                         [reset_item],
                         "reset-cursor",
                         before="reset-before",
                         earlier=True,
                         reset=True,
+                        epoch=current_epoch,
                     ))
                     return
                 if body.get("wait_ms") != 6000 and not (body.get("wait_ms") is None and body.get("after") in drain_cursors):
@@ -667,6 +746,7 @@ async def run_thread():
                 closer = asyncio.ensure_future(closed.wait())
                 cancelled = asyncio.Event()
                 active_poll_cancels.append((body["after"], cancelled))
+                active_poll_changed.set()
                 cancel_waiter = asyncio.ensure_future(cancelled.wait())
                 done, pending = await asyncio.wait({waiter, closer, cancel_waiter}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
@@ -689,6 +769,7 @@ async def run_thread():
                 finally:
                     if (body["after"], cancelled) in active_poll_cancels:
                         active_poll_cancels.remove((body["after"], cancelled))
+                    active_poll_changed.set()
         elif op == "media":
             media_requests.append(body)
             if "id" in body or not body.get("guid"):
@@ -917,12 +998,25 @@ async def run_thread():
         await asyncio.sleep(0.5)
         assert len(clean_reads) == 1, "failed reset recovery must wait for an explicit retry"
         await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(2)
+        await asyncio.sleep(0.5)
+        assert len(clean_reads) == 2, "a repeated reset during recovery must stop until another explicit retry"
+        assert await page.locator('[data-guid="g-repeated-reset-payload"]').count() == 0
+        await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(3)
+        await asyncio.sleep(0.5)
+        assert len(clean_reads) == 3, "a stale clean head must stop until another explicit retry"
+        assert await page.locator('[data-guid="g-stale-clean-payload"]').count() == 0
+        await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(4)
         await page.get_by_text("Clean conversation head", exact=True).wait_for()
-        assert len(clean_reads) == 2 and all("after" not in request for request in clean_reads), clean_reads
+        assert len(clean_reads) == 4 and all("after" not in request and "before" not in request for request in clean_reads), clean_reads
         assert await page.get_by_text("Unvalidated reset payload", exact=True).count() == 0
         reset_rows = await items.evaluate_all("nodes => nodes.map(node => node.dataset.guid)")
         assert "g-clean-head" in reset_rows
-        assert not any(guid.startswith("g-old-") or guid.startswith("g-drain-") or guid == "g-reset-payload" for guid in reset_rows), reset_rows
+        assert not any(guid.startswith("g-old-") or guid.startswith("g-drain-") or guid in {
+            "g-reset-payload", "g-repeated-reset-payload", "g-stale-clean-payload"
+        } for guid in reset_rows), reset_rows
 
         # A message typed elsewhere appears without a reload, with an image through the guid media op.
         await push(thread_page(
@@ -1051,6 +1145,56 @@ async def run_thread():
         assert retained["state"] == "uncertain" and retained["revision"] == "synthetic-instinct-revision"
         assert await page.get_by_label("Send message").is_disabled()
         assert len(sends) == sends_before_pairing_change, "a draft from the retired pairing was sent to the new destination"
+
+        # An epoch transition invalidates an older in-flight page and every cached quote excerpt.
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}')?.after === 'new-pair-cursor'""")
+        await wait_for_active_after_cursor("new-pair-cursor")
+        assert pushed.empty(), "the epoch setup must not be consumed by a stale queued poll"
+        old_parent = thread_item("g-epoch-parent", base_ts + 910_000, "Old epoch parent")
+        old_child = thread_item("g-epoch-child", base_ts + 920_000, "Old epoch reply",
+                                reply_to={"guid": old_parent["guid"], "excerpt": "Old cached quote excerpt"})
+        await push(thread_page([old_parent, old_child], "epoch-setup-cursor", epoch=current_epoch))
+        old_child_row = page.locator('[data-guid="g-epoch-child"]')
+        await old_child_row.wait_for()
+        old_quote = old_child_row.locator(".chat-message__quoted-text")
+        await old_quote.wait_for()
+        assert await old_quote.inner_text() == "Old cached quote excerpt"
+        await page.wait_for_function("""() => {
+            const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}');
+            return JSON.stringify(cache).includes('Old cached quote excerpt');
+        }""")
+        await wait_for_active_after_cursor("epoch-setup-cursor")
+        assert pushed.empty(), "the epoch transition must target the current cursor poll"
+
+        hold_before_next = True
+        before_started.clear()
+        before_release.clear()
+        before_completed.clear()
+        await page.get_by_test_id("thread-load-earlier").click()
+        await before_started.wait()
+        epoch_clean_next = True
+        next_epoch = "epoch-change-synthetic"
+        await push(thread_page(
+            [thread_item("g-epoch-payload", base_ts + 930_000, "Unvalidated epoch delta")],
+            "epoch-transition-cursor",
+            epoch=next_epoch,
+        ))
+        await page.get_by_text("Fresh head after epoch change", exact=True).wait_for()
+        assert await page.locator('[data-guid="g-epoch-payload"]').count() == 0
+        assert await page.get_by_text("Old cached quote excerpt", exact=True).count() == 0
+        before_release.set()
+        await before_completed.wait()
+        await page.wait_for_function("""() => {
+            const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}');
+            return cache?.scope === 'synthetic-instinct-revision-next'
+                && cache?.epoch === 'epoch-change-synthetic'
+                && cache?.after === 'epoch-clean-cursor';
+        }""")
+        epoch_cache = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))")
+        assert set(epoch_cache["items"].keys()) == {"g:g-epoch-clean-head"}, epoch_cache["items"].keys()
+        assert "Old cached quote excerpt" not in json.dumps(epoch_cache)
+        assert all("after" not in request and "before" not in request for request in epoch_clean_reads), epoch_clean_reads
+        assert len(epoch_clean_reads) == 1, epoch_clean_reads
 
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
