@@ -19,15 +19,15 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
 
 1. **Repo-Scoped Build, Test & Evidence Directories (Managed Lease + Admission)**
    ```bash
-   # Run in the producing host’s checkout. Use --kind evidence for evidence.
+   # Run in a supervising Bash shell on the producing host, inside its checkout.
    repo="$(git rev-parse --show-toplevel)" || exit 1
    root="$(diskm volume path scratch)" || exit 1
-   out="$(diskm scratch-new "$repo" trial --kind build)" || exit 1
+   out="$(diskm scratch-new "$repo" trial --kind build --owner-pid "$$")" || exit 1
    [ -n "$root" ] && [ -d "$out" ] && [[ "$out" == "$root"/runs/* ]] || exit 1
    # Run the producer here with "$out" as its destination and wait for it.
    diskm scratch-finish "$out" completed   # use abandoned if the run failed
    ```
-   - Allocate and verify a separate run on **each host that writes output**, including SSH targets. A local lease covers only its own host. Keep source in its assigned checkout and use the returned directory for disposable output. Finish each lease on its host after the producer exits.
+   - Allocate and verify a separate run on **each host that writes output**, including SSH targets. A local lease covers only its own host. Keep source in its assigned checkout and use the returned directory for disposable output. Use `--kind evidence` for evidence. Keep the supervising shell alive until the producer exits. Any process of the same user on that host may then finish the lease.
    - If Scratch is full, preview eligible cleanup there, reclaim only verified, authorized paths and retry. Alternatively, for portable work, measure an authorized peer and allocate there before moving the work. If no suitable host can allocate, report the failure and stop that step. Never substitute an arbitrary home directory, `/tmp` or a global `TMPDIR` change.
    - Idle build and evidence runs can expire after the content floor. Live or unknown owners, open files, working directories and evidence holds protect them. Publish evidence that must survive cleanup to durable storage.
    - Pass `--owner-pid <PID>` (a process of the same user) to bind the run to a long-lived producer; the run is then kept while that process lives.
