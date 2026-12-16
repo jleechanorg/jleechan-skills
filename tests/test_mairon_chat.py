@@ -427,6 +427,82 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(final["instinct:" + fresh]["state"], "pending")
         self.assertEqual(final["instinct:" + clean]["state"], "pending")
 
+    def test_non_echoing_reply_never_matches_and_stays_pending(self):
+        # Reproduces the 2026-12-15 incident: an answer carrying a fresh
+        # correlation id instead of echoing the turn id cannot be reconciled
+        # by exact matching, and no heuristic may associate it.
+        import uuid
+
+        from mairon_chat import reconcile_replies
+
+        turn = str(uuid.uuid4())
+        other = str(uuid.uuid4())
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + turn: {
+                "id": turn, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None,
+            }
+        })
+
+        def history(command, **kwargs):
+            if command[1] == "chats":
+                return self.runner(command, **kwargs)
+            self.assertEqual(command[1], "history")
+            rows = [{"sender": PEER, "is_from_me": False,
+                     "text": f"MAIRON {other} | answer without the original id",
+                     "attachments": []}]
+            return CompletedProcess(command, 0, json.dumps(rows), "")
+
+        imsg = Imessage(PEER, run=history)
+        self.assertEqual(reconcile_replies(store, imsg), 0)
+        self.assertEqual(reconcile_replies(store, imsg, full=True), 0)
+        final = store.read()["instinct:" + turn]
+        self.assertEqual(final["state"], "pending")
+        self.assertIsNone(final["reply"])
+
+    def test_missing_or_unknown_delivery_error_data_fails_safe(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        absent = str(__import__("uuid").uuid4())
+        nullrow = str(__import__("uuid").uuid4())
+        store = Store(Path(self.tmp.name))
+        old = time.time() - 4000
+        store.write({
+            "instinct:" + absent: {
+                "id": absent, "state": "pending", "text": "a", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-ABSENT",
+                "timeline": {"dispatch": old},
+            },
+            "instinct:" + nullrow: {
+                "id": nullrow, "state": "pending", "text": "b", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-NULL",
+                "timeline": {"dispatch": old},
+            },
+        })
+        db = Path(self.tmp.name) / "chat3.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-NULL', NULL, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        final = store.read()
+        self.assertEqual(final["instinct:" + absent]["state"], "pending")
+        self.assertEqual(final["instinct:" + nullrow]["state"], "pending")
+        # An unknown schema must fail safe too.
+        broken = Path(self.tmp.name) / "chat4.db"
+        conn = sqlite3.connect(broken)
+        conn.execute("CREATE TABLE message (guid TEXT)")
+        conn.commit()
+        conn.close()
+        self.assertEqual(reconcile_failures(store, imsg, database=broken), 0)
+        self.assertEqual(store.read()["instinct:" + absent]["state"], "pending")
+
     def test_background_match_four_out_of_order_with_no_dispatch(self):
         import uuid
 

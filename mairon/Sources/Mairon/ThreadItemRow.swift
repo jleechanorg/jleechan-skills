@@ -89,9 +89,11 @@ struct ThreadItemRow: View {
         if item.origin == "mairon", item.fromMe, !item.retracted, !answered, let state = item.turn?.state {
             switch state {
             case "pending":
-                Text("Sent · awaiting reply").font(.caption).foregroundStyle(.secondary)
+                Text(pendingLabel).font(.caption).foregroundStyle(.secondary)
             case "uncertain":
                 Text("Delivery uncertain").font(.caption).foregroundStyle(.orange)
+            case "failed":
+                Text("Not delivered").font(.caption).foregroundStyle(.orange)
             default: EmptyView()
             }
         }
@@ -101,6 +103,14 @@ struct ThreadItemRow: View {
         if item.truncated {
             Text("Long message shortened").font(.caption2).foregroundStyle(.secondary)
         }
+    }
+
+    /// Thread timestamps are relay-emitted unix milliseconds; an hour-old pending
+    /// turn is reported with its age instead of a bare "Sent".
+    private var pendingLabel: String {
+        let ageSeconds = Date().timeIntervalSince1970 - Double(item.ts) / 1000
+        guard ageSeconds >= 3600 else { return "Sent · awaiting reply" }
+        return "Sent · awaiting reply · \(Int(ageSeconds / 3600))h, no reply yet"
     }
 
     private static func symbol(_ reaction: ThreadReaction) -> String {

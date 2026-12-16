@@ -364,12 +364,14 @@ struct LaneThreads: View {
         case 1:
             applyThread(ThreadPage(items: [], nextAfter: "v3:1:0000000000000000", stale: true, epoch: "first"), kind: .newest)
         case 2:
+            let failedFixture = Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true
             let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true,
                                    text: mixed ? outgoingFixtureText : nil, origin: "mairon",
-                                   turn: ThreadTurnRef(id: raw, state: "pending"))
+                                   turn: ThreadTurnRef(id: raw, state: failedFixture ? "failed" : "pending"))
             applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
         case 3 where Self.outgoingRegressionRun?.contains("-ledger-") == true:
-            let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain" : "pending"
+            let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain"
+                : Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true ? "failed" : "pending"
             let tombstone = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, retracted: true,
                                        origin: "mairon", turn: ThreadTurnRef(id: raw, state: state))
             applyThread(ThreadPage(items: [tombstone], epoch: "first"), kind: .after)

@@ -772,6 +772,56 @@ final class ConversationUITests: XCTestCase {
                        "correlated tombstone has no \(state) delivery footer")
     }
 
+    func testFailedTurnShowsNotDeliveredAndTombstoneStaysQuiet() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-failed-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        step.tap()
+        step.tap()
+        XCTAssertTrue(app.staticTexts["Not delivered"].waitForExistence(timeout: 5),
+                      "a failed turn must say it was not delivered")
+        step.tap()
+        XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists,
+                      "correlated tombstone is shown")
+        XCTAssertFalse(app.staticTexts["Not delivered"].exists,
+                       "tombstone carries no failure footer")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "awaiting reply")).firstMatch.exists,
+                       "tombstone carries no pending footer")
+    }
+
+    func testStalePendingTurnShowsItsAge() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-age-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        step.tap()
+        step.tap()
+        let aged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no reply yet"))
+        XCTAssertTrue(aged.firstMatch.waitForExistence(timeout: 5),
+                      "an old pending turn shows its age instead of a bare Sent")
+    }
+
     func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
         checkIndependentReplyVisibility(retainsAfterRetraction: false)
     }
