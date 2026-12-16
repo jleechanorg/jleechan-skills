@@ -685,7 +685,8 @@ async def run_thread():
         await second.locator('[data-guid="g-ext-1"]').wait_for()
         second_order = await second.get_by_test_id("thread-item").evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
         first_order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
-        assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
+        assert second_order == [guid for guid in first_order if not guid.startswith("g-old-")], (second_order, first_order)
+        assert [guid for guid in first_order if guid.startswith("g-old-")] == [f"g-old-{index}" for index in range(1, 100)]
         assert len(second_order) == len(set(second_order))
         await second.close()
         await page.bring_to_front()
