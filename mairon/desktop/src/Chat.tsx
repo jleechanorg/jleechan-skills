@@ -419,6 +419,8 @@ export default function Chat({ icon }: { icon: string }) {
   const jumpLockRef = useRef<{ promise: Promise<void>; finish: () => void } | null>(null);
   const pendingAnchorRef = useRef<ThreadAnchor[] | null>(null);
   const readingAnchorRef = useRef<ThreadAnchor[]>([]);
+  const earlierButtonRef = useRef<HTMLButtonElement>(null);
+  const jumpButtonRef = useRef<HTMLButtonElement>(null);
 
   // Every writer goes through commitTurns, so the ref is always the newest turns even
   // before React renders; a handler in the same task never builds on a stale copy.
@@ -746,6 +748,7 @@ export default function Chat({ icon }: { icon: string }) {
   const loadEarlier = async () => {
     const cursor = threadRef.current.before;
     if (!cursor || loadingEarlier) return;
+    const earlierHadFocus = document.activeElement === earlierButtonRef.current;
     enterThreadReading();
     const generation = threadGenerationRef.current;
     setLoadingEarlier(true);
@@ -758,7 +761,12 @@ export default function Chat({ icon }: { icon: string }) {
       const node = scrollRef.current?.getNode();
       if (node) pendingAnchorRef.current = captureThreadAnchors(node);
       const { page } = applyThread(response, "before");
-      if (!page.has_earlier) requestAnimationFrame(() => scrollRef.current?.getNode()?.focus({ preventScroll: true }));
+      if (!page.has_earlier && earlierHadFocus) requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active === document.body || active === earlierButtonRef.current) {
+          scrollRef.current?.getNode()?.focus({ preventScroll: true });
+        }
+      });
     } catch {
       pendingAnchorRef.current = null;
       if (generation === threadGenerationRef.current) setEarlierError(true);
@@ -768,6 +776,7 @@ export default function Chat({ icon }: { icon: string }) {
   };
 
   const jumpToLatest = async () => {
+    const jumpHadFocus = document.activeElement === jumpButtonRef.current;
     const intent = ++threadIntentRef.current;
     jumpRequestRef.current?.abort();
     jumpLockRef.current?.finish();
@@ -801,7 +810,10 @@ export default function Chat({ icon }: { icon: string }) {
       requestAnimationFrame(() => {
         if (intent !== threadIntentRef.current) return;
         scrollRef.current?.scrollToEnd({ animated: false });
-        scrollRef.current?.getNode()?.focus({ preventScroll: true });
+        const active = document.activeElement;
+        if (jumpHadFocus && (active === document.body || active === jumpButtonRef.current)) {
+          scrollRef.current?.getNode()?.focus({ preventScroll: true });
+        }
       });
       if (epochChanged) setThreadVerified(true);
     } catch {
@@ -1444,14 +1456,16 @@ export default function Chat({ icon }: { icon: string }) {
           ) : (
             <View className="chat-messages">
               {threadMode && thread.hasEarlier && (
-                <Pressable
+                <button
+                  ref={earlierButtonRef}
+                  type="button"
                   className="chat-thread__earlier"
                   data-testid="thread-load-earlier"
                   disabled={loadingEarlier}
-                  onPress={() => void loadEarlier()}
+                  onClick={() => void loadEarlier()}
                 >
-                  <Text>{loadingEarlier ? "Loading…" : earlierError ? "Retry earlier" : "Load earlier messages"}</Text>
-                </Pressable>
+                  {loadingEarlier ? "Loading…" : earlierError ? "Retry earlier" : "Load earlier messages"}
+                </button>
               )}
               {threadMode && !thread.hasEarlier && threadItems.length > 0 && (
                 <View className="chat-thread__beginning" role="status">
@@ -1685,7 +1699,7 @@ export default function Chat({ icon }: { icon: string }) {
         {threadMode && threadReading && (
           <div className="chat-thread__latest" role="group" aria-label="Latest messages">
             {latestError && <span role="status">Latest messages could not be loaded.</span>}
-            <button type="button" data-testid="thread-jump-latest" onClick={() => void jumpToLatest()} disabled={loadingLatest}>
+            <button ref={jumpButtonRef} type="button" data-testid="thread-jump-latest" onClick={() => void jumpToLatest()} disabled={loadingLatest}>
               {loadingLatest ? "Loading latest…" : latestError ? "Retry latest" : unseenThreadItems > 0 ? "New messages · Jump to latest" : "Jump to latest"}
             </button>
           </div>
