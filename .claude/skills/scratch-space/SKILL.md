@@ -25,8 +25,14 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
    out="$(diskm scratch-new "$repo" trial --kind build --owner-pid "$$")" || exit 1
    # Authority: operator-approved per-host Scratch allocation, 2026-12-15. Retry on a verified host if unavailable.
    [ -n "$root" ] && [ -d "$out" ] && [[ "$out" == "$root"/runs/* ]] || exit 1
-   # Run the producer here with "$out" as its destination and wait for it.
-   diskm scratch-finish "$out" completed   # use abandoned if the run failed
+   # Replace this sample producer with the foreground job that writes to "$out".
+   if git rev-parse --verify HEAD > "$out/revision"; then
+     diskm scratch-finish "$out" completed || exit 1
+   else
+     status=$?
+     diskm scratch-finish "$out" abandoned || echo "Could not finish lease: $out" >&2
+     exit "$status"
+   fi
    ```
    - Allocate and verify a separate run on **each host that writes output**, including SSH targets. A local lease covers only its own host. Keep source in its assigned checkout and use the returned directory for disposable output. Use `--kind evidence` for evidence. Keep the supervising shell alive until the producer exits. Any process of the same user on that host may then finish the lease.
    - If Scratch is full, preview eligible cleanup there, reclaim only verified, authorized paths and retry. Alternatively, for portable work, measure an authorized peer and allocate there before moving the work. If no suitable host can allocate, report the failure and stop that step. Never substitute an arbitrary home directory, `/tmp` or a global `TMPDIR` change.
@@ -35,7 +41,7 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
    - `scratch-dir` provides no lease. A shared directory may expire as a whole, and one fresh sibling can keep older output around. Give independent runs separate leases.
    - `diskm scratch-new` enforces volume health, admission control, default content-floor recency, and active-lease protection.
 
-2. **Ad-Hoc Helper Files, PR Bodies, Frame Dumps, Server Logs & Ephemeral Scripts**
+2. **Short-lived helper files, PR bodies and logs**
    ```bash
    # Resolve the host's active Scratch root (or create/return a subdirectory inside it)
    SCRATCH_ROOT="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)"
@@ -45,7 +51,7 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
      ```bash
      BODY_FILE="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh gh)/pr_body_$$.md"
      ```
-   - Example (ephemeral `mktemp` directory for video frames, clones, or probes):
+   - Use this temporary directory only for small helper files. Use the managed run above for frame dumps, disposable clones and independent probes.
      ```bash
      SCRATCH_TMP="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh tmp)" || {
        echo "Scratch resolver unavailable; refusing allocation" >&2
