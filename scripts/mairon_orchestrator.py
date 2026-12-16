@@ -147,6 +147,7 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         except OSError as exc:
             result = {
                 "error": {"type": type(exc).__name__, "errno": exc.errno, "message": str(exc)},
+                "launched": process_group is not None,
                 "descendants_active": process_group is not None and _task_process_group_exists(process_group),
             }
         finally:
@@ -157,6 +158,7 @@ def _task_process_supervisor(config_fd, task_lock_fd):
     except Exception as exc:  # a launcher failure must return to the existing task error path
         result = {
             "error": {"type": type(exc).__name__, "errno": getattr(exc, "errno", None), "message": str(exc)},
+            "launched": process_group is not None,
             "descendants_active": process_group is not None and _task_process_group_exists(process_group),
         }
 
@@ -253,6 +255,8 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
         if descendants_active:
             return _TaskCommandResult(None, descendants_active=True, timed_out=timed_out)
         error = message["error"]
+        if message.get("launched") is not False:
+            raise _TaskExecutionAmbiguous("task command launched but supervisor could not capture its result")
         if error.get("errno") is not None:
             raise OSError(error["errno"], error.get("message", "task subprocess failed"))
         raise subprocess.SubprocessError(error.get("message", "task subprocess failed"))
