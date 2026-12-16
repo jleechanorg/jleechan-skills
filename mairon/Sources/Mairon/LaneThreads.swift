@@ -459,6 +459,7 @@ struct LaneThreads: View {
     @State private var chooseLane = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
+    @State private var destinationSnapshotPairing: String?
     @State private var polling = Set<UUID>()
     private var threadStore: ThreadStore {
         get { threadSyncState.store }
@@ -548,6 +549,8 @@ struct LaneThreads: View {
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
         ]
     }
+
+    private static let destinationSnapshotStore = VerifiedLaneSnapshotStore()
 
     private var linkOpener: OpenURLAction {
         OpenURLAction { url in
@@ -1896,6 +1899,7 @@ struct LaneThreads: View {
             await attention.deactivate()
             threadSyncOwner.restore(identity: nil)
             messagesByLane = [:]
+            destinationSnapshotPairing = nil
             client = nil
             replyLinkSession.bind(nil)
             lanes = []
@@ -1904,15 +1908,17 @@ struct LaneThreads: View {
         }
         let nextOrigin = next.origin
         let requestedPairing = next.currentReplyPairing
-        let pairingChanged = client?.currentReplyPairing != requestedPairing
+        let pairingChanged = destinationSnapshotPairing != requestedPairing
         replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin || pairingChanged {
             resetAttentionForNewBinding()
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
-            let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
-            let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
+            let prior = requestedPairing.flatMap {
+                Self.destinationSnapshotStore.load(origin: origin, pairing: $0)
+            } ?? []
+            destinationSnapshotPairing = requestedPairing
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
                          attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
@@ -1942,7 +1948,10 @@ struct LaneThreads: View {
             } else {
                 await attention.deactivate()
             }
-            UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
+            destinationSnapshotPairing = requestedPairing
+            if let requestedPairing {
+                Self.destinationSnapshotStore.save(available, origin: origin, pairing: requestedPairing)
+            }
             for lane in available where messagesByLane[lane.id] == nil {
                 messagesByLane[lane.id] = loadMessages(laneID: lane.id)
             }

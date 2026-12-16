@@ -73,6 +73,37 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
+/// Offline destination snapshots are scoped to the verified account binding.
+public final class VerifiedLaneSnapshotStore: @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func load(origin: String, pairing: String) -> [ChatLane]? {
+        guard let binding = UUID(uuidString: pairing), !origin.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = defaults.data(forKey: Self.key(origin: origin, binding: binding)) else { return nil }
+        return try? JSONDecoder().decode([ChatLane].self, from: data)
+    }
+
+    public func save(_ lanes: [ChatLane], origin: String, pairing: String) {
+        guard let binding = UUID(uuidString: pairing), !origin.isEmpty,
+              let data = try? JSONEncoder().encode(lanes) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        defaults.set(data, forKey: Self.key(origin: origin, binding: binding))
+    }
+
+    private static func key(origin: String, binding: UUID) -> String {
+        ["mairon.destinations.v2", origin, binding.uuidString.lowercased()]
+            .map { "\($0.utf8.count):\($0)" }.joined()
+    }
+}
+
 public struct ChatReplyTarget: Codable, Sendable, Equatable {
     public let lane: String
     public let kind: String
