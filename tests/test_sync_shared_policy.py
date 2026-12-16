@@ -304,6 +304,35 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_case_alias_of_linked_rule_follows_filesystem(self):
+        guide = POLICY.CODEX_PATH
+        alias = guide.with_name("agents.md")
+        rules = self.home / ".claude/rules"
+        rules.mkdir()
+        (rules / "linked.md").symlink_to(alias)
+        original = guide.read_bytes()
+        self._write(".claude/SHARED.md", "x\n" * 110)
+        if alias.exists() and alias.samefile(guide):
+            with self.assertRaisesRegex(ValueError, "Claude startup Markdown"):
+                POLICY.sync()
+            self.assertEqual(guide.read_bytes(), original)
+        else:
+            alias.write_bytes(original)
+            POLICY.sync()
+            self.assertEqual(alias.read_bytes(), original)
+            self.assertTrue(POLICY.collect_report()["ok"])
+
+    def test_distinct_hard_link_keeps_old_bytes_after_replacement(self):
+        rules = self.home / ".claude/rules"
+        rules.mkdir()
+        linked = rules / "old.md"
+        linked.hardlink_to(POLICY.CODEX_PATH)
+        original = linked.read_bytes()
+        self._write(".claude/SHARED.md", "x\n" * 110)
+        POLICY.sync()
+        self.assertEqual(linked.read_bytes(), original)
+        self.assertTrue(POLICY.collect_report()["ok"])
+
     def test_linked_rule_budget_uses_proposed_bytes(self):
         rules = self.home / ".claude/rules"
         rules.mkdir()

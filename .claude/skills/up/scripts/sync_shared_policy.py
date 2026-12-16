@@ -270,13 +270,31 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     projections = {p.resolve(): text for p, text in (staged or {}).items()}
 
+    def projected(path):
+        if not projections:
+            return None
+        target = path.resolve()
+        if target in projections:
+            return projections[target]
+        # resolve() retains caller spelling on case-insensitive filesystems.
+        # Replacement changes a directory entry, not every hard link to its inode.
+        for dest, text in projections.items():
+            if not dest.exists() or not target.exists() or not target.samefile(dest):
+                continue
+            if target.stat().st_nlink == 1:
+                return text
+            if target.parent.samefile(dest.parent) and target.name.casefold() == dest.name.casefold():
+                names = os.listdir(dest.parent)
+                if target.name == dest.name or target.name not in names or dest.name not in names:
+                    return text
+        return None
+
     def available(path):
-        return path.is_file() or path.resolve() in projections
+        return path.is_file() or projected(path) is not None
 
     def proposed(path):
-        if projections and path.resolve() in projections:
-            return projections[path.resolve()]
-        return path.read_bytes().decode("utf-8")
+        text = projected(path)
+        return text if text is not None else path.read_bytes().decode("utf-8")
 
     def required(path: Path, runtime: str) -> str | None:
         try:
@@ -404,7 +422,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     # Unrelated optional installations are still audited by the final check.
     def affected(paths, directories):
         return (staged is None or any(p.resolve() in created for p in directories)
-                or any(p.resolve() in projections for p in paths))
+                or any(projected(p) is not None for p in paths))
 
     cursor_rules = list(rule_files(CURSOR_RULES_DIR, {".mdc"}, projections))
     cursor_files = _always_on_markdown(cursor_rules, "alwaysApply", "true", proposed)
