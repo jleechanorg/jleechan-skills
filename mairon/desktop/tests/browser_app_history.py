@@ -106,6 +106,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         # No history body or editor contents may enter the pre-existing Messages caches.
         await second.get_by_role("button", name="Reply to your message: Synthetic parent to remove", exact=True).click()
         await second.get_by_role("textbox", name="Write in Mairon").fill("Independent draft to keep")
+        assert await second.locator(".app-history__target").get_by_text("Synthetic parent to remove", exact=True).count() == 1
         async def unavailable_lanes(route):
             args = route.request.post_data_json or {}
             if args.get("op") == "lanes":
@@ -153,7 +154,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await removed.wait_for()
         await removed.click(button="right")
         assert await menu.count() == 0
-        await refresh(second)
+        await second.locator(".app-history__target").wait_for(state="detached", timeout=18000)
         await second.get_by_text("Message removed", exact=True).wait_for()
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
         assert await second.get_by_role("button", name="Send in Mairon").is_disabled()
