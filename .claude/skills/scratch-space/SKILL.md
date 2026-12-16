@@ -23,7 +23,7 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
    repo="$(git rev-parse --show-toplevel)" || exit 1
    root="$(diskm volume path scratch)" || exit 1
    out="$(diskm scratch-new "$repo" trial --kind build --owner-pid "$$")" || exit 1
-   # Authority: operator-approved per-host Scratch allocation, 2026-12-15. Retry on a verified host if unavailable.
+   # Placement check requested 2026-12-15 by the workflow owner. It grants no permission to use hosts or delete data.
    [ -n "$root" ] && [ -d "$out" ] && [[ "$out" == "$root"/runs/* ]] || exit 1
    # Replace this sample producer with the foreground job that writes to "$out".
    if git rev-parse --verify HEAD > "$out/revision"; then
