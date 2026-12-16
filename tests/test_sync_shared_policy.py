@@ -333,6 +333,19 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nUse `<!--`.\n@other.md\n")
         self.assertFalse(POLICY.collect_report()["ok"])
 
+    def test_reformatted_shared_policy_is_not_an_isolated_guide(self):
+        shared = (REPO_ROOT / "md_files/AGENTS.shared.md").read_text()
+        self._write(".claude/SHARED.md", shared)
+        self._write(".codex/AGENTS.md", self._synced(shared))
+        self._write(".gemini/GEMINI.md", self._synced(shared))
+        self.assertTrue(POLICY.collect_report()["ok"])
+        header = "# codexa\n- diskm worktree-new, diskm scratch-new, SKILL.md\n"
+        bullets = "\n".join("- " + line.lstrip("# ") for line in shared.splitlines() if line.strip())
+        self._write(".codex/codexa/AGENTS.md", header + bullets)
+        self.assertFalse(POLICY.collect_report()["ok"])
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
             self.assertEqual(POLICY.runtime_home("CODEX_HOME", self.home), self.home / "other")

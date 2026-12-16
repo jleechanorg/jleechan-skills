@@ -220,6 +220,15 @@ def has_pointer(text: str) -> bool:
     return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
 
 
+def contains_policy(guide: str, shared: str) -> bool:
+    # Compare the actual policy words independently of list and heading markup.
+    def words(text):
+        return " ".join(re.findall(r"\w+", text.casefold()))
+
+    policy = words(shared)
+    return bool(policy) and f" {policy} " in f" {words(guide)} "
+
+
 def check_limits(surfaces: list, errors: list) -> None:
     for surface in surfaces:
         if not surface["within_budget"]:
@@ -250,9 +259,13 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
     if new_pi and shared:
         projections[PI_PATH.resolve()] = shared
-        for directory in (CLAUDE_PATH.parent / "rules", GEMINI_RULES_DIR, CURSOR_RULES_DIR):
-            if PI_PATH.resolve().is_relative_to(directory.resolve()):
-                errors.append("Pi policy destination overlaps a runtime rules directory")
+    # A new guide inside a rule tree would be discovered only after installation.
+    # Keep every proposed output separate from automatic rule discovery.
+    for directory in (CLAUDE_PATH.parent / "rules", GEMINI_RULES_DIR, CURSOR_RULES_DIR):
+        root = directory.resolve()
+        for destination in projections:
+            if destination.is_relative_to(root):
+                errors.append(f"{_display_path(destination)} overlaps a runtime rules directory")
 
     if not shared or not shared.strip() or BEGIN_MARKER in shared or END_MARKER in shared:
         errors.append("expected a readable, nonempty, unmarked shared source")
@@ -308,7 +321,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                 or (not clean and not all(token in visible_text(codexa) for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
                 or any(not line.startswith("- ") for line in codexa.strip().splitlines()[1:] if line.strip())
                 or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
-                or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
+                or (shared and contains_policy(codexa, shared)) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
             errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
 
     gemini = projection(GEMINI_PATH, "Gemini")

@@ -903,6 +903,15 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_new_codex_destination_cannot_become_a_claude_rule(self):
+        rules = self.claude / "rules"
+        self.env["CODEX_HOME"] = str(rules)
+        result = self.install()
+        self.assertFalse((rules / "AGENTS.md").exists())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.claude / "SHARED.md").exists())
+        self.assertFalse((self.gemini / "GEMINI.md").exists())
+
     def test_local_rules_can_exhaust_the_combined_budget_before_install(self):
         for directory in (self.claude / "rules", self.gemini / "config/rules"):
             with self.subTest(directory=directory):
