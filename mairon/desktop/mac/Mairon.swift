@@ -7,6 +7,10 @@ import WebKit
 
 private let servicePort = 18799
 private let serviceOrigin = URL(string: "http://127.0.0.1:18799")!
+private struct LocalAttentionTarget: Codable {
+    var scope: String
+    var requestIdentifier: String
+}
 
 private enum HealthResult {
     case matching
@@ -54,6 +58,13 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var attentionSettings = (dockBadge: true, replyAlerts: true, decisionAlerts: true, systemAlerts: false)
     private var queuedAttentionOpen: (id: String, scope: String)?
     private let attentionPrefix = "mairon.attention."
+    private let attentionTargetsKey = "Mairon.NativeAttentionTargets.v1"
+    private var attentionTargets: [String: LocalAttentionTarget] = {
+        guard let data = UserDefaults.standard.data(forKey: "Mairon.NativeAttentionTargets.v1"),
+              let targets = try? JSONDecoder().decode([String: LocalAttentionTarget].self, from: data) else { return [:] }
+        return targets
+    }()
+    private var cancelledCoalesceIDs = Set<String>()
 
     private func openChatLink(_ url: URL) {
         if chatLinkFixture {
@@ -516,8 +527,9 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             guard let unread = body["unread"] as? Int, (0...10000).contains(unread),
                   let decisions = body["decisions"] as? Int, (0...10000).contains(decisions),
                   let badge = body["badge"] as? Int, (0...99).contains(badge),
-                  body["dockBadge"] is Bool, body["replyAlerts"] is Bool,
-                  body["decisionAlerts"] is Bool, body["systemAlerts"] is Bool else { return nil }
+                  let dockBadge = body["dockBadge"] as? Bool, body["replyAlerts"] is Bool,
+                  body["decisionAlerts"] is Bool, body["systemAlerts"] is Bool,
+                  badge == (dockBadge ? min(99, unread + decisions) : 0) else { return nil }
         }
         if type == "alert" {
             guard validUUID(body["id"]) != nil, validUUID(body["coalesceID"]) != nil,
@@ -545,8 +557,9 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 decisionAlerts: body["decisionAlerts"] as? Bool ?? false,
                 systemAlerts: body["systemAlerts"] as? Bool ?? false
             )
-            let badge = body["badge"] as? Int ?? 0
-            NSApp.dockTile.badgeLabel = attentionSettings.dockBadge && badge > 0 ? (badge >= 99 ? "99+" : String(badge)) : nil
+            let total = (body["unread"] as? Int ?? 0) + (body["decisions"] as? Int ?? 0)
+            NSApp.dockTile.badgeLabel = attentionSettings.dockBadge && total > 0
+                ? (total > 99 ? "99+" : String(total)) : nil
             return
         }
         guard scope == attentionScope, !scope.isEmpty else { return }
@@ -566,7 +579,10 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         case "alert": scheduleAttentionAlert(body, scope: scope, test: false)
         case "test_alert": scheduleAttentionAlert(body, scope: scope, test: true)
         case "cancel":
-            if let identifier = validUUID(body["coalesceID"]) { removeAttentionNotifications([identifier]) }
+            if let identifier = validUUID(body["coalesceID"]) {
+                rememberCancelledCoalesceID(identifier)
+                removeAttentionNotifications([identifier])
+            }
         case "read": break
         default: break
         }
@@ -604,38 +620,89 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private func scheduleAttentionAlert(_ body: [String: Any], scope: String, test: Bool) {
         guard attentionSettings.systemAlerts, let id = validUUID(body["id"]),
               let coalesceID = validUUID(body["coalesceID"]) else { return }
-        if !test {
-            guard let category = body["category"] as? String,
-                  (category == "reply" && attentionSettings.replyAlerts) || (category == "decision" && attentionSettings.decisionAlerts) else { return }
-        }
+        let category = body["category"] as? String
+        guard test || (category == "reply" && attentionSettings.replyAlerts) ||
+            (category == "decision" && attentionSettings.decisionAlerts) else { return }
+        let requestIdentifier = attentionPrefix + coalesceID
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-            guard let self, settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+            guard let self,
+                  self.attentionScope == scope,
+                  self.attentionSettings.systemAlerts,
+                  !self.cancelledCoalesceIDs.contains(coalesceID),
+                  settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+            if !test {
+                guard (category == "reply" && self.attentionSettings.replyAlerts) ||
+                    (category == "decision" && self.attentionSettings.decisionAlerts) else { return }
+            }
             let content = UNMutableNotificationContent()
             content.title = test ? "Mairon notifications are on" : "Mairon needs your attention"
             content.body = test ? "This is a private notification test." :
-                ((body["category"] as? String) == "reply" ? "New reply in Mairon" : "A decision needs attention in Mairon")
-            content.userInfo = ["id": id, "scope": scope]
-            let request = UNNotificationRequest(identifier: self.attentionPrefix + coalesceID, content: content, trigger: nil)
-            UNUserNotificationCenter.current().add(request)
+                (category == "reply" ? "New reply in Mairon" : "A decision needs attention in Mairon")
+            content.userInfo = ["id": id]
+            let replacedTargets = self.attentionTargets.filter { $0.value.requestIdentifier == requestIdentifier }
+            self.attentionTargets = self.attentionTargets.filter { $0.value.requestIdentifier != requestIdentifier }
+            self.attentionTargets[id] = LocalAttentionTarget(scope: scope, requestIdentifier: requestIdentifier)
+            self.persistAttentionTargets()
+            let request = UNNotificationRequest(identifier: requestIdentifier, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request) { error in
+                DispatchQueue.main.async {
+                    let stillEnabled = self.attentionScope == scope && self.attentionSettings.systemAlerts &&
+                        !self.cancelledCoalesceIDs.contains(coalesceID) &&
+                        (test || (category == "reply" && self.attentionSettings.replyAlerts) ||
+                         (category == "decision" && self.attentionSettings.decisionAlerts))
+                    if error != nil {
+                        if self.attentionTargets[id]?.requestIdentifier == requestIdentifier {
+                            self.attentionTargets.removeValue(forKey: id)
+                            self.attentionTargets.merge(replacedTargets) { _, newer in newer }
+                            self.persistAttentionTargets()
+                        }
+                    } else if !stillEnabled {
+                        self.removeAttentionNotifications([coalesceID])
+                        if self.attentionTargets[id]?.requestIdentifier == requestIdentifier {
+                            self.attentionTargets.removeValue(forKey: id)
+                            self.persistAttentionTargets()
+                        }
+                    }
+                }
+            }
         }
     }
 
     private func removeAttentionNotifications(_ coalesceIDs: [String]? = nil, scope: String? = nil) {
         let center = UNUserNotificationCenter.current()
-        let identifiers = coalesceIDs?.map { attentionPrefix + $0 }
-        center.getPendingNotificationRequests { requests in
-            let selected = identifiers ?? requests.filter { request in
-                request.identifier.hasPrefix(self.attentionPrefix) &&
-                    (scope == nil || request.content.userInfo["scope"] as? String == scope)
-            }.map(\.identifier)
-            center.removePendingNotificationRequests(withIdentifiers: selected)
+        let identifiers: [String]
+        if let coalesceIDs { identifiers = coalesceIDs.map { attentionPrefix + $0 } }
+        else if let scope {
+            let matches = attentionTargets.filter { $0.value.scope == scope }
+            identifiers = Array(Set(matches.values.map(\.requestIdentifier)))
+            for requestID in identifiers where requestID.hasPrefix(attentionPrefix) {
+                rememberCancelledCoalesceID(String(requestID.dropFirst(attentionPrefix.count)))
+            }
+            for id in matches.keys { attentionTargets.removeValue(forKey: id) }
+            persistAttentionTargets()
+        } else {
+            identifiers = Array(Set(attentionTargets.values.map(\.requestIdentifier)))
+            attentionTargets.removeAll()
+            persistAttentionTargets()
         }
-        center.getDeliveredNotifications { notifications in
-            let selected = identifiers ?? notifications.filter { notification in
-                notification.request.identifier.hasPrefix(self.attentionPrefix) &&
-                    (scope == nil || notification.request.content.userInfo["scope"] as? String == scope)
-            }.map(\.request.identifier)
-            center.removeDeliveredNotifications(withIdentifiers: selected)
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        if let coalesceIDs {
+            let requestIDs = Set(coalesceIDs.map { attentionPrefix + $0 })
+            attentionTargets = attentionTargets.filter { !requestIDs.contains($0.value.requestIdentifier) }
+            persistAttentionTargets()
+        }
+    }
+
+    private func persistAttentionTargets() {
+        guard let data = try? JSONEncoder().encode(attentionTargets) else { return }
+        UserDefaults.standard.set(data, forKey: attentionTargetsKey)
+    }
+
+    private func rememberCancelledCoalesceID(_ identifier: String) {
+        cancelledCoalesceIDs.insert(identifier)
+        if cancelledCoalesceIDs.count > 512, let oldest = cancelledCoalesceIDs.first {
+            cancelledCoalesceIDs.remove(oldest)
         }
     }
 
@@ -654,7 +721,9 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let id = validUUID(info["id"]), let scope = info["scope"] as? String, scope.utf8.count <= 4096 {
+        if let id = validUUID(info["id"]), let target = attentionTargets[id],
+           target.scope.utf8.count <= 4096 {
+            let scope = target.scope
             DispatchQueue.main.async {
                 guard scope == self.attentionScope else { completionHandler(); return }
                 if self.attentionReady { self.emitAttentionOpen(id: id, scope: scope) }
@@ -667,8 +736,8 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let content = notification.request.content
         guard notification.request.identifier.hasPrefix(attentionPrefix),
-              content.userInfo["scope"] as? String == attentionScope,
-              validUUID(content.userInfo["id"]) != nil else {
+              let id = validUUID(content.userInfo["id"]),
+              attentionTargets[id]?.scope == attentionScope else {
             completionHandler([])
             return
         }
