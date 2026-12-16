@@ -523,12 +523,19 @@ async def run_thread():
     sent_turn = {}
     closed = asyncio.Event()
     fail_latest_next = False
+    retry_head_failed = asyncio.Event()
     hold_latest_next = False
     hold_before_next = False
     stale_next_after = False
     unsupported_after_cursor = None
     cold_unsupported_next = False
     unsupported_seen = asyncio.Event()
+    fail_lanes_next = False
+    hold_lanes_next = False
+    held_retry_lanes = asyncio.Event()
+    release_retry_lanes = asyncio.Event()
+    released_retry_lanes = asyncio.Event()
+    overlapped_lane_read = asyncio.Event()
     reset_next_after = False
     nonadvancing_next_after = False
     clean_after_reset = False
@@ -612,6 +619,7 @@ async def run_thread():
         nonlocal nonadvancing_next_after, clean_after_reset, clean_failure_next, repeated_reset_next
         nonlocal stale_clean_next, epoch_clean_next, current_after, current_epoch
         nonlocal unsupported_after_cursor, cold_unsupported_next
+        nonlocal fail_lanes_next, hold_lanes_next
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -623,7 +631,19 @@ async def run_thread():
             await request.fulfill(json={"jobs": []})
         elif op == "lanes":
             lanes = [{**lane, "revision": current_revision} if lane["id"] == "instinct" else lane for lane in LANES]
-            await request.fulfill(json={"lanes": lanes})
+            if fail_lanes_next:
+                fail_lanes_next = False
+                await request.fulfill(status=503, json={"error": "synthetic destinations outage"})
+            elif hold_lanes_next:
+                hold_lanes_next = False
+                held_retry_lanes.set()
+                await release_retry_lanes.wait()
+                await request.fulfill(json={"lanes": lanes})
+                released_retry_lanes.set()
+            else:
+                if held_retry_lanes.is_set():
+                    overlapped_lane_read.set()
+                await request.fulfill(json={"lanes": lanes})
         elif op == "reviews":
             await request.fulfill(json={"cards": [], "history": [], "errors": []})
         elif op == "thread":
@@ -647,11 +667,12 @@ async def run_thread():
             elif "after" not in body:
                 if cold_unsupported_next:
                     cold_unsupported_next = False
-                    unsupported_seen.set()
                     await request.fulfill(status=400, json={"error": "invalid operation"})
+                    unsupported_seen.set()
                 elif fail_latest_next:
                     fail_latest_next = False
                     await request.fulfill(status=503, json={"error": "synthetic latest failure"})
+                    retry_head_failed.set()
                 elif hold_latest_next:
                     hold_latest_next = False
                     latest_started.set()
@@ -1218,19 +1239,20 @@ async def run_thread():
         draft = "Keep this draft through a transient poll error"
         unsupported_seen.clear()
         recovery_poll_started.clear()
-        await wait_for_active_after_cursor("epoch-clean-cursor")
+        await composer.fill(draft)
+        assert await composer.input_value() == draft
+        await asyncio.wait_for(wait_for_active_after_cursor("epoch-clean-cursor"), timeout=8)
         unsupported_after_cursor = "epoch-clean-cursor"
         await push(thread_page(
             [thread_item("g-epoch-clean-head", base_ts + 880_000, "Unseen update rejected by transient poll error")],
             "rejected-update-cursor",
             epoch=current_epoch,
         ))
-        await unsupported_seen.wait()
-        assert await items.count() == 1, "a transient 400 hid the last verified transcript"
+        await asyncio.wait_for(unsupported_seen.wait(), timeout=8)
         await page.get_by_text("The conversation could not be fully synchronized", exact=False).wait_for()
-        await composer.fill(draft)
+        assert await items.count() == 1, "a transient 400 hid the last verified transcript"
         assert await composer.input_value() == draft
-        await recovery_poll_started.wait()
+        await asyncio.wait_for(recovery_poll_started.wait(), timeout=8)
         await push(thread_page(
             [thread_item("g-epoch-clean-head", base_ts + 880_000, "Recovered after transient poll error")],
             "reconnected-cursor",
@@ -1250,17 +1272,46 @@ async def run_thread():
         unsupported_seen.clear()
         await page.reload()
         await page.get_by_role("button", name="Chat").click()
-        await unsupported_seen.wait()
+        await asyncio.wait_for(unsupported_seen.wait(), timeout=8)
         assert await page.get_by_test_id("thread-item").count() == 0
         await composer.fill(draft)
         assert await composer.input_value() == draft
+
+        # A temporary cold head failure followed by an unsupported Retry latest
+        # must return the user to the available legacy transcript.
+        retry_head_failed.clear()
+        fail_latest_next = True
         await page.get_by_label("Refresh destinations").click()
+        await asyncio.wait_for(retry_head_failed.wait(), timeout=8)
+        await page.get_by_text("The conversation could not be loaded.", exact=True).wait_for()
+        cold_unsupported_next = True
+        unsupported_seen.clear()
+        await page.get_by_role("button", name="Retry latest").click()
+        await asyncio.wait_for(unsupported_seen.wait(), timeout=8)
+        assert await page.get_by_test_id("thread-item").count() == 0
+        await page.get_by_text("Please summarize the thread", exact=True).wait_for()
+        assert await composer.input_value() == draft
+
+        # A destination outage followed by the visible Retry keeps that intent
+        # alive while a periodic destination read supersedes the held request.
+        fail_lanes_next = True
+        await page.get_by_label("Refresh destinations").click()
+        await page.get_by_text("Destinations are unavailable. Drafts stay on this computer.", exact=True).wait_for()
+        hold_lanes_next = True
+        held_retry_lanes.clear()
+        release_retry_lanes.clear()
+        overlapped_lane_read.clear()
+        await page.get_by_role("button", name="Retry", exact=True).click()
+        await asyncio.wait_for(held_retry_lanes.wait(), timeout=5)
+        await asyncio.wait_for(overlapped_lane_read.wait(), timeout=20)
         await page.get_by_text("Recovered after transient poll error", exact=True).wait_for()
         assert await composer.input_value() == draft
+        release_retry_lanes.set()
+        await asyncio.wait_for(released_retry_lanes.wait(), timeout=5)
         cold_head_reads_after = sum(
             1 for request in thread_requests if "after" not in request and "before" not in request
         )
-        assert cold_head_reads_after - cold_head_reads_before == 2, thread_requests[-4:]
+        assert cold_head_reads_after - cold_head_reads_before == 4, thread_requests[-6:]
 
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
