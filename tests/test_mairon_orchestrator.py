@@ -1,4 +1,5 @@
 import base64
+import errno
 import fcntl
 import json
 import os
@@ -8,8 +9,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +24,7 @@ from scripts.mairon_orchestrator import (
     parse_usage_limit_reset,
     verify_pinned,
 )
+import scripts.mairon_orchestrator as orchestrator_module
 
 TOKEN = "a" * 48
 ID1 = "11111111-1111-4111-8111-111111111111"
@@ -830,6 +834,10 @@ class AgentLoopTests(unittest.TestCase):
         self.turns = []
         self.engine_pass_fds = []
         self.die = False
+        self.spawn_child = False
+        self.child_process = None
+        self.child_started = self.root / "engine-child-started"
+        self.child_stop = self.root / "engine-child-stop"
         self.verify = f"{sys.executable} check.py"
 
     def tearDown(self):
@@ -838,6 +846,25 @@ class AgentLoopTests(unittest.TestCase):
     def engine(self, command, **kwargs):
         if command[1:3] == ["auth", "status"]:
             return subprocess.CompletedProcess(command, 0, "", "")
+        if self.spawn_child:
+            self.engine_pass_fds.append(kwargs.get("pass_fds"))
+            self.turns.append(Path(kwargs["cwd"]))
+            child_code = (
+                "import pathlib,sys,time;"
+                "pathlib.Path(sys.argv[1]).write_text('started');"
+                "stop=pathlib.Path(sys.argv[2]);"
+                "\nwhile not stop.exists(): time.sleep(.02)"
+            )
+            self.child_process = subprocess.Popen(
+                [sys.executable, "-c", child_code, str(self.child_started), str(self.child_stop)],
+                pass_fds=tuple(kwargs.get("pass_fds", ())),
+            )
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not self.child_started.exists():
+                time.sleep(0.02)
+            if not self.child_started.exists():
+                raise RuntimeError("synthetic engine child did not start")
+            raise SystemExit
         if self.die:
             raise SystemExit
         self.engine_pass_fds.append(kwargs.get("pass_fds"))
@@ -924,45 +951,29 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(later[-1], "succeeded")
 
     def test_interrupted_task_resume_waits_for_inherited_child_lock(self):
-        self.die = True
+        self.spawn_child = True
         original = self.service()
         original.tasks.submit(ID1, "linux", self.spec())
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not any(
-            e["type"] == "attempt_started" for e in original.tasks.status(ID1)["events"]
-        ):
-            time.sleep(0.02)
-        self.assertTrue(any(e["type"] == "attempt_started" for e in original.tasks.status(ID1)["events"]))
-
-        self.die = False
-        restarted = self.service()
-        self.assertEqual(restarted.tasks.status(ID1)["state"], "interrupted")
-
-        # Model an engine child that inherited the per-task advisory lock from
-        # the exited listener. Closing this test process's descriptor leaves
-        # only the child holding the lock.
-        lock_path = restarted.tasks.directory / (ID1 + ".lock")
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        child_started = self.root / "task-child-started"
-        child_stop = self.root / "task-child-stop"
-        child_code = (
-            "import pathlib,sys,time;"
-            "pathlib.Path(sys.argv[1]).write_text('started');"
-            "stop=pathlib.Path(sys.argv[2]);"
-            "\nwhile not stop.exists(): time.sleep(.02)"
-        )
-        child = subprocess.Popen(
-            [sys.executable, "-c", child_code, str(child_started), str(child_stop)],
-            pass_fds=(fd,),
-        )
         try:
             deadline = time.monotonic() + 3
-            while time.monotonic() < deadline and not child_started.exists():
+            while time.monotonic() < deadline and not self.child_started.exists():
                 time.sleep(0.02)
-            self.assertTrue(child_started.exists())
-            os.close(fd)
-            fd = None
+            self.assertTrue(self.child_started.exists())
+            original.tasks.worker.join(timeout=3)
+            self.assertFalse(original.tasks.worker.is_alive())
+            self.assertTrue(self.child_process.poll() is None)
+            engine_calls_before_resume = list(self.turns)
+
+            probe_fd = os.open(original.tasks.directory / (ID1 + ".lock"), os.O_RDWR)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(probe_fd)
+
+            self.spawn_child = False
+            restarted = self.service()
+            self.assertEqual(restarted.tasks.status(ID1)["state"], "interrupted")
 
             restarted.tasks.submit(ID1, "linux", self.spec())
             deadline = time.monotonic() + 2
@@ -972,20 +983,64 @@ class AgentLoopTests(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertEqual(value["state"], "interrupted")
-            self.assertEqual(self.turns, [])
+            self.assertEqual(self.turns, engine_calls_before_resume)
             self.assertEqual(value["attempts"], 1)
             self.assertEqual(value["events"][-1]["type"], "resume_deferred")
-            self.assertTrue(child.poll() is None)
         finally:
-            child_stop.touch()
-            if fd is not None:
-                os.close(fd)
-            child.wait(timeout=3)
+            if self.child_process is not None:
+                self.child_stop.touch()
+                self.child_process.wait(timeout=3)
 
         restarted.tasks.submit(ID1, "linux", self.spec())
         self.assertTrue(self.finish(restarted, "succeeded")["result"]["passed"])
-        self.assertTrue(self.engine_pass_fds)
+        self.assertEqual(len(self.engine_pass_fds), 2)
         self.assertTrue(all(value for value in self.engine_pass_fds))
+
+    def test_task_lock_errors_fail_accepted_task_durably(self):
+        service = self.service()
+        scenarios = ("open", "unsafe", "flock")
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario):
+                identifier = str(uuid.uuid4())
+                lock_path = service.tasks.directory / (identifier + ".lock")
+                if scenario == "unsafe":
+                    lock_path.write_text("unsafe fixture")
+                    lock_path.chmod(0o644)
+
+                real_open = os.open
+
+                def open_lock(path, flags, mode=0o777):
+                    if Path(path) == lock_path and scenario == "open":
+                        raise PermissionError(errno.EACCES, "synthetic lock open denial")
+                    return real_open(path, flags, mode)
+
+                with patch.object(orchestrator_module.os, "open", side_effect=open_lock):
+                    if scenario == "flock":
+                        with patch.object(
+                            orchestrator_module.fcntl, "flock",
+                            side_effect=OSError(errno.EIO, "synthetic flock failure"),
+                        ):
+                            service.tasks.submit(identifier, "linux", self.spec())
+                            result = self._wait_for_task_state(service, identifier)
+                    else:
+                        service.tasks.submit(identifier, "linux", self.spec())
+                        result = self._wait_for_task_state(service, identifier)
+
+                self.assertEqual(result["state"], "failed")
+                self.assertFalse(result["result"]["passed"])
+                self.assertEqual(result["events"][-1]["type"], "failed")
+                self.assertEqual(result["attempts"], 0)
+        self.assertEqual(self.turns, [])
+
+    def _wait_for_task_state(self, service, identifier):
+        deadline = time.monotonic() + 2
+        value = service.tasks.status(identifier)
+        while time.monotonic() < deadline and value["state"] not in (
+            "failed", "interrupted", "succeeded"
+        ):
+            time.sleep(0.02)
+            value = service.tasks.status(identifier)
+        return value
 
     def test_http_task_ops_and_unconfigured_decision_delivery(self):
         service = self.service()

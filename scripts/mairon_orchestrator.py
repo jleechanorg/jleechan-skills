@@ -938,7 +938,8 @@ class TaskRunner:
             record = self._load(path.stem)
             if record and record["state"] in ("accepted", "running"):
                 self._event(record, "interrupted", "interrupted", note="worker stopped mid-task")
-        threading.Thread(target=self._work, daemon=True).start()
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
 
     def _path(self, identifier):
         return self.directory / (identifier + ".json")
@@ -1031,7 +1032,7 @@ class TaskRunner:
                 self._run(identifier)
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
                 record = self._load(identifier)
-                if record and record["state"] == "running":
+                if record and record["state"] in ("accepted", "running"):
                     record["result"] = {"passed": False, "error": type(exc).__name__}
                     self._event(record, "failed", "failed", error=type(exc).__name__)
 
