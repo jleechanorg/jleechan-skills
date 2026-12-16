@@ -177,7 +177,11 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         except BaseException:
             try:
                 sys.stdout.close()
-            except (OSError, ValueError):
+            except BaseException:
+                pass
+            try:
+                os.close(1)
+            except OSError:
                 pass
             raise
     finally:
@@ -259,9 +263,16 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
     except (OSError, ValueError, TypeError) as exc:
         raise _TaskExecutionAmbiguous("task process supervisor result is invalid") from exc
     finally:
-        if supervisor.stdout is not None:
-            supervisor.stdout.close()
-        threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
+        try:
+            if supervisor.stdout is not None:
+                supervisor.stdout.close()
+        except BaseException:
+            try:
+                os.close(supervisor.stdout.fileno())
+            except BaseException:
+                pass
+        finally:
+            threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
     descendants_active = message.get("descendants_active", False)
     timed_out = message.get("timed_out")
     if "error" in message:

@@ -4,10 +4,12 @@ import fcntl
 import io
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -638,21 +640,92 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
 
         writer = FailingStdout()
         group_exists = mock.Mock(side_effect=(True, True, False))
+        pipe_read, pipe_write = os.pipe()
+        saved_stdout = os.dup(1)
+        os.dup2(pipe_write, 1)
+        os.close(pipe_write)
+        eof_before_restore = False
         try:
             with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", return_value=FakeChild()), \
                  mock.patch("scripts.mairon_orchestrator._task_process_group_exists", group_exists), \
                  mock.patch("scripts.mairon_orchestrator.time.sleep"), \
-                 mock.patch("scripts.mairon_orchestrator.sys.stdout", writer), \
-                 self.assertRaises(OSError):
-                _task_process_supervisor(config_read, -1)
+                 mock.patch("scripts.mairon_orchestrator.sys.stdout", writer):
+                with self.assertRaises(OSError):
+                    _task_process_supervisor(config_read, -1)
+                readable, _, _ = select.select([pipe_read], [], [], 0.2)
+                eof_before_restore = bool(readable and os.read(pipe_read, 1) == b"")
         finally:
+            os.dup2(saved_stdout, 1)
+            os.close(saved_stdout)
             try:
                 os.close(config_read)
             except OSError:
                 pass
 
-        self.assertTrue(writer.closed, "failed delivery must close the pipe so its reader sees EOF")
-        self.assertEqual(group_exists.call_count, 3, "monitoring must continue after the delivery error")
+        try:
+            self.assertTrue(writer.closed, "failed delivery must close the pipe so its reader sees EOF")
+            self.assertEqual(group_exists.call_count, 3, "monitoring must continue after the delivery error")
+            self.assertTrue(eof_before_restore, "closing the result descriptor must unblock the reader")
+        finally:
+            os.close(pipe_read)
+
+    def test_supervisor_pipe_close_error_preserves_ambiguity_and_reaps(self):
+        responses = (
+            "",
+            '{"returncode":0,"stdout":null,"stderr":null,"descendants_active":true,"timed_out":false,"capture_output":false}\n',
+        )
+        for response in responses:
+            with self.subTest(response=response):
+                pipe_read, pipe_write = os.pipe()
+                lock_fd = os.open(self.root / "close-error.lock", os.O_CREAT | os.O_RDWR, 0o600)
+                reaped = threading.Event()
+
+                class FailingClosePipe:
+                    def readline(self):
+                        return response
+
+                    def close(self):
+                        raise OSError("synthetic supervisor pipe close failure")
+
+                    def fileno(self):
+                        return pipe_read
+
+                class FakeSupervisor:
+                    def __init__(self):
+                        self.stdout = FailingClosePipe()
+
+                    def wait(self):
+                        reaped.set()
+                        return 0
+
+                try:
+                    with mock.patch(
+                        "scripts.mairon_orchestrator.subprocess.Popen", return_value=FakeSupervisor()
+                    ):
+                        if not response:
+                            with self.assertRaises(_TaskExecutionAmbiguous):
+                                _run_task_subprocess(
+                                    subprocess.run, ["synthetic-engine"], lock_fd,
+                                    cwd=self.root, capture_output=False, text=False,
+                                    timeout=None, check=False, pass_fds=(lock_fd,),
+                                )
+                        else:
+                            result = _run_task_subprocess(
+                                subprocess.run, ["synthetic-engine"], lock_fd,
+                                cwd=self.root, capture_output=False, text=False,
+                                timeout=None, check=False, pass_fds=(lock_fd,),
+                            )
+                            self.assertTrue(result.descendants_active)
+                    self.assertTrue(reaped.wait(1), "supervisor wait thread was not started")
+                    with self.assertRaises(OSError):
+                        os.fstat(pipe_read)
+                finally:
+                    os.close(lock_fd)
+                    for fd in (pipe_read, pipe_write):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
 
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))
