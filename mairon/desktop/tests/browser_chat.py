@@ -822,7 +822,11 @@ async def run_thread():
         await jump.wait_for()
         assert await page.get_by_text("Cancelled latest response", exact=True).count() == 0
         await click_jump()
-        await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
+        try:
+            await page.get_by_test_id("thread-jump-latest").wait_for(state="detached", timeout=3000)
+        except Exception:
+            print("Jump diagnostic:", await jump.inner_text(), await jump.is_disabled(), thread_requests[-8:], await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))"), flush=True)
+            raise
         assert await items.count() == len(GOLDEN["items"]), "Jump to latest must discard the older window"
         assert [request.get("before") for request in thread_requests if "before" in request][-2:] == ["v3:5:0", "v3:1:0"]
 
