@@ -2105,6 +2105,45 @@ class MaironMessageCliTests(unittest.TestCase):
         self.assertEqual(report["error"], "unauthorized")
         self.assertEqual(self.runner.sent, [])
 
+    def history(self, replies):
+        (self.state / "peer").write_text(PEER)
+        with closing(sqlite3.connect(chat_cli.DB)) as db:
+            db.executescript("""
+                CREATE TABLE chat(chat_identifier, style);
+                CREATE TABLE handle(id);
+                CREATE TABLE chat_message_join(chat_id, message_id);
+                CREATE TABLE message(is_from_me, is_delivered, text, attributedBody, handle_id, service);
+            """)
+            db.execute("INSERT INTO chat VALUES (?,45)", (PEER,))
+            db.execute("INSERT INTO handle VALUES (?)", (PEER,))
+            prefix = f"MAIRON {MESSAGE_ID}"
+            for mine, text in [(1, prefix + "\nrequest"), *((0, prefix + " | " + reply) for reply in replies)]:
+                row = db.execute("INSERT INTO message VALUES (?,?,?,NULL,1,'iMessage')", (mine, mine, text))
+                db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
+            db.commit()
+
+    def test_history_replies_drop_the_track_line(self):
+        self.history(["ack\nTrack: none", "Opened the draft.\nTrack: bd-x1y2"])
+        self.invoke("send", "request")
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        result, report = self.invoke("status", "", "--relay-dir", str(scripts))
+        self.assertEqual(result, 0)
+        self.assertEqual(report["replies"], ["ack", "Opened the draft."])
+        self.assertEqual(report["track"], "bd-x1y2")
+
+    def test_history_replies_stay_whole_with_a_relay_that_has_no_track_support(self):
+        self.history(["Opened the draft.\nTrack: bd-x1y2"])
+        old = Path(self.tmp.name) / "old-relay"
+        old.mkdir()
+        (old / "mairon_thread.py").write_text(
+            (Path(__file__).resolve().parents[1] / "scripts/mairon_thread.py").read_text()
+            .replace("def extract_track(", "def _no_extract_track("))
+        self.invoke("send", "request")
+        result, report = self.invoke("status", "", "--relay-dir", str(old))
+        self.assertEqual(result, 0)
+        self.assertEqual(report["replies"], ["Opened the draft.\nTrack: bd-x1y2"])
+        self.assertNotIn("track", report)
+
     def test_receipts_distinguish_ack_and_later_answer(self):
         (self.state / "peer").write_text(PEER)
         db = sqlite3.connect(chat_cli.DB)
