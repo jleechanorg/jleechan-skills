@@ -131,6 +131,7 @@ class Fixture(unittest.TestCase):
         self.state = Path(self.tmp.name) / "state"
         self.state.mkdir()
         self.chat = ChatDB(str(Path(self.tmp.name) / "chat.db"))
+        self.addCleanup(self.chat.db.close)
         self.runner = Runner()
         self.ledger = {}
         self.server = None
