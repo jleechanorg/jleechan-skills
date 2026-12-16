@@ -201,6 +201,8 @@ def _message(lane: str, work_id: str, text: str) -> str:
     return (
         f"MAIRON-DIRECT lane={lane} id={work_id}\n"
         f"{text}\n\n"
+        "Mairon SOUL: "
+        "https://github.com/jleechanorg/jleechan-skills/blob/main/mairon/SOUL.md\n\n"
         f"If you reply, begin with the exact line MAIRON-REPLY {work_id}. "
         "Keep the reply scoped to this work item."
     )

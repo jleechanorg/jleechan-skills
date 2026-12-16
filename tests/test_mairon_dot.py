@@ -155,8 +155,14 @@ class DotAdapterTests(unittest.TestCase):
     def test_send_uses_dot_send_once_and_flattened_read_is_uncertain(self):
         def run_dot(dot, account, operation, *args, **kwargs):
             if operation == "send-once":
-                self.assertIn(
-                    "MAIRON-DIRECT lane=lane-a id=work-42", Path(args[0]).read_text()
+                self.assertEqual(
+                    Path(args[0]).read_text(encoding="utf-8"),
+                    "MAIRON-DIRECT lane=lane-a id=work-42\n"
+                    "Inspect this task\n\n"
+                    "Mairon SOUL: "
+                    "https://github.com/jleechanorg/jleechan-skills/blob/main/mairon/SOUL.md\n\n"
+                    "If you reply, begin with the exact line MAIRON-REPLY work-42. "
+                    "Keep the reply scoped to this work item.",
                 )
                 return self.send_result()
             self.assertEqual(operation, "read-structured")
