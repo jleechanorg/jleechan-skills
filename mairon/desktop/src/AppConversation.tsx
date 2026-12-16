@@ -4,6 +4,7 @@ import {appRows, collectAppHistory, AppHistoryChanged} from "./appHistory";
 import type {AppEntry, AppSide} from "./appHistory";
 
 type Reply = {id: string; side: AppSide};
+type ReplyMenu = Reply & {x: number; y: number; target: HTMLParagraphElement};
 type Receipt = {id: string; revision: string; state: "pending" | "replied" | "uncertain" | "removed"};
 type Failure = Error & {status?: number; notSent?: boolean};
 const pendingKey = "mairon.desktop.app-history.pending.v1";
@@ -23,6 +24,8 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   const [entries, setEntries] = useState<AppEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
+  const [replyMenu, setReplyMenu] = useState<ReplyMenu | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(() => pendingFor(revision));
@@ -105,7 +108,38 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     if (connected && reply && phase === "ready" && !excerpt) { setReply(null); setBlocked(true); }
   }, [connected, reply, phase, excerpt]);
 
+  const canReply = active && connected && phase === "ready";
+  useEffect(() => {
+    if (!replyMenu) return;
+    const entry = entries.find(entry => entry.id === replyMenu.id && entry.state === "accepted");
+    if (!canReply || !(replyMenu.side === "reply_id" ? entry?.answer : entry?.text)) {
+      setReplyMenu(null); return;
+    }
+    function outside(event: PointerEvent) {
+      if (!(event.target instanceof Node) || !menuRef.current?.contains(event.target)) setReplyMenu(null);
+    }
+    function dismiss() { setReplyMenu(null); }
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [canReply, entries, replyMenu]);
+
+  function openReplyMenu(event: React.MouseEvent<HTMLParagraphElement>, entry: AppEntry, side: AppSide) {
+    if (!canReply || entry.state !== "accepted" || !(side === "reply_id" ? entry.answer : entry.text)) return;
+    event.preventDefault();
+    setReplyMenu({id: entry.id, side, target: event.currentTarget,
+      x: Math.max(4, Math.min(event.clientX, window.innerWidth - 108)),
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - 50))});
+  }
   function choose(id: string, side: AppSide) {
+    setReplyMenu(null);
+    const entry = entries.find(value => value.id === id && value.state === "accepted");
+    if (!canReply || !(side === "reply_id" ? entry?.answer : entry?.text)) return;
     setReply({id, side}); setBlocked(false); editor.current?.focus();
   }
   async function send() {
@@ -170,14 +204,21 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
           data-depth={depth} key={entry.id} style={{marginInlineStart:`${depth * 0.85}rem`}}>
         {unavailableParent ? <small>Parent unavailable</small> : entry.parent_id && <small>{entry.parent_kind === "reply_id" ? "Reply to answer" : "Reply to your message"}</small>}
         {entry.state === "removed" ? <p>Message removed</p> : <>
-          <p><strong>You</strong> {entry.text}</p>
+          <p tabIndex={-1} onContextMenu={event => openReplyMenu(event, entry, "message_id")}><strong>You</strong> {entry.text}</p>
           <button type="button" aria-label={`Reply to your message: ${entry.text?.slice(0, 80)}`} onClick={() => choose(entry.id,"message_id")}>Reply</button>
           <button type="button" aria-label={`Remove message: ${entry.text?.slice(0, 80)}`} onClick={() => setConfirm(entry.id)}>Remove</button>
-          {entry.answer && <><p><strong>Instinct</strong> {entry.answer}</p>
+          {entry.answer && <><p tabIndex={-1} onContextMenu={event => openReplyMenu(event, entry, "reply_id")}><strong>Instinct</strong> {entry.answer}</p>
             <button type="button" aria-label={`Reply to answer: ${entry.answer.slice(0, 80)}`} onClick={() => choose(entry.id,"reply_id")}>Reply to answer</button></>}
         </>}
       </article>)}
     </div>
+    {canReply && replyMenu && <div ref={menuRef} className="app-history__reply-menu" role="menu" aria-label="Message actions"
+      style={{left: replyMenu.x, top: replyMenu.y}} onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); setReplyMenu(null); replyMenu.target.focus({preventScroll:true}); }
+        if (event.key === "Tab") setReplyMenu(null);
+      }}>
+      <button type="button" autoFocus role="menuitem" onClick={() => choose(replyMenu.id, replyMenu.side)}>Reply</button>
+    </div>}
     {confirm && <div role="alertdialog" aria-modal="true" aria-label="Remove from Mairon?" className="app-history__confirm">
       <p>Remove the message and any answer from Mairon on paired clients? The Messages copy is unchanged.</p>
       <button type="button" autoFocus onClick={() => setConfirm(null)}>Cancel</button>

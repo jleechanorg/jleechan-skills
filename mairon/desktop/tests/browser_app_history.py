@@ -79,7 +79,18 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await send(first, "Synthetic parent to remove")
         parent = first.get_by_test_id("app-history-turn").first
         parent_id = await parent.get_attribute("data-entry")
-        await parent.get_by_role("button", name="Reply to your message: Synthetic parent to remove", exact=True).click()
+        await parent.get_by_text("Synthetic parent to remove", exact=False).click(button="right")
+        menu = first.get_by_role("menu", name="Message actions")
+        await menu.wait_for(timeout=2500)
+        await first.keyboard.press("Escape")
+        await menu.wait_for(state="detached", timeout=2500)
+        assert await first.locator(".app-history__target").count() == 0
+        await parent.get_by_text("Synthetic parent to remove", exact=False).click(button="right")
+        await menu.wait_for()
+        if evidence: await first.screenshot(path=str(evidence / "saved-reply-context-menu.png"))
+        await menu.get_by_role("menuitem", name="Reply", exact=True).click()
+        assert await first.locator(".app-history__target").get_by_text("Synthetic parent to remove", exact=True).count() == 1
+        assert await first.get_by_role("textbox", name="Write in Mairon").evaluate("e => e === document.activeElement")
         await send(first, "Synthetic child remains")
         db.msg("MAIRON " + parent_id + "\nSynthetic pasted header", me=True, chat=db.fixture_chat,
                guid="unrelated-pasted-guid")
@@ -138,7 +149,10 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         assert await first.get_by_text("Message removed", exact=True).count() == 0
         await first.get_by_role("button", name="Remove message: Synthetic parent to remove", exact=True).click()
         await dialog.get_by_role("button", name="Remove from Mairon", exact=True).click()
-        await first.get_by_text("Message removed", exact=True).wait_for()
+        removed = first.get_by_text("Message removed", exact=True)
+        await removed.wait_for()
+        await removed.click(button="right")
+        assert await menu.count() == 0
         await refresh(second)
         await second.get_by_text("Message removed", exact=True).wait_for()
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
