@@ -612,6 +612,27 @@ class Imessage:
             return {}
         return found
 
+    def outgoing_errors(self, database, guids):
+        """Read-only delivery-error lookup for rows this Mac dispatched."""
+        found = {}
+        if not guids:
+            return found
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                for guid in guids:
+                    rows = db.execute(
+                        "SELECT m.error FROM message m"
+                        " WHERE m.guid = ? AND m.is_from_me = 1 LIMIT 1",
+                        (guid,),
+                    ).fetchall()
+                    if rows:
+                        found[guid] = rows[0][0] or 0
+        except sqlite3.Error:
+            return {}
+        return found
+
     def replies(self, identifiers, full=False):
         if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
@@ -832,11 +853,57 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
     return count
 
 
+# A dispatched turn this old whose Messages row reports a send error can never
+# gain a reply; mark it failed once instead of leaving it pending forever.
+FAILURE_GRACE_SECONDS = 300
+
+
+def reconcile_failures(store, imsg, *, now=None, database=None):
+    """Mark stale dispatched turns whose Messages row reports a send error.
+
+    Read-only against Messages; never resends and never touches replied turns.
+    """
+    now = time.time() if now is None else now
+    database = database or Path.home() / "Library/Messages/chat.db"
+    if imsg.run is not subprocess.run:
+        return 0
+    stale = {}
+    for key, turn in store.snapshot().items():
+        if not isinstance(turn, dict) or key != "instinct:" + str(turn.get("id")):
+            continue
+        if turn.get("state") not in ("pending", "uncertain"):
+            continue
+        guid = turn.get("message_guid")
+        dispatched = (turn.get("timeline") or {}).get("dispatch")
+        if not isinstance(guid, str) or not guid:
+            continue
+        if type(dispatched) not in (int, float) or now - dispatched < FAILURE_GRACE_SECONDS:
+            continue
+        stale[key] = guid
+    if not stale:
+        return 0
+    errors = imsg.outgoing_errors(database, set(stale.values()))
+    count = 0
+    for key, guid in stale.items():
+        if not errors.get(guid):
+            continue
+        with store.turn_lock(key):
+            ledger = store.snapshot()
+            item = ledger.get(key)
+            if item and item["state"] in ("pending", "uncertain"):
+                item["state"] = "failed"
+                stamp(item, "failed")
+                store.commit(key, ledger)
+                count += 1
+    return count
+
+
 def poll_tick(store, imsg):
     """One scheduled check: at most one indexed read and one history read."""
     count = 0
     if imsg.run is subprocess.run:
         count = reconcile_replies(store, imsg, indexed_only=True)
+        reconcile_failures(store, imsg)
     try:
         return count + reconcile_replies(store, imsg, full=True)
     except (BridgeError, OSError):
@@ -1068,7 +1135,7 @@ def create_handler(
 
     def public_turn(item, lane):
         item = turn_ids(item, lane)
-        return {
+        result = {
             key: value
             for key, value in item.items()
             if key
@@ -1076,6 +1143,12 @@ def create_handler(
                 "lane_config", "upload", "reply_to", "reply_revision", "timeline", "message_guid", "reply_guid", "app_history"
             )
         }
+        sent = (item.get("timeline") or {}).get("accepted")
+        if type(sent) not in (int, float) or not math.isfinite(sent):
+            sent = (item.get("timeline") or {}).get("dispatch")
+        if type(sent) in (int, float) and math.isfinite(sent):
+            result["sent_at"] = sent
+        return result
 
     def app_parent_matches(ledger, child, target, lane):
         if target is None:

@@ -350,6 +350,83 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(sorted(stages.values()), list(stages.values()))
         self.assertNotIn("timeline", self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1])
 
+    def test_status_exposes_sent_at_without_timeline(self):
+        url = self.start_additional(None)
+        self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Synthetic"})
+        body = self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1]
+        self.assertEqual(body["state"], "pending")
+        self.assertNotIn("timeline", body)
+        self.assertNotIn("message_guid", body)
+        sent_at = body.get("sent_at")
+        self.assertIsInstance(sent_at, (int, float))
+        turn = Store(Path(self.tmp.name)).read()["instinct:" + MESSAGE_ID]
+        self.assertEqual(sent_at, turn["timeline"]["accepted"])
+
+    def test_stale_turn_with_delivery_error_marks_failed_once(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = Store(Path(self.tmp.name))
+        old = time.time() - 400
+        store.write({
+            "instinct:" + key: {
+                "id": key, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-1",
+                "timeline": {"dispatch": old, "accepted": old},
+            }
+        })
+        db = Path(self.tmp.name) / "chat.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-1', 550, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 1)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "failed")
+        self.assertIn("failed", turn["timeline"])
+        self.assertIsNone(turn["reply"])
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        self.assertEqual(store.read()["instinct:" + key]["state"], "failed")
+
+    def test_recent_and_clean_turns_stay_pending(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        fresh = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        clean = "1c7f6f7d-7d1b-4f5f-9a6c-0d2d5f6b0243"
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + fresh: {
+                "id": fresh, "state": "pending", "text": "a", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-2",
+                "timeline": {"dispatch": time.time() - 30},
+            },
+            "instinct:" + clean: {
+                "id": clean, "state": "pending", "text": "b", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-3",
+                "timeline": {"dispatch": time.time() - 4000},
+            },
+        })
+        db = Path(self.tmp.name) / "chat2.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-2', 550, 1)")
+        conn.execute("INSERT INTO message VALUES ('GUID-3', 0, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        final = store.read()
+        self.assertEqual(final["instinct:" + fresh]["state"], "pending")
+        self.assertEqual(final["instinct:" + clean]["state"], "pending")
+
     def test_background_match_four_out_of_order_with_no_dispatch(self):
         import uuid
 
