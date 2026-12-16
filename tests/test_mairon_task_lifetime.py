@@ -345,7 +345,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         os.close(task_lock)
 
         self.assertEqual(run_command.call_count, 1)
-        pending = service.tasks.pending_recovery.get(TASK_ID, record)
+        pending = service.tasks.status(TASK_ID)
         self.assertFalse(verify_marker.exists(), pending)
         self.assertEqual(pending["state"], "interrupted", pending)
         self.assertNotIn("succeeded", [event["type"] for event in pending["events"]])
