@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from markdown_it import MarkdownIt
 
@@ -51,6 +52,19 @@ def count_lines(text: str) -> int:
     return len(text.splitlines())
 
 
+def path_key(path: Path) -> Path:
+    """Compare existing and future directory entries without conflating hard links."""
+    resolved = path.resolve()
+    if sys.platform == "darwin":
+        # Darwin sys/unistd.h defines _PC_CASE_SENSITIVE as 11. Python omits its name.
+        directory = resolved
+        while not directory.is_dir() and directory != directory.parent:
+            directory = directory.parent
+        if os.pathconf(directory, 11) == 0:
+            return Path(unicodedata.normalize("NFD", str(resolved)).casefold())
+    return resolved
+
+
 def project(content: str, shared: str) -> str:
     if content.count(BEGIN_MARKER) != 1 or content.count(END_MARKER) != 1:
         raise ValueError("expected exactly one pair of shared-policy markers")
@@ -75,7 +89,7 @@ def replace_guide(path: Path, expected: str, updated: str) -> None:
 
 def sync() -> None:
     # Stage both projections before writing. Preserve local adapters and existing Pi files.
-    if CODEX_PATH.resolve() in {CODEXA_PATH.resolve(), (HOME / "AGENTS.md").resolve()}:
+    if path_key(CODEX_PATH) in {path_key(CODEXA_PATH), path_key(HOME / "AGENTS.md")}:
         raise ValueError("cannot sync full policy into the isolated profile or home root")
     shared = SHARED_PATH.read_bytes().decode("utf-8")
     staged = {}
@@ -139,7 +153,7 @@ def rule_files(directory, suffixes, projections=()):
 
     seen = set()
     for root, children, files in os.walk(directory, onerror=fail, followlinks=True):
-        target = Path(root).resolve(strict=True)
+        target = path_key(Path(root))
         # A linked subtree can expose new guides that are absent from files.
         if any(path.is_relative_to(target) for path in projections):
             raise ValueError(f"proposed guide overlaps a rule directory: {root}")
@@ -268,26 +282,10 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     errors: list[str] = []
     surfaces: list[dict] = []
 
-    projections = {p.resolve(): text for p, text in (staged or {}).items()}
+    projections = {path_key(p): text for p, text in (staged or {}).items()}
 
     def projected(path):
-        if not projections:
-            return None
-        target = path.resolve()
-        if target in projections:
-            return projections[target]
-        # resolve() retains caller spelling on case-insensitive filesystems.
-        # Replacement changes a directory entry, not every hard link to its inode.
-        for dest, text in projections.items():
-            if not dest.exists() or not target.exists() or not target.samefile(dest):
-                continue
-            if target.stat().st_nlink == 1:
-                return text
-            if target.parent.samefile(dest.parent) and target.name.casefold() == dest.name.casefold():
-                names = os.listdir(dest.parent)
-                if target.name == dest.name or target.name not in names or dest.name not in names:
-                    return text
-        return None
+        return projections.get(path_key(path)) if projections else None
 
     def available(path):
         return path.is_file() or projected(path) is not None
@@ -308,7 +306,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     shared = required(SHARED_PATH, "shared")
     new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
     if new_pi and shared:
-        projections[PI_PATH.resolve()] = shared
+        projections[path_key(PI_PATH)] = shared
     created = {parent for path in projections for parent in path.parents if not parent.is_dir()}
 
     # Validate targets before overwriting guides (global AGENTS.md:46, md_files/README.md:136).
@@ -316,15 +314,15 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         errors.append(f"{_display_path(path)} is both a policy file and a runtime directory")
 
     def directory_exists(path):
-        return path.is_dir() or path.resolve() in created
+        return path.is_dir() or path_key(path) in created
 
     def exists(path):
-        return path.exists() or path.resolve() in created or path.resolve() in projections
+        return path.exists() or path_key(path) in created or path_key(path) in projections
 
     # A new guide inside a rule tree would be discovered only after installation.
     # Keep every proposed output separate from automatic rule discovery.
     for directory in (CLAUDE_PATH.parent / "rules", GEMINI_RULES_DIR, CURSOR_RULES_DIR):
-        root = directory.resolve()
+        root = path_key(directory)
         for destination in projections:
             if destination.is_relative_to(root):
                 errors.append(f"{_display_path(destination)} overlaps a runtime rules directory")
@@ -381,13 +379,13 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         # guide alongside a link to the regular config. Never write to either.
         config_link = CODEXA_PATH.with_name("config.toml")
         clean = (codexa == "" and config_link.is_symlink() and config_link.is_file()
-                 and config_link.resolve() == (HOME / ".codex/config.toml").resolve())
+                 and path_key(config_link) == path_key(HOME / ".codex/config.toml"))
         # Compare to a separate reviewed source, never to a changing full policy.
         template = Path(__file__).resolve().parents[1] / "references/codexa.md"
         minimal = bool(codexa.strip()) and codexa == template.read_text(encoding="utf-8")
         override_path = CODEXA_PATH.with_name("AGENTS.override.md")
         if (CODEXA_PATH.is_symlink() or exists(override_path) or override_path.is_symlink()
-                or CODEXA_PATH.resolve() == CODEX_PATH.resolve() or codexa == codex
+                or path_key(CODEXA_PATH) == path_key(CODEX_PATH) or codexa == codex
                 or not (minimal or clean)):
             errors.append("isolated codexa profile differs from the reviewed minimal guide or blank benchmark")
 
@@ -403,9 +401,9 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     if gemini_files:
         surfaces.append(_surface("Gemini and AGY", gemini_files))
 
-    if new_pi and PI_PATH.resolve() in {(HOME / "AGENTS.md").resolve(), CODEXA_PATH.resolve()}:
+    if new_pi and path_key(PI_PATH) in {path_key(HOME / "AGENTS.md"), path_key(CODEXA_PATH)}:
         errors.append("Pi guide would replace the home or isolated policy")
-    if new_pi or (PI_PATH.is_symlink() and PI_PATH.resolve() == SHARED_PATH.resolve()):
+    if new_pi or (PI_PATH.is_symlink() and path_key(PI_PATH) == path_key(SHARED_PATH)):
         if shared is not None:
             surfaces.append(_surface("Pi", [(SHARED_PATH, shared)]))
     else:
@@ -421,7 +419,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     # Validate all consumers of proposed bytes, including symlink aliases.
     # Unrelated optional installations are still audited by the final check.
     def affected(paths, directories):
-        return (staged is None or any(p.resolve() in created for p in directories)
+        return (staged is None or any(path_key(p) in created for p in directories)
                 or any(projected(p) is not None for p in paths))
 
     cursor_rules = list(rule_files(CURSOR_RULES_DIR, {".mdc"}, projections))
@@ -453,7 +451,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if directory_exists(HERMES_DIR):
             paths.append(HERMES_DIR / "USER.md")
             workspace_soul = HERMES_DIR / "SOUL.md"
-            if workspace_soul.resolve() != soul.resolve():
+            if path_key(workspace_soul) != path_key(soul):
                 paths.append(workspace_soul)
         hermes_files = [(p, text) for p in paths if (text := required(p, "Hermes")) is not None]
         surfaces.append(_surface("Hermes", hermes_files))
@@ -491,7 +489,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                 continue
             candidate = HOME / item[2:] if item.startswith("~/") else Path(item)
             # Apply the same link policy to the Pi symlink sync is about to create.
-            link = candidate.is_symlink() or (new_pi and candidate.resolve() == PI_PATH.resolve())
+            link = candidate.is_symlink() or (new_pi and path_key(candidate) == path_key(PI_PATH))
             if not candidate.is_absolute() or candidate.name != "AGENTS.md" or link:
                 errors.append("OpenCode instruction source is unverified; only absolute AGENTS.md files are audited")
                 continue

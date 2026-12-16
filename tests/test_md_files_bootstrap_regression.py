@@ -893,6 +893,24 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         for path in (self.codex, self.claude, self.gemini):
             self.assertFalse(path.exists(), path)
 
+    def test_prospective_case_aliases_obey_volume_semantics(self):
+        root = Path(self.home)
+        (root / "VolumeProbe").touch()
+        insensitive = (root / "volumeprobe").exists()
+        for name in (".codex/CODEXA", ".claude/RULES"):
+            with self.subTest(name=name):
+                home = root / name.split("/")[1]
+                home.mkdir()
+                env = dict(self.env, HOME=str(home), CODEX_HOME=str(home / name),
+                           CLAUDE_HOME=str(home / ".claude"))
+                result = _run(self.bootstrap, env, str(REPO_ROOT))
+                if insensitive:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((home / name).exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue((home / name / "AGENTS.md").is_file())
+
     def test_invalid_late_destination_preserves_existing_guide(self):
         self.codex.mkdir()
         guide = self.codex / "AGENTS.md"
