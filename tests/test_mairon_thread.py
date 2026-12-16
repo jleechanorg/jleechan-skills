@@ -573,6 +573,34 @@ class MediaTests(Fixture):
         self.assertEqual(ask(guid=header, attachment="0" * 32)[0], 404)
 
 
+class TrackTests(Fixture):
+    def answer(self, page):
+        return next(i for i in page["items"] if i["turn"] and i["turn"]["answers"] == T1)
+
+    def test_answer_item_carries_track(self):
+        self.turn(T1, "ledger words", state="replied", track="bd-abc1")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | the answer\nTrack: bd-abc1")
+        self.turn(T2, "second", state="replied")
+        self.header_row(T2)
+        self.chat.msg(f"MAIRON {T2} | untracked answer")
+        self.serve()
+        page = self.thread()
+        tracked = self.answer(page)
+        self.assertEqual((tracked["text"], tracked["track"]), ("the answer", "bd-abc1"))
+        untracked = next(i for i in page["items"] if i["turn"] and i["turn"]["answers"] == T2)
+        self.assertEqual(untracked["text"], "untracked answer")
+        self.assertNotIn("track", untracked)
+
+    def test_chatdb_reply_row_trailer_is_stripped(self):
+        self.turn(T1, "ledger words", state="pending")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | the answer\nTrack: bd-x1")
+        self.serve()
+        answer = self.answer(self.thread())
+        self.assertEqual((answer["text"], answer["track"]), ("the answer", "bd-x1"))
+
+
 class GoldenTests(Fixture):
     def test_golden_page_is_the_contract_for_clients(self):
         self.turn(T1, "ledger words", state="replied")
