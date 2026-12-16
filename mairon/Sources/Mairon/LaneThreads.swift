@@ -310,7 +310,9 @@ final class ThreadSyncState: ObservableObject {
                     if let binding = context.binding {
                         await context.attention.invalidateChatTargets(binding: binding)
                     }
-                    if page.reset || (epochChanged && request.kind != .newest) {
+                    // A changed epoch already cleared the store and its cursors.
+                    // Marking it stale here falsely reports a failed replacement read.
+                    if page.reset && store.epoch != nil {
                         var next = store
                         next.invalidateCursors()
                         store = next
@@ -1352,7 +1354,9 @@ struct LaneThreads: View {
                    let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow,
                    threadStore.contains(guid: anchorGuid ?? "") {
                     restoreTick += 1
-                } else { readerAnchor.invalidate() }
+                } else if readerAnchor.generation == token {
+                    readerAnchor.invalidate()
+                }
                 if !page.stale && !page.reset,
                    let binding = currentAttentionBinding {
                     await Task.yield()
@@ -1458,6 +1462,9 @@ struct LaneThreads: View {
                     }
                     Color.clear.frame(height: 1).id("lane-bottom")
                 }
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("transcript-scroll")).maxY
+                } action: { readerAnchor.bottomY = $0 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
             .overlay {
@@ -1488,9 +1495,18 @@ struct LaneThreads: View {
                     composerFocused = false
                 }
             })
-            // Only the reader's own send (an explicit event, not a change in the local fallback list) and a lane
-            // switch go to the bottom. A row arriving from elsewhere leaves the view alone:
-            // defaultScrollAnchor(.bottom) keeps a reader who is at the bottom there.
+            // @Published reports before layout moves the bottom edge. An insert
+            // above a local row can leave the last visible row's ID unchanged.
+            .onReceive(threadSyncState.$store) { new in
+                let old = threadSyncState.store
+                guard isVisible, showsThread, readerAnchor.atBottom, readerAnchor.pendingGuid == nil,
+                      old.epoch == new.epoch, new.items.count > old.items.count, !old.items.isEmpty else { return }
+                let generation = readerAnchor.generation
+                DispatchQueue.main.async {
+                    guard readerAnchor.generation == generation else { return }
+                    proxy.scrollTo("lane-bottom", anchor: .bottom)
+                }
+            }
             .onChange(of: selectedLaneID) { _, _ in
                 readerAnchor.invalidate()
                 scrollToTranscriptBottom(proxy)
@@ -2969,6 +2985,9 @@ private final class ReaderAnchor {
     struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let generation: Int }
     var frames: [String: CGRect] = [:]
     var viewportHeight: CGFloat = 0
+    var bottomY: CGFloat = .infinity
+    // The one-point lane-bottom marker can straddle the last device pixel.
+    var atBottom: Bool { viewportHeight > 0 && bottomY >= 0 && bottomY <= viewportHeight + 1 }
     /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
     /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
     private(set) var generation = 0
