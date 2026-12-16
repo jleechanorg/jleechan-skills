@@ -100,6 +100,7 @@ class FakeHTTPS:
         self.supports_attachments = False
         self.supports_multiple_attachments = False
         self.attachment_kinds = None
+        self.max_attachments = None
         self.threaded_replies = False
         self.busy = False
         self.message_id_override = None
@@ -122,6 +123,7 @@ class FakeHTTPS:
                 "attachments": self.supports_attachments,
                 "multiple_attachments": self.supports_multiple_attachments,
                 "attachment_kinds": self.attachment_kinds,
+                **({"max_attachments": self.max_attachments} if self.max_attachments is not None else {}),
                 "threaded_replies": self.threaded_replies,
                 **({"busy": True} if self.busy else {}),
             }
@@ -347,6 +349,251 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(list(stages), ["dispatch", "accepted", "replied"])
         self.assertEqual(sorted(stages.values()), list(stages.values()))
         self.assertNotIn("timeline", self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1])
+
+    def test_status_exposes_sent_at_without_timeline(self):
+        url = self.start_additional(None)
+        self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Synthetic"})
+        body = self.post_at(url, {"op": "status", "id": MESSAGE_ID})[1]
+        self.assertEqual(body["state"], "pending")
+        self.assertNotIn("timeline", body)
+        self.assertNotIn("message_guid", body)
+        sent_at = body.get("sent_at")
+        self.assertIsInstance(sent_at, (int, float))
+        turn = Store(Path(self.tmp.name)).read()["instinct:" + MESSAGE_ID]
+        self.assertEqual(sent_at, turn["timeline"]["accepted"])
+
+    def test_stale_turn_with_delivery_error_marks_failed_once(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = Store(Path(self.tmp.name))
+        old = time.time() - 400
+        store.write({
+            "instinct:" + key: {
+                "id": key, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-1",
+                "timeline": {"dispatch": old, "accepted": old},
+            }
+        })
+        db = Path(self.tmp.name) / "chat.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-1', 550, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 1)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "failed")
+        self.assertIn("failed", turn["timeline"])
+        self.assertIsNone(turn["reply"])
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        self.assertEqual(store.read()["instinct:" + key]["state"], "failed")
+
+    def test_recent_and_clean_turns_stay_pending(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        fresh = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        clean = "1c7f6f7d-7d1b-4f5f-9a6c-0d2d5f6b0243"
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + fresh: {
+                "id": fresh, "state": "pending", "text": "a", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-2",
+                "timeline": {"dispatch": time.time() - 30},
+            },
+            "instinct:" + clean: {
+                "id": clean, "state": "pending", "text": "b", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-3",
+                "timeline": {"dispatch": time.time() - 4000},
+            },
+        })
+        db = Path(self.tmp.name) / "chat2.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-2', 550, 1)")
+        conn.execute("INSERT INTO message VALUES ('GUID-3', 0, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        final = store.read()
+        self.assertEqual(final["instinct:" + fresh]["state"], "pending")
+        self.assertEqual(final["instinct:" + clean]["state"], "pending")
+
+    def test_non_echoing_reply_never_matches_and_stays_pending(self):
+        # Reproduces the 2026-12-15 incident: an answer carrying a fresh
+        # correlation id instead of echoing the turn id cannot be reconciled
+        # by exact matching, and no heuristic may associate it.
+        import uuid
+
+        from mairon_chat import reconcile_replies
+
+        turn = str(uuid.uuid4())
+        other = str(uuid.uuid4())
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + turn: {
+                "id": turn, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None,
+            }
+        })
+
+        def history(command, **kwargs):
+            if command[1] == "chats":
+                return self.runner(command, **kwargs)
+            self.assertEqual(command[1], "history")
+            rows = [{"sender": PEER, "is_from_me": False,
+                     "text": f"MAIRON {other} | answer without the original id",
+                     "attachments": []}]
+            return CompletedProcess(command, 0, json.dumps(rows), "")
+
+        imsg = Imessage(PEER, run=history)
+        self.assertEqual(reconcile_replies(store, imsg), 0)
+        self.assertEqual(reconcile_replies(store, imsg, full=True), 0)
+        final = store.read()["instinct:" + turn]
+        self.assertEqual(final["state"], "pending")
+        self.assertIsNone(final["reply"])
+
+    def test_missing_or_unknown_delivery_error_data_fails_safe(self):
+        import sqlite3
+        import time
+
+        from mairon_chat import reconcile_failures
+
+        absent = str(__import__("uuid").uuid4())
+        nullrow = str(__import__("uuid").uuid4())
+        store = Store(Path(self.tmp.name))
+        old = time.time() - 4000
+        store.write({
+            "instinct:" + absent: {
+                "id": absent, "state": "pending", "text": "a", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-ABSENT",
+                "timeline": {"dispatch": old},
+            },
+            "instinct:" + nullrow: {
+                "id": nullrow, "state": "pending", "text": "b", "lane": "instinct",
+                "reply": None, "message_guid": "GUID-NULL",
+                "timeline": {"dispatch": old},
+            },
+        })
+        db = Path(self.tmp.name) / "chat3.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE message (guid TEXT, error INTEGER, is_from_me INTEGER)")
+        conn.execute("INSERT INTO message VALUES ('GUID-NULL', NULL, 1)")
+        conn.commit()
+        conn.close()
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_failures(store, imsg, database=db), 0)
+        final = store.read()
+        self.assertEqual(final["instinct:" + absent]["state"], "pending")
+        self.assertEqual(final["instinct:" + nullrow]["state"], "pending")
+        # An unknown schema must fail safe too.
+        broken = Path(self.tmp.name) / "chat4.db"
+        conn = sqlite3.connect(broken)
+        conn.execute("CREATE TABLE message (guid TEXT)")
+        conn.commit()
+        conn.close()
+        self.assertEqual(reconcile_failures(store, imsg, database=broken), 0)
+        self.assertEqual(store.read()["instinct:" + absent]["state"], "pending")
+
+    @staticmethod
+    def _thread_edge_db(path, rows):
+        import sqlite3
+
+        conn = sqlite3.connect(path)
+        conn.execute(
+            "CREATE TABLE message(guid TEXT, text TEXT, attributedBody BLOB, is_from_me INTEGER,"
+            " service TEXT, handle_id INTEGER, date INTEGER, thread_originator_guid TEXT,"
+            " date_retracted INTEGER, associated_message_type INTEGER)"
+        )
+        conn.execute("CREATE TABLE handle(id TEXT)")
+        conn.execute("CREATE TABLE chat(chat_identifier TEXT)")
+        conn.execute("CREATE TABLE chat_message_join(message_id INTEGER, chat_id INTEGER)")
+        conn.execute("INSERT INTO handle(rowid, id) VALUES (1, ?)", (PEER,))
+        conn.execute("INSERT INTO chat(rowid, chat_identifier) VALUES (1, ?)", (PEER,))
+        for i, row in enumerate(rows, start=1):
+            conn.execute(
+                "INSERT INTO message(rowid, guid, text, attributedBody, is_from_me, service,"
+                " handle_id, date, thread_originator_guid, date_retracted,"
+                " associated_message_type) VALUES (?,?,?,?,?,?,1,?,?,?,?)",
+                (i, *row),
+            )
+            conn.execute("INSERT INTO chat_message_join VALUES (?, 1)", (i,))
+        conn.commit()
+        conn.close()
+        return path
+
+    def _edged_store(self, key, guid):
+        store = Store(Path(self.tmp.name))
+        store.write({
+            "instinct:" + key: {
+                "id": key, "state": "pending", "text": "synthetic", "lane": "instinct",
+                "reply": None, "message_guid": guid,
+            }
+        })
+        return store
+
+    def test_native_reply_edge_resolves_pending_turn(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        db = self._thread_edge_db(Path(self.tmp.name) / "edge.db", [
+            ("GUID-REPLY", "native answer text", None, 0, "iMessage",
+             int(time.time()), "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 1)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "replied")
+        self.assertEqual(turn["reply"], "native answer text")
+
+    def test_tapback_edit_and_retraction_never_count_as_reply_edges(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        now = int(time.time())
+        db = self._thread_edge_db(Path(self.tmp.name) / "notedge.db", [
+            # Tapback: associated guid points at the parent but no reply edge.
+            ("GUID-TAP", 'Loved "synthetic"', None, 0, "iMessage", now, None, 0, 2000),
+            # Retracted native reply.
+            ("GUID-RET", "taken back", None, 0, "iMessage", now, "GUID-PARENT", now, 0),
+            # Reply edge in a different chat/sender row is excluded by the join.
+            ("GUID-OTHER", "elsewhere", None, 1, "iMessage", now, "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 0)
+        turn = store.read()["instinct:" + key]
+        self.assertEqual(turn["state"], "pending")
+        self.assertIsNone(turn["reply"])
+
+    def test_multiple_or_blank_reply_edges_stay_unresolved(self):
+        import time
+
+        from mairon_chat import reconcile_replies
+
+        key = "f0a1640d-9c12-41ba-884c-2b3d591b0242"
+        store = self._edged_store(key, "GUID-PARENT")
+        now = int(time.time())
+        db = self._thread_edge_db(Path(self.tmp.name) / "multi.db", [
+            ("GUID-R1", "first", None, 0, "iMessage", now, "GUID-PARENT", 0, 0),
+            ("GUID-R2", "second", None, 0, "iMessage", now + 1, "GUID-PARENT", 0, 0),
+        ])
+        imsg = Imessage(PEER)
+        self.assertEqual(reconcile_replies(store, imsg, indexed_only=True, database=db), 0)
+        self.assertEqual(store.read()["instinct:" + key]["state"], "pending")
 
     def test_background_match_four_out_of_order_with_no_dispatch(self):
         import uuid
@@ -693,6 +940,38 @@ class BridgeTests(unittest.TestCase):
             ["front.png", "image"], ["walkthrough.mp4", "video"], ["notes.pdf", "file"]
         ])
 
+    def test_https_twenty_requires_the_advertised_limit_and_dispatches_once(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "vision": {"kind": "https", "name": "Vision", "endpoint": "https://vision.example",
+                       "credential": "remote.key"}
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = remote.supports_multiple_attachments = True
+        remote.attachment_kinds = ["image"]
+        url = self.start_additional(lambda *_: remote)
+        uploads = [{"name": f"frame-{i:02d}.png", "kind": "image", "data": "eA=="}
+                   for i in range(21)]
+        request = {"op": "send", "lane": "vision", "id": UPLOAD_IDS[0], "text": "Compare frames",
+                   "attachments": uploads[:20]}
+        code, response = self.post_at(url, request)
+        self.assertEqual(code, 422)
+        self.assertTrue(response["not_sent"])
+        self.assertEqual([call["op"] for call in remote.calls], ["ping"])
+
+        remote.max_attachments = 20
+        remote.calls.clear()
+        self.assertEqual(self.post_at(url, request)[0], 200)
+        self.assertEqual(remote.calls[1]["attachments"], uploads[:20])
+        self.assertEqual(self.post_at(url, request)[0], 200)
+        self.assertEqual([call["op"] for call in remote.calls], ["ping", "send", "status"])
+        for key in ("vision", "instinct"):
+            code, _ = self.post_at(url, {**request, "lane": key, "id": UPLOAD_IDS[1], "attachments": uploads})
+            self.assertEqual(code, 400)
+        self.assertEqual(len(remote.calls), 3)
+        self.assertFalse(self.runner.sent)
+
     def test_mixed_upload_rejected_before_dispatch_without_explicit_capabilities(self):
         state = Path(self.tmp.name)
         (state / "remote.key").write_text(TOKEN)
@@ -834,48 +1113,246 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(response["not_sent"])
         self.assertEqual(len(plain.calls), before + 1)  # one capability ping, no send
 
-    def test_mac_sender_rejects_mixed_and_native_replies_without_downgrade(self):
+    def test_mac_sender_rejects_multi_attachments_without_downgrade(self):
         code, result = self.post({"op": "lanes"})
-        self.assertEqual(code, 200)
         lane = next(item for item in result["lanes"] if item["id"] == "instinct")
         self.assertTrue(lane["attachments"])
         self.assertFalse(lane["multiple_attachments"])
-        self.assertFalse(lane["threaded_replies"])
         files = [
             {"name": "photo.png", "kind": "image", "data": "YQ=="},
             {"name": "clip.mp4", "kind": "video", "data": "Yg=="},
         ]
-        target = {"lane": "instinct", "kind": "reply_id", "id": "original-guid"}
-        for identifier, payload in zip(UPLOAD_IDS, [
-            {"attachments": files}, {"reply_to": target},
-            {"reply_to": target, "attachments": files},
-            {"reply_to": target, "attachment": files[0]},
-        ]):
-            with self.subTest(identifier=identifier):
-                request = {"op": "send", "lane": "instinct", "id": identifier,
-                           "revision": lane["revision"], "text": "Follow up", **payload}
-                for _ in range(2):
-                    code, result = self.post(request)
-                    self.assertEqual(code, 422, result)
-                    self.assertTrue(result["not_sent"])
-                    self.assertEqual((result["lane"], result["id"]), ("instinct", identifier))
-                    self.assertIn("Mac sender", result["error"])
-                    self.assertIn("replies" if "reply_to" in payload else "attachment", result["error"])
+        request = {"op": "send", "lane": "instinct", "id": UPLOAD_IDS[0],
+                   "revision": lane["revision"], "text": "Follow up", "attachments": files}
+        for _ in range(2):
+            code, result = self.post(request)
+            self.assertEqual(code, 422, result)
+            self.assertTrue(result["not_sent"])
+            self.assertIn("one attachment", result["error"])
         self.assertFalse(self.runner.sent)
-        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
 
-    def test_instinct_reply_to_is_rejected_without_native_support(self):
-        code, response = self.post({
-            "op": "send", "lane": "instinct", "id": UPLOAD_IDS[4], "text": "follow up",
-            "reply_to": {
-                "lane": "instinct", "kind": "reply_id", "id": "server-issued-id",
-            },
-        })
-        self.assertEqual(code, 422)
-        self.assertTrue(response["not_sent"])
-        self.assertEqual(response["id"], UPLOAD_IDS[4])
+    def test_instinct_reply_association_is_in_app_by_id_and_sent_flat(self):
+        # Reply on the iMessage lane is an in-app association only: no native thread is claimed,
+        # the text goes out as an ordinary flat message, and IDs are stable and lane-scoped.
+        code, result = self.post({"op": "lanes"})
+        lane = next(item for item in result["lanes"] if item["id"] == "instinct")
+        self.assertTrue(lane["threaded_replies"])
+        target = {"lane": "instinct", "kind": "message_id", "id": "unknown-id"}
+        code, refused = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[4],
+                                   "text": "follow up", "reply_to": target})
+        self.assertEqual(code, 409, refused)
+        self.assertTrue(refused["not_sent"])
         self.assertEqual(self.runner.sent, [])
-        self.assertFalse((Path(self.tmp.name) / "chat-ledger.json").exists())
+        code, first = self.post({"op": "send", "id": MESSAGE_ID, "text": "Hello?"})
+        self.assertEqual(code, 200)
+        self.assertEqual(first["message_id"], MESSAGE_ID)
+        self.assertNotIn("reply_id", first)
+        before = len(self.runner.sent)
+        target = {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID}
+        for _ in range(2):  # idempotent retry never sends twice
+            code, second = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[4],
+                                      "text": "follow up", "reply_to": target})
+            self.assertEqual(code, 200, second)
+        self.assertEqual(len(self.runner.sent), before + 1)
+        self.assertIn("follow up", self.runner.sent[-1])
+        self.assertNotIn("reply_to", second)
+        self.assertEqual(second["message_id"], UPLOAD_IDS[4])
+        self.runner.reply_ready = True
+        code, answered = self.post({"op": "status", "id": MESSAGE_ID})
+        self.assertEqual(answered["reply_id"], MESSAGE_ID + ":reply")
+        code, third = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[3], "text": "again",
+                                 "reply_to": {"lane": "instinct", "kind": "reply_id",
+                                              "id": MESSAGE_ID + ":reply"}})
+        self.assertEqual(code, 200, third)
+        code, other = self.post({"op": "send", "lane": "instinct", "id": UPLOAD_IDS[2], "text": "x",
+                                 "reply_to": {"lane": "other", "kind": "message_id", "id": MESSAGE_ID}})
+        self.assertEqual(code, 409)
+
+    def test_app_history_parent_removal_during_accepted_or_uncertain_child(self):
+        for should_accept in (True, False):
+            with self.subTest(should_accept=should_accept):
+                entered, release = threading.Event(), threading.Event()
+                parent_id, child_id = (UPLOAD_IDS[1], UPLOAD_IDS[2]) if should_accept else (UPLOAD_IDS[3], UPLOAD_IDS[4])
+
+                def delayed(command, **kwargs):
+                    if command[1] == "send" and child_id in command[-1]:
+                        entered.set()
+                        if not release.wait(8): raise AssertionError("synthetic send not released")
+                        if not should_accept:
+                            self.runner.sent.append(command[-1])
+                            raise subprocess.CalledProcessError(1, command)
+                    if command[1] == "history" and not should_accept and self.runner.reply_ready:
+                        return CompletedProcess(command, 0, json.dumps({"sender": PEER, "is_from_me": False,
+                              "text": f"MAIRON {child_id} | Verified late answer"}), "")
+                    return self.runner(command, **kwargs)
+
+                url = self.start_additional(None, runner=delayed)
+                revision = next(row["revision"] for row in self.post_at(url, {"op":"lanes"})[1]["lanes"] if row["id"] == "instinct")
+                scope = {"lane": "instinct", "revision": revision}
+                parent = {**scope, "op": "app_send", "id": parent_id, "text": "Synthetic parent"}
+                child = {**parent, "id": child_id, "text": "Synthetic raced child",
+                         "reply_to": {"lane": "instinct", "kind": "message_id", "id": parent_id}}
+                self.assertEqual(self.post_at(url, parent)[0], 200)
+                box = []
+                worker = threading.Thread(target=lambda: box.append(self.post_at(url, child)), daemon=True)
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(6))
+                    self.assertEqual(self.post_at(url, {**scope, "op": "app_remove", "id": parent_id})[0], 200)
+                finally:
+                    release.set()
+                    worker.join(8)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(box[0][1]["state"], "pending" if should_accept else "uncertain")
+                projected = self.post_at(url, {**scope, "op": "app_history"})[1]["entries"]
+                app_child = next((row for row in projected if row["id"] == child_id), None)
+                self.assertEqual(app_child is not None, should_accept)
+                before = len(self.runner.sent)
+                self.assertEqual(self.post_at(url, child)[0], 409)
+                self.assertEqual(len(self.runner.sent), before)
+                if not should_accept:
+                    self.runner.reply_ready = True
+                    self.assertEqual(self.post_at(url, {**scope, "op":"status", "id":child_id})[1]["state"], "replied")
+                    projected = self.post_at(url, {**scope, "op":"app_history"})[1]["entries"]
+                    app_child = next(row for row in projected if row["id"] == child_id)
+                self.assertEqual(app_child["parent_id"], parent_id)
+                self.assertEqual(len(self.runner.sent), before)
+
+    def test_app_send_and_repeated_status_use_a_body_free_receipt_after_answer(self):
+        _, lanes = self.post({"op": "lanes"})
+        revision = next(row["revision"] for row in lanes["lanes"] if row["id"] == "instinct")
+        scope = {"lane": "instinct", "revision": revision, "id": MESSAGE_ID}
+        request = {**scope, "op": "app_send", "text": "A body that must stay in saved history"}
+        code, first = self.post(request)
+        self.assertEqual(code, 200)
+        self.assertEqual(first["revision"], revision)
+        self.runner.reply_ready = True
+        status = {**scope, "op": "status"}
+        expected = {**scope, "state": "replied", "message_id": MESSAGE_ID, "reply_id": MESSAGE_ID + ":reply"}
+        for call in (status, status, request):
+            code, receipt = self.post(call)
+            self.assertEqual(code, 200)
+            self.assertEqual(receipt, expected)
+        restarted = self.start_additional(None)
+        self.assertEqual(self.post_at(restarted, status), (200, expected))
+        self.assertEqual(len(self.runner.sent), 1)
+
+    def test_app_history_remove_survives_restart_and_does_not_send_again(self):
+        lane = next(row for row in self.post({"op": "lanes"})[1]["lanes"] if row["id"] == "instinct")
+        scope = {"lane": "instinct", "revision": lane["revision"]}
+        original = {**scope, "op": "app_send", "id": MESSAGE_ID, "text": "original to remove"}
+        child = {**original, "id": UPLOAD_IDS[0], "text": "child stays",
+                 "reply_to": {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID}}
+        self.assertEqual(self.post(original)[0], 200)
+        self.assertEqual(self.post(child)[0], 200)
+        request = {**scope, "op": "app_history"}
+        self.assertEqual(self.post(request, token="wrong")[0], 401)
+        status, history = self.post(request)
+        self.assertEqual(status, 200, history)
+        self.assertEqual(len(history["entries"]), 2)
+        listed = {row["id"]: row for row in history["entries"]}
+        self.assertEqual(listed[child["id"]]["parent_id"], MESSAGE_ID)
+        remove = {**scope, "op": "app_remove", "id": MESSAGE_ID}
+        for _ in range(2):
+            self.assertEqual(self.post(remove)[1]["state"], "removed")
+        restarted = self.start_additional(None)
+        self.assertEqual(self.post_at(restarted, original)[0], 409)
+        self.assertEqual(self.post_at(restarted, {**scope, "op": "status", "id": MESSAGE_ID})[1]["state"], "removed")
+        retired = self.post_at(restarted, request)[1]
+        marker = next(row for row in retired["entries"] if row["id"] == MESSAGE_ID)
+        self.assertEqual(marker["state"], "removed")
+        self.assertNotIn("text", marker)
+        self.assertNotIn("answer", marker)
+        self.assertIn("child stays", json.dumps(retired))
+        ledger = (Path(self.tmp.name) / "chat-ledger.json").read_text()
+        self.assertNotIn("original to remove", ledger)
+        self.assertEqual(len(self.runner.sent), 2)
+        self.assertEqual(self.post({**request, "revision": "stale"})[0], 409)
+
+    def test_app_history_chunks_bind_current_snapshot_and_pack_utf8(self):
+        import uuid
+        _, lanes = self.post({"op": "lanes"})
+        revision = next(row["revision"] for row in lanes["lanes"] if row["id"] == "instinct")
+        rows = {}
+        payload = ("🦋\"\\" * 3600)
+        for i in range(1, 111):
+            ident = str(uuid.UUID(int=i))
+            rows["instinct:"+ident] = {"id": ident, "lane": "instinct", "reply_revision": revision,
+                "app_history": True, "state": "pending", "timeline": {"accepted": i}, "text": payload}
+        target = str(uuid.UUID(int=110))
+        path = Path(self.tmp.name) / "chat-ledger.json"
+        path.write_text(json.dumps(rows))
+        scope = {"lane": "instinct", "revision": revision}
+        request = {**scope, "op": "app_history"}
+        code, first = self.post(request)
+        self.assertEqual(code, 200, first)
+        self.assertTrue(first["next"])
+        page, recovered, total = first, [], 0
+        while True:
+            size = len(json.dumps(page).encode())
+            self.assertLessEqual(size, 1536 * 1024)
+            self.assertEqual(page["snapshot"], first["snapshot"])
+            recovered.extend(page["entries"])
+            total += size
+            if page["next"] is None:
+                break
+            page = self.post({**request, "cursor": page["next"]})[1]
+        self.assertGreater(total, 4 * 1024 * 1024)
+        self.assertEqual(len(recovered), 110)
+        self.assertEqual(recovered[-1]["id"], target)
+        self.assertEqual(recovered[-1]["text"], payload)
+        self.assertEqual(self.post({**scope, "op": "app_remove", "id": target})[0], 200)
+        self.assertEqual(self.post({**request, "cursor": first["next"]})[0], 409)
+        self.assertEqual(self.post({**request, "cursor": "bad"})[0], 400)
+        self.assertEqual(self.runner.sent, [])
+
+    def test_app_send_reserves_exact_history_parent_and_never_falls_back(self):
+        _, result = self.post({"op": "lanes"})
+        lane = next(item for item in result["lanes"] if item["id"] == "instinct")
+        parent = {"op": "app_send", "lane": "instinct", "revision": lane["revision"],
+                  "id": MESSAGE_ID, "text": "One exact parent"}
+        code, receipt = self.post(parent)
+        self.assertEqual(code, 200, receipt)
+        self.assertTrue(lane["app_history"])
+        self.assertEqual(receipt["revision"], lane["revision"])
+        self.assertEqual(receipt["state"], "pending")
+        self.assertEqual(self.post({**parent, "op": "send"})[0], 409)
+        child = {**parent, "id": UPLOAD_IDS[0], "text": "Intentional child",
+                 "reply_to": {"lane": "instinct", "kind": "reply_id", "id": MESSAGE_ID + ":reply"}}
+        self.assertEqual(self.post(child)[0], 409)
+        self.runner.reply_ready = True
+        self.assertEqual(self.post({"op": "status", "id": MESSAGE_ID, "revision": lane["revision"]})[1]["reply_id"], MESSAGE_ID + ":reply")
+        self.assertEqual(self.post({**child, "revision": "old"})[0], 409)
+        self.assertEqual(self.post(child)[0], 200)
+        self.assertEqual(self.post(child)[0], 200)
+        self.assertEqual(self.post({**child, "text": "different"})[0], 409)
+        ledger = json.loads((Path(self.tmp.name) / "chat-ledger.json").read_text())
+        saved = ledger["instinct:" + child["id"]]
+        self.assertTrue(saved["app_history"])
+        self.assertEqual(saved["reply_to"], child["reply_to"])
+        self.assertEqual(len(self.runner.sent), 2)
+        self.assertNotIn("app_history", self.runner.sent[-1])
+
+    def test_imessage_uncertain_app_turn_cannot_be_a_reply_parent(self):
+        def uncertain_runner(command, **kwargs):
+            if command[1] == "send":
+                raise subprocess.CalledProcessError(1, command)
+            return self.runner(command, **kwargs)
+
+        url = self.start_additional(None, runner=uncertain_runner)
+        code, parent = self.post_at(url, {"op": "send", "id": MESSAGE_ID, "text": "Unconfirmed"})
+        self.assertEqual(code, 200, parent)
+        self.assertEqual(parent["state"], "uncertain")
+        self.assertNotIn("message_id", parent)
+        self.assertNotIn("reply_revision", parent)
+        code, response = self.post_at(url, {
+            "op": "send", "id": UPLOAD_IDS[0], "text": "Follow up",
+            "reply_to": {"lane": "instinct", "kind": "message_id", "id": MESSAGE_ID},
+        })
+        self.assertEqual(code, 409, response)
+        self.assertTrue(response["not_sent"])
+        ledger = json.loads((Path(self.tmp.name) / "chat-ledger.json").read_text())
+        self.assertNotIn("instinct:" + UPLOAD_IDS[0], ledger)
 
     def test_reply_to_rejects_ambiguous_ids_and_changed_destination(self):
         state = Path(self.tmp.name)

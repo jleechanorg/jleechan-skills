@@ -7,9 +7,11 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let online: Bool
     public let attachments: Bool?
     public let multipleAttachments: Bool?
+    public let maxAttachments: Int?
     public let revision: String?
     public let attachmentKinds: [String]?
     public let threadedReplies: Bool?
+    public let appHistory: Bool?
     /// Display name and email from the relay's machine-local destinations.json; absent when unset.
     public let accountName: String?
     public let accountEmail: String?
@@ -17,10 +19,21 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, online, attachments, revision
         case multipleAttachments = "multiple_attachments"
+        case maxAttachments = "max_attachments"
         case attachmentKinds = "attachment_kinds"
         case threadedReplies = "threaded_replies"
+        case appHistory = "app_history"
         case accountName = "account_name"
         case accountEmail = "account_email"
+    }
+
+    // Owner request: up to 20 attachments on a capable route; decode the
+    // advertised HTTPS cap and retain legacy limits otherwise.
+    public var attachmentLimit: Int {
+        guard attachments == true else { return 0 }
+        guard multipleAttachments == true, kind != "imessage" else { return 1 }
+        guard kind == "https", let maxAttachments else { return 10 }
+        return (1...20).contains(maxAttachments) ? maxAttachments : 1
     }
 
     /// "name · email", either part alone, or nil when neither is set.
@@ -36,9 +49,11 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         online: Bool,
         attachments: Bool? = nil,
         multipleAttachments: Bool? = nil,
+        maxAttachments: Int? = nil,
         revision: String? = nil,
         attachmentKinds: [String]? = nil,
         threadedReplies: Bool? = nil,
+        appHistory: Bool? = nil,
         accountName: String? = nil,
         accountEmail: String? = nil
     ) {
@@ -48,9 +63,11 @@ public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
         self.online = online
         self.attachments = attachments
         self.multipleAttachments = multipleAttachments
+        self.maxAttachments = maxAttachments
         self.revision = revision
         self.attachmentKinds = attachmentKinds
         self.threadedReplies = threadedReplies
+        self.appHistory = appHistory
         self.accountName = accountName
         self.accountEmail = accountEmail
     }
@@ -166,12 +183,32 @@ public struct InstinctChatClient: Sendable {
     public var origin: String { endpoint.absoluteString }
     private static let service = "org.mairon.instinct.chat"
     private static let originKey = "instinctChatOrigin"
+    private let pairingNonce: String?
+
+    init(endpoint: URL, pairingNonce: String? = nil) {
+        self.endpoint = endpoint
+        self.pairingNonce = pairingNonce
+    }
+
+    /// Nonsecret pairing state only. Refuse links while a new transfer awaits consumption.
+    public var currentReplyPairing: String? {
+        let defaults = UserDefaults.standard
+        guard let nonce = pairingNonce, UUID(uuidString: nonce) != nil,
+              defaults.string(forKey: "instinctChatPairingNonce") == nonce,
+              defaults.string(forKey: Self.originKey).flatMap(PendingWorkSubmission.validatedEndpoint) == origin,
+              !FileManager.default.fileExists(atPath: URL.cachesDirectory.appending(path: "mairon-chat.json").path),
+              KeychainCredentialStore(endpoint: endpoint, service: Self.service).existsWithoutReadingValue()
+        else { return nil }
+        return nonce
+    }
+
     static let maxLaneBytes = 128
     static let maxTextBytes = 64 * 1024
     static let maxMediaBytes = 32 * 1024 * 1024
     static let maxAttachmentIDBytes = 256
     static let maxUploadNameBytes = 255
-    static let maxUploadCount = 10
+    // Owner request: support up to 20 attachments; this is the per-message ceiling.
+    static let maxUploadCount = 20
     static let maxThreadIDBytes = 256
     static let maxTurnMediaCount = 32
     static let maxThreadItems = 200
@@ -200,7 +237,7 @@ public struct InstinctChatClient: Sendable {
               let origin = PendingWorkSubmission.validatedEndpoint(value),
               let url = URL(string: origin),
               (try? KeychainCredentialStore(endpoint: url, service: service).read()) != nil else { return nil }
-        return Self(endpoint: url)
+        return Self(endpoint: url, pairingNonce: defaults.string(forKey: "instinctChatPairingNonce"))
     }
 
     public func lanes() async throws -> [ChatLane] {
@@ -237,6 +274,60 @@ public struct InstinctChatClient: Sendable {
         let (data, response) = try await fetchResponse(request)
         try Self.validateThreadStatus(response.statusCode, data: data)
         return try Self.decodeThread(data)
+    }
+
+    public func savedHistory(revision: String, pairing: String, cursor: String? = nil) async throws -> SavedHistoryPage {
+        var fields: [String: Any] = ["op": "app_history", "lane": "instinct", "revision": revision]
+        if let cursor { fields["cursor"] = cursor }
+        let (data, response) = try await savedResponse(fields, pairing: pairing)
+        try Self.validateStatus(response.statusCode)
+        let page = try JSONDecoder().decode(SavedHistoryPage.self, from: data)
+        guard page.revision == revision else { throw InstinctClientError.invalidResponse }
+        return page
+    }
+
+    public func savedSend(id: UUID, revision: String, pairing: String, text: String,
+                          parent: UUID? = nil, side: SavedHistorySide? = nil) async throws -> SavedHistoryReceipt {
+        guard (parent == nil) == (side == nil), parent != id,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.unicodeScalars.count <= 12_000
+        else { throw InstinctClientError.invalidResponse }
+        var fields: [String: Any] = ["op": "app_send", "lane": "instinct", "revision": revision,
+                                    "id": id.uuidString.lowercased(), "text": text]
+        if let parent, let side {
+            fields["reply_to"] = ["lane": "instinct", "kind": side.rawValue,
+                                  "id": parent.uuidString.lowercased() + (side == .answer ? ":reply" : "")]
+        }
+        let (data, response) = try await savedResponse(fields, pairing: pairing)
+        if response.statusCode == 409 || response.statusCode == 503 {
+            struct NotSent: Decodable { let not_sent: Bool; let id: UUID; let lane: String }
+            if let refusal = try? JSONDecoder().decode(NotSent.self, from: data), refusal.not_sent,
+               refusal.id == id, refusal.lane == "instinct" { throw InstinctClientError.notSent }
+        }
+        return try Self.savedReceipt(data, response, id: id, revision: revision)
+    }
+
+    public func savedMutation(id: UUID, revision: String, pairing: String, remove: Bool) async throws -> SavedHistoryReceipt {
+        let (data, response) = try await savedResponse(["op": remove ? "app_remove" : "status", "lane": "instinct",
+            "revision": revision, "id": id.uuidString.lowercased()], pairing: pairing)
+        return try Self.savedReceipt(data, response, id: id, revision: revision)
+    }
+
+    private static func savedReceipt(_ data: Data, _ response: HTTPURLResponse, id: UUID, revision: String) throws -> SavedHistoryReceipt {
+        try validateStatus(response.statusCode)
+        let receipt = try JSONDecoder().decode(SavedHistoryReceipt.self, from: data)
+        guard receipt.id == id, receipt.revision == revision,
+              ["pending", "replied", "removed", "uncertain"].contains(receipt.state) else { throw InstinctClientError.invalidResponse }
+        return receipt
+    }
+
+    private func savedResponse(_ fields: [String: Any], pairing: String) async throws -> (Data, HTTPURLResponse) {
+        guard currentReplyPairing == pairing else { throw InstinctClientError.missingCredential }
+        let request = try authenticated(Self.jsonRequest(url: endpoint.appending(path: "v1/chat"), body: fields))
+        guard currentReplyPairing == pairing else { throw InstinctClientError.missingCredential }
+        let (data, response) = try await Self.session.data(for: request)
+        guard currentReplyPairing == pairing, let http = response as? HTTPURLResponse, http.url == request.url,
+              data.count <= 1536 * 1024 else { throw InstinctClientError.invalidResponse }
+        return (data, http)
     }
 
     public func threadMedia(guid: String, attachment: ThreadItemAttachment) async throws -> Data {
@@ -366,7 +457,8 @@ public struct InstinctChatClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard JSONSerialization.isValidJSONObject(body) else { throw InstinctClientError.invalidResponse }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Keep Base64 wire size within the relay's unescaped envelope budget.
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return req
     }
 
@@ -602,5 +694,20 @@ public struct InstinctChatClient: Sendable {
         var request = input
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request
+    }
+}
+
+/// The composer reacts only to an acknowledged outcome for its unchanged submission.
+public enum ForegroundChatSendDecision {
+    public enum Confirmation { case accepted, notSent, uncertain }
+    public enum Effect: Equatable { case dismiss, restore, unchanged }
+
+    public static func effect(confirmation: Confirmation, ownsComposer: Bool) -> Effect {
+        guard ownsComposer else { return .unchanged }
+        switch confirmation {
+        case .accepted: return .dismiss
+        case .notSent: return .restore
+        case .uncertain: return .unchanged
+        }
     }
 }

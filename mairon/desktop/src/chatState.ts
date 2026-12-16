@@ -228,6 +228,7 @@ export type ThreadState = {
   before: string | null;
   hasEarlier: boolean;
   syncedAt: number;
+  retractedGUIDs?: string[];
 };
 
 const THREAD_KEY = "mairon.desktop.thread.v1";
@@ -345,6 +346,22 @@ function itemKey(item: ThreadItem): string {
   return item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid;
 }
 
+function retractionGUIDs(state: ThreadState): Set<string> {
+  return new Set([
+    ...(state.retractedGUIDs ?? []),
+    ...Object.values(state.items).filter((item) => item.retracted).map((item) => item.guid),
+  ]);
+}
+
+function redactRetiredQuotes(items: Record<string, ThreadItem>, retracted: Set<string>): Record<string, ThreadItem> {
+  return Object.fromEntries(Object.entries(items).map(([key, item]) => {
+    const quote = item.reply_to;
+    return [key, quote && quote.excerpt !== null && retracted.has(quote.guid)
+      ? { ...item, reply_to: { guid: quote.guid, excerpt: null } }
+      : item];
+  }));
+}
+
 export function mergeThread(
   state: ThreadState,
   page: ThreadPage,
@@ -357,13 +374,22 @@ export function mergeThread(
       : { ...emptyThread(), epoch: page.epoch };
   }
   const items = { ...state.items };
+  const retracted = retractionGUIDs(state);
+  const loaded = mode === "before" ? new Set(Object.values(items).map((item) => item.guid)) : null;
+  for (const incoming of page.items) if (incoming.retracted) retracted.add(incoming.guid);
   for (const incoming of page.items) {
+    if (!incoming.retracted && (retracted.has(incoming.guid)
+      || loaded?.has(incoming.guid))) continue;
     const key = itemKey(incoming);
     for (const [other, existing] of Object.entries(items))
       if (other !== key && existing.guid === incoming.guid) delete items[other];
     items[key] = incoming;
   }
-  const next: ThreadState = { ...state, epoch: page.epoch, items, syncedAt: page.server_time || Date.now() };
+  const next: ThreadState = {
+    ...state, epoch: page.epoch,
+    items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
+    syncedAt: page.server_time || Date.now(),
+  };
   if (mode === "after") next.after = page.next_after;
   if (mode === "before" || (mode === "newest" && state.before === null)) {
     next.before = page.prev_before;
@@ -412,9 +438,14 @@ export function loadThread(): ThreadState {
     const stored = record(JSON.parse(localStorage.getItem(THREAD_KEY) ?? "null"));
     if (typeof stored.epoch !== "string") return emptyThread();
     const items = Object.values(record(stored.items)).map(parseItem);
+    const cached = Object.fromEntries(items.map((entry) => [itemKey(entry), entry]));
+    const prior = Array.isArray(stored.retractedGUIDs)
+      ? stored.retractedGUIDs.map((guid: unknown) => token(guid, CURSOR_LIMIT)) : [];
+    const retracted = retractionGUIDs({ ...emptyThread(), items: cached, retractedGUIDs: prior });
     return {
       epoch: stored.epoch,
-      items: Object.fromEntries(items.map((entry) => [itemKey(entry), entry])),
+      items: redactRetiredQuotes(cached, retracted),
+      retractedGUIDs: [...retracted],
       after: typeof stored.after === "string" ? stored.after : null,
       before: typeof stored.before === "string" ? stored.before : null,
       hasEarlier: stored.hasEarlier === true,
@@ -427,7 +458,8 @@ export function loadThread(): ThreadState {
 
 export function saveThread(state: ThreadState): void {
   try {
-    const list = threadList(state);
+    const retracted = retractionGUIDs(state);
+    const list = threadList({ ...state, items: redactRetiredQuotes(state.items, retracted) });
     const kept = list.slice(-THREAD_CACHE_LIMIT);
     // A capped cache lost its older cursor; refetch the newest page on restore instead.
     const capped = kept.length < list.length;
@@ -435,6 +467,7 @@ export function saveThread(state: ThreadState): void {
       THREAD_KEY,
       JSON.stringify({
         ...state,
+        retractedGUIDs: [...retracted],
         items: Object.fromEntries(kept.map((entry) => [itemKey(entry), entry])),
         after: capped ? null : state.after,
         before: capped ? null : state.before,

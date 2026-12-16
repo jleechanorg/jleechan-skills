@@ -159,6 +159,7 @@ class OrchestratorTests(unittest.TestCase):
                     "ok": True,
                     "attachments": True,
                     "multiple_attachments": True,
+                    "max_attachments": 20,
                     "attachment_kinds": ["image"],
                 },
             ),
@@ -235,6 +236,23 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(len(self.exec_calls()), 1)
         changed = {**request, "attachments": [IMAGE2, IMAGE1]}
         self.assertEqual(self.post(changed)[0], 400)
+
+    def test_twenty_images_are_passed_in_order_and_twenty_one_are_refused(self):
+        code, capability = self.post({"op": "ping", "lane": "mac"})
+        self.assertEqual(code, 200)
+        self.assertEqual(capability["max_attachments"], 20)
+        images = [{**IMAGE1, "name": f"frame-{i:02d}.png",
+                   "data": base64.b64encode(f"fixture-{i:02d}".encode()).decode()}
+                  for i in range(21)]
+        request = {"op": "send", "lane": "mac", "id": ID1, "text": "Compare frames"}
+        self.assertEqual(self.post({**request, "attachments": images})[0], 400)
+        self.assertEqual(self.exec_calls(), [])
+        request["attachments"] = images[:20]
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["reply"], "answer one")
+        self.assertEqual(self.fake.images[0], [f"fixture-{i:02d}".encode() for i in range(20)])
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(len(self.exec_calls()), 1)
 
     def test_attachment_only_image_turn_uses_one_image_input(self):
         self.post({"op": "ping", "lane": "mac"})

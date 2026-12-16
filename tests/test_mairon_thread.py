@@ -13,7 +13,7 @@ from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from mairon_chat import create_handler
-from mairon_thread import APPLE_EPOCH_MS, decode_attributed_body
+from mairon_thread import APPLE_EPOCH_MS, Index, correlate, decode_attributed_body
 
 PEER = "zq9xkv7@example.test"
 OTHER = "other@example.test"
@@ -242,6 +242,56 @@ class ReaderTests(Fixture):
         self.assertEqual((stored["message_guid"], stored["reply_guid"]), (sent["guid"], reply["guid"]))
         self.assertNotIn("message_guid", self.post({"op": "status", "lane": "instinct", "id": T1})[1])
 
+    def test_fresh_and_resumed_read_discover_only_saved_app_links(self):
+        self.serve()
+        for child, text, target in [(T1, "Original", None), (
+            T2, "Follow up", {"lane": "instinct", "kind": "message_id", "id": T1}
+        )]:
+            send = {"op": "send", "id": child, "text": text}
+            if target is not None:
+                send["reply_to"] = target
+            code, accepted = self.post(send)
+            self.assertEqual((code, accepted["message_id"]), (200, child))
+        _, external = self.chat.msg("Original", me=True)
+        _, external_copy = self.chat.msg("Original", me=True)
+        fresh = self.thread()
+        expected = [{"parent_id": T1, "child_id": T2, "parent_kind": "message_id"}]
+        self.assertEqual(fresh["app_reply_links"]["edges"], expected)
+        self.assertEqual(set(fresh["app_reply_links"]), {"edges", "revision"})
+        copies = [i for i in fresh["items"] if i["guid"] in (external, external_copy)]
+        self.assertEqual(len(copies), 2)
+        self.assertTrue(all(i["origin"] == "external" and i["turn"] is None for i in copies))
+        self.assertTrue(all(i["reply_to"] is None for i in fresh["items"]))
+        self.assertEqual(self.thread(after=fresh["next_after"])["app_reply_links"]["edges"], expected)
+        self.assertEqual(self.runner.calls.count("send"), 2)
+        self.assertEqual(self.post({"op": "thread"}, token="unpaired")[0], 401)
+        self.ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.serve()
+        self.assertEqual(self.thread()["app_reply_links"]["edges"], expected)
+        self.assertEqual(self.runner.calls.count("send"), 2)
+
+    def test_saved_link_drops_when_accepted_ledger_authority_retires(self):
+        self.serve()
+        self.assertEqual(self.post({"op": "send", "id": T1, "text": "Parent"})[0], 200)
+        self.assertEqual(self.post({"op": "send", "id": T2, "text": "Child", "reply_to": {
+            "lane": "instinct", "kind": "message_id", "id": T1}})[0], 200)
+        self.assertIn("app_reply_links", self.thread())
+        self.ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.ledger["instinct:" + T1]["state"] = "uncertain"
+        self.serve()
+        self.assertNotIn("app_reply_links", self.thread())
+        self.assertEqual(self.runner.calls.count("send"), 2)
+
+    def test_stored_outbound_identity_never_rebinds_to_another_row(self):
+        index = Index()
+        original = (10, "original", 1)
+        other = (20, "other", 2)
+        index.headers = {T1: [other]}
+        self.turn(T1, "Earlier message", message_guid="original")
+        self.assertEqual(correlate(index, self.ledger)["header_of"], {})
+        index.headers = {T1: [original, other]}
+        self.assertEqual(correlate(index, self.ledger)["header_of"], {"original": T1})
+
     def test_unknown_header_and_retried_send_stay_external_and_unstripped(self):
         self.turn(T1, "hi")
         self.header_row(T1)
@@ -249,8 +299,11 @@ class ReaderTests(Fixture):
         self.header_row(T2)
         self.serve()
         items = self.thread()["items"]
-        self.assertEqual([i["origin"] for i in items], ["mairon", "external", "external"])
-        self.assertTrue(items[1]["text"].startswith("MAIRON " + T1) and items[2]["text"].startswith("MAIRON " + T2))
+        self.assertEqual([i["origin"] for i in items], ["external", "external", "external"])
+        self.assertTrue(all(i["turn"] is None for i in items))
+        self.assertTrue(items[0]["text"].startswith("MAIRON " + T1))
+        self.assertTrue(items[1]["text"].startswith("MAIRON " + T1))
+        self.assertTrue(items[2]["text"].startswith("MAIRON " + T2))
 
     def test_placeholder_is_replaced_by_the_real_row_without_duplicates(self):
         self.turn(T1, "queued", state="uncertain", timeline={"dispatch": BASE_MS / 1000})

@@ -165,6 +165,8 @@ struct LaneThreads: View {
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
+    @State private var showSavedHistory = false
+    @State private var savedHistoryRefresh = 0
     @State private var messagesByLane: [String: [LaneMessage]] = [:]
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
@@ -179,12 +181,10 @@ struct LaneThreads: View {
     @ViewBuilder private func replyButton(_ message: LaneMessage, incoming: Bool) -> some View {
         if let id = incoming ? message.replyID : message.messageID,
            let lane = selectedLane, lane.threadedReplies == true,
-           message.revision == lane.revision, !id.isEmpty {
+           message.revision == lane.revision, !id.isEmpty,
+           canSelectReply(message, incoming: incoming, id: id, lane: lane) {
             Button {
-                let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
-                let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
-                selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
-                composerFocused = true
+                beginReply(message, incoming: incoming, id: id, lane: lane)
             } label: {
                 Label("Reply", systemImage: "arrowshape.turn.up.left").font(.caption)
             }
@@ -201,6 +201,8 @@ struct LaneThreads: View {
     @State private var origin = ""
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
+    @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
+    @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
@@ -208,13 +210,43 @@ struct LaneThreads: View {
     @State private var threadLastSync: Date?
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
+    @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
+    @State private var foregroundSubmission: ForegroundSubmission?
+
+    private struct ForegroundSubmission {
+        let id: UUID
+        let origin: String
+        let lane: String
+        let revision: String?
+        let pairing: String
+        let originalText: String
+    }
+
+    private static var uiSavedHistorySession: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        let env = ProcessInfo.processInfo.environment
+        if env["MAIRON_UI_FIXTURE_LANES"] != nil, let id = env["MAIRON_UI_SAVED_HISTORY"], UUID(uuidString: id) != nil { return id }
+        #endif
+        return nil
+    }
 
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
+        #if MAIRON_UI_TEST_FIXTURES
+        if ProcessInfo.processInfo.environment["MAIRON_UI_ATTACHMENT_CAP_FIXTURE"] == "1" {
+            return [
+                ChatLane(id: "instinct", name: "Instinct", kind: "imessage", online: true,
+                         attachments: true, multipleAttachments: false),
+                ChatLane(id: "mac", name: "Mac orchestrator", kind: "https", online: true,
+                         attachments: true, multipleAttachments: true, maxAttachments: 20, attachmentKinds: ["image"]),
+            ]
+        }
+        #endif
         return [
             ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
-                     multipleAttachments: true, attachmentKinds: ["image", "video", "file"]),
+                     multipleAttachments: true, revision: uiSavedHistorySession, attachmentKinds: ["image", "video", "file"], threadedReplies: true,
+                     appHistory: uiSavedHistorySession == nil ? nil : true),
             ChatLane(id: "mac", name: "Mac orchestrator", kind: "orchestrator", online: true, attachments: true,
                      multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
@@ -335,9 +367,25 @@ struct LaneThreads: View {
             let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true,
                                    text: mixed ? outgoingFixtureText : nil, origin: "mairon",
                                    turn: ThreadTurnRef(id: raw, state: "pending"))
-            applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
+            var fixtureRows = [blank]
+            // Relay-row variants need their own turn id: a row whose turn matches
+            // the local composer row is deduped in favor of that local row.
+            if Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true {
+                fixtureRows.append(ThreadItem(guid: "fx-relay-failed", ts: 2, fromMe: true,
+                                              text: "Disposable relay failed fixture", origin: "mairon",
+                                              turn: ThreadTurnRef(id: UUID().uuidString, state: "failed")))
+            }
+            if Self.outgoingRegressionRun?.hasSuffix("-ledger-age-mixed") == true {
+                fixtureRows.append(ThreadItem(guid: "fx-relay-aged",
+                                              ts: Int(Date().timeIntervalSince1970 * 1000) - 7_200_000,
+                                              fromMe: true, text: "Disposable relay aged fixture",
+                                              origin: "mairon",
+                                              turn: ThreadTurnRef(id: UUID().uuidString, state: "pending")))
+            }
+            applyThread(ThreadPage(items: fixtureRows, epoch: "first"), kind: .after)
         case 3 where Self.outgoingRegressionRun?.contains("-ledger-") == true:
-            let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain" : "pending"
+            let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain"
+                : Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true ? "failed" : "pending"
             let tombstone = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true, retracted: true,
                                        origin: "mairon", turn: ThreadTurnRef(id: raw, state: state))
             applyThread(ThreadPage(items: [tombstone], epoch: "first"), kind: .after)
@@ -371,6 +419,7 @@ struct LaneThreads: View {
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
         Binding(get: { draft }, set: { value in
+            if value != draft { foregroundSubmission = nil }
             draft = value
             guard !origin.isEmpty else { return }
             UserDefaults.standard.set(value, forKey: draftKey)
@@ -422,7 +471,22 @@ struct LaneThreads: View {
                                            description: Text(connectionStatus))
                         .frame(maxHeight: .infinity)
                 }
-                transcript
+                if selectedLaneID == "instinct", selectedLane?.appHistory == true {
+                    Picker("Conversation view", selection: $showSavedHistory) {
+                        Text("Messages").tag(false)
+                        Text("Mairon").tag(true)
+                    }
+                    .pickerStyle(.segmented).padding(.horizontal, 16)
+                    .accessibilityIdentifier("saved-history-view-picker")
+                }
+                if let revision = lanes.first(where: { $0.id == "instinct" && $0.appHistory == true })?.revision,
+                   let pairing = client?.currentReplyPairing ?? Self.uiSavedHistorySession {
+                    SavedMaironConversation(client: client, pairing: pairing, revision: revision,
+                                            fixtureSession: Self.uiSavedHistorySession, active: savedHistoryVisible, connected: selectedLane?.online == true,
+                                            refreshToken: savedHistoryRefresh)
+                        .id(pairing + ":" + revision)
+                }
+                if !savedHistoryVisible { transcript }
                 if Self.outgoingRegressionRun != nil {
                     Button("Fixture stage \(outgoingFixtureStep) · sends \(outgoingFixtureSends)") { advanceOutgoingFixture() }
                         .accessibilityIdentifier("outgoing-fixture-step")
@@ -431,10 +495,14 @@ struct LaneThreads: View {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
                 }
-                composer
+                if !savedHistoryVisible { composer }
             }
             .navigationTitle("Chat")
             .navigationBarTitleDisplayModeIfAvailable()
+            #if os(iOS)
+            // One header row: the recipient header below already opens the recipient chooser.
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     Button("Lanes", systemImage: "person.2") { chooseLane = true }
@@ -464,12 +532,14 @@ struct LaneThreads: View {
             }
             .refreshable { await refreshLanes() }
             .task(id: threadSyncKey) { await syncThread() }
+            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 recheckPendingMessages()
                 Task { await refreshLanes() }
             }
             .onChange(of: selectedLaneID) { _, _ in
+                foregroundSubmission = nil
                 restoreLaneMessages()
                 recheckPendingMessages()
                 flushQueuedMessages()
@@ -480,7 +550,11 @@ struct LaneThreads: View {
 
     // MARK: Whole-conversation thread (Instinct lane only)
 
-    private var showsThread: Bool { selectedLaneID == "instinct" }
+    private var savedHistoryVisible: Bool {
+        showSavedHistory && selectedLaneID == "instinct" && selectedLane?.appHistory == true
+            && (client?.currentReplyPairing != nil || Self.uiSavedHistorySession != nil)
+    }
+    private var showsThread: Bool { selectedLaneID == "instinct" && !savedHistoryVisible }
 
     private var localTurns: [LaneMessage] {
         guard showsThread else { return messages }
@@ -505,12 +579,28 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")"
+        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
+        let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
+        if !links.isEmpty {
+            DisclosureGroup("Saved Mairon reply links") {
+                Text("Diagnostic IDs only. Up to 50 saved links, with no jump into Messages.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(links) { link in
+                    let child = String(link.childID.prefix(8))
+                    let parent = String(link.parentID.prefix(8))
+                    let target = link.parentKind == "reply_id" ? "answer to" : "message"
+                    Text("Message \(child) replies to \(target) \(parent)")
+                        .font(.caption.monospaced())
+                        .accessibilityLabel("Mairon message \(link.childID) replies to \(target) \(link.parentID)")
+                }
+            }
+            .font(.caption)
+        }
         if threadStore.canLoadEarlier {
             Button {
                 loadEarlier()
@@ -564,10 +654,12 @@ struct LaneThreads: View {
             .environment(\.openURL, linkOpener)
             .id(item.guid)
         }
-        ForEach(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }) { message in
+        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
+        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+            let message = entry.message
             let visibility = Self.threadVisibility(message, by: threadStore)
-            messageRow(message, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                       showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
                 .id(message.id)
         }
     }
@@ -640,25 +732,37 @@ struct LaneThreads: View {
         guard showsThread, selectedLane != nil, scenePhase == .active, !origin.isEmpty,
               let fetch = threadFetcher() else { return }
         let expectedOrigin = origin
+        let expectedPairing = client?.currentReplyPairing
         restoreThread()
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active {
+        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
+              client?.currentReplyPairing == expectedPairing {
             let request = threadStore.nextRequest()
+            replyLinkSession.bind(client?.currentReplyPairing)
+            let linkGeneration = replyLinkSession.generation
             do {
                 let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                if request.kind != .before {
+                    replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                }
                 applyThread(page, kind: request.kind)
                 threadSyncFailing = false
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 var next = threadStore
                 next.invalidateCursors()
                 threadStore = next
                 UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                 backoff.failed()
             } catch {
-                guard !Task.isCancelled, origin == expectedOrigin else { return }
+                guard !Task.isCancelled, origin == expectedOrigin,
+                      client?.currentReplyPairing == expectedPairing else { return }
+                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 threadSyncFailing = true
                 backoff.failed()
             }
@@ -738,9 +842,9 @@ struct LaneThreads: View {
                     if showsThread {
                         threadRows(proxy)
                     } else {
-                        ForEach(messages) { message in
-                            messageRow(message)
-                                .id(message.id)
+                        ForEach(threadLayout(messages), id: \.message.id) { entry in
+                            threadedRow(entry)
+                                .id(entry.message.id)
                         }
                     }
                     Color.clear.frame(height: 1).id("lane-bottom")
@@ -764,11 +868,119 @@ struct LaneThreads: View {
         }
     }
 
+    /// In-app threading only. Replies are tracked by relay message ID and sent as ordinary flat messages.
+    private struct ThreadEntry { let message: LaneMessage; let depth: Int; let replyCount: Int }
+
+    private func canSelectReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) -> Bool {
+        guard lane.id == "instinct" else { return true }
+        let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
+        return uniqueLocalParent(target, revision: lane.revision)?.id == message.id
+    }
+
+    private func uniqueLocalParent(_ target: ChatReplyTarget, revision: String?) -> LaneMessage? {
+        guard !target.id.isEmpty, target.kind == "message_id" || target.kind == "reply_id" else { return nil }
+        let matches = messages.filter { other in
+            other.laneID == target.lane && other.revision == revision
+                && (target.kind == "message_id" ? other.messageID == target.id : other.replyID == target.id)
+        }
+        guard matches.count == 1, let parent = matches.first,
+              parent.delivery == .waiting || parent.delivery == .replied,
+              parent.outgoingRetracted != true,
+              target.kind != "reply_id" || parent.hasCachedAnswer else { return nil }
+        return parent
+    }
+
+    private func threadParent(of message: LaneMessage, visible: [LaneMessage]) -> LaneMessage? {
+        guard let draft = message.inReplyTo, draft.revision == message.revision,
+              draft.target.lane == message.laneID else { return nil }
+        let target = draft.target
+        guard let parent = uniqueLocalParent(target, revision: message.revision),
+              parent.id != message.id, parent.createdAt < message.createdAt,
+              visible.contains(where: { $0.id == parent.id }) else { return nil }
+        if showsThread {
+            let visibility = Self.threadVisibility(parent, by: threadStore)
+            guard target.kind == "message_id" ? visibility.outgoing : visibility.answer else { return nil }
+        }
+        return parent
+    }
+
+    private func threadLayout(_ all: [LaneMessage]) -> [ThreadEntry] {
+        var children: [UUID: [LaneMessage]] = [:]
+        var roots: [LaneMessage] = []
+        for message in all {
+            if let parent = threadParent(of: message, visible: all) { children[parent.id, default: []].append(message) }
+            else { roots.append(message) }
+        }
+        var result: [ThreadEntry] = []
+        var seen = Set<UUID>()
+        func walk(_ message: LaneMessage, _ depth: Int) {
+            guard seen.insert(message.id).inserted else { return }
+            let kids = children[message.id] ?? []
+            result.append(ThreadEntry(message: message, depth: depth, replyCount: kids.count))
+            for kid in kids { walk(kid, min(depth + 1, 3)) }
+        }
+        for root in roots { walk(root, 0) }
+        for message in all where !seen.contains(message.id) { walk(message, 0) }
+        return result
+    }
+
+    @ViewBuilder private func threadedRow(_ entry: ThreadEntry, showOutgoing: Bool = true, showAnswer: Bool = true,
+                                          showReplyQuote: Bool = true) -> some View {
+        let outgoingOnly = !entry.message.hasCachedAnswer
+        VStack(alignment: .leading, spacing: 4) {
+            messageRow(entry.message, showOutgoing: showOutgoing, showAnswer: showAnswer,
+                       showReplyQuote: showReplyQuote, threaded: entry.depth > 0)
+            if entry.replyCount > 0 {
+                Label("\(entry.replyCount) \(entry.replyCount == 1 ? "reply" : "replies") in thread",
+                      systemImage: "arrow.turn.down.right")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("lane-thread-count")
+            }
+        }
+        .padding(.leading, entry.depth > 0 && !outgoingOnly ? CGFloat(entry.depth) * 16 : 0)
+        .padding(.trailing, entry.depth > 0 && outgoingOnly ? 12 : 0)
+        .overlay(alignment: outgoingOnly ? .trailing : .leading) {
+            if entry.depth > 0 {
+                // Rail hugs the side the bubble sits on, so the reply reads as attached to its parent.
+                RoundedRectangle(cornerRadius: 1).fill(Color.accentColor.opacity(0.55)).frame(width: 3)
+                    .padding(.leading, outgoingOnly ? 0 : CGFloat(entry.depth - 1) * 16 + 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(entry.depth > 0 ? "lane-thread-child" : "lane-thread-root")
+    }
+
+    @ViewBuilder private func replyMenuItem(_ message: LaneMessage, incoming: Bool) -> some View {
+        if let id = incoming ? message.replyID : message.messageID,
+           let lane = selectedLane, lane.threadedReplies == true,
+           message.revision == lane.revision, !id.isEmpty,
+           canSelectReply(message, incoming: incoming, id: id, lane: lane) {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { beginReply(message, incoming: incoming, id: id, lane: lane) }
+        }
+    }
+
+    private func copyText(_ value: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
+    }
+
+    private func beginReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) {
+        let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
+        let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
+        selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
+        composerFocused = true
+    }
+
     @ViewBuilder private func messageRow(_ message: LaneMessage, showOutgoing: Bool = true,
-                                         showAnswer: Bool = true, showReplyQuote: Bool = true) -> some View {
+                                         showAnswer: Bool = true, showReplyQuote: Bool = true,
+                                         threaded: Bool = false) -> some View {
         if showOutgoing && message.outgoingRetracted != true {
             VStack(alignment: .trailing, spacing: 4) {
-                if let quoted = message.inReplyTo {
+                if let quoted = message.inReplyTo, !threaded {
                     Label(quoted.label, systemImage: "arrow.turn.up.left")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -799,6 +1011,10 @@ struct LaneThreads: View {
                 replyButton(message, incoming: false)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .contextMenu {
+                replyMenuItem(message, incoming: false)
+                if !message.text.isEmpty { Button("Copy message", systemImage: "doc.on.doc") { copyText(message.text) } }
+            }
         }
 
         if showAnswer && message.hasCachedAnswer {
@@ -829,6 +1045,10 @@ struct LaneThreads: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4).padding(.trailing, 36)
+            .contextMenu {
+                replyMenuItem(message, incoming: true)
+                if let reply = message.reply, !reply.isEmpty { Button("Copy message", systemImage: "doc.on.doc") { copyText(reply) } }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lane-reply-\(message.id.uuidString)")
 
@@ -892,36 +1112,15 @@ struct LaneThreads: View {
                     onImporting: { scope, busy in
                         if busy { importing.insert(scope) } else { importing.remove(scope) }
                     },
-                    multiple: lane.multipleAttachments == true,
-                    allowedKinds: lane.attachmentKinds
+                    maximumItems: lane.attachmentLimit,
+                    allowedKinds: lane.attachmentKinds,
+                    messageControls: messageControls,
+                    batchLimit: batchLimit,
+                    composerBackground: composerBackground
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 5)
+            } else {
+                AttachmentComposer.messageBar(background: composerBackground) { messageControls }
             }
-            if let limit = batchLimit {
-                Text(limit).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("attachment-limit")
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
-                          text: draftBinding, axis: .vertical)
-                    .lineLimit(1...6).textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .disabled(selectedLane == nil)
-                    .accessibilityIdentifier("lane-composer")
-                    .onSubmit(sendDraft)
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                }
-                .accessibilityLabel("Send message to \(selectedLane?.name ?? "recipient")")
-                .accessibilityIdentifier("lane-send")
-                .disabled(!canSend)
-            }
-            .padding(.horizontal, 15).padding(.vertical, 11)
-            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 12).padding(.bottom, 6)
             if let notice = uploadNoticeByLane[selectedLaneID] {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -939,6 +1138,11 @@ struct LaneThreads: View {
         }
     }
 
+    private var messageControls: LaneMessageControls {
+        LaneMessageControls(laneName: selectedLane?.name, draft: draftBinding,
+                            focused: $composerFocused, canSend: canSend, sendDraft: sendDraft)
+    }
+
     private var batchLimit: String? {
         guard let lane = selectedLane else { return nil }
         if let reply = replyDraft, lane.threadedReplies != true || reply.target.lane != lane.id || reply.revision != lane.revision {
@@ -948,8 +1152,10 @@ struct LaneThreads: View {
         if lane.attachments != true || draftAttachments.contains(where: { lane.attachmentKinds?.contains($0.kind) == false }) {
             return "Remove unsupported attachments to send to \(lane.name)."
         }
-        guard draftAttachments.count > 1, lane.multipleAttachments != true else { return nil }
-        return "\(lane.name) accepts one attachment per message. Remove extra items to send."
+        // Owner request: up to 20 attachments; enforce the destination's
+        // negotiated per-message cap before import/send.
+        guard draftAttachments.count > lane.attachmentLimit else { return nil }
+        return "\(lane.name) accepts up to \(lane.attachmentLimit) attachments per message. Remove extra items to send."
     }
 
     private var canSend: Bool {
@@ -971,7 +1177,8 @@ struct LaneThreads: View {
         defer { refreshing = false }
         if let fixture = Self.uiFixtureLanes {
             if origin.isEmpty {
-                origin = "https://ui-fixture-\(Self.outgoingRegressionRun ?? UUID().uuidString.lowercased()).invalid"
+                let fixtureSession = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SESSION"]
+                origin = "https://ui-fixture-\(Self.outgoingRegressionRun ?? fixtureSession ?? UUID().uuidString.lowercased()).invalid"
                 for lane in fixture {
                     messagesByLane[lane.id] = Self.outgoingRegressionRun == nil ? [] : loadMessages(laneID: lane.id)
                 }
@@ -979,6 +1186,27 @@ struct LaneThreads: View {
                     restoreThread()
                     outgoingFixtureStep = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".step")
                     outgoingFixtureSends = UserDefaults.standard.integer(forKey: outgoingFixtureKey + ".sends")
+                }
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_REPLY_THREAD"] == "1" {
+                    let target = ChatReplyTarget(lane: "instinct", kind: "reply_id", id: "fixture-reply-1")
+                    let duplicate = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_DUPLICATE_PARENT"] == "1"
+                    let replySeed: [LaneMessage] = [
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Parent question", createdAt: Date(timeIntervalSince1970: 1000),
+                                    delivery: .replied, reply: "Parent answer", replyMedia: [],
+                                    messageID: "fixture-msg-1", replyID: "fixture-reply-1"),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Unrelated later message", createdAt: Date(timeIntervalSince1970: 1020),
+                                    delivery: .replied, reply: "Unrelated answer", replyMedia: [],
+                                    messageID: "fixture-msg-2", replyID: duplicate ? "fixture-reply-1" : "fixture-reply-2"),
+                        LaneMessage(id: UUID(), laneID: "instinct", text: "Child follow-up", createdAt: Date(timeIntervalSince1970: 1040),
+                                    delivery: .waiting, reply: nil, replyMedia: [],
+                                    messageID: "fixture-msg-3", replyID: nil,
+                                    inReplyTo: ReplyDraft(target: target, label: "Parent answer", revision: nil))
+                    ]
+                    // Merge persisted session sends so a fixture relaunch keeps them, like the real store.
+                    let seededMsgIDs = Set(replySeed.compactMap(\.messageID))
+                    messagesByLane["instinct"] = replySeed + loadMessages(laneID: "instinct").filter {
+                        $0.messageID.map { !seededMsgIDs.contains($0) } ?? true
+                    }
                 }
                 if Self.chatLinkFixture {
                     messagesByLane["instinct"] = [LaneMessage(
@@ -994,11 +1222,14 @@ struct LaneThreads: View {
         }
         guard let next = InstinctChatClient.paired() else {
             client = nil
+            replyLinkSession.bind(nil)
             lanes = []
             connectionStatus = "Pair this device to see available assistants."
             return
         }
         let nextOrigin = next.origin
+        let requestedPairing = next.currentReplyPairing
+        replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
@@ -1008,7 +1239,7 @@ struct LaneThreads: View {
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
             lanes = prior.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             draft = ""
@@ -1017,7 +1248,7 @@ struct LaneThreads: View {
         }
         do {
             let available = try await next.lanes()
-            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
             client = next
             lanes = available
             UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
@@ -1025,16 +1256,17 @@ struct LaneThreads: View {
                 messagesByLane[lane.id] = loadMessages(laneID: lane.id)
             }
             connectionStatus = "Connected"
+            savedHistoryRefresh &+= 1
             restoreLaneMessages()
             migrateLegacyInstinctHistory()
             recheckPendingMessages()
             flushQueuedMessages()
         } catch {
-            guard InstinctChatClient.paired()?.origin == nextOrigin else { return }
+            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
             client = next
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
-                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies,
+                         attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
             connectionStatus = "Offline. Messages remain queued for their selected recipient."
@@ -1095,8 +1327,10 @@ struct LaneThreads: View {
         let current = attachmentsByDraftKey[key] ?? []
         let next = current + batch
         guard origin == scope.origin,
-              lanes.first(where: { $0.id == scope.laneID })?.attachments == true,
-              next.count <= 10 else {
+              let lane = lanes.first(where: { $0.id == scope.laneID }),
+              // Owner request: up to 20 attachments; enforce the destination's
+              // negotiated per-message cap before import/send.
+              next.count <= lane.attachmentLimit else {
             for file in batch { ThreadAttachmentStore.remove(file, scope: scope) }
             if origin == scope.origin { uploadNoticeByLane[scope.laneID] = "Couldn’t add these attachments to this recipient." }
             return
@@ -1189,6 +1423,7 @@ struct LaneThreads: View {
     }
 
     private func sendDraft() {
+        let originalText = draft
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachment = draftAttachments.first ?? (Self.outgoingRegressionRun?.hasSuffix("-mixed") == true
             ? ThreadAttachment(name: "fixture.txt", kind: "file", byteCount: 8) : nil)
@@ -1206,10 +1441,23 @@ struct LaneThreads: View {
                                   statusNote: lane.online ? nil : "Queued · \(lane.name) is offline",
                                   attachment: attachment, revision: lane.revision,
                                   additionalAttachments: Array(draftAttachments.dropFirst()), inReplyTo: replyDraft)
+        #if os(iOS)
+        foregroundSubmission = lane.online ? ForegroundSubmission(id: message.id, origin: origin, lane: lane.id,
+            revision: lane.revision, pairing: composerPairingNonce, originalText: originalText) : nil
+        #endif
         selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
         persistMessages()
+        #if MAIRON_UI_TEST_FIXTURES
+        if Self.uiFixtureLanes != nil, let outcome = ProcessInfo.processInfo.environment["MAIRON_UI_KEYBOARD_OUTCOME"] {
+            if outcome == "accepted" { outgoingFixtureAck(message, state: "pending") }
+            if outcome == "not-sent" {
+                markForegroundFailure(message, origin: origin, note: "Fixture: Nothing was sent.")
+            }
+            return
+        }
+        #endif
         if Self.outgoingRegressionRun != nil {
             outgoingFixtureSends += 1
             UserDefaults.standard.set(outgoingFixtureSends, forKey: outgoingFixtureKey + ".sends")
@@ -1218,9 +1466,35 @@ struct LaneThreads: View {
             composerFocused = false
             return
         }
-        // Preserve an open keyboard without opening it for a picker-only send.
-        if !text.isEmpty { composerFocused = true }
+        // The keyboard stays up until the relay accepts the send; see send(_:).
         if lane.online { flushQueuedMessages() }
+    }
+
+    private func ownsForegroundComposer(_ item: LaneMessage, origin expectedOrigin: String) -> Bool {
+        guard let record = foregroundSubmission else { return false }
+        return record.id == item.id && record.origin == expectedOrigin && origin == expectedOrigin
+            && record.lane == item.laneID && selectedLaneID == item.laneID
+            && record.revision == selectedLane?.revision && record.pairing == composerPairingNonce
+            && draft.isEmpty && replyDraft == nil && draftAttachments.isEmpty
+    }
+
+    @discardableResult
+    private func markForegroundFailure(_ item: LaneMessage, origin expectedOrigin: String, note: String) -> Bool {
+        guard origin == expectedOrigin else { return false }
+        let effect = ForegroundChatSendDecision.effect(confirmation: .notSent,
+                                                       ownsComposer: ownsForegroundComposer(item, origin: expectedOrigin))
+        update(item.id, laneID: item.laneID) { $0.delivery = .failed; $0.statusNote = note }
+        guard effect == .restore, let record = foregroundSubmission else { return false }
+        foregroundSubmission = nil
+        // The failed outbox record is non-dispatchable before restoring the draft.
+        // Preserve attachment files; move their references, not copies, back into the composer.
+        draft = record.originalText
+        UserDefaults.standard.set(draft, forKey: draftKey)
+        selectReply(item.inReplyTo)
+        saveDraftAttachments(item.files, scope: selectedScope)
+        uploadNoticeByLane[item.laneID] = note
+        mutateMessages(laneID: item.laneID) { $0.removeAll(where: { $0.id == item.id }) }
+        return true
     }
 
     private func cancelQueued(_ id: UUID) {
@@ -1252,8 +1526,17 @@ struct LaneThreads: View {
         }
     }
 
+    /// Handler fixture only (never a real relay): MAIRON_UI_FIXTURE_SEND = accept | notsent | uncertain.
+    private static var fixtureSendMode: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        return uiFixtureLanes == nil ? nil : ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SEND"]
+        #else
+        return nil
+        #endif
+    }
+
     private func flushQueuedMessages() {
-        guard let client else { return }
+        guard client != nil || Self.fixtureSendMode != nil else { return }
         for lane in lanes where lane.online {
             let laneMessages = messagesByLane[lane.id] ?? loadMessages(laneID: lane.id)
             if messagesByLane[lane.id] == nil {
@@ -1272,7 +1555,7 @@ struct LaneThreads: View {
         }
     }
 
-    private func send(_ item: LaneMessage, using client: InstinctChatClient,
+    private func send(_ item: LaneMessage, using client: InstinctChatClient?,
                       expectedOrigin: String, laneName: String) {
         let task = Task {
             defer {
@@ -1285,21 +1568,19 @@ struct LaneThreads: View {
                target.target.lane != item.laneID || !lanes.contains(where: {
                    $0.id == item.laneID && $0.threadedReplies == true && $0.revision == target.revision
                }) {
-                update(item.id, laneID: item.laneID) {
-                    $0.delivery = .failed
-                    $0.statusNote = "The selected reply target is unavailable. Nothing was sent."
-                }
+                markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "The selected reply target is unavailable. Nothing was sent.")
                 return
             }
             var uploads: [ChatUpload] = []
             if !item.files.isEmpty {
                 guard let lane = lanes.first(where: { $0.id == item.laneID }),
-                      lane.attachments == true, item.files.count == 1 || lane.multipleAttachments == true,
+                      // Owner request: up to 20 attachments; enforce the destination's
+                      // negotiated per-message cap before import/send.
+                      item.files.count <= lane.attachmentLimit,
                       item.files.allSatisfy({ lane.attachmentKinds?.contains($0.kind) != false }) else {
-                    update(item.id, laneID: item.laneID) {
-                        $0.delivery = .failed
-                        $0.statusNote = "This recipient no longer supports these attachments. Nothing was sent."
-                    }
+                    markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "This recipient no longer supports these attachments. Nothing was sent.")
                     return
                 }
                 guard origin == expectedOrigin else { return }
@@ -1314,10 +1595,8 @@ struct LaneThreads: View {
                 } catch {
                     if Task.isCancelled { return }
                     guard origin == expectedOrigin else { return }
-                    update(item.id, laneID: item.laneID) {
-                        $0.delivery = .failed
-                        $0.statusNote = "An attachment is unavailable. Remove and attach again."
-                    }
+                    markForegroundFailure(item, origin: expectedOrigin,
+                                          note: "An attachment is unavailable. Remove and attach again.")
                     return
                 }
                 guard !Task.isCancelled, origin == expectedOrigin else { return }
@@ -1326,6 +1605,31 @@ struct LaneThreads: View {
                     $0.statusNote = "Uploading \(item.fileSummary)…"
                 }
             }
+            #if MAIRON_UI_TEST_FIXTURES
+            if let mode = Self.fixtureSendMode {
+                try? await Task.sleep(nanoseconds: mode == "delayed" ? 5_000_000_000 : 1_500_000_000)
+                update(item.id, laneID: item.laneID) {
+                    switch mode {
+                    case "accept", "delayed": $0.delivery = .waiting
+                    case "uncertain":
+                        $0.delivery = .uncertain
+                        $0.statusNote = "Delivery uncertain. Check status before retrying."
+                    default:
+                        $0.delivery = .failed
+                        $0.statusNote = "Recipient or request changed. Review the destination before sending."
+                    }
+                }
+                if (mode == "accept" || mode == "delayed"), ownsForegroundComposer(item, origin: expectedOrigin) {
+                    foregroundSubmission = nil
+                    composerFocused = false
+                }
+                if mode == "notsent" {
+                    markForegroundFailure(item, origin: expectedOrigin, note: "Fixture: Nothing was sent.")
+                }
+                return
+            }
+            #endif
+            guard let client else { return }
             do {
                 let turn = try await client.send(id: item.id, text: item.text,
                                                  lane: item.laneID, attachments: uploads, revision: item.revision, replyTo: item.inReplyTo?.target)
@@ -1342,9 +1646,13 @@ struct LaneThreads: View {
                 }
             } catch InstinctClientError.notSent {
                 guard origin == expectedOrigin else { return }
-                update(item.id, laneID: item.laneID) {
-                    $0.delivery = .queued
-                    $0.statusNote = "Queued · \(laneName) is offline"
+                if ownsForegroundComposer(item, origin: expectedOrigin) {
+                    markForegroundFailure(item, origin: expectedOrigin, note: "Nothing was sent. \(laneName) is offline.")
+                } else {
+                    update(item.id, laneID: item.laneID) {
+                        $0.delivery = .queued
+                        $0.statusNote = "Queued · \(laneName) is offline"
+                    }
                 }
                 setLaneOnline(laneID: item.laneID, online: false)
             } catch InstinctClientError.server(422) {
@@ -1443,6 +1751,11 @@ struct LaneThreads: View {
             }
         }
         if turn.state == "pending" || turn.state == "replied" {
+            if ForegroundChatSendDecision.effect(confirmation: .accepted,
+                                                 ownsComposer: ownsForegroundComposer(existing, origin: expectedOrigin)) == .dismiss {
+                foregroundSubmission = nil
+                composerFocused = false
+            }
             for file in existing.files {
                 ThreadAttachmentStore.remove(file, scope: AttachmentScope(origin: expectedOrigin, laneID: laneID))
             }
@@ -1460,7 +1773,7 @@ struct LaneThreads: View {
         guard let index = lanes.firstIndex(where: { $0.id == laneID }) else { return }
         lanes[index] = ChatLane(id: lanes[index].id, name: lanes[index].name,
                                 kind: lanes[index].kind, online: online,
-                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies,
+                                attachments: lanes[index].attachments, multipleAttachments: lanes[index].multipleAttachments, maxAttachments: lanes[index].maxAttachments, revision: lanes[index].revision, attachmentKinds: lanes[index].attachmentKinds, threadedReplies: lanes[index].threadedReplies,
                                 accountName: lanes[index].accountName, accountEmail: lanes[index].accountEmail)
     }
 }
@@ -1478,6 +1791,7 @@ private enum UIFixtureThread {
     private static let latest = [
         ThreadItem(guid: "fx-mairon", ts: base + 10_000, fromMe: true, text: "Question sent by Mairon",
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
+        ThreadItem(guid: "fx-between", ts: base + 10_500, text: "Between note typed in Messages"),
         ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
                    turn: ThreadTurnRef(state: "replied", answers: turn)),
         ThreadItem(guid: "fx-external", ts: base + 12_000, text: "Typed directly in Messages",
@@ -1558,5 +1872,237 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+/// The saved transcript never feeds the Messages cache or its outbox.
+private struct SavedMaironConversation: View {
+    struct Pending: Codable, Equatable { let id: UUID; let revision: String; let pairing: String }
+    struct Target: Equatable { let id: UUID; let side: SavedHistorySide }
+    var client: InstinctChatClient?
+    let pairing: String
+    let revision: String
+    let fixtureSession: String?
+    let active: Bool
+    let connected: Bool
+    let refreshToken: Int
+    @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var writing: Bool
+    @State private var entries: [SavedHistoryEntry] = []
+    @State private var draft = ""
+    @State private var reply: Target?
+    @State private var confirm: UUID?
+    @State private var pending: Pending?
+    @State private var pendingDraft: String?
+    @State private var busy = false
+    @State private var reading = false
+    @State private var ready = false
+    @State private var offline = false
+    @State private var blocked = false
+    @State private var requestGeneration = 0
+    @State private var notice = ""
+
+    private var queueURL: URL {
+        URL.applicationSupportDirectory.appending(path: "mairon-app-history-receipt.json")
+    }
+    private var excerpt: String? {
+        guard let reply, let parent = entries.first(where: { $0.id == reply.id && $0.state == .accepted }) else { return nil }
+        return reply.side == .message ? parent.text : parent.answer
+    }
+    private var refreshKey: String { "\(active)|\(connected)|\(scenePhase == .active)|\(refreshToken)" }
+
+    var body: some View {
+        if active {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Saved on the paired Mac. Removing here leaves Messages unchanged. Unsending in Messages leaves this copy here.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Button("Refresh Mairon history") { Task { await refresh(); await reconcile() } }
+                    if reading { ProgressView().controlSize(.small) }
+                }.disabled(busy)
+                if offline { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if !notice.isEmpty { Text(notice).font(.callout) }
+                if pending != nil {
+                    HStack {
+                        Text("Receipt unconfirmed. No automatic resend.").font(.footnote)
+                        Button("Check receipt") { Task { await reconcile() } }.disabled(busy)
+                    }
+                }
+                if ready && entries.isEmpty { Text("No saved Mairon messages yet.").foregroundStyle(.secondary) }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 9) {
+                        ForEach(SavedHistoryAssembly.rows(entries)) { row in
+                            VStack(alignment: .leading, spacing: 5) {
+                                if row.unavailableParent { Text("Parent unavailable").font(.caption) }
+                                else if let side = row.entry.parentKind { Text(side == .answer ? "Reply to answer" : "Reply to your message").font(.caption) }
+                                if row.entry.state == .removed { Text("Message removed").foregroundStyle(.secondary) }
+                                else if let text = row.entry.text {
+                                    Text("You").font(.caption.weight(.semibold))
+                                    Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    HStack {
+                                        Button("Reply") { select(row.id, side: .message) }
+                                            .accessibilityLabel("Reply to your message: \(String(text.prefix(80)))")
+                                        Button("Remove") { confirm = row.id }
+                                            .accessibilityLabel("Remove message: \(String(text.prefix(80)))")
+                                    }
+                                    if let answer = row.entry.answer {
+                                        Text("Instinct").font(.caption.weight(.semibold))
+                                        Text(answer).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                        Button("Reply to answer") { select(row.id, side: .answer) }
+                                            .accessibilityLabel("Reply to answer: \(String(answer.prefix(80)))")
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                            .padding(.leading, CGFloat(row.depth) * 12)
+                            .accessibilityIdentifier("saved-history-turn-\(row.id.uuidString.lowercased())")
+                        }
+                    }
+                }
+                if let excerpt {
+                    VStack(alignment: .leading) {
+                        Text(reply?.side == .answer ? "Reply to answer" : "Reply to your message").font(.caption)
+                        Text(excerpt).lineLimit(3)
+                        Button("Clear reply target") { reply = nil }
+                    }.accessibilityIdentifier("saved-history-target")
+                }
+                if blocked {
+                    Text("The reply target is gone. Your draft is still here.").font(.callout)
+                    Button("Write as a new message") { blocked = false; writing = true }
+                }
+                TextField("Write in Mairon", text: $draft, axis: .vertical).lineLimit(2...4).focused($writing)
+                    .accessibilityIdentifier("saved-history-editor")
+                Button("Send in Mairon") { Task { await send() } }
+                    .disabled(!ready || busy || pending != nil || blocked || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (reply != nil && excerpt == nil))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .task(id: refreshKey) {
+                if !connected || scenePhase != .active { clearHistory(); return }
+                pending = loadPending()
+                await refresh(); await reconcile()
+            }
+            .onDisappear { clearHistory() }
+            .confirmationDialog("Remove from Mairon?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+                if let confirm { Button("Remove from Mairon", role: .destructive) { Task { await remove(confirm) } } }
+                Button("Cancel", role: .cancel) { confirm = nil }
+            } message: { Text("The message and any answer will be removed for paired Mairon clients. The Messages copy stays unchanged.") }
+        }
+    }
+
+    private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
+    private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
+    private func current(_ generation: Int) -> Bool {
+        requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
+    }
+    private func loadPending() -> Pending? {
+        guard fixtureSession == nil else { return nil }
+        guard let data = try? Data(contentsOf: queueURL),
+              let saved = try? JSONDecoder().decode(Pending.self, from: data) else { return nil }
+        guard saved.revision == revision, saved.pairing == pairing else { return nil }
+        return saved
+    }
+    private func storePending(_ record: Pending) throws {
+        try FileManager.default.createDirectory(at: queueURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: queueURL, options: .atomic)
+        pending = record
+    }
+    private func forget(_ record: Pending) {
+        if loadPending() == record { try? FileManager.default.removeItem(at: queueURL) }
+        if pending == record { pending = nil }
+    }
+    private func refresh() async {
+        guard active, connected, !busy, !reading else { return }
+        #if MAIRON_UI_TEST_FIXTURES
+        if let fixtureSession {
+            let parent = UUID(uuidString: "a0000000-0000-4000-8000-000000000001")!
+            let child = UUID(uuidString: "a0000000-0000-4000-8000-000000000002")!
+            let removed = UserDefaults.standard.bool(forKey: "mairon.ui.saved-removed." + fixtureSession)
+            entries = [SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
+                                         text: "Saved synthetic parent", answer: "Saved synthetic answer"),
+                       SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
+                                         text: "Saved synthetic nested child")]
+            ready = true; offline = false
+            return
+        }
+        #endif
+        guard let client, client.currentReplyPairing == pairing else { return }
+        reading = true
+        let generation = requestGeneration
+        defer { if requestGeneration == generation { reading = false } }
+        for attempt in 0...1 {
+            do {
+                var assembly = SavedHistoryAssembly(revision: revision), cursor: String?
+                repeat {
+                    let page = try await client.savedHistory(revision: revision, pairing: pairing, cursor: cursor)
+                    guard current(generation) else { return }
+                    cursor = try assembly.add(page)
+                } while cursor != nil
+                guard current(generation), let snapshot = assembly.complete else { return }
+                entries = snapshot; ready = true; offline = false
+                if reply != nil && excerpt == nil { reply = nil; blocked = true }
+                return
+            } catch {
+                guard current(generation) else { return }
+                entries = []; ready = false
+                if attempt == 0, case InstinctClientError.server(409) = error { continue }
+                offline = true; return
+            }
+        }
+    }
+    private func reconcile() async {
+        guard let client, let record = pending, !busy else { return }
+        let generation = requestGeneration
+        guard let receipt = try? await client.savedMutation(id: record.id, revision: revision, pairing: pairing, remove: false),
+              current(generation), ["pending", "replied", "removed"].contains(receipt.state) else { return }
+        forget(record)
+        if let sent = pendingDraft, sent == draft { draft = ""; reply = nil }
+        pendingDraft = nil
+        notice = receipt.state == "removed" ? "That message was removed." : "The relay confirmed receipt."
+        await refresh()
+    }
+    private func send() async {
+        guard let client, !busy, ready, !blocked, pending == nil, reply == nil || excerpt != nil,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.unicodeScalars.count <= 12_000 else { return }
+        let record = Pending(id: UUID(), revision: revision, pairing: pairing), selected = reply, text = draft
+        do { try storePending(record) }
+        catch { notice = "Could not save a receipt ID. Nothing was sent."; return }
+        pendingDraft = text; busy = true; requestGeneration &+= 1; reading = false
+        let generation = requestGeneration
+        do {
+            let receipt = try await client.savedSend(id: record.id, revision: revision, pairing: pairing, text: text,
+                                                     parent: selected?.id, side: selected?.side)
+            if current(generation), ["pending", "replied"].contains(receipt.state) {
+                forget(record); if draft == text { draft = ""; reply = nil }; pendingDraft = nil
+            }
+        } catch InstinctClientError.notSent {
+            if current(generation) {
+                forget(record); pendingDraft = nil
+                if selected != nil { reply = nil; blocked = true }
+                notice = "Not sent. Review the conversation before trying again."
+            }
+        } catch { if current(generation) { notice = "Receipt uncertain. This message will not be resent." } }
+        busy = false; await refresh()
+    }
+    private func remove(_ id: UUID) async {
+        guard !busy, ready else { return }
+        #if MAIRON_UI_TEST_FIXTURES
+        if let fixtureSession {
+            guard id.uuidString.lowercased() == "a0000000-0000-4000-8000-000000000001" else { return }
+            confirm = nil
+            if reply?.id == id { reply = nil; blocked = true }
+            UserDefaults.standard.set(true, forKey: "mairon.ui.saved-removed." + fixtureSession)
+            await refresh(); return
+        }
+        #endif
+        guard let client else { return }
+        busy = true; clearHistory()
+        let generation = requestGeneration
+        if reply?.id == id { reply = nil; blocked = true }
+        do {
+            let receipt = try await client.savedMutation(id: id, revision: revision, pairing: pairing, remove: true)
+            if current(generation), receipt.state == "removed" { notice = "Removed from Mairon." }
+        } catch { if current(generation) { notice = "Removal not confirmed. Checking the current conversation." } }
+        busy = false; await refresh()
     }
 }

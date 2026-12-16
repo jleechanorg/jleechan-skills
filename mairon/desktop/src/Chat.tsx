@@ -49,6 +49,7 @@ import {
   withoutTurn,
 } from "./chatState";
 import "./chat.css";
+import {AppConversation} from "./AppConversation";
 
 type Lane = {
   revision?: string;
@@ -60,6 +61,7 @@ type Lane = {
   multiple_attachments?: boolean;
   attachment_kinds?: string[];
   threaded_replies?: boolean;
+  app_history?: boolean;
   account_name?: string;
   account_email?: string;
 };
@@ -328,6 +330,10 @@ function formatTime(timestamp: number): string {
 export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [selectedLane, setSelectedLane] = useState("instinct");
+  const [savedSelected, setSavedSelected] = useState(false);
+  const [appRefresh, setAppRefresh] = useState(0);
+  const [relayReachable, setRelayReachable] = useState(false);
+  const laneRead = useRef(0);
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
@@ -370,6 +376,8 @@ export default function Chat({ icon }: { icon: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const lane = lanes.find((item) => item.id === selectedLane);
+  const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
+  const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
   const threadMode = selectedLane === THREAD_LANE && threadSupported;
   const threadItems = useMemo(
@@ -485,7 +493,7 @@ export default function Chat({ icon }: { icon: string }) {
   }, []);
 
   useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !threadSupported) return;
+    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen) return;
     const controller = new AbortController();
     const { signal } = controller;
     const run = async () => {
@@ -531,7 +539,7 @@ export default function Chat({ icon }: { icon: string }) {
     };
     void run();
     return () => controller.abort();
-  }, [selectedLane, threadSupported, applyThread]);
+  }, [selectedLane, threadSupported, savedOpen, applyThread]);
 
   const loadEarlier = async () => {
     const cursor = threadRef.current.before;
@@ -562,45 +570,27 @@ export default function Chat({ icon }: { icon: string }) {
   }, [selectedLane, revision]);
 
   const refreshLanes = useCallback(async () => {
+    const read = ++laneRead.current;
     try {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
-      setLanes(Array.isArray(result.lanes) ? result.lanes : []);
+      if (read !== laneRead.current) return;
+      if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      setLanes(result.lanes);
+      setRelayReachable(true);
       setLaneError("");
     } catch {
-      setLaneError(
-        "Destinations are unavailable. Drafts stay on this computer.",
-      );
+      if (read !== laneRead.current) return;
+      setRelayReachable(false);
+      setLaneError("Destinations are unavailable. Drafts stay on this computer.");
     } finally {
-      setLoadingLanes(false);
+      if (read === laneRead.current) setLoadingLanes(false);
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
-        if (active) {
-          setLanes(Array.isArray(result.lanes) ? result.lanes : []);
-          setLaneError("");
-        }
-      } catch {
-        if (active)
-          setLaneError(
-            "Destinations are unavailable. Drafts stay on this computer.",
-          );
-      } finally {
-        if (active) setLoadingLanes(false);
-      }
-    };
-    void load();
-    const interval = window.setInterval(() => {
-      void refreshLanes();
-    }, 15000);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
+    void refreshLanes();
+    const interval = window.setInterval(() => { void refreshLanes(); }, 15000);
+    return () => { ++laneRead.current; window.clearInterval(interval); };
   }, [refreshLanes]);
 
   const updateTurn = useCallback(
@@ -1019,7 +1009,7 @@ export default function Chat({ icon }: { icon: string }) {
           <Pressable
             className="chat-icon-button"
             accessibilityLabel="Refresh destinations"
-            onPress={() => void refreshLanes()}
+            onPress={() => { setAppRefresh(value => value + 1); void refreshLanes(); }}
           >
             <RefreshCw size={17} />
           </Pressable>
@@ -1083,7 +1073,12 @@ export default function Chat({ icon }: { icon: string }) {
           </View>
         )}
       </View>
-      <View className="chat-thread">
+      {selectedLane === "instinct" && savedLane && <div className="app-history__switch" aria-label="Conversation view">
+        <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
+        <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
+      </div>}
+      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
+      {!savedOpen && <><View className="chat-thread">
         {laneError && (
           <View className="chat-banner chat-banner--error">
             <ShieldAlert size={16} />
@@ -1162,6 +1157,7 @@ export default function Chat({ icon }: { icon: string }) {
               {threadMode && (
                 <ThreadMessages
                   items={threadItems}
+                  retractedGUIDs={thread.retractedGUIDs}
                   lane={THREAD_LANE}
                   laneName={lane?.name ?? "Instinct"}
                 />
@@ -1527,7 +1523,7 @@ export default function Chat({ icon }: { icon: string }) {
               : "Sent to this destination"}
           </Text>
         </View>
-      </View>
+      </View></>}
     </View>
   );
 }

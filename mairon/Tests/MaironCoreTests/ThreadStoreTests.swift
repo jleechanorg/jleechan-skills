@@ -15,6 +15,50 @@ final class ThreadStoreTests: XCTestCase {
                    stale: stale, reset: reset, epoch: epoch)
     }
 
+    func testRealRelayRetractionWinsOnOlderOverlapAndClearsPersistedExcerpt() throws {
+        struct Fixture: Decodable { let initial: ThreadPage; let retraction: ThreadPage }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let bytes = try Data(contentsOf: root.appendingPathComponent("tests/fixtures/native_quote_retraction.json"))
+        let pages = try JSONDecoder().decode(Fixture.self, from: bytes)
+        var store = ThreadStore()
+        store.apply(pages.initial, kind: .newest)
+        store.apply(pages.retraction, kind: .before)
+        // Both directions may arrive late, and neither can undo an exact tombstone.
+        store.apply(pages.initial, kind: .before)
+        store.apply(pages.initial, kind: .after)
+        let encoded = try JSONEncoder().encode(store.persisted())
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("One time parent"))
+        let reopened = try JSONDecoder().decode(ThreadStore.self, from: encoded)
+        XCTAssertEqual(reopened.items.first(where: { $0.guid == "parent" })?.retracted, true)
+        XCTAssertNil(reopened.items.first(where: { $0.guid == "parent" })?.text)
+        XCTAssertNil(reopened.items.first(where: { $0.guid == "child" })?.replyTo?.excerpt)
+        XCTAssertEqual(reopened.items.first(where: { $0.guid == "other-child" })?.replyTo?.excerpt, "Separate parent")
+    }
+
+    func testNativeRetractionRedactsCachedAndLateChildQuotes() throws {
+        let parent = ThreadItem(guid: "exact-parent", ts: 100, text: "unsent fixture excerpt")
+        let twin = ThreadItem(guid: "twin", ts: 101, text: parent.text)
+        let child = ThreadItem(guid: "child", ts: 102, text: "child", replyTo: .init(guid: parent.guid, excerpt: parent.text))
+        let other = ThreadItem(guid: "other", ts: 103, text: "unrelated", replyTo: .init(guid: twin.guid, excerpt: "keep excerpt"))
+        var store = ThreadStore()
+        store.apply(ThreadPage(items: [parent, twin, child, other], epoch: "e"), kind: .newest)
+        let retracted = ThreadItem(guid: parent.guid, ts: 100, retracted: true)
+        store.apply(ThreadPage(items: [retracted], epoch: "e"), kind: .after)
+        let bytes = try JSONEncoder().encode(store.persisted())
+        for _ in 0..<2 {
+            let items = store.items
+            XCTAssertEqual(items.first(where: { $0.guid == child.guid })?.replyTo?.guid, parent.guid)
+            XCTAssertNil(items.first(where: { $0.guid == child.guid })?.replyTo?.excerpt)
+            XCTAssertEqual(items.first(where: { $0.guid == other.guid })?.replyTo?.excerpt, "keep excerpt")
+            XCTAssertEqual(items.first(where: { $0.guid == twin.guid })?.text, parent.text)
+            XCTAssertTrue(store.isRetracted(guid: parent.guid))
+            store = try JSONDecoder().decode(ThreadStore.self, from: bytes)
+            store.apply(ThreadPage(items: [parent, child], epoch: "e"), kind: .before)
+            store.apply(ThreadPage(items: [parent, child], epoch: "e"), kind: .after)
+        }
+    }
+
     func testGoldenPageDecodesEveryItemShape() throws {
         let json = """
         {"epoch":"abc123","next_after":"v3:42:00112233445566ff","prev_before":"v3:3:00112233445566ff",

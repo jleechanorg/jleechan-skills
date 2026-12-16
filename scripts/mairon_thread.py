@@ -184,7 +184,13 @@ def correlate(index, ledger):
         uuid = key[len("instinct:") :]
         headers = index.headers.get(uuid, [])
         stored = turn.get("message_guid")
-        pick = next((h for h in headers if h[1] == stored), None) or min(headers, default=None)
+        # A pinned row must never be replaced by another row with matching text.
+        # Legacy unpinned rows keep their existing single-candidate presentation
+        # only when there is no ambiguity. Neither path attests reply parentage.
+        if stored:
+            pick = next((h for h in headers if h[1] == stored), None)
+        else:
+            pick = headers[0] if len(headers) == 1 else None
         if pick:
             header_of[pick[1]] = uuid
         replies = index.replies.get(uuid, [])

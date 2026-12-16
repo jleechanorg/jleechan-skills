@@ -121,9 +121,10 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
-    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false, thread: Bool = false, uncertainTurn: Bool = false) -> XCUIApplication {
+    private func fixtureApp(_ state: String, lanes: Bool = false, chatLinks: Bool = false, thread: Bool = false, uncertainTurn: Bool = false, extraEnv: [String: String] = [:]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        for (k, v) in extraEnv { app.launchEnvironment[k] = v }
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = state
         if lanes { app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1" }
         if chatLinks { app.launchEnvironment["MAIRON_UI_FIXTURE_CHAT_LINKS"] = "1" }
@@ -402,6 +403,22 @@ final class ConversationUITests: XCTestCase {
         target.tap()
     }
 
+    func testAttachmentButtonSharesMessageRow() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let plus = app.buttons["attachment-add"]
+        let field = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let send = app.buttons["lane-send"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.exists)
+        XCTAssertTrue(send.exists)
+        XCTAssertLessThan(plus.frame.midX, field.frame.midX)
+        XCTAssertLessThan(field.frame.midX, send.frame.midX)
+        XCTAssertEqual(plus.frame.midY, field.frame.midY, accuracy: 16)
+        XCTAssertEqual(plus.frame.midY, send.frame.midY, accuracy: 12)
+        snap("attachment-inline-composer")
+    }
+
     func testAttachmentMenuRowsAndCameraAvailability() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
@@ -477,6 +494,22 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
     }
 
+    func testHttpsTwentyDoesNotChangeTheInstinctAttachmentLimit() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_ATTACHMENT_CAP_FIXTURE"] = "1"
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["One attachment per message."].waitForExistence(timeout: 5))
+        snap("attachment-cap-instinct-unchanged")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.staticTexts["Up to 20 attachments per message. Images only."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["One attachment per message."].exists)
+        snap("attachment-cap-https-twenty")
+    }
+
     func testThreadsStayIsolatedWhenSwitchingRecipients() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
@@ -495,6 +528,168 @@ final class ConversationUITests: XCTestCase {
         snap("thread-instinct-restored")
         chooseLane(app, "Linux orchestrator")
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
+    }
+
+    func testChatHeaderIsOneRowAndRecipientChooserStaysReachable() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let header = app.buttons["lane-recipient-header"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "no second header row above the recipient row")
+        snap("header-one-row")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
+    }
+
+    private func sendWithFixture(_ mode: String, _ text: String) -> XCUIApplication {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_SEND": mode])
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText(text)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5))
+        return app
+    }
+
+    func testKeyboardStaysUntilRelayAcceptThenDismisses() {
+        let app = sendWithFixture("accept", "kb accept check")
+        // Local enqueue alone must not dismiss: still up shortly after tap, before the fixture accept.
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "enqueue is not success")
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.keyboards.firstMatch)
+        waitForExpectations(timeout: 8)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb accept check")).count, 1)
+        snap("keyboard-dismissed-after-accept")
+    }
+
+    func testDefiniteNotSentRestoresDraftAndKeyboard() {
+        let app = sendWithFixture("notsent", "kb retry text")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let restored = NSPredicate(format: "value == %@", "kb retry text")
+        expectation(for: restored, evaluatedWith: input)
+        waitForExpectations(timeout: 8)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb retry text")).count, 0,
+                       "one recoverable copy only: the failed bubble is removed")
+        snap("notsent-draft-restored")
+        chooseLane(app, "Mac orchestrator")
+        chooseLane(app, "Instinct")
+        let back = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.value as? String, "kb retry text", "restored draft is persisted across lane switch")
+    }
+
+    func testDelayedReceiptDoesNotBlurOrClearNewerDraft() {
+        let app = sendWithFixture("delayed", "first message")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("second draft")
+        sleep(7) // first send's receipt lands while the second draft is open
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "late receipt must not dismiss the keyboard")
+        XCTAssertEqual(input.value as? String, "second draft")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "first message")).count, 1)
+        snap("delayed-receipt-keeps-new-draft")
+    }
+
+    func testUncertainSendKeepsOriginalAndDoesNotRestoreDuplicate() {
+        let app = sendWithFixture("uncertain", "kb uncertain text")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "uncertain")).firstMatch.waitForExistence(timeout: 8))
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertNotEqual(input.value as? String, "kb uncertain text")
+        sleep(1)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "an uncertain receipt must not dismiss the keyboard")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "kb uncertain text")).count, 1)
+    }
+
+    func testReplyRendersAsThreadUnderParentNotAsQuote() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1"])
+        openTab(app, "Chat")
+        let child = app.descendants(matching: .any)["lane-thread-child"].firstMatch
+        if !child.waitForExistence(timeout: 8) { print("DEBUGTREE", app.debugDescription) }
+        XCTAssertTrue(child.exists)
+        XCTAssertTrue(app.staticTexts["Parent question"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].exists)
+        // Child sits directly under its parent, ahead of the earlier-created unrelated message.
+        let parent = app.staticTexts["Parent question"].firstMatch.frame
+        let kid = app.staticTexts["Child follow-up"].firstMatch.frame
+        let other = app.staticTexts["Unrelated later message"].firstMatch.frame
+        XCTAssertLessThan(parent.minY, kid.minY)
+        XCTAssertLessThan(kid.minY, other.minY)
+        XCTAssertGreaterThan(app.descendants(matching: .any)["lane-thread-child"].firstMatch.frame.minX, -1)
+        snap("reply-rendered-as-thread")
+    }
+
+    func testReplyActionSendsFlatAndKeepsAssociationOnLane() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept"])
+        openTab(app, "Chat")
+        let reply = app.buttons["reply-incoming"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        reply.tap()
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("answer in thread")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2)
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.keyboards.firstMatch)
+        waitForExpectations(timeout: 8)
+        XCTAssertFalse(app.staticTexts["Sending…"].exists)
+        snap("reply-sent-in-thread")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertFalse(app.staticTexts["answer in thread"].exists, "association stays on its lane")
+    }
+
+    func testOwnerReplyAssociationSurvivesLocalRelaunch() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept",
+                                                                  "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString.lowercased()])
+        openTab(app, "Chat")
+        let reply = app.buttons["reply-incoming"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        reply.tap()
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        input.typeText("answer in thread")
+        app.buttons["lane-send"].tap()
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2)
+        app.terminate()
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["answer in thread"].waitForExistence(timeout: 10),
+                      "owner reply survives relaunch")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lane-thread-child").count, 2,
+                       "owner reply stays nested under its original after reopening the same local store")
+    }
+
+    func testDuplicateLocalReplyIDLeavesBothParentsAndReplyFlat() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1",
+                                                                  "MAIRON_UI_FIXTURE_DUPLICATE_PARENT": "1"])
+        openTab(app, "Chat")
+        let first = app.staticTexts["Parent question"].firstMatch
+        let second = app.staticTexts["Unrelated later message"].firstMatch
+        let reply = app.staticTexts["Child follow-up"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.exists)
+        XCTAssertTrue(second.exists)
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertLessThan(second.frame.minY, reply.frame.minY)
+        XCTAssertFalse(app.descendants(matching: .any)["lane-thread-child"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["reply-incoming"].firstMatch.exists)
+    }
+
+    func testHistoricalMessagesStayFlatInTransportOrder() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let question = app.staticTexts["Question sent by Mairon"].firstMatch
+        let between = app.staticTexts["Between note typed in Messages"].firstMatch
+        let answer = app.staticTexts["Answer from Instinct"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10))
+        XCTAssertTrue(between.exists)
+        XCTAssertTrue(answer.exists)
+        XCTAssertLessThan(question.frame.minY, between.frame.minY)
+        XCTAssertLessThan(between.frame.minY, answer.frame.minY)
+        XCTAssertFalse(app.staticTexts["1 reply in thread"].exists)
     }
 
     func testOutgoingBubbleSurvivesRelayRefreshAndRelaunch() {
@@ -542,7 +737,7 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testCorrelatedPendingRetractionDoesNotShowSentFooter() {
-        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Sent · awaiting reply")
+        checkCorrelatedLedgerRetraction(state: "pending", forbidden: "Accepted · awaiting reply")
     }
 
     func testCorrelatedUncertainRetractionDoesNotShowDeliveryUncertain() {
@@ -575,6 +770,75 @@ final class ConversationUITests: XCTestCase {
         snap("correlated-\(state)-tombstone")
         XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", forbidden)).count, 0,
                        "correlated tombstone has no \(state) delivery footer")
+    }
+
+    func testFailedTurnShowsNotDeliveredAndTombstoneStaysQuiet() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-failed-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        var guardCount = 0
+        while !step.label.hasPrefix("Fixture stage 2 ·") && guardCount < 5 {
+            step.tap()
+            guardCount += 1
+        }
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
+                      "reached visible fixture stage, got \(step.label)")
+        XCTAssertTrue(app.staticTexts["thread-item-fx-relay-failed"].waitForExistence(timeout: 5)
+                      || app.descendants(matching: .any)["thread-item-fx-relay-failed"].waitForExistence(timeout: 2),
+                      "relay failed fixture row is visible")
+        XCTAssertTrue(app.staticTexts["Not delivered"].waitForExistence(timeout: 5),
+                      "a failed turn must say it was not delivered")
+        step.tap()
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 3 ·"), "reached tombstone stage, got \(step.label)")
+        XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists,
+                      "correlated tombstone is shown")
+        let tombstoneRow = app.descendants(matching: .any)["thread-item-fx-registered-outbound"]
+        XCTAssertFalse(tombstoneRow.staticTexts["Not delivered"].exists,
+                       "tombstone carries no failure footer")
+        XCTAssertEqual(tombstoneRow.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "awaiting reply")).count, 0,
+                       "tombstone carries no pending footer")
+        XCTAssertTrue(app.staticTexts["Not delivered"].exists,
+                      "the unaffected failed row keeps its honest label")
+    }
+
+    func testStalePendingTurnShowsItsAge() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_OUTGOING_REGRESSION"] = UUID().uuidString.lowercased() + "-ledger-age-mixed"
+        app.launch()
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let step = app.buttons["outgoing-fixture-step"]
+        guard input.waitForExistence(timeout: 10), step.waitForExistence(timeout: 5) else {
+            XCTFail("Fixture Chat did not open"); return
+        }
+        input.tap()
+        input.typeText("Disposable outgoing visibility fixture")
+        app.buttons["lane-send"].tap()
+        var taps = 0
+        while !step.label.hasPrefix("Fixture stage 2 ·") && taps < 5 {
+            step.tap()
+            taps += 1
+        }
+        XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
+                      "reached visible fixture stage, got \(step.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["thread-item-fx-relay-aged"].waitForExistence(timeout: 5),
+                      "relay aged fixture row is visible")
+        let aged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no reply yet"))
+        XCTAssertTrue(aged.firstMatch.waitForExistence(timeout: 5),
+                      "an old pending turn shows its age instead of implying delivery")
     }
 
     func testCanonicalReplyDoesNotDuplicateReplyInMixedLocalFallback() {
@@ -693,5 +957,75 @@ final class ConversationUITests: XCTestCase {
         openTab(app, "Chat")
         XCTAssertTrue(step.waitForExistence(timeout: 5))
         check("09-relaunch-after-delayed-incomplete-canonical-row", 6)
+    }
+}
+
+extension ConversationUITests {
+    func testAppHistoryReopen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_SAVED_HISTORY"] = UUID().uuidString
+        func openSaved() {
+            app.launch()
+            app.tabBars.buttons["Chat"].tap()
+            let picker = app.segmentedControls["saved-history-view-picker"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 9))
+            picker.buttons["Mairon"].tap()
+        }
+        openSaved()
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Reply to answer"].exists)
+        snap("saved-history-before-removal")
+        app.buttons["Remove message: Saved synthetic parent"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Saved synthetic parent"].exists)
+        app.buttons["Remove message: Saved synthetic parent"].tap()
+        app.buttons["Remove from Mairon"].tap()
+        XCTAssertTrue(app.staticTexts["Message removed"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
+        XCTAssertFalse(app.staticTexts["Saved synthetic answer"].exists)
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Saved Mairon after removal"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.terminate()
+        openSaved()
+        XCTAssertTrue(app.staticTexts["Message removed"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
+        XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
+    }
+
+    func testIPhoneKeyboardDismissesOnlyAfterSuccessfulChatSend() {
+        for accepted in [true, false] {
+            let app = XCUIApplication()
+            app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+            app.launchEnvironment["MAIRON_UI_KEYBOARD_OUTCOME"] = accepted ? "accepted" : "not-sent"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = UUID().uuidString
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+            openTab(app, "Chat")
+            let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+            let message = accepted ? "Synthetic successful keyboard send" : "Synthetic unsent draft"
+            XCTAssertTrue(input.waitForExistence(timeout: 8))
+            input.tap(); input.typeText(message)
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 7))
+            app.buttons["lane-send"].tap()
+            if accepted {
+                XCTAssertTrue(app.staticTexts[message].waitForExistence(timeout: 7))
+                let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
+                XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+            } else {
+                XCTAssertTrue(app.staticTexts["Fixture: Nothing was sent."].waitForExistence(timeout: 7))
+                XCTAssertTrue(keyboard.exists)
+                XCTAssertEqual(input.value as? String, message)
+                XCTAssertFalse(app.staticTexts[message].exists)
+            }
+            app.terminate()
+        }
     }
 }

@@ -126,6 +126,61 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// In-memory, exact-pairing metadata only. These IDs cannot address a Messages row.
+public struct AppReplyLinkSnapshot: Codable, Sendable, Equatable {
+    public struct Edge: Codable, Sendable, Equatable, Identifiable {
+        public let childID: String
+        public let parentID: String
+        public let parentKind: String
+        public var id: String { childID }
+        private enum CodingKeys: String, CodingKey {
+            case childID = "child_id"
+            case parentID = "parent_id"
+            case parentKind = "parent_kind"
+        }
+    }
+    public let revision: String
+    public let edges: [Edge]
+
+    public func visibleEdges(for pairedRevision: String?) -> [Edge] {
+        guard pairedRevision == revision, !revision.isEmpty, revision.utf8.count <= 128,
+              edges.count <= 50, Set(edges.map(\.childID)).count == edges.count,
+              edges.allSatisfy({ edge in
+                  UUID(uuidString: edge.childID) != nil && UUID(uuidString: edge.parentID) != nil
+                    && edge.childID != edge.parentID && ["message_id", "reply_id"].contains(edge.parentKind)
+              }) else { return [] }
+        return edges
+    }
+}
+
+/// Session-local acceptance fence for logical links, separate from the physical thread cache.
+public struct AppReplyLinkSession: Sendable {
+    private var pairing: String?
+    private var snapshot: AppReplyLinkSnapshot?
+    public private(set) var generation = UUID()
+    public init() {}
+
+    public mutating func bind(_ currentPairing: String?) {
+        guard pairing != currentPairing else { return }
+        pairing = currentPairing
+        generation = UUID()
+        snapshot = nil
+    }
+
+    public mutating func accept(_ page: ThreadPage?, requestedAt requestGeneration: UUID,
+                                currentPairing: String?) {
+        bind(currentPairing)
+        guard currentPairing != nil, generation == requestGeneration else { return }
+        snapshot = page.flatMap { $0.stale || $0.reset ? nil : $0.appReplyLinks }
+        if snapshot == nil { generation = UUID() } // A late page cannot undo a clear.
+    }
+
+    public func visibleEdges(pairing currentPairing: String?, revision: String?) -> [AppReplyLinkSnapshot.Edge] {
+        guard currentPairing != nil, currentPairing == pairing else { return [] }
+        return snapshot?.visibleEdges(for: revision) ?? []
+    }
+}
+
 public struct ThreadPage: Codable, Sendable, Equatable {
     public let items: [ThreadItem]
     public let nextAfter: String?
@@ -135,9 +190,11 @@ public struct ThreadPage: Codable, Sendable, Equatable {
     public let stale: Bool
     public let reset: Bool
     public let epoch: String
+    public let appReplyLinks: AppReplyLinkSnapshot?
 
     private enum CodingKeys: String, CodingKey {
         case items, stale, reset, epoch
+        case appReplyLinks = "app_reply_links"
         case nextAfter = "next_after"
         case prevBefore = "prev_before"
         case hasEarlier = "has_earlier"
@@ -152,8 +209,10 @@ public struct ThreadPage: Codable, Sendable, Equatable {
         hasMore: Bool = false,
         stale: Bool = false,
         reset: Bool = false,
-        epoch: String
+        epoch: String,
+        appReplyLinks: AppReplyLinkSnapshot? = nil
     ) {
+        self.appReplyLinks = appReplyLinks
         self.items = items
         self.nextAfter = nextAfter
         self.prevBefore = prevBefore
@@ -166,6 +225,7 @@ public struct ThreadPage: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        appReplyLinks = try? values.decodeIfPresent(AppReplyLinkSnapshot.self, forKey: .appReplyLinks)
         items = try values.decode([ThreadItem].self, forKey: .items)
         nextAfter = try values.decodeIfPresent(String.self, forKey: .nextAfter)
         prevBefore = try values.decodeIfPresent(String.self, forKey: .prevBefore)
@@ -212,16 +272,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     public private(set) var stale = false
     private var byGUID: [String: ThreadItem] = [:]
     private var moreWaiting = false
+    private var retractedGUIDs: Set<String>?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, after, before, hasEarlier, stale, byGUID
+        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
     }
 
     public init() {}
 
     /// Oldest first, ties broken by GUID, matching the relay's order.
     public var items: [ThreadItem] {
-        byGUID.values.sorted { ($0.ts, $0.guid) < ($1.ts, $1.guid) }
+        byGUID.values.map(redactRetiredQuote).sorted { ($0.ts, $0.guid) < ($1.ts, $1.guid) }
     }
 
     public var isEmpty: Bool { byGUID.isEmpty }
@@ -265,7 +326,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         }
     }
 
-    public func isRetracted(guid: String) -> Bool { byGUID[guid]?.retracted == true }
+    public func isRetracted(guid: String) -> Bool {
+        byGUID[guid]?.retracted == true || retractedGUIDs?.contains(guid) == true
+    }
+
+    private func redactRetiredQuote(_ item: ThreadItem) -> ThreadItem {
+        guard let quote = item.replyTo, quote.excerpt != nil, isRetracted(guid: quote.guid) else { return item }
+        return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: item.text,
+                          replyTo: ThreadQuote(guid: quote.guid, excerpt: nil), reactions: item.reactions,
+                          attachments: item.attachments, edited: item.edited, retracted: item.retracted,
+                          origin: item.origin, turn: item.turn, truncated: item.truncated)
+    }
 
     /// True when the store holds a message, without sorting the whole conversation.
     public func contains(guid: String) -> Bool { byGUID[guid] != nil }
@@ -314,6 +385,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         var kind = kind
         // A same-chat populated reset can reissue an incomplete representation of a
         // previously rendered row. Preserve matching known fields, not old missing rows.
+        let sameEpochRetractions = epoch == page.epoch ? (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid)) : []
         let resetSnapshot = page.reset && kind == .after && epoch == page.epoch ? byGUID : [:]
         if let epoch, epoch != page.epoch {
             clear()
@@ -329,14 +401,17 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             kind = .newest
         }
         epoch = page.epoch
+        retractedGUIDs = sameEpochRetractions.union(page.items.filter(\.retracted).map(\.guid))
         for item in page.items {
-            // An older page never overwrites what a later delivery already updated.
-            if kind == .before, byGUID[item.guid] != nil { continue }
+            if !item.retracted, isRetracted(guid: item.guid) { continue }
+            // Ordinary older rows cannot replace fresher ones. An unsend is definitive.
+            if kind == .before, byGUID[item.guid] != nil, !item.retracted { continue }
             let key = (item.turn?.id?.lowercased()).map { Self.placeholderPrefix + $0 }
             let previous = byGUID[item.guid] ?? resetSnapshot[item.guid]
                 ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
             byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
         }
+        byGUID = byGUID.mapValues(redactRetiredQuote)
         dropSettledPlaceholders()
         switch kind {
         case .newest:
@@ -373,9 +448,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     /// What is written to disk: the newest 500 items. Trimmed history is re-anchored on the next sync.
     public func persisted() -> ThreadStore {
-        guard byGUID.count > Self.persistedLimit else { return self }
         var copy = self
+        copy.retractedGUIDs = (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid))
         copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })
+        guard byGUID.count > Self.persistedLimit else { return copy }
         copy.before = nil
         copy.hasEarlier = true
         return copy
@@ -430,4 +506,111 @@ public struct ThreadBackoff: Sendable, Equatable {
 
     public mutating func succeeded(empty: Bool) { delay = empty ? idle : 0 }
     public mutating func failed() { delay = min(maximum, max(base, delay * 2)) }
+}
+
+/// The saved app transcript is separate from native Messages rows and persistence.
+public enum SavedHistorySide: String, Codable, Sendable {
+    case message = "message_id"
+    case answer = "reply_id"
+}
+
+public struct SavedHistoryEntry: Decodable, Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let acceptedAt: Double
+    public let parentID: UUID?
+    public let parentKind: SavedHistorySide?
+    public let state: State
+    public let text: String?
+    public let answer: String?
+    public enum State: String, Decodable, Sendable { case accepted, removed }
+    enum CodingKeys: String, CodingKey {
+        case id, state, text, answer
+        case acceptedAt = "accepted_at"
+        case parentID = "parent_id"
+        case parentKind = "parent_kind"
+    }
+    public init(id: UUID, acceptedAt: Double, parentID: UUID? = nil, parentKind: SavedHistorySide? = nil,
+                state: State = .accepted, text: String? = nil, answer: String? = nil) {
+        self.id = id; self.acceptedAt = acceptedAt; self.parentID = parentID; self.parentKind = parentKind
+        self.state = state; self.text = state == .removed ? nil : text; self.answer = state == .removed ? nil : answer
+    }
+    public init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: CodingKeys.self)
+        let state = try row.decode(State.self, forKey: .state)
+        let text = state == .accepted ? try row.decode(String.self, forKey: .text) : nil
+        let answer = state == .accepted ? try row.decodeIfPresent(String.self, forKey: .answer) : nil
+        self.init(id: try row.decode(UUID.self, forKey: .id), acceptedAt: try row.decode(Double.self, forKey: .acceptedAt),
+                  parentID: try row.decodeIfPresent(UUID.self, forKey: .parentID),
+                  parentKind: try row.decodeIfPresent(SavedHistorySide.self, forKey: .parentKind),
+                  state: state, text: text, answer: answer)
+        guard acceptedAt.isFinite, (parentID == nil) == (parentKind == nil),
+              (text?.utf8.count ?? 0) <= 48_000, (answer?.utf8.count ?? 0) <= 64 * 1024
+        else { throw InstinctClientError.invalidResponse }
+    }
+}
+
+public struct SavedHistoryPage: Decodable, Sendable {
+    public let revision: String
+    public let snapshot: String
+    public let entries: [SavedHistoryEntry]
+    public let next: String?
+    public init(revision: String, snapshot: String, entries: [SavedHistoryEntry], next: String?) {
+        self.revision = revision; self.snapshot = snapshot; self.entries = entries; self.next = next
+    }
+}
+
+public struct SavedHistoryAssembly: Sendable {
+    public struct Row: Identifiable, Sendable {
+        public var id: UUID { entry.id }
+        public let entry: SavedHistoryEntry
+        public let depth: Int
+        public let unavailableParent: Bool
+    }
+    let revision: String
+    private var snapshot: String?
+    private var staged = [SavedHistoryEntry]()
+    private var ids = Set<UUID>()
+    private var cursors = Set<String>()
+    private(set) public var complete: [SavedHistoryEntry]?
+    public init(revision: String) { self.revision = revision }
+    public mutating func add(_ page: SavedHistoryPage) throws -> String? {
+        guard complete == nil, page.revision == revision, !page.snapshot.isEmpty,
+              snapshot == nil || page.snapshot == snapshot
+        else { throw InstinctClientError.invalidResponse }
+        let newIDs = Set(page.entries.map(\.id))
+        guard newIDs.count == page.entries.count, ids.isDisjoint(with: newIDs),
+              page.next.map({ !$0.isEmpty && $0.utf8.count <= 256 && !cursors.contains($0) && !page.entries.isEmpty }) ?? true
+        else { throw InstinctClientError.invalidResponse }
+        snapshot = page.snapshot; staged.append(contentsOf: page.entries); ids.formUnion(newIDs)
+        if let cursor = page.next { cursors.insert(cursor) }
+        else { complete = staged; staged.removeAll(keepingCapacity: false) }
+        return page.next
+    }
+    public static func rows(_ entries: [SavedHistoryEntry]) -> [Row] {
+        let sorted = entries.sorted { ($0.acceptedAt, $0.id.uuidString) < ($1.acceptedAt, $1.id.uuidString) }
+        let ids = Set(sorted.map(\.id))
+        var children: [UUID: [SavedHistoryEntry]] = [:], visited = Set<UUID>(), result = [Row]()
+        for entry in sorted {
+            if let parent = entry.parentID, parent != entry.id, ids.contains(parent) { children[parent, default: []].append(entry) }
+        }
+        func visit(_ root: SavedHistoryEntry, unavailable: Bool) {
+            var stack = [Row(entry: root, depth: 0, unavailableParent: unavailable)]
+            while let next = stack.popLast() {
+                guard visited.insert(next.id).inserted else { continue }
+                result.append(next)
+                for item in (children[next.id] ?? []).reversed() {
+                    stack.append(Row(entry: item, depth: min(3, next.depth + 1), unavailableParent: false))
+                }
+            }
+        }
+        for root in sorted where root.parentID.map({ !ids.contains($0) }) ?? true { visit(root, unavailable: root.parentID != nil) }
+        for unvisited in sorted where !visited.contains(unvisited.id) { visit(unvisited, unavailable: true) }
+        return result
+    }
+}
+
+public struct SavedHistoryReceipt: Decodable, Sendable {
+    public let id: UUID
+    public let revision: String
+    public let state: String
 }

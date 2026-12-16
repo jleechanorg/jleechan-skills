@@ -103,7 +103,8 @@ enum ThreadAttachmentStore {
     }
 
     static func uploads(_ attachments: [ThreadAttachment], scope: AttachmentScope) throws -> [ChatUpload] {
-        guard !attachments.isEmpty, attachments.count <= 10 else { throw AttachmentImportError.invalidFile }
+        // Owner request: up to 20 attachments; this is the per-message staging ceiling.
+        guard !attachments.isEmpty, attachments.count <= 20 else { throw AttachmentImportError.invalidFile }
         var total = 0
         for attachment in attachments {
             guard let size = byteCount(attachment, scope: scope), size > 0 else {
@@ -227,7 +228,7 @@ struct AttachmentComposer: View {
     private struct ImportSnapshot: Sendable {
         let scope: AttachmentScope
         let existing: [ThreadAttachment]
-        let multiple: Bool
+        let maximumItems: Int
         let allowedKinds: [String]?
     }
 
@@ -238,8 +239,11 @@ struct AttachmentComposer: View {
     let onAdd: (AttachmentScope, [ThreadAttachment]) -> Void
     let onRemove: (AttachmentScope, ThreadAttachment) -> Void
     let onImporting: (AttachmentScope, Bool) -> Void
-    let multiple: Bool
+    let maximumItems: Int
     let allowedKinds: [String]?
+    let messageControls: LaneMessageControls?
+    let batchLimit: String?
+    let composerBackground: Color
 
     @State private var importingScopes = Set<AttachmentScope>()
     @State private var importErrors: [AttachmentScope: String] = [:]
@@ -263,8 +267,11 @@ struct AttachmentComposer: View {
          onAdd: @escaping (AttachmentScope, [ThreadAttachment]) -> Void,
          onRemove: @escaping (AttachmentScope, ThreadAttachment) -> Void,
          onImporting: @escaping (AttachmentScope, Bool) -> Void = { _, _ in },
-         multiple: Bool = true,
-         allowedKinds: [String]? = nil) {
+         maximumItems: Int = 10,
+         allowedKinds: [String]? = nil,
+         messageControls: LaneMessageControls? = nil,
+         batchLimit: String? = nil,
+         composerBackground: Color = .clear) {
         self.scope = scope
         self.laneName = laneName
         self.supported = supported
@@ -272,8 +279,11 @@ struct AttachmentComposer: View {
         self.onAdd = onAdd
         self.onRemove = onRemove
         self.onImporting = onImporting
-        self.multiple = multiple
+        self.maximumItems = maximumItems
         self.allowedKinds = allowedKinds
+        self.messageControls = messageControls
+        self.batchLimit = batchLimit
+        self.composerBackground = composerBackground
     }
 
     static func unsupportedNotice(for laneName: String) -> String {
@@ -303,8 +313,6 @@ struct AttachmentComposer: View {
         }
     }
 
-    static func maximumItems(multiple: Bool) -> Int { multiple ? 10 : 1 }
-
     static func limitationNotice(for laneName: String, supported: Bool,
                                  multiple: Bool, allowedKinds: [String]?) -> String? {
         guard supported else { return unsupportedNotice(for: laneName) }
@@ -319,46 +327,11 @@ struct AttachmentComposer: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Button { showPopover = true } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(supported && hasAttachmentTypes && remainingCount > 0 ? Color.accentColor : Color.secondary)
-                        .frame(width: 38, height: 38)
-                        .background(buttonBackground, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!supported || !hasAttachmentTypes || remainingCount == 0 || importingScopes.contains(scope))
-                .accessibilityLabel("Add photos, videos, or files")
-                .accessibilityIdentifier("attachment-add")
-                .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-                    actionPopover
-                        .presentationCompactAdaptation(.popover)
-                }
-
-                if !attachments.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(attachments) { attachment in attachmentPreview(attachment) }
-                            if importingScopes.contains(scope) { importProgress }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .scrollIndicators(.hidden)
-                    .accessibilityIdentifier("attachment-previews")
-                } else if importingScopes.contains(scope) {
-                    importProgress
-                }
-            }
-
-            if let limitation = Self.limitationNotice(for: laneName, supported: supported,
-                                                      multiple: multiple, allowedKinds: allowedKinds) {
-                Text(limitation).font(.caption2).foregroundStyle(.secondary)
-            }
-            if let message = importErrors[scope] {
-                Text(message).font(.caption).foregroundStyle(.red)
-                    .accessibilityIdentifier("attachment-import-error")
+        VStack(spacing: 6) {
+            if hasDetails { details }
+            Self.messageBar(background: composerBackground) {
+                addButton
+                if let messageControls { messageControls }
             }
         }
         .fileImporter(isPresented: $fileImporterPresented,
@@ -397,8 +370,79 @@ struct AttachmentComposer: View {
         #endif
     }
 
+    private var limitation: String? {
+        let notice = Self.limitationNotice(for: laneName, supported: supported, multiple: maximumItems > 1, allowedKinds: allowedKinds)
+        guard supported, maximumItems > 10, allowedKinds?.isEmpty != true else { return notice }
+        // Owner request: up to 20 attachments; the display advertises the
+        // destination's negotiated cap only when the lane supports it.
+        return ["Up to \(maximumItems) attachments per message.", notice].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var hasDetails: Bool {
+        !attachments.isEmpty || importingScopes.contains(scope) || limitation != nil || importErrors[scope] != nil || batchLimit != nil
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { attachment in attachmentPreview(attachment) }
+                        if importingScopes.contains(scope) { importProgress }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("attachment-previews")
+            } else if importingScopes.contains(scope) {
+                importProgress
+            }
+
+            if let limitation {
+                Text(limitation).font(.caption2).foregroundStyle(.secondary)
+            }
+            if let message = importErrors[scope] {
+                Text(message).font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("attachment-import-error")
+            }
+            if let batchLimit {
+                Text(batchLimit).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("attachment-limit")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 5)
+    }
+
+    private var addButton: some View {
+        Button { showPopover = true } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(supported && hasAttachmentTypes && remainingCount > 0 ? Color.accentColor : Color.secondary)
+                .frame(width: 38, height: 38)
+                .background(buttonBackground, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!supported || !hasAttachmentTypes || remainingCount == 0 || importingScopes.contains(scope))
+        .accessibilityLabel("Add photos, videos, or files")
+        .accessibilityIdentifier("attachment-add")
+        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+            actionPopover
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    static func messageBar<Content: View>(background: Color, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 10, content: content)
+            .padding(.horizontal, 15).padding(.vertical, 7)
+            .background(background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
     private var remainingCount: Int {
-        max(0, Self.maximumItems(multiple: multiple) - attachments.count)
+        max(0, maximumItems - attachments.count)
     }
 
     private var pickerLimit: Int { max(1, remainingCount) }
@@ -442,13 +486,13 @@ struct AttachmentComposer: View {
 
     private var actionPopover: some View {
         VStack(spacing: 0) {
-            actionRow("Camera", symbol: "camera.fill", id: "attachment-camera",
+            actionRow("Camera", symbol: "camera", id: "attachment-camera",
                       enabled: Self.cameraEnabled(sourceAvailable: cameraAvailable, allowedKinds: allowedKinds)) {
                 showPopover = false
                 beginCamera()
             }
             Divider().padding(.leading, 52)
-            actionRow("Photos", symbol: "photo.on.rectangle", id: "attachment-photos",
+            actionRow("Photos", symbol: "photo", id: "attachment-photos",
                       enabled: photosAvailable && remainingCount > 0) {
                 showPopover = false
                 importSnapshot = makeSnapshot()
@@ -459,7 +503,7 @@ struct AttachmentComposer: View {
                 photoPickerPresented = true
             }
             Divider().padding(.leading, 52)
-            actionRow("Files", symbol: "doc", id: "attachment-files",
+            actionRow("Files", symbol: "paperclip", id: "attachment-files",
                       enabled: hasAttachmentTypes && remainingCount > 0) {
                 showPopover = false
                 importSnapshot = makeSnapshot()
@@ -479,21 +523,23 @@ struct AttachmentComposer: View {
 
     private func actionRow(_ title: String, symbol: String, id: String, enabled: Bool,
                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let canChoose = enabled && supported && !importingScopes.contains(scope)
+        let ink = canChoose ? Color.black : Color.black.opacity(0.48)
+        return Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(ink)
                     .frame(width: 34, height: 34)
                     .background(Color.gray.opacity(0.12), in: Circle())
-                Text(title).font(.body.weight(.medium)).foregroundStyle(.black)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(ink)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled || !supported || importingScopes.contains(scope))
+        .disabled(!canChoose)
         .accessibilityIdentifier(id)
     }
 
@@ -567,7 +613,9 @@ struct AttachmentComposer: View {
         onImporting(snapshot.scope, true)
         defer { importingScopes.remove(snapshot.scope); onImporting(snapshot.scope, false) }
         do {
-            guard snapshot.existing.count + items.count <= Self.maximumItems(multiple: snapshot.multiple) else {
+            // Owner request: up to 20 attachments; enforce the destination's
+            // negotiated per-message cap before import/send.
+            guard snapshot.existing.count + items.count <= snapshot.maximumItems else {
                 throw AttachmentImportError.tooLarge
             }
             var remaining = ThreadAttachmentStore.maximumBytes
@@ -638,7 +686,9 @@ struct AttachmentComposer: View {
 
     private func commit(_ candidates: [ImportCandidate], snapshot: ImportSnapshot) async throws {
         guard !candidates.isEmpty,
-              snapshot.existing.count + candidates.count <= Self.maximumItems(multiple: snapshot.multiple) else {
+              // Owner request: up to 20 attachments; enforce the destination's
+              // negotiated per-message cap before import/send.
+              snapshot.existing.count + candidates.count <= snapshot.maximumItems else {
             throw AttachmentImportError.tooLarge
         }
         var total = 0
@@ -675,7 +725,7 @@ struct AttachmentComposer: View {
     }
 
     private func makeSnapshot() -> ImportSnapshot {
-        ImportSnapshot(scope: scope, existing: attachments, multiple: multiple, allowedKinds: allowedKinds)
+        ImportSnapshot(scope: scope, existing: attachments, maximumItems: maximumItems, allowedKinds: allowedKinds)
     }
 
     private func safeFilename(_ name: String) -> String {
@@ -730,3 +780,27 @@ private struct CameraStillPicker: UIViewControllerRepresentable {
     }
 }
 #endif
+
+struct LaneMessageControls: View {
+    let laneName: String?
+    let draft: Binding<String>
+    let focused: FocusState<Bool>.Binding
+    let canSend: Bool
+    let sendDraft: () -> Void
+
+    var body: some View {
+        TextField(laneName.map { "Message \($0)" } ?? "Choose a recipient", text: draft, axis: .vertical)
+            .lineLimit(1...6).textFieldStyle(.plain)
+            .focused(focused)
+            .disabled(laneName == nil)
+            .accessibilityIdentifier("lane-composer")
+            .onSubmit(sendDraft)
+        Button(action: sendDraft) {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+        }
+        .accessibilityLabel("Send message to \(laneName ?? "recipient")")
+        .accessibilityIdentifier("lane-send")
+        .disabled(!canSend)
+    }
+}
