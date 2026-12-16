@@ -755,6 +755,10 @@ struct LaneThreads: View {
 
     /// The note's id is the draft's MAIRON correlation id, so the Messages row can be recognised in the thread.
     private func handOffToMessages() {
+        guard messageCacheIdentity(laneID: "instinct") != nil else {
+            uploadNoticeByLane["instinct"] = "Pairing isn't verified. Your draft and attachments are still saved; reconnect before sending."
+            return
+        }
         let id = UUID()
         guard let url = InstinctMessageHandoff.url(contact: instinctContact, message: draft,
                                                    id: id.uuidString.lowercased()) else { return }
@@ -947,6 +951,7 @@ struct LaneThreads: View {
 
     private var fixtureCachePairing: String? {
         guard Self.uiFixtureLanes != nil else { return nil }
+        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_UNVERIFIED_PAIRING"] != "1" else { return nil }
         let session = Self.outgoingRegressionRun
             ?? ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SESSION"]
             ?? origin
@@ -1774,6 +1779,7 @@ struct LaneThreads: View {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
+                    .accessibilityIdentifier("lane-send-status")
             }
             if showsMessagesHandoff {
                 Button { handOffToMessages() } label: {
@@ -1879,6 +1885,20 @@ struct LaneThreads: View {
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
+            #if MAIRON_UI_TEST_FIXTURES
+            if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_UNVERIFIED_ATTACHMENT"] == "1",
+               draftAttachments.isEmpty {
+                do {
+                    let attachment = try ThreadAttachmentStore.prepare(
+                        data: Data("fixture attachment".utf8), name: "draft.txt", kind: "file",
+                        contentType: "text/plain", scope: selectedScope
+                    )
+                    saveDraftAttachments([attachment], scope: selectedScope)
+                } catch {
+                    uploadNoticeByLane[selectedLaneID] = "Fixture attachment could not be prepared."
+                }
+            }
+            #endif
             if let binding = currentAttentionBinding {
                 await attention.activate(binding: binding)
                 let fixtureReportsFreshReply = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_REPLY"] == "1"
@@ -2113,6 +2133,10 @@ struct LaneThreads: View {
         guard canSend, let lane = selectedLane else { return }
         guard attachment == nil || lane.attachments == true else {
             uploadNoticeByLane[lane.id] = "This assistant does not support attachments. Choose a supported lane."
+            return
+        }
+        guard messageCacheIdentity(laneID: lane.id) != nil else {
+            uploadNoticeByLane[lane.id] = "Pairing isn't verified. Your draft and attachments are still saved; reconnect before sending."
             return
         }
         let scope = selectedScope
