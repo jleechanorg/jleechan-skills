@@ -755,7 +755,13 @@ async def run_thread():
         await jump.click()
         await latest_started.wait()
         await scroll.hover()
-        await page.mouse.wheel(0, 120)
+        await scroll.evaluate("node => { node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight - 60); node.dataset.testScrollTop = String(node.scrollTop); node.dataset.testWheel = 'waiting'; node.addEventListener('wheel', () => { node.dataset.testWheel = 'seen'; }, { once: true }); }")
+        await page.mouse.wheel(0, -120)
+        await page.wait_for_function("""() => {
+            const node = document.querySelector('.chat-thread__scroll');
+            return node?.dataset.testWheel === 'seen' && Number(node.dataset.testScrollTop) > node.scrollTop;
+        }""")
+        await jump.wait_for()
         latest_release.set()
         await asyncio.sleep(0.1)
         await jump.wait_for()
