@@ -803,10 +803,13 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(step.label.hasPrefix("Fixture stage 3 ·"), "reached tombstone stage, got \(step.label)")
         XCTAssertTrue(app.staticTexts["thread-retracted-fx-registered-outbound"].exists,
                       "correlated tombstone is shown")
-        XCTAssertFalse(app.staticTexts["Not delivered"].exists,
+        let tombstoneRow = app.descendants(matching: .any)["thread-item-fx-registered-outbound"]
+        XCTAssertFalse(tombstoneRow.staticTexts["Not delivered"].exists,
                        "tombstone carries no failure footer")
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "awaiting reply")).firstMatch.exists,
+        XCTAssertEqual(tombstoneRow.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "awaiting reply")).count, 0,
                        "tombstone carries no pending footer")
+        XCTAssertTrue(app.staticTexts["Not delivered"].exists,
+                      "the unaffected failed row keeps its honest label")
     }
 
     func testStalePendingTurnShowsItsAge() {
