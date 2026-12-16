@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopAttentionRuntime } from "../src/attentionRuntime.ts";
+import { attentionReceiptSignature, isSufficientlyVisible } from "../src/attentionVisibility.ts";
 
 class MemoryStorage {
   values = new Map<string, string>();
@@ -147,4 +148,68 @@ test("fresh replies count on Queue and clear only after Chat is active and visib
   assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: true, active: false}).unread, 1);
   assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: false, active: true}).unread, 1);
   assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: true, active: true}).unread, 0);
+});
+
+test("route membership changes keep shared route counts and clear a disjoint binding", () => {
+  const storage = new MemoryStorage();
+  const events: Array<{type?: string; scope?: string}> = [];
+  const routeA = "6000000000000000000000000000000000000000000000000000000000000001";
+  const routeB = "6000000000000000000000000000000000000000000000000000000000000002";
+  const routeC = "6000000000000000000000000000000000000000000000000000000000000003";
+  const routeD = "6000000000000000000000000000000000000000000000000000000000000004";
+  const initialRoutes = [routeA, routeB];
+  const runtime = new DesktopAttentionRuntime({storage, generation: fixtureGeneration, scope: JSON.stringify(initialRoutes),
+    sendNative: (event) => events.push(event), createID: () => fixtureID(400)});
+  runtime.apply({scope: JSON.stringify(initialRoutes), replies: [], decisionsSnapshot: []});
+  runtime.apply({scope: JSON.stringify(initialRoutes), replies: [
+    {route: routeA, guid: "retired-route-reply"}, {route: routeB, guid: "shared-route-reply"},
+  ], decisionsSnapshot: [{workflow: "review", repository: "example/repo", number: 7, head: "head-7", actionable: true}]});
+  assert.equal(runtime.snapshot().unread, 2);
+  assert.equal(runtime.snapshot().decisions, 1);
+
+  const nextRoutes = [routeB, routeC];
+  const nextScope = JSON.stringify(nextRoutes);
+  runtime.setScope(nextScope, nextRoutes);
+  assert.equal(runtime.snapshot().unread, 1);
+  assert.equal(runtime.snapshot().decisions, 1);
+  assert.equal(runtime.snapshot().badge, 2);
+  const nextReply = {route: routeB, guid: "shared-route-reply"};
+  assert.equal(runtime.markVisible({scope: nextScope, replies: [nextReply], visible: true, active: true}).unread, 0);
+  assert.ok(events.some((event) => event.type === "clear" && event.scope === JSON.stringify(initialRoutes)));
+
+  runtime.setScope(JSON.stringify([routeD]), [routeD]);
+  assert.equal(runtime.snapshot().unread, 0);
+  assert.equal(runtime.snapshot().decisions, 0);
+});
+
+test("visible geometry reads tall replies only when they cover half the viewport", () => {
+  const viewport = {left: 0, right: 1000, top: 0, bottom: 800};
+  const root = {...viewport};
+  assert.equal(isSufficientlyVisible({left: 0, right: 1000, top: 0, bottom: 3000}, root, viewport), true);
+  assert.equal(isSufficientlyVisible({left: 0, right: 1000, top: -2900, bottom: 100}, root, viewport), false);
+  assert.equal(isSufficientlyVisible({left: 0, right: 1000, top: 0, bottom: 200},
+    {left: 0, right: 1000, top: 0, bottom: 100}, viewport), true);
+});
+
+test("pending-to-replied same-length lane updates change receipt observer version", () => {
+  const pending = [{id: "turn-a", state: "pending"}];
+  const replied = [{id: "turn-a", state: "replied", replyId: "turn-a:reply", reply: "Reply arrived"}];
+  assert.equal(pending.length, replied.length);
+  assert.notEqual(attentionReceiptSignature(pending), attentionReceiptSignature(replied));
+});
+
+test("an already-visible fresh reply is read before alert generation while offscreen replies alert", () => {
+  const storage = new MemoryStorage();
+  const events: Array<{type?: string}> = [];
+  const runtime = new DesktopAttentionRuntime({storage, generation: fixtureGeneration, scope: "pair-a",
+    sendNative: (event) => events.push(event), createID: () => fixtureID(500)});
+  runtime.apply({scope: "pair-a", replies: []});
+  runtime.setPermission("authorized");
+  runtime.setPreferences({systemAlerts: true});
+  const visible = {route: "instinct", guid: "70000000-0000-4000-8000-000000000001", read: true};
+  assert.equal(runtime.apply({scope: "pair-a", replies: [visible]}).unread, 0);
+  assert.equal(events.filter((event) => event.type === "alert").length, 0);
+  const offscreen = {route: "instinct", guid: "70000000-0000-4000-8000-000000000002"};
+  assert.equal(runtime.apply({scope: "pair-a", replies: [offscreen]}).unread, 1);
+  assert.equal(events.filter((event) => event.type === "alert").length, 1);
 });

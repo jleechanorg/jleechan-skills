@@ -402,7 +402,7 @@ function App() {
     if (scopeChanged) {
       decisionKeys.current = [];
       setCardSnapshotScope("");
-      if (nextContext.scope) runtime.setScope(nextContext.scope);
+      if (nextContext.scope) runtime.setScope(nextContext.scope, nextContext.routes);
       else runtime.clearBinding();
     }
     const next = {...nextContext, decisions: decisionKeys.current};

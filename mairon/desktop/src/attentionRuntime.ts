@@ -73,6 +73,13 @@ function readPreferences(storage: StoragePort): AttentionPreferences {
   } catch { return {...DEFAULT_PREFERENCES}; }
 }
 
+function scopedRoutes(scope: string): string[] | null {
+  try {
+    const value: unknown = JSON.parse(scope);
+    return Array.isArray(value) && value.every((route) => typeof route === "string") ? value : null;
+  } catch { return null; }
+}
+
 export class DesktopAttentionRuntime {
   private attention = new Attention();
   private scope: string;
@@ -141,9 +148,23 @@ export class DesktopAttentionRuntime {
 
   synchronize(): void { this.publish(); }
 
-  setScope(scope: string): AttentionSnapshot {
+  setScope(scope: string, routes?: readonly string[]): AttentionSnapshot {
     if (scope === this.scope) return this.snapshot();
+    const previousRoutes = scopedRoutes(this.scope);
+    const nextRoutes = routes ? [...routes] : scopedRoutes(scope);
+    const sharedRoute = previousRoutes?.some((route) => nextRoutes?.includes(route)) ?? false;
     if (this.scope) this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope, type: "clear"});
+    if (sharedRoute && nextRoutes) {
+      this.scope = scope;
+      this.attention.retainRoutes(scope, nextRoutes);
+      // Native clears the old scope's notifications. Keep counts and decisions, then
+      // let future fresh events establish new notification attempts in this scope.
+      this.notificationTargets = {};
+      this.coalesceIDs = {};
+      this.persist();
+      this.publish();
+      return this.snapshot();
+    }
     this.scope = scope;
     this.attention = new Attention();
     this.notificationTargets = {};

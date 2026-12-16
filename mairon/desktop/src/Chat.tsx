@@ -59,6 +59,7 @@ import "./chat.css";
 import {AppConversation} from "./AppConversation";
 import type {AttentionUpdate, ChatAttentionContext} from "./attentionRuntime.ts";
 import type {Reply as AttentionReply} from "./attention.ts";
+import {attentionReceiptSignature, isSufficientlyVisible} from "./attentionVisibility.ts";
 
 type Lane = {
   revision?: string;
@@ -432,6 +433,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
   const attentionRepliesCallback = useRef(onAttentionReplies);
   const attentionRouteConsumed = useRef(onAttentionRouteConsumed);
   const attentionReadReceipts = useRef(new Set<string>());
+  const pendingReceiptAttention = useRef<Array<{scope: string; reply: AttentionReply; suppressAlerts: boolean}>>([]);
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === "visible");
   const attentionActiveRef = useRef(active && documentVisible);
   attentionActiveRef.current = active && documentVisible;
@@ -631,6 +633,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
+  const receiptObserverVersion = attentionReceiptSignature(laneTurns);
   const threadMode = selectedLane === THREAD_LANE && threadSupported;
   const pairingChangePending = threadMode && isVerifiedPairingChange(thread.scope, revision);
   const threadItems = useMemo(
@@ -825,17 +828,28 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
     const instinct = lanes.find((item) => item.id === THREAD_LANE && validLaneRevision(item.revision));
     if (!instinct) return;
     const route = attentionRouteFor(instinct);
+    const visibleGUIDs = new Set<string>();
+    if (active && documentVisible && document.visibilityState === "visible") {
+      const root = scrollRef.current?.getNode() ?? null;
+      const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+      const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+      for (const node of document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')) {
+        const guid = node.dataset.guid;
+        if (guid && isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) visibleGUIDs.add(guid);
+      }
+    }
     const replies = attentionThreadItems.filter((item) => !item.from_me).map((item) => ({
       route,
       guid: item.guid,
       ...(item.turn?.answers ? {turn: item.turn.answers} : {}),
       ...(historicalThreadGUIDs.current.has(item.guid) ? {historical: true} : {}),
+      ...(visibleGUIDs.has(item.guid) ? {read: true} : {}),
       retracted: item.retracted,
     }));
     callback({scope: attentionScope, replies});
     historicalThreadGUIDs.current.clear();
-  }, [attentionScope, attentionAvailable, attentionThreadItems, lanes, savedOpen, selectedLane,
-    threadRecovery, threadStale, threadVerified]);
+  }, [active, documentVisible, attentionScope, attentionAvailable, attentionThreadItems, lanes, savedOpen,
+    selectedLane, threadRecovery, threadStale, threadVerified]);
 
   const recoverCleanHead = useCallback(async (signal: AbortSignal, expectedEpoch: string | null) => {
     try {
@@ -1236,14 +1250,46 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
       if (result.state === "replied" && result.reply?.trim() && destination &&
           validLaneRevision(destination.revision) && turn?.revision === destination.revision &&
           (!result.revision || result.revision === destination.revision)) {
-        attentionRepliesCallback.current?.({scope: attentionScope, replies: [{
-          route: attentionRouteFor(destination),
-          turn: id,
-        }], suppressAlerts: laneId === THREAD_LANE && !threadVerified});
+        pendingReceiptAttention.current.push({
+          scope: attentionScope,
+          reply: {route: attentionRouteFor(destination), turn: id},
+          suppressAlerts: laneId === THREAD_LANE && !threadVerified,
+        });
       }
     },
     [updateTurn, lanes, attentionScope, threadVerified],
   );
+
+  useLayoutEffect(() => {
+    const pending = pendingReceiptAttention.current.splice(0);
+    if (!pending.length) return;
+    const selectedRoute = lanes.find((item) => item.id === selectedLane)?.revision;
+    if (active && documentVisible && document.visibilityState === "visible" && followingThreadRef.current &&
+        pending.some(({reply}) => reply.route === selectedRoute)) {
+      scrollRef.current?.scrollToEnd({animated: false});
+    }
+    const root = scrollRef.current?.getNode() ?? null;
+    const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const visible = new Set<string>();
+    if (active && documentVisible && document.visibilityState === "visible") {
+      for (const node of document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]')) {
+        const route = node.dataset.attentionRoute;
+        const turn = node.dataset.attentionTurn;
+        if (route && turn && isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) {
+          visible.add(route + ":" + turn);
+        }
+      }
+    }
+    for (const event of pending) {
+      const key = event.reply.route + ":" + event.reply.turn;
+      attentionRepliesCallback.current?.({
+        scope: event.scope,
+        replies: [visible.has(key) ? {...event.reply, read: true} : event.reply],
+        suppressAlerts: event.suppressAlerts,
+      });
+    }
+  }, [turns, active, documentVisible, attentionScope, lanes, selectedLane]);
 
   useEffect(() => {
     let stopped = false;
@@ -1661,15 +1707,11 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
       if (!attentionActiveRef.current || document.visibilityState !== "visible") return;
       const replies: AttentionReply[] = [];
       for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !entry.target.isConnected) continue;
+        if (!entry.isIntersecting || !entry.target.isConnected) continue;
         const node = entry.target as HTMLElement;
-        const rect = node.getBoundingClientRect();
-        const bounds = scrollRoot?.getBoundingClientRect() ?? {
-          left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight,
-        };
-        const width = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left));
-        const height = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
-        if (!rect.width || !rect.height || width * height / (rect.width * rect.height) < 0.5) continue;
+        const container = scrollRoot?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+        const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) continue;
         const route = node.dataset.attentionRoute;
         const turn = node.dataset.attentionTurn;
         if (!route || !turn || !attentionRoutes.includes(route) || attentionReadReceipts.current.has(route + ":" + turn)) continue;
@@ -1677,10 +1719,10 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
         replies.push({route, turn, ...(node.dataset.attentionGuid ? {guid: node.dataset.attentionGuid} : {}), read: true});
       }
       if (replies.length) attentionRepliesCallback.current?.({scope: attentionScope, replies});
-    }, {root: scrollRoot, threshold: [0.5]});
+    }, {root: scrollRoot, threshold: [0, 0.5]});
     document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]').forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [active, documentVisible, attentionAvailable, attentionRoutes, attentionScope, laneTurns.length, selectedLane]);
+  }, [active, documentVisible, attentionAvailable, attentionRoutes, attentionScope, receiptObserverVersion, selectedLane]);
 
   return (
     <View className="mairon-chat">

@@ -35,6 +35,21 @@ export class Attention {
 
   constructor(state = empty()) { this.state = state; }
 
+  retainRoutes(scope: string, routes: readonly string[]): void {
+    const allowed = new Set(routes);
+    const routeOf = (key: string): string | null => {
+      try {
+        const parts: unknown = JSON.parse(key);
+        return Array.isArray(parts) && typeof parts[0] === "string" ? parts[0] : null;
+      } catch { return null; }
+    };
+    this.state.scope = scope;
+    this.state.replies = Object.fromEntries(Object.entries(this.state.replies)
+      .filter(([key]) => allowed.has(routeOf(key) ?? "")));
+    this.state.aliases = Object.fromEntries(Object.entries(this.state.aliases)
+      .filter(([key, target]) => allowed.has(routeOf(key) ?? "") && allowed.has(routeOf(target) ?? "")));
+  }
+
   apply(input: { scope: string; stale?: boolean; replies?: Reply[]; decisionsSnapshot?: Decision[] }) {
     // A stale snapshot cannot establish a new active scope.
     if (!input.stale && input.scope !== this.state.scope) this.state = empty(input.scope);

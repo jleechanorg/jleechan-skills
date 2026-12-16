@@ -5,6 +5,7 @@ import { ChatLinkText } from "./ChatLinkText";
 import { reactionChips } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
 import type { Reply as AttentionReply } from "./attention";
+import {isSufficientlyVisible} from "./attentionVisibility.ts";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -151,15 +152,11 @@ export function ThreadMessages({
           document.visibilityState !== "visible") return;
       const replies: AttentionReply[] = [];
       for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !entry.target.isConnected) continue;
+        if (!entry.isIntersecting || !entry.target.isConnected) continue;
         const node = entry.target as HTMLElement;
-        const rect = node.getBoundingClientRect();
-        const bounds = root?.getBoundingClientRect() ?? {
-          left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight,
-        };
-        const width = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left));
-        const height = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
-        if (!rect.width || !rect.height || width * height / (rect.width * rect.height) < 0.5) continue;
+        const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+        const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) continue;
         const guid = node.dataset.guid;
         if (!guid || reported.has(guid)) continue;
         const item = replyByGUID.current.get(guid);
@@ -168,7 +165,7 @@ export function ThreadMessages({
         replies.push({route: current.route!, guid, ...(item.turn?.answers ? {turn: item.turn.answers} : {}), read: true});
       }
       if (replies.length && current.scope) callback.current?.(current.scope, replies);
-    }, {root, threshold: [0.5]});
+    }, {root, threshold: [0, 0.5]});
     document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')
       .forEach((node) => observer.observe(node));
     return () => observer.disconnect();
