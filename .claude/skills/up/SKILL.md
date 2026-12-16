@@ -7,12 +7,10 @@ description: "Use when the user invokes /up or asks to persist a coding-agent ru
 
 ## Core contract
 
-**Default scope is the active repo, not `~/.claude/`.** A rule lives in the
-repo's Markdown files (CLAUDE.md / AGENTS.md / README.md / docs/**) where it
-naturally applies — with one canonical copy and tight cross-references,
-*not* scattered duplicates. The shared cross-runtime `~/.codex/AGENTS.md` owner is
-reached only when a rule must apply across every coding-agent surface in
-every session, or when the operator passes `--global`.
+The active repository owns its guidance by default. Keep one editable source
+per rule. For a universal rule, edit `~/.claude/SHARED.md` once. Treat marked
+runtime copies as generated output. A request to inspect or recommend changes
+does not authorize edits.
 
 ## Flags
 
@@ -21,7 +19,7 @@ every session, or when the operator passes `--global`.
 - `/up --global` — update the narrow shared owner or runtime adapter required by
   the request; it is not a blanket rewrite of every runtime surface.
 - Every repo should keep `AGENTS.md` as the canonical real instruction file and `CLAUDE.md` as a symlink to `AGENTS.md`; reconcile existing repo ownership before changing either.
-- `/up --both` — repo **plus** the narrowest needed `~/.codex/AGENTS.md`
+- `/up --both` — repo **plus** the narrowest needed shared or runtime
   pointer (the common "this rule is repo-canonical but also useful globally"
   case). The repo file gets the full text; the `~` file gets a
   one-line pointer that names the repo owner.
@@ -42,8 +40,8 @@ every session, or when the operator passes `--global`.
      `.claude/skills/...` or the repo's own skills dir; check what the
      repo already does.
    - Cross-runtime invariant needed in every session across machines:
-     canonical copy in `~/.codex/AGENTS.md`; Claude imports it through
-     `~/.claude/CLAUDE.md`. Keep runtime-only rules in their own adapters.
+     edit `~/.claude/SHARED.md` and follow the projection steps below.
+     Keep runtime-only rules outside generated blocks.
      This is the *fallback*, not the default.
    - Runtime-only behavior: only that runtime's surface.
 3. Back up the target file before editing. Update the canonical copy once.
@@ -51,14 +49,14 @@ every session, or when the operator passes `--global`.
    spot — never duplicate the body.
 4. Keep slash commands as thin dispatchers to skills. Update Hermes
    resolver metadata only when command routing changes.
-5. Machine-local content: never touch per-machine files in another
-   machine's home; if a rule is non-machine-specific, sync the same
-   ownership structure through `/mac` or `/linux`. Report unreachable hosts.
+5. Preserve each host’s local rules. Compare authorized peers before and after
+   shared changes. Apply only the agreed portable edits on each host and
+   regenerate there. Report unreachable or out-of-scope hosts separately.
 
 ## Reusable skill source and scoped host sync
 
 For every skill change in the shared catalog, make the change in
-the `jleechanorg/jleechan-skills` repository and publish it through an
+the owning skills repository and publish it through an
 independent PR. Include skill files, their helpers, and dispatchers governed by
 the skill. Do not treat a live `~/.claude/skills/` edit as the final source.
 When a task explicitly requires host propagation, use the canonical
@@ -103,21 +101,42 @@ at that owner; prior apparent success does not establish instruction authority.
 
 ## Cross-runtime surfaces (only when `--global` or `--both`)
 
-| Runtime | Surface |
+| Runtime | Effective instruction source |
 |---|---|
-| Claude | `~/.claude/CLAUDE.md` |
-| Codex | `~/.codex/AGENTS.md` |
-| Gemini | `~/.gemini/GEMINI.md` |
-| Cursor | `~/.cursor/rules/env-preferences.mdc` |
-| Hermes | `~/.hermes/workspace/SOUL.md`, only for Hermes behavior |
-| Hermes routing | `~/.hermes/skills/RESOLVER.md`, only for command or skill routing |
+| Claude | `~/.claude/CLAUDE.md` imports `@~/.claude/SHARED.md` once. |
+| Regular Codex | Check the active Codex home. A nonempty `AGENTS.override.md` takes precedence over the generated `AGENTS.md`. Review the compact guide separately, including the pointer to the full policy. Keep normal project and skill discovery. |
+| Minimal Codex (codexa), if installed | Preserve the isolated `~/.codex/codexa/AGENTS.md`. Keep disk rules and on-demand pointers. Do not copy the full policy, enable the picker or preload project guides. |
+| Gemini and Antigravity | `~/.gemini/GEMINI.md` contains a generated block. Include always-on rules in `~/.gemini/config/rules/` in the Antigravity total. |
+| Pi | `~/.pi/agent/AGENTS.md` links directly to the shared owner. |
+| Cursor | Check all always-applied `~/.cursor/rules/*.mdc` files together. Keep the policy pointer in `env-preferences.mdc`. |
+| Hermes | Check `~/.hermes/SOUL.md` and its real target. Include the workspace guide and required user guide for workspace launches. Preserve trigger headings and follow the harness repository’s change workflow. Only edit resolver metadata for routing changes. |
+| OpenCode | `~/.config/opencode/AGENTS.md` points to the shared owner. Check configured extra instructions and fallback behavior. |
 
+### Projection and combined budget
 
-## Reference - authoritative sources (researched 2026-10-12)
-
-- **Claude Code memory docs**: https://code.claude.com/docs/en/memory (updated 2026-10-08) - load order: managed policy -> user (`~/.claude/CLAUDE.md`) -> project (`./CLAUDE.md` or `./.claude/CLAUDE.md`); Claude Code can read a repo's `AGENTS.md` in place of CLAUDE.md.
-- **`@` import semantics** (same page, "Import additional files"): `@path/to/file` expands into context at launch; relative paths resolve against the **importing file**, not the cwd; recursive imports cap at **4 hops**; spaces need backslash escapes; code spans/fences are skipped. Imports do **not** reduce context cost.
-- **Sizing/scoping**: target **under 200 lines** per CLAUDE.md; prefer path-scoped `.claude/rules/` (load only for matching files) over imports; run `/doctor prompt-audit` (v2.1.283+) to find stale/conflicting instructions.
+1. Inspect actual launcher paths, home overrides, imports and symlinks. Never
+   create `~/AGENTS.md`. If a stale home-root file interferes, back it up,
+   verify its contents and ownership, and retire it only with authority.
+2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check`
+   before edits. For shared changes review the marked Codex and Gemini targets
+   and Pi link before running the same command without `--check` to regenerate.
+   Do not replace unrelated adapter content or assume the active override changed.
+3. Keep each CLI's combined shared startup Markdown **under 200 lines** (the
+   stricter local rule). Count imports where expanded and all always-on layers
+   together. Include mandatory follow-up reads. Distinguish unloaded on-demand
+   references, project guidance and private memory. Keep each Gemini policy
+   file below 24,000 bytes. Move detailed procedures to named on-demand
+   references while retaining autonomy, safety, and escalation in the startup text.
+4. Run the checker with `--check --json` on each authorized host. Preserve each
+   exit status. Save one report privately on Scratch and run the checker on
+   the other host with `--check --compare <peer-report.json>`. Check host-local
+   differences independently. Never copy an entire profile to fix one rule.
+5. A file check alone cannot establish runtime activation. Compare fresh
+   `codex debug prompt-input` and `codexa debug prompt-input` from home and a
+   repository with distinctive guidance. Confirm the right active policy,
+   project visibility and skill catalog in each. Check the interactive picker
+   when discovery changes. For other CLIs use their resolved configuration,
+   loader diagnostics or no-tool startup probes. Report unverified coverage.
 
 ## Brief-report contract (operational table goes in Markdown, not chat)
 
@@ -146,7 +165,7 @@ reply.** A two-line pointer in chat is enough.
 ## Verification
 
 - Grep the *canonical* surface (and pointers, if any) for the distinctive
-  phrase. There must be exactly one full semantic copy.
+  phrase. Keep one editable source and check its generated copies.
 - Confirm every pointer exists in the targeted runtime files.
 - After changing a skill, verify YAML frontmatter begins with `---`.
 - Smoke `codex debug prompt-input` when available.

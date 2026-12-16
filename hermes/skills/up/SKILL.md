@@ -21,24 +21,15 @@ A rule gets one editable canonical copy. Other runtimes receive only the minimum
 4. Keep slash commands as thin dispatchers to skills. Update Hermes resolver metadata only when command routing changes.
 5. Preserve machine-local content. For non-machine-specific rules, sync the same ownership structure to the other configured machine through the `/mac` or `/linux` workflow; report an unreachable host instead of silently skipping it.
 
-## User-global surfaces
+## Shared policy and verification
 
-| Runtime | Surface |
-|---|---|
-| Claude | `~/.claude/CLAUDE.md` |
-| Codex | `~/.codex/AGENTS.md` |
-| Gemini | `~/.gemini/GEMINI.md` |
-| Cursor | `~/.cursor/rules/env-preferences.mdc` |
-| Hermes | `~/.hermes/workspace/SOUL.md`, only for Hermes behavior |
-| Hermes routing | `~/.hermes/skills/RESOLVER.md`, only for command or skill routing |
-
-## Verification
-
-- Grep every surface and relevant skill for the distinctive phrase.
-- Confirm exactly one full semantic copy; pointers must not restate volatile values.
-- Confirm every pointer exists and uses directory-form `SKILL.md`.
-- After changing a skill, verify YAML frontmatter begins with `---` and smoke `codex debug prompt-input` when available.
-- Run the managed-file tests, then report a table of canonical owner, pointers, backups, sync status, and checks.
+Use the installed `~/.claude/skills/up/SKILL.md` for global ownership,
+effective startup budgets, backup and peer verification. The canonical
+cross-runtime source is `~/.claude/SHARED.md`. Preserve the minimal Codex
+profile and review any active override separately. Keep each CLI’s combined
+shared Markdown under 200 lines. Follow the Hermes repository workflow for
+its own adapter. If the shared workflow is unavailable, report that gap
+before changing global files.
 
 ## Post-completion reply discipline (loop-breaking)
 

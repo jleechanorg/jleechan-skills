@@ -1,0 +1,131 @@
+"""Structural tests for the effective startup-policy audit."""
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / ".claude/skills/up/scripts/sync_shared_policy.py"
+SPEC = importlib.util.spec_from_file_location("sync_shared_policy", SCRIPT)
+POLICY = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(POLICY)
+
+
+class EffectivePolicyReportTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+        self.shared_dir = self.home / ".claude"
+        self.shared_dir.mkdir()
+        self.shared = "shared\n"
+        self._write(".claude/SHARED.md", self.shared)
+        self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nclaude\n")
+        self._write(".codex/AGENTS.md", self._synced(self.shared))
+        self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md\n")
+        self._write(".codex/codexa/AGENTS.md", "minimal\n")
+        self._write(".gemini/GEMINI.md", self._synced(self.shared))
+        self._write(".gemini/config/rules/runtime.md", "---\ntrigger: always_on\n---\nruntime\n")
+        self._write(".cursor/rules/shared.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
+        self._write(".hermes/workspace/AGENTS.md", "shared source ~/.claude/SHARED.md\n")
+        self._write(".hermes/workspace/SOUL.md", "~/.claude/SHARED.md\n")
+        self._write(".hermes/workspace/USER.md", "user\n")
+        self._write(".config/opencode/AGENTS.md", "shared source ~/.claude/SHARED.md\n")
+        self._write(".config/opencode/opencode.json", "{}\n")
+        self.pi = self.home / ".pi/agent/AGENTS.md"
+        self.pi.parent.mkdir(parents=True)
+        self.pi.symlink_to(self.home / ".claude/SHARED.md")
+        self.patches = [
+            patch.object(POLICY, "HOME", self.home),
+            patch.object(POLICY, "SHARED_PATH", self.home / ".claude/SHARED.md"),
+            patch.object(POLICY, "CLAUDE_PATH", self.home / ".claude/CLAUDE.md"),
+            patch.object(POLICY, "CODEX_PATH", self.home / ".codex/AGENTS.md"),
+            patch.object(POLICY, "CODEX_OVERRIDE_PATH", self.home / ".codex/AGENTS.override.md"),
+            patch.object(POLICY, "CODEXA_PATH", self.home / ".codex/codexa/AGENTS.md"),
+            patch.object(POLICY, "GEMINI_PATH", self.home / ".gemini/GEMINI.md"),
+            patch.object(POLICY, "GEMINI_RULES_DIR", self.home / ".gemini/config/rules"),
+            patch.object(POLICY, "PI_PATH", self.pi),
+            patch.object(POLICY, "CURSOR_RULES_DIR", self.home / ".cursor/rules"),
+            patch.object(POLICY, "HERMES_DIR", self.home / ".hermes/workspace"),
+            patch.object(POLICY, "OPENCODE_DIR", self.home / ".config/opencode"),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.temp.cleanup()
+
+    def _write(self, relative, text):
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    @staticmethod
+    def _synced(shared):
+        return f"{POLICY.BEGIN_MARKER}\n{shared.rstrip()}\n{POLICY.END_MARKER}\n"
+
+    def test_report_counts_expanded_import_and_runtime_startup_files(self):
+        report = POLICY.collect_report()
+        self.assertTrue(report["ok"], report["errors"])
+        surfaces = {item["name"]: item for item in report["surfaces"]}
+        self.assertEqual(surfaces["Claude"]["effective_lines"], 2)
+        self.assertEqual(surfaces["Gemini and AGY"]["effective_lines"], 7)
+        self.assertEqual(surfaces["Cursor"]["effective_lines"], 5)
+        self.assertEqual(surfaces["Hermes"]["effective_lines"], 3)
+        self.assertEqual(surfaces["OpenCode"]["effective_lines"], 1)
+        self.assertNotIn(str(self.home), str(report))
+
+    def test_peer_comparison_ignores_host_adapter_bytes_but_checks_canonical_hashes(self):
+        local = POLICY.collect_report()
+        peer = POLICY.collect_report()
+        main = next(item for item in peer["surfaces"] if item["name"] == "Main Codex")
+        main["files"][0]["sha256"] = "host-specific-adapter"
+        self.assertEqual(POLICY.compare_reports(local, peer), [])
+        peer["codexa_policy"]["sha256"] = "different"
+        self.assertTrue(any("codexa_policy" in error for error in POLICY.compare_reports(local, peer)))
+
+    def test_every_effective_surface_must_stay_below_two_hundred_lines(self):
+        self._write(".cursor/rules/large.mdc", "---\nalwaysApply: true\n---\n" + "x\n" * 200)
+        report = POLICY.collect_report()
+        self.assertFalse(report["ok"])
+        cursor = next(item for item in report["surfaces"] if item["name"] == "Cursor")
+        self.assertFalse(cursor["within_budget"])
+        self.assertGreaterEqual(cursor["effective_lines"], POLICY.MAX_LINES)
+
+
+    def test_boundary_counts_multiple_files_and_unterminated_last_line(self):
+        rules = ".cursor/rules/budget.mdc"
+        header = "---\nalwaysApply: true\n---\n"
+        self._write(rules, header + "line\n" * 191)
+        self.assertTrue(POLICY.collect_report()["ok"])
+        self._write(rules, header + "line\n" * 191 + "last")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_stale_home(self):
+        self._write("AGENTS.md", "stale")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_shadowed_projection_is_checked(self):
+        self._write(".codex/AGENTS.md", self._synced(self.shared) + "line\n" * 200)
+        self.assertFalse(POLICY.collect_report()["ok"])
+
+    def test_sync_preflights_projections_and_preserves_minimal_profile(self):
+        self._write(".claude/SHARED.md", "updated\n")
+        bad = self._write(".gemini/GEMINI.md", POLICY.END_MARKER + POLICY.BEGIN_MARKER)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_text(), self._synced(self.shared))
+        bad.write_text(self._synced(self.shared))
+        POLICY.sync()
+        self.assertEqual(POLICY.CODEXA_PATH.read_text(), "minimal\n")
+        self.assertTrue(POLICY.collect_report()["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
