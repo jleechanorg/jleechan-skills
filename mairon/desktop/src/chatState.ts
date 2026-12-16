@@ -217,7 +217,7 @@ export type ThreadItem = {
 
 export type ThreadPage = {
   items: ThreadItem[];
-  next_after: string;
+  next_after: string | null;
   prev_before: string | null;
   has_earlier: boolean;
   has_more: boolean;
@@ -330,16 +330,22 @@ function parseItem(raw: unknown): ThreadItem {
   };
 }
 
-export function parseThreadPage(raw: unknown): ThreadPage {
+export function parseThreadPage(raw: unknown, mode: ThreadMode = "newest"): ThreadPage {
   const value = record(raw);
   if (!Array.isArray(value.items) || value.items.length > THREAD_PAGE_LIMIT) fail();
   const items = value.items.map(parseItem);
   if (new Set(items.map((entry) => entry.guid)).size !== items.length) fail();
   if (typeof value.has_earlier !== "boolean" || typeof value.has_more !== "boolean") fail();
+  const nextAfter = mode === "before" && value.next_after === null
+    ? null
+    : token(value.next_after, CURSOR_LIMIT);
+  const prevBefore = value.prev_before === null ? null : token(value.prev_before, CURSOR_LIMIT);
+  if (mode !== "before" && nextAfter === null) fail();
+  if (value.has_earlier && prevBefore === null) fail();
   return {
     items,
-    next_after: token(value.next_after, CURSOR_LIMIT),
-    prev_before: value.prev_before === null ? null : token(value.prev_before, CURSOR_LIMIT),
+    next_after: nextAfter,
+    prev_before: prevBefore,
     has_earlier: value.has_earlier,
     has_more: value.has_more,
     epoch: token(value.epoch, CURSOR_LIMIT),

@@ -9,7 +9,7 @@ import {
   threadList,
   uncoveredTurns,
 } from "../src/chatState.ts";
-import type { ChatTurn, ThreadItem, ThreadPage } from "../src/chatState.ts";
+import type { ChatTurn, ThreadItem, ThreadMode, ThreadPage } from "../src/chatState.ts";
 
 const golden = JSON.parse(
   readFileSync(new URL("./fixtures/thread_page.json", import.meta.url), "utf8"),
@@ -19,16 +19,16 @@ const guids = (items: ThreadItem[]) => items.map((item) => item.guid);
 // Fake relay: rows have a rowid; page size varies per store.
 function relay(rows: ThreadItem[], size: number) {
   const byRow = rows.map((item, index) => ({ item, rowid: index + 1 }));
-  const page = (picked: typeof byRow, more: boolean, earlier: boolean): ThreadPage =>
+  const page = (picked: typeof byRow, more: boolean, earlier: boolean, mode: ThreadMode = "newest"): ThreadPage =>
     parseThreadPage({
       items: picked.map((row) => row.item),
-      next_after: "v3:" + (picked.at(-1)?.rowid ?? 0) + ":0",
+      next_after: mode === "before" ? null : "v3:" + (picked.at(-1)?.rowid ?? 0) + ":0",
       prev_before: picked.length ? "v3:" + picked[0].rowid + ":0" : null,
       has_earlier: earlier,
       has_more: more,
       epoch: "e".repeat(64),
       server_time: 1,
-    });
+    }, mode);
   const rowid = (cursor: string) => Number(cursor.split(":")[1]);
   return {
     newest: () => {
@@ -41,7 +41,7 @@ function relay(rows: ThreadItem[], size: number) {
     },
     before: (cursor: string) => {
       const older = byRow.filter((row) => row.rowid < rowid(cursor));
-      return page(older.slice(-size), false, older.length > size);
+      return page(older.slice(-size), false, older.length > size, "before");
     },
   };
 }
@@ -269,6 +269,28 @@ test("the desktop parser accepts the relay's own golden thread page", () => {
   assert.equal(answer.turn?.id, null);
   const sent = page.items.find((item) => item.turn && !item.turn.answers);
   assert.equal(typeof sent?.turn?.id, "string");
+});
+
+test("older relay page accepts a null forward cursor and a backward cursor", () => {
+  const page = parseThreadPage({
+    ...golden,
+    next_after: null,
+    prev_before: "v3:5:0",
+    has_earlier: true,
+  }, "before");
+  assert.equal(page.next_after, null);
+  assert.equal(page.prev_before, "v3:5:0");
+  assert.equal(page.has_earlier, true);
+});
+
+test("before pages accept legacy forward cursors and validate the older edge", () => {
+  const legacy = parseThreadPage({ ...golden, next_after: "legacy-forward", prev_before: "v3:5:0", has_earlier: true }, "before");
+  assert.equal(legacy.next_after, "legacy-forward");
+  assert.throws(() => parseThreadPage({ ...golden, next_after: null }, "newest"));
+  assert.throws(() => parseThreadPage({ ...golden, prev_before: null, has_earlier: true }, "before"));
+  assert.throws(() => parseThreadPage({ ...golden, prev_before: "bad\u0000cursor", has_earlier: true }, "before"));
+  assert.throws(() => parseThreadPage({ ...golden, items: [golden.items[0], golden.items[0]], next_after: null }, "before"));
+  assert.doesNotThrow(() => parseThreadPage({ ...golden, items: [], next_after: null, prev_before: null, has_earlier: false }, "before"));
 });
 
 test("app history orders exact ids, keeps an orphan, and caps visual indentation", async () => {

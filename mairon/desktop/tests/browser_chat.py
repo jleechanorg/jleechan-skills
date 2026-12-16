@@ -517,7 +517,15 @@ async def run_thread():
     violations = []
     sent_turn = {}
     closed = asyncio.Event()
-    older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
+    older = [
+        thread_item(
+            f"g-old-{index + 1}",
+            base_ts - 86_400_000 + index,
+            "Yesterday's note from the phone" if index == 0 else f"Yesterday's older note {index + 1}",
+            from_me=True,
+        )
+        for index in range(99)
+    ]
     current = copy.deepcopy(GOLDEN["items"])
 
     def key(item):
@@ -550,7 +558,7 @@ async def run_thread():
         elif op == "thread":
             thread_requests.append(body)
             if body.get("before"):
-                await request.fulfill(json=thread_page([older], "v3:5:0", earlier=False))
+                await request.fulfill(json=thread_page(older, None, before=None, earlier=False))
             elif "after" not in body:
                 await request.fulfill(json=newest())
             else:
@@ -626,6 +634,7 @@ async def run_thread():
         # Load earlier pages by the stored cursor and prepends the older message.
         await page.get_by_test_id("thread-load-earlier").click()
         await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
+        assert await items.count() == len(GOLDEN["items"]) + 99
         assert await items.first.get_attribute("data-guid") == "g-old-1"
         assert await page.get_by_test_id("thread-load-earlier").count() == 0
         assert thread_requests[-1]["before"] == "v3:5:0"

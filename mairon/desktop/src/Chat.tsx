@@ -487,7 +487,7 @@ export default function Chat({ icon }: { icon: string }) {
   }, [drafts, quotes]);
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
-    const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
+    const next = mergeThread(threadRef.current, parseThreadPage(page, mode), mode);
     threadRef.current = next;
     setThread(next);
     saveThread(next);
