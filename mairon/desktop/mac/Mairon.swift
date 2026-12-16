@@ -527,9 +527,9 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             guard let unread = body["unread"] as? Int, (0...10000).contains(unread),
                   let decisions = body["decisions"] as? Int, (0...10000).contains(decisions),
                   let badge = body["badge"] as? Int, (0...99).contains(badge),
-                  let dockBadge = body["dockBadge"] as? Bool, body["replyAlerts"] is Bool,
+                  body["dockBadge"] is Bool, body["replyAlerts"] is Bool,
                   body["decisionAlerts"] is Bool, body["systemAlerts"] is Bool,
-                  badge == (dockBadge ? min(99, unread + decisions) : 0) else { return nil }
+                  badge == min(99, unread + decisions) else { return nil }
         }
         if type == "alert" {
             guard validUUID(body["id"]) != nil, validUUID(body["coalesceID"]) != nil,

@@ -63,7 +63,10 @@ test("desktop attention requests OS permission only after opt-in and keeps in-ap
   assert.equal(events.filter((event) => (event as {type?: string}).type === "alert").length, 0);
   runtime.setPreferences({dockBadge: false});
   assert.equal(runtime.snapshot().unread, 1);
-  assert.equal(runtime.snapshot().badge, 0);
+  assert.equal(runtime.snapshot().badge, 1);
+  const nativeState = events.filter((event) => (event as {type?: string}).type === "state").at(-1) as {badge?: number; dockBadge?: boolean};
+  assert.equal(nativeState.badge, 1);
+  assert.equal(nativeState.dockBadge, false);
   runtime.setPreferences({systemAlerts: false});
   runtime.setPreferences({systemAlerts: true});
   assert.equal(events.filter((event) => (event as {type?: string}).type === "permission_request").length, 1);

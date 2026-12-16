@@ -131,7 +131,7 @@ export class DesktopAttentionRuntime {
     return {
       unread,
       decisions,
-      badge: this.preferences.dockBadge ? Math.min(99, unread + decisions) : 0,
+      badge: Math.min(99, unread + decisions),
       preferences: {...this.preferences},
       permission: this.permission,
     };
