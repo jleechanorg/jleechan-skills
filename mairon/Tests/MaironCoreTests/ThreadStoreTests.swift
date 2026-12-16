@@ -89,6 +89,54 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(page.nextAfter, "v3:42:00112233445566ff")
     }
 
+    func testAnswerItemDecodesTrack() throws {
+        let json = """
+        {"epoch":"e1","next_after":"v3:2:00112233445566ff","items":[
+          {"guid":"a1","ts":1,"text":"Opened the draft","turn":{"state":"replied","answers":"t1"},"track":"bd-abc1"},
+          {"guid":"a2","ts":2,"text":"Nothing to do","turn":{"state":"replied","answers":"t2"},"track":"none"}]}
+        """
+        let page = try InstinctChatClient.decodeThread(Data(json.utf8))
+        XCTAssertEqual(page.items.map(\.track), ["bd-abc1", "none"])
+        XCTAssertEqual(page.items.map(\.trackCaption), ["Tracked bd-abc1", nil])
+    }
+
+    func testAnswerItemWithoutTrackDecodesNil() throws {
+        let json = """
+        {"epoch":"e1","next_after":"v3:3:00112233445566ff","items":[
+          {"guid":"a1","ts":1,"text":"Plain answer","turn":{"state":"replied","answers":"t1"}},
+          {"guid":"a2","ts":2,"text":"Bad id","turn":{"state":"replied","answers":"t2"},"track":"bd abc"},
+          {"guid":"a3","ts":3,"text":"Not text","turn":{"state":"replied","answers":"t3"},"track":7}]}
+        """
+        let page = try InstinctChatClient.decodeThread(Data(json.utf8))
+        XCTAssertEqual(page.items.map(\.guid), ["a1", "a2", "a3"])
+        XCTAssertEqual(page.items.map(\.track), [nil, nil, nil])
+        XCTAssertEqual(page.items.map(\.trackCaption), [nil, nil, nil])
+    }
+
+    func testTrackSurvivesPersistenceAndQuoteRedaction() throws {
+        var store = ThreadStore()
+        store.apply(page([
+            ThreadItem(guid: "q", ts: 1, text: "question"),
+            ThreadItem(guid: "a", ts: 2, text: "answer", replyTo: ThreadQuote(guid: "q", excerpt: "question"),
+                       turn: ThreadTurnRef(state: "replied", answers: "t1"), track: "bd-abc1")
+        ]), kind: .newest)
+        store.apply(page([ThreadItem(guid: "q", ts: 1, retracted: true)]), kind: .after)
+        store = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+        let answer = try XCTUnwrap(store.items.first { $0.guid == "a" })
+        XCTAssertNil(answer.replyTo?.excerpt)
+        XCTAssertEqual(answer.trackCaption, "Tracked bd-abc1")
+    }
+
+    func testTrackCaptionOnlyForLiveAnswers() {
+        let answer = ThreadTurnRef(state: "replied", answers: "t1")
+        XCTAssertEqual(ThreadItem(guid: "a", ts: 1, turn: answer, track: "bd-abc1").trackCaption, "Tracked bd-abc1")
+        XCTAssertNil(ThreadItem(guid: "b", ts: 1, retracted: true, turn: answer, track: "bd-abc1").trackCaption)
+        XCTAssertNil(ThreadItem(guid: "c", ts: 1, fromMe: true, origin: "mairon",
+                                turn: ThreadTurnRef(id: "t1", state: "replied"), track: "bd-abc1").trackCaption)
+        XCTAssertNil(ThreadItem(guid: "d", ts: 1, track: "bd-abc1").trackCaption)
+        XCTAssertNil(ThreadItem(guid: "e", ts: 1, turn: answer, track: "-bad").trackCaption)
+    }
+
     func testThreadRequestBody() throws {
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
         func body(_ request: URLRequest) throws -> [String: Any] {
