@@ -1510,6 +1510,15 @@ struct LaneThreads: View {
         }
     }
 
+    /// Handler fixture only (never a real relay): MAIRON_UI_FIXTURE_SEND = accept | notsent | uncertain.
+    private static var fixtureSendMode: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        return uiFixtureLanes == nil ? nil : ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_SEND"]
+        #else
+        return nil
+        #endif
+    }
+
     private func flushQueuedMessages() {
         guard client != nil || Self.fixtureSendMode != nil else { return }
         for lane in lanes where lane.online {
