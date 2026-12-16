@@ -23,6 +23,7 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
    repo="$(git rev-parse --show-toplevel)" || exit 1
    root="$(diskm volume path scratch)" || exit 1
    out="$(diskm scratch-new "$repo" trial --kind build --owner-pid "$$")" || exit 1
+   # Authority: operator-approved per-host Scratch allocation, 2026-12-15. Retry on a verified host if unavailable.
    [ -n "$root" ] && [ -d "$out" ] && [[ "$out" == "$root"/runs/* ]] || exit 1
    # Run the producer here with "$out" as its destination and wait for it.
    diskm scratch-finish "$out" completed   # use abandoned if the run failed
