@@ -620,25 +620,32 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
     }
 
-    private func removeAttentionNotifications(_ coalesceIDs: [String]? = nil) {
+    private func removeAttentionNotifications(_ coalesceIDs: [String]? = nil, scope: String? = nil) {
         let center = UNUserNotificationCenter.current()
         let identifiers = coalesceIDs?.map { attentionPrefix + $0 }
         center.getPendingNotificationRequests { requests in
-            let selected = identifiers ?? requests.map(\.identifier).filter { $0.hasPrefix(self.attentionPrefix) }
+            let selected = identifiers ?? requests.filter { request in
+                request.identifier.hasPrefix(self.attentionPrefix) &&
+                    (scope == nil || request.content.userInfo["scope"] as? String == scope)
+            }.map(\.identifier)
             center.removePendingNotificationRequests(withIdentifiers: selected)
         }
         center.getDeliveredNotifications { notifications in
-            let selected = identifiers ?? notifications.map(\.request.identifier).filter { $0.hasPrefix(self.attentionPrefix) }
+            let selected = identifiers ?? notifications.filter { notification in
+                notification.request.identifier.hasPrefix(self.attentionPrefix) &&
+                    (scope == nil || notification.request.content.userInfo["scope"] as? String == scope)
+            }.map(\.request.identifier)
             center.removeDeliveredNotifications(withIdentifiers: selected)
         }
     }
 
     private func clearAttentionBinding() {
+        let oldScope = attentionScope
         attentionReady = false
         queuedAttentionOpen = nil
         attentionScope = ""
         NSApp.dockTile.badgeLabel = nil
-        removeAttentionNotifications()
+        if !oldScope.isEmpty { removeAttentionNotifications(scope: oldScope) }
     }
 
     private func emitAttentionOpen(id: String, scope: String) {
