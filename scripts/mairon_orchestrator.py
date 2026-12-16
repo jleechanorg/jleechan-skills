@@ -171,16 +171,21 @@ def _task_process_supervisor(config_fd, task_lock_fd):
         }
 
     try:
-        sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    except BrokenPipeError:
-        pass
-
-    # The process group is ours: never kill it. A detached setsid descendant is
-    # outside this monitor's claim; ordinary child/grandchild processes stay here.
-    if process_group is not None:
-        while _task_process_group_exists(process_group):
-            time.sleep(0.025)
+        try:
+            sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        except BaseException:
+            try:
+                sys.stdout.close()
+            except (OSError, ValueError):
+                pass
+            raise
+    finally:
+        # The process group is ours: never kill it. A detached setsid descendant
+        # is outside this monitor's claim; ordinary descendants remain watched.
+        if process_group is not None:
+            while _task_process_group_exists(process_group):
+                time.sleep(0.025)
 
 
 def _decode_task_capture(value, *, text, encoding, errors):
@@ -258,7 +263,7 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
             supervisor.stdout.close()
         threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
     descendants_active = message.get("descendants_active", False)
-    timed_out = message.get("timed_out", False)
+    timed_out = message.get("timed_out")
     if "error" in message:
         if descendants_active:
             return _TaskCommandResult(None, descendants_active=True, timed_out=timed_out)
@@ -271,10 +276,20 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
             raise OSError(error["errno"], error.get("message", "task subprocess failed"))
         raise subprocess.SubprocessError(error.get("message", "task subprocess failed"))
     try:
-        if type(timed_out) is not bool or type(message.get("returncode")) is not int:
+        if (
+            type(timed_out) is not bool
+            or type(message.get("returncode")) is not int
+            or type(message.get("capture_output")) is not bool
+            or message["capture_output"] != config["capture_output"]
+        ):
             raise _TaskExecutionAmbiguous("task process supervisor result is incomplete")
-        if not all(key in message and (message[key] is None or isinstance(message[key], str)) for key in ("stdout", "stderr")):
+        if any(key not in message for key in ("stdout", "stderr")):
             raise _TaskExecutionAmbiguous("task process supervisor output is invalid")
+        if message["capture_output"]:
+            if not all(isinstance(message[key], str) for key in ("stdout", "stderr")):
+                raise _TaskExecutionAmbiguous("captured task output is missing")
+        elif message["stdout"] is not None or message["stderr"] is not None:
+            raise _TaskExecutionAmbiguous("uncaptured task output is unexpected")
         stdout = base64.b64decode(message["stdout"], validate=True) if message["stdout"] is not None else None
         stderr = base64.b64decode(message["stderr"], validate=True) if message["stderr"] is not None else None
         if timed_out and descendants_active:
