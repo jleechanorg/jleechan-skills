@@ -512,6 +512,7 @@ async def run_thread():
     base_ts = GOLDEN["items"][0]["ts"]
     pushed = asyncio.Queue()
     thread_requests = []
+    drain_cursors = set()
     media_requests = []
     sends = []
     violations = []
@@ -647,7 +648,7 @@ async def run_thread():
                         reset=True,
                     ))
                     return
-                if body.get("wait_ms") != 6000 and not (body.get("wait_ms") is None and body.get("after") in {"drain-1", "drain-2"}):
+                if body.get("wait_ms") != 6000 and not (body.get("wait_ms") is None and body.get("after") in drain_cursors):
                     violations.append("incremental thread poll did not long-poll")
                 if not receive_deltas:
                     await asyncio.sleep(0.25)
@@ -671,7 +672,10 @@ async def run_thread():
                         except Exception:
                             pass
                     elif waiter in done:
-                        await request.fulfill(json=waiter.result())
+                        response = waiter.result()
+                        if response.get("has_more") and response.get("next_after"):
+                            drain_cursors.add(response["next_after"])
+                        await request.fulfill(json=response)
                     else:
                         await request.fulfill(json=thread_page([], body["after"]))
                 except Exception:
@@ -736,7 +740,7 @@ async def run_thread():
         assert order == [item["guid"] for item in GOLDEN["items"]], order
 
         scroll = page.locator(".chat-thread__scroll")
-        await scroll.evaluate("node => { node.scrollTop = 0; }")
+        await quote.click()
         jump = page.get_by_test_id("thread-jump-latest")
         async def click_jump():
             active = list(active_poll_cancels)
@@ -770,21 +774,30 @@ async def run_thread():
             return node && node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
         }""")
 
+        await quote.click()
         await scroll.evaluate("node => { node.scrollTop = 0; }")
-        anchor_guid = await items.nth(1).get_attribute("data-guid")
+        anchor_guid = await items.first.get_attribute("data-guid")
         anchor = page.locator(f'[data-guid="{anchor_guid}"]')
         anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
         await page.get_by_test_id("thread-load-earlier").click()
         await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
         assert await items.count() == len(GOLDEN["items"]) + 99
         assert await items.first.get_attribute("data-guid") == "g-old-2"
-        assert abs((await anchor.evaluate("node => node.getBoundingClientRect().top")) - anchor_top) <= 2
+        anchor_after = await anchor.evaluate("node => node.getBoundingClientRect().top")
+        assert abs(anchor_after - anchor_top) <= 2, {
+            "guid": await anchor.get_attribute("data-guid"),
+            "before": anchor_top,
+            "after": anchor_after,
+            "scroll": await scroll.evaluate("node => [node.scrollTop,node.scrollHeight,node.clientHeight]"),
+            "first": await items.first.get_attribute("data-guid"),
+        }
         assert await page.get_by_test_id("thread-load-earlier").count() == 1
 
+        await quote.click()
         await scroll.evaluate("node => { node.scrollTop = 0; }")
         jump = page.get_by_test_id("thread-jump-latest")
         await jump.wait_for()
-        anchor_guid = await items.nth(1).get_attribute("data-guid")
+        anchor_guid = await items.first.get_attribute("data-guid")
         anchor = page.locator(f'[data-guid="{anchor_guid}"]')
         anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
         hold_latest_next = True
@@ -923,6 +936,9 @@ async def run_thread():
         afters = [request["after"] for request in thread_requests if "after" in request]
         assert "cross-cursor" in afters
         assert afters[-2:] == ["v3:42:0a1b", "v3:43:0a1b"], afters
+        drained_requests = [request for request in thread_requests if request.get("after") in drain_cursors]
+        assert drained_requests, (drain_cursors, afters)
+        assert all("wait_ms" not in request for request in drained_requests), drained_requests
 
         # Send, then thread delivers the turn row and its answer: one bubble per message.
         await page.locator("textarea.chat-composer__input").fill("Please summarize the thread")

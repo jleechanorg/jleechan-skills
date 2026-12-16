@@ -235,8 +235,8 @@ type ScrollHandle = {
 };
 const ScrollView = forwardRef<
   ScrollHandle,
-  Children & { contentContainerClassName?: string; onScroll?: React.UIEventHandler<HTMLDivElement>; onUserScrollIntent?: () => void }
->(({ children, className, contentContainerClassName, onScroll, onUserScrollIntent }, ref) => {
+  Children & { contentContainerClassName?: string; onScroll?: React.UIEventHandler<HTMLDivElement>; onUserScrollIntent?: () => void; onScrollPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void; onScrollPointerUp?: () => void }
+>(({ children, className, contentContainerClassName, onScroll, onUserScrollIntent, onScrollPointerDown, onScrollPointerUp }, ref) => {
   const node = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => ({
     getNode: () => node.current,
@@ -252,6 +252,9 @@ const ScrollView = forwardRef<
       className={className}
       onScroll={onScroll}
       onWheel={() => onUserScrollIntent?.()}
+      onPointerDown={onScrollPointerDown}
+      onPointerUp={onScrollPointerUp}
+      onPointerCancel={onScrollPointerUp}
       onKeyDown={(event) => {
         if (["ArrowUp", "PageUp", "Home", " "].includes(event.key)) onUserScrollIntent?.();
       }}
@@ -419,12 +422,15 @@ export default function Chat({ icon }: { icon: string }) {
   const forwardRequestRef = useRef<AbortController | null>(null);
   const earlierRequestRef = useRef<AbortController | null>(null);
   const followingThreadRef = useRef(true);
+  const pointerScrollingRef = useRef(false);
   const unseenThreadItemsRef = useRef(0);
   const threadIntentRef = useRef(0);
   const jumpRequestRef = useRef<AbortController | null>(null);
   const recoveryRequestRef = useRef<AbortController | null>(null);
   const jumpLockRef = useRef<{ promise: Promise<void>; finish: () => void } | null>(null);
   const pendingAnchorRef = useRef<ThreadAnchor[] | null>(null);
+  const pendingLatestScrollRef = useRef(false);
+  const pendingJumpFocusRef = useRef(false);
   const readingAnchorRef = useRef<ThreadAnchor[]>([]);
   const earlierButtonRef = useRef<HTMLButtonElement>(null);
   const jumpButtonRef = useRef<HTMLButtonElement>(null);
@@ -551,7 +557,7 @@ export default function Chat({ icon }: { icon: string }) {
       unseenThreadItemsRef.current = 0;
       setUnseenThreadItems(0);
       setThreadAnnouncement("Showing the latest messages.");
-    } else if (!atBottom && followingThreadRef.current) {
+    } else if (!atBottom && followingThreadRef.current && pointerScrollingRef.current) {
       enterThreadReading();
       readingAnchorRef.current = captureThreadAnchors(node);
     } else if (!atBottom) {
@@ -562,6 +568,14 @@ export default function Chat({ icon }: { icon: string }) {
     if (jumpRequestRef.current) invalidateJump();
     if (followingThreadRef.current) enterThreadReading();
   }, [enterThreadReading, invalidateJump]);
+  const onThreadPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const node = scrollRef.current?.getNode();
+    if (node && event.button === 0 && event.target === node) {
+      pointerScrollingRef.current = true;
+      if (jumpRequestRef.current) invalidateJump();
+    }
+  }, [invalidateJump]);
+  const onThreadPointerUp = useCallback(() => { pointerScrollingRef.current = false; }, []);
 
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
@@ -728,6 +742,7 @@ export default function Chat({ icon }: { icon: string }) {
       setThreadVerified(true);
     }
     if (mode !== "before") setThreadStale(parsed.stale);
+    if (mode === "newest" && replaceWindow && followingThreadRef.current) pendingLatestScrollRef.current = true;
     threadRef.current = next;
     setThread(next);
     const saved = saveThread(next);
@@ -765,9 +780,22 @@ export default function Chat({ icon }: { icon: string }) {
   }, [applyThread, setThreadRecoveryState]);
 
   useLayoutEffect(() => {
-    const anchor = pendingAnchorRef.current;
     const node = scrollRef.current?.getNode();
-    if (!anchor || !node) return;
+    if (!node) return;
+    if (pendingLatestScrollRef.current) {
+      node.scrollTop = node.scrollHeight;
+      pendingLatestScrollRef.current = false;
+      readingAnchorRef.current = [];
+      if (pendingJumpFocusRef.current) {
+        const active = document.activeElement;
+        if (active === document.body || active === jumpButtonRef.current) node.focus({ preventScroll: true });
+      }
+      pendingJumpFocusRef.current = false;
+      pendingAnchorRef.current = null;
+      return;
+    }
+    const anchor = pendingAnchorRef.current;
+    if (!anchor) return;
     restoreThreadAnchor(node, anchor);
     readingAnchorRef.current = anchor;
     pendingAnchorRef.current = null;
@@ -983,6 +1011,9 @@ export default function Chat({ icon }: { icon: string }) {
           return;
         }
         if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        followingThreadRef.current = true;
+        setThreadReading(false);
+        pendingJumpFocusRef.current = jumpHadFocus;
         const applied = applyThread(response, "newest", true);
         if (applied.saved) clearThreadInvalidation();
         recoveryEpochRef.current = null;
@@ -991,6 +1022,7 @@ export default function Chat({ icon }: { icon: string }) {
         appliedHead = true;
       } else if (page.reset || (currentEpoch !== null && page.epoch !== currentEpoch)) {
         beginThreadRecovery(page.epoch);
+        pendingJumpFocusRef.current = jumpHadFocus;
         const recovery = new AbortController();
         recoveryRequestRef.current = recovery;
         const recovered = await recoverCleanHead(recovery.signal, page.epoch);
@@ -1014,6 +1046,9 @@ export default function Chat({ icon }: { icon: string }) {
       }
       if (!appliedHead) {
         if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        followingThreadRef.current = true;
+        setThreadReading(false);
+        pendingJumpFocusRef.current = jumpHadFocus;
         const applied = applyThread(response, "newest", true);
         if (applied.saved) clearThreadInvalidation();
       }
@@ -1025,14 +1060,6 @@ export default function Chat({ icon }: { icon: string }) {
       unseenThreadItemsRef.current = 0;
       setUnseenThreadItems(0);
       setThreadAnnouncement("Showing the latest messages.");
-      requestAnimationFrame(() => {
-        if (intent !== threadIntentRef.current) return;
-        scrollRef.current?.scrollToEnd({ animated: false });
-        const active = document.activeElement;
-        if (jumpHadFocus && (active === document.body || active === jumpButtonRef.current)) {
-          scrollRef.current?.getNode()?.focus({ preventScroll: true });
-        }
-      });
     } catch {
       if (!request.signal.aborted && intent === threadIntentRef.current) setLatestError(true);
     } finally {
@@ -1638,6 +1665,8 @@ export default function Chat({ icon }: { icon: string }) {
           contentContainerClassName="chat-thread__content"
           onScroll={onThreadScroll}
           onUserScrollIntent={onThreadScrollIntent}
+          onScrollPointerDown={onThreadPointerDown}
+          onScrollPointerUp={onThreadPointerUp}
         >
           {visibleTurns.length === 0 && threadItems.length === 0 ? (
             <View className="chat-welcome">
