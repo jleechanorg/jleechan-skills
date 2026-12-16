@@ -98,9 +98,13 @@ CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-${CLAUDE_HOME:-$HOME/.claude}}"
 GEMINI_HOME="$HOME/.gemini"
 PI_HOME="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 # Do not use the general bootstrap to provision an isolated profile.
-python3 - "$CODEX_HOME" "$PI_HOME" <<'PYHOME' || exit 1
+python3 - "$CODEX_HOME" "$PI_HOME" "$CLAUDE_HOME" <<'PYHOME' || exit 1
 from pathlib import Path
 import sys
+if not all(Path(home).is_absolute() for home in sys.argv[1:]):
+    raise SystemExit("bootstrap requires absolute runtime homes")
+if Path(sys.argv[1]).resolve() == Path(sys.argv[2]).resolve():
+    raise SystemExit("Pi and Codex cannot share an AGENTS.md destination")
 if any(Path(home).resolve() in {Path.home().resolve(), (Path.home()/".codex/codexa").resolve()} for home in sys.argv[1:]):
     raise SystemExit("bootstrap: ERROR -- isolated profile selected")
 PYHOME
@@ -161,8 +165,34 @@ for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEM
     tmp.write_text(block.rstrip() + "\n")
 override = codex_home / "AGENTS.override.md"
 # The standalone bootstrap conservatively counts every local rule.
-claude_rules = (claude_home / "rules").rglob("*.md")
-gemini_rules = [p for p in (gemini_home / "config/rules").rglob("*") if p.suffix in {".md", ".mdc"}]
+import os
+def rule_files(directory, suffixes):
+    # Path.rglob can silently ignore directory access errors.
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return
+
+    def fail(error):
+        raise error
+
+    seen = set()
+    for root, children, files in os.walk(directory, onerror=fail, followlinks=True):
+        target = Path(root).resolve(strict=True)
+        if target in seen:
+            raise ValueError(f"duplicate rule directory or cycle: {root}")
+        seen.add(target)
+        children.sort()
+        for name in sorted(files):
+            path = Path(root) / name
+            if path.suffix in suffixes:
+                if not path.is_file():
+                    raise ValueError(f"invalid rule file: {path}")
+                yield path
+
+
+claude_rules = rule_files(claude_home / "rules", {".md"})
+gemini_rules = list(rule_files(gemini_home / "config/rules", {".md", ".mdc"}))
 if any(p.stat().st_size >= 24000 for p in gemini_rules):
     raise SystemExit("Gemini rule exceeds the byte budget")
 lines = [len(src.read_text().splitlines()) + len(text.splitlines()) - 1

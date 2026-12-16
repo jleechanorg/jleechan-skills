@@ -29,7 +29,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self._write(".codex/codexa/AGENTS.md", "diskm worktree-new, diskm scratch-new, SKILL.md\n")
         self._write(".gemini/GEMINI.md", self._synced(self.shared))
         self._write(".gemini/config/rules/runtime.md", "---\ntrigger: always_on\n---\nruntime\n")
-        self._write(".cursor/rules/shared.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
+        self._write(".cursor/rules/env-preferences.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
         self._write(".hermes/workspace/AGENTS.md", "shared source ~/.claude/SHARED.md\n")
         self._write(".hermes/workspace/SOUL.md", "~/.claude/SHARED.md\n")
         (self.home / ".hermes/SOUL.md").symlink_to("workspace/SOUL.md")
@@ -248,6 +248,34 @@ class EffectivePolicyReportTests(unittest.TestCase):
     def test_peer_must_report_success(self):
         report = POLICY.collect_report()
         self.assertTrue(POLICY.compare_reports(report, dict(report, ok=False)))
+
+    def test_unreadable_rules_never_pass_or_allow_projection_writes(self):
+        original = POLICY.CODEX_PATH.read_bytes()
+        self._write(".claude/SHARED.md", "updated\n")
+        with patch("os.scandir", side_effect=PermissionError("unreadable")):
+            with self.assertRaises(PermissionError):
+                POLICY.collect_report()
+            with self.assertRaises(PermissionError):
+                POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+
+    def test_rule_directory_loop_cannot_be_certified(self):
+        (POLICY.GEMINI_RULES_DIR / "loop").symlink_to(POLICY.GEMINI_RULES_DIR)
+        with self.assertRaises(ValueError):
+            POLICY.collect_report()
+
+    def test_legacy_policy_with_deeper_headings_cannot_replace_codexa(self):
+        old = (REPO_ROOT / "md_files/AGENTS.shared.md").read_text()
+        self._write(".codex/codexa/AGENTS.md", old.replace("## ", "### "))
+        self.assertFalse(POLICY.collect_report()["ok"])
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+
+    def test_cursor_pointer_must_be_in_active_owner(self):
+        self._write(".cursor/rules/env-preferences.mdc", "---\nalwaysApply: true\n---\n")
+        for name in ("other.md", "other.mdc"):
+            self._write(".cursor/rules/" + name, "---\nalwaysApply: true\n---\n~/.claude/SHARED.md")
+        self.assertFalse(POLICY.collect_report()["ok"])
 
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):

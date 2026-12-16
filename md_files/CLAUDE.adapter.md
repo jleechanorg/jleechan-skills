@@ -13,7 +13,7 @@ Confirm a delegated result against its own artifact before repeating its claim t
 
 Gemini Model Invariant: Never use Gemini 3.1 Pro (or older Gemini Pro models). When using the `agy` CLI, always pass `--model gemini-4-hydrogen-high` (or `gemini-4-hydrogen-medium` / `gemini-4-hydrogen`); when spawning subagents via `invoke_subagent` in Antigravity, always pass `Model: "flash"` (or `"flash_lite"`), never `Model: "inherit"`.
 
-Check available memory and CPU using the current platform’s tools before dispatch. Respect local resource limits.
+Check available memory and CPU using the current platform’s tools before dispatch. Respect local resource limits. Below 4 GB available or at critical pressure, inspect the largest processes and defer heavy work. Run long CLI jobs in the background with a timeout and captured output.
 
 ## User-facing language — Opus 5 calibration
 
@@ -49,7 +49,7 @@ These are voice rules and nothing more. They never license omitting a failing te
 
 ## Destructive-path guard for Claude
 
-Follow the destructive-path guard in the imported shared policy. Check configured local enforcement before relying on hooks.
+Follow the destructive-path guard in the imported shared policy. Honor every guard refusal. When the hook is unavailable or preparing a script, use the shared guard’s self-test. Verify the exact target and reject empty, computed or root destinations.
 
 
 ## Reply footer

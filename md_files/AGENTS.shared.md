@@ -29,7 +29,7 @@ User-only gates: merge approval (`MERGE APPROVED`/`merge approved` or obvious ty
 Use async handles while jobs run, do safe parallel work, yield foreground checks within cadence, background multi-minute CLI delegations with timeouts and captured logs, and never end a turn merely because an active job is still running.
 
 ## Credentials and environment
-Never read or edit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Use the project’s documented toolchain.
+Never read or edit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Never export OPENAI_API_KEY. Confirm authentication failures with a low-cost check before requesting login. Do not change shell wrappers unasked. Use the project’s documented toolchain.
 
 ## Workspace and method fidelity
 Follow requested workflows. Default to Rust for new tools unless the project or platform dictates otherwise. Use `diskm worktree-new <repo> <branch>` for worktrees and verify the returned checkout. Use `diskm scratch-new` for disposable work and finish each lease. Never remap TMPDIR. Report missing prerequisites before affected actions.

@@ -14,7 +14,7 @@ from pathlib import Path
 
 def runtime_home(key: str, default: Path) -> Path:
     value = os.environ.get(key)
-    return Path(value).expanduser() if value else default
+    return Path(value).expanduser().absolute() if value else default
 
 
 HOME = Path.home()
@@ -134,11 +134,34 @@ def _surface(name: str, files: list[tuple[Path, str]], configured: bool = True) 
             "within_budget": total < MAX_LINES}
 
 
+def rule_files(directory, suffixes):
+    # Path.rglob can silently ignore directory access errors.
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return
+
+    def fail(error):
+        raise error
+
+    seen = set()
+    for root, children, files in os.walk(directory, onerror=fail, followlinks=True):
+        target = Path(root).resolve(strict=True)
+        if target in seen:
+            raise ValueError(f"duplicate rule directory or cycle: {root}")
+        seen.add(target)
+        children.sort()
+        for name in sorted(files):
+            path = Path(root) / name
+            if path.suffix in suffixes:
+                if not path.is_file():
+                    raise ValueError(f"invalid rule file: {path}")
+                yield path
+
+
 def _always_on_markdown(directory: Path, key: str, value: str) -> list[tuple[Path, str]]:
     result = []
-    for path in sorted(directory.rglob("*")):
-        if path.suffix not in {".md", ".mdc"} or not path.is_file():
-            continue
+    for path in rule_files(directory, {".mdc"} if key == "alwaysApply" else {".md", ".mdc"}):
         text = path.read_bytes().decode("utf-8")
         if not text.startswith("---"):
             continue
@@ -211,7 +234,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         adapter = "".join(line for i, line in enumerate(claude.splitlines(keepends=True)) if i not in includes)
         layers = [(SHARED_PATH, shared), (CLAUDE_PATH, adapter)]
         # Count all user rules conservatively, including path-scoped rules.
-        for path in sorted((CLAUDE_PATH.parent / "rules").rglob("*.md")):
+        for path in rule_files(CLAUDE_PATH.parent / "rules", {".md"}):
             layers.append((path, path.read_text(encoding="utf-8")))
         for path, text in layers:
             if active_imports(text):
@@ -244,7 +267,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
         if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
                 or not all(token in codexa for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md"))
-                or any(line.startswith("## ") for line in codexa.splitlines())
+                or any(line.lstrip().startswith("##") for line in codexa.splitlines())
                 or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
                 or (shared and shared.strip() in codexa) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
             errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
@@ -281,7 +304,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true")
     if CURSOR_RULES_DIR.is_dir():
         surfaces.append(_surface("Cursor", cursor_files))
-        if not any(has_pointer(text) for _, text in cursor_files):
+        if not any(path == CURSOR_RULES_DIR / "env-preferences.mdc" and has_pointer(text) for path, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
 
     # Hermes startup reads AGENTS, SOUL, and USER; detailed common rules stay on demand.
@@ -352,7 +375,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         opencode_paths.append(local_agent)
     home_agent = HOME / "AGENTS.md"
     opencode_paths = list(dict.fromkeys(opencode_paths))
-    if any(p.exists() for p in configs) or local_agent.exists():
+    if any(p.exists() for p in configs) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir():
         if not local_agent.is_file():
             errors.append("OpenCode global AGENTS.md missing; Claude fallback requires review")
             if CLAUDE_PATH.is_file():
