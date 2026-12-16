@@ -400,3 +400,11 @@ claims using a temporary directory and stub transports. It never opens Slack,
 Messages, a live credential store, or a host connection. Advisory route loss cannot
 send, and an uncertain claim remains pinned across restart. This is not a real
 fallback route or proof that a Slack identity, channel or live relay is enabled.
+
+### Local fixture smoke test
+
+From the repository root, run `python3 scripts/mairon_headless.py --fixture-smoke`.
+It uses a disposable loopback listener and a fake engine to check health, send/status,
+duplicate and changed-payload handling, and restart without replay. It prints one JSON
+receipt, exits nonzero on failure, and does not contact a running Mairon service or use
+real credentials.

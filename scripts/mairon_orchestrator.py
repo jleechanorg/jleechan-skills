@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import fcntl
 import hashlib
 import hmac
 import json
@@ -190,6 +191,36 @@ def repository_identity(repo):
     return identity
 
 
+def prepare_ledger_directory(state_dir):
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if state_dir.is_symlink() or state_dir.stat().st_uid != os.getuid():
+        raise AdapterError("orchestrator state directory is unsafe")
+    os.chmod(state_dir, 0o700)
+
+
+def claim_listener_ledger(state_dir):
+    """Claim the state directory, not the HTTP port, for this process."""
+    prepare_ledger_directory(state_dir)
+    fd = os.open(state_dir / "listener.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
+            raise AdapterError("orchestrator ledger lock is unsafe")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise AdapterError("orchestrator ledger already owned by another process") from exc
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 class Ledger:
     """Owner-only turn and per-lane recent-thread storage."""
 
@@ -199,10 +230,7 @@ class Ledger:
         self.path = state_dir / "turns.json"
         self.lock = threading.RLock()
         self.scope = scope
-        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if state_dir.is_symlink() or state_dir.stat().st_uid != os.getuid():
-            raise AdapterError("orchestrator state directory is unsafe")
-        os.chmod(state_dir, 0o700)
+        prepare_ledger_directory(state_dir)
         self.data = self._load()
         if "scope" not in self.data:
             if self.data["turns"] or self.data["threads"] or self.data["unavailable"]:
@@ -385,6 +413,8 @@ class Orchestrator:
         dispatch=True,
         engine="codex",
         clock=time.time,
+        *,
+        claim_listener=False,
     ):
         if engine not in ENGINES:
             raise AdapterError("engine is invalid")
@@ -429,7 +459,13 @@ class Orchestrator:
         state_dir = self.state_file.parent / (
             "." + self.state_file.name + ".orchestrator"
         )
-        self.ledger = Ledger(state_dir, scope, clock)
+        self.listener_lock = claim_listener_ledger(state_dir) if claim_listener else None
+        try:
+            self.ledger = Ledger(state_dir, scope, clock)
+        except BaseException:
+            if self.listener_lock is not None:
+                os.close(self.listener_lock)
+            raise
         self.jobs = queue.Queue()
         self.dispatch = dispatch
         self.worker = None
@@ -1130,7 +1166,10 @@ def verify_pinned(repo, commit, verify, run=subprocess.run, timeout=600):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def create_handler(orchestrator):
+def create_handler(orchestrator, *, mode="managed"):
+    if mode not in ("managed", "fixture"):
+        raise ValueError("invalid orchestrator mode")
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironOrchestrator/1"
 
@@ -1162,6 +1201,18 @@ def create_handler(orchestrator):
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                if op == "health":
+                    lane = body.get("lane")
+                    if not isinstance(lane, str) or not LANE.fullmatch(lane):
+                        raise ValueError
+                    if lane != orchestrator.lane:
+                        return self.respond(409, {"error": "lane mismatch"})
+                    # Liveness is independent of the agent process and persisted latch.
+                    # No verified install manifest is available to this listener yet.
+                    return self.respond(200, {
+                        "ok": True, "lane": orchestrator.lane, "protocol_version": 1,
+                        "revision": "unknown", "mode": mode,
+                    })
                 if op == "ping":
                     if body.get("lane", orchestrator.lane) != orchestrator.lane:
                         return self.respond(409, {"error": "lane mismatch"})
@@ -1274,25 +1325,36 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    try:
-        orchestrator = Orchestrator(
+    def build_orchestrator():
+        return Orchestrator(
             args.state,
             args.lane,
             args.repo,
             args.codex or args.engine,
             dispatch=not args.clear_unavailable,
             engine=args.engine,
+            claim_listener=True,
         )
+
+    try:
         if args.clear_unavailable:
-            if not orchestrator.clear_unavailable(requeue=False):
-                parser.exit(
-                    1,
-                    "mairon_orchestrator: Codex login recheck failed; lane remains unavailable\n",
-                )
+            orchestrator = build_orchestrator()
+            try:
+                if not orchestrator.clear_unavailable(requeue=False):
+                    parser.exit(
+                        1,
+                        "mairon_orchestrator: Codex login recheck failed; lane remains unavailable\n",
+                    )
+            finally:
+                os.close(orchestrator.listener_lock)
             return 0
-        ThreadingHTTPServer(
-            ("127.0.0.1", args.port), create_handler(orchestrator)
-        ).serve_forever()
+        # Bind before dispatch so a failed bind cannot start recovery or workers.
+        with ThreadingHTTPServer(("127.0.0.1", args.port), BaseHTTPRequestHandler) as server:
+            orchestrator = build_orchestrator()
+            server.RequestHandlerClass = create_handler(orchestrator)
+            # Keep the non-inheritable lock FD until process exit. Daemon workers
+            # may still write after serve_forever stops, so do not unlock here.
+            server.serve_forever()
     except (OSError, AdapterError) as exc:
         parser.exit(1, f"mairon_orchestrator: {exc}\n")
 

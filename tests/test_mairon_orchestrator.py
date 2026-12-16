@@ -118,14 +118,11 @@ class OrchestratorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def post(self, body, token=TOKEN):
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
         request = urllib.request.Request(
-            self.url,
-            data=json.dumps(body).encode(),
-            headers={
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-            },
-            method="POST",
+            self.url, data=json.dumps(body).encode(), headers=headers, method="POST"
         )
         try:
             with urllib.request.urlopen(request, timeout=3) as response:
@@ -142,12 +139,108 @@ class OrchestratorTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"turn {identifier} did not reach {state}")
 
+    def test_listener_locks_ledger_across_ports_and_restart_does_not_replay(self):
+        calls = self.root / "engine-calls"
+        self.codex_path.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\nfrom pathlib import Path\n"
+            f"with Path({str(calls)!r}).open('a') as log: log.write('executed\\n')\n"
+            "Path(sys.argv[sys.argv.index('-o') + 1]).write_text('synthetic reply')\n"
+            f"print({json.dumps({'type': 'thread.started', 'thread_id': THREAD1})!r})\n"
+        )
+        script = Path(__file__).resolve().parents[1] / "scripts/mairon_orchestrator.py"
+        command = [sys.executable, str(script), "--state", str(self.state),
+                   "--lane", "mac", "--repo", str(self.repo),
+                   "--codex", str(self.codex_path)]
+        with ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.service)) as a:
+            with ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.service)) as b:
+                port1, port2 = a.server_port, b.server_port
+
+        def stop(proc):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            proc.stderr.close()
+
+        def start(port):
+            proc = subprocess.Popen(
+                [*command, "--port", str(port)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            self.addCleanup(stop, proc)
+            self.url = f"http://127.0.0.1:{port}/v1/chat"
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    self.fail(proc.stderr.read().decode())
+                try:
+                    if self.post({"op": "health", "lane": "mac"})[0] == 200:
+                        return proc
+                except (OSError, urllib.error.URLError):
+                    time.sleep(0.02)
+            self.fail("synthetic listener did not start")
+
+        request = {"op": "send", "lane": "mac", "id": ID1, "text": "synthetic"}
+        first = start(port1)
+        self.assertEqual(self.post(request)[0], 200)
+        self.assertEqual(self.wait_for_state(ID1, "replied")["reply"], "synthetic reply")
+        for flags in (["--port", str(port2)], ["--clear-unavailable"]):
+            with self.subTest(flags=flags):
+                refused = subprocess.run(
+                    [*command, *flags], capture_output=True, text=True, timeout=2,
+                )
+                self.assertEqual(refused.returncode, 1)
+                self.assertIn("ledger already owned", refused.stderr)
+        stop(first)
+
+        # Model an abrupt exit after the attempted bit was durably saved.
+        ledger_path = self.service.ledger.path
+        ledger = json.loads(ledger_path.read_text())
+        ledger["turns"][ID2] = {
+            "id": ID2, "lane": "mac", "text": "interrupted", "reply": None,
+            "state": "pending", "attempted": True,
+        }
+        ledger_path.write_text(json.dumps(ledger))
+
+        start(port2)
+        self.assertEqual(self.post(request)[1]["state"], "replied")
+        status = {"op": "status", "lane": "mac", "id": ID2}
+        self.assertEqual(self.post(status)[1]["state"], "uncertain")
+        self.assertEqual(
+            self.post({**request, "id": ID2, "text": "interrupted"})[1]["state"],
+            "uncertain",
+        )
+        self.assertEqual(calls.read_text().splitlines(), ["executed"])
+
     def exec_calls(self):
         return [
             (command, kwargs)
             for command, kwargs in self.fake.calls
             if len(command) > 2 and command[1] == "exec" and command[2] != "--help"
         ]
+
+    def test_health_requires_auth_and_exact_lane_without_engine_calls(self):
+        valid = {"op": "health", "lane": "mac"}
+        self.service.ledger.mark_unavailable("mac", "fixture limit", until=time.time() - 1)
+        before = self.service.ledger.path.read_bytes()
+        for token in (None, "incorrect"):
+            with self.subTest(auth="missing" if token is None else "invalid"):
+                self.assertEqual(self.post(valid, token)[0], 401)
+        for lane in ({}, {"lane": None}, {"lane": "bad lane"}, {"lane": []}):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.post({"op": "health", **lane})[0], 400)
+        self.assertEqual(self.post({"op": "health", "lane": "linux"})[0], 409)
+        self.assertEqual(
+            self.post({**valid, "revision": "caller-revision", "mode": "caller-mode"}),
+            (200, {"ok": True, "lane": "mac", "protocol_version": 1,
+                   "revision": "unknown", "mode": "managed"}),
+        )
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.service.ledger.path.read_bytes(), before)
 
     def test_ping_authenticates_and_checks_the_configured_codex_login(self):
         self.assertEqual(self.post({"op": "ping", "lane": "mac"}, "wrong")[0], 401)
