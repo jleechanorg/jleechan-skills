@@ -36,7 +36,8 @@ export class Attention {
   constructor(state = empty()) { this.state = state; }
 
   apply(input: { scope: string; stale?: boolean; replies?: Reply[]; decisionsSnapshot?: Decision[] }) {
-    if (input.scope !== this.state.scope) this.state = empty(input.scope);
+    // A stale snapshot cannot establish a new active scope.
+    if (!input.stale && input.scope !== this.state.scope) this.state = empty(input.scope);
     const state = this.state;
     const newReplies = new Set<string>();
     let newDecisions = 0;
