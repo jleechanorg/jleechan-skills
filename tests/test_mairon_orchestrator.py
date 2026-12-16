@@ -1032,6 +1032,39 @@ class AgentLoopTests(unittest.TestCase):
                 self.assertEqual(result["attempts"], 0)
         self.assertEqual(self.turns, [])
 
+    def test_failure_record_persistence_error_does_not_stop_next_task(self):
+        service = self.service()
+        lock_path = service.tasks.directory / (ID1 + ".lock")
+        real_open = os.open
+        save_event = service.tasks._event
+
+        def open_lock(path, flags, mode=0o777):
+            if Path(path) == lock_path:
+                raise OSError(errno.ENOSPC, "synthetic lock creation disk full")
+            return real_open(path, flags, mode)
+
+        def event_with_failed_save(record, kind, state=None, **fields):
+            if record["id"] == ID1 and kind == "failed":
+                raise OSError(errno.ENOSPC, "synthetic terminal record disk full")
+            return save_event(record, kind, state, **fields)
+
+        with (
+            patch.object(orchestrator_module.os, "open", side_effect=open_lock),
+            patch.object(service.tasks, "_event", side_effect=event_with_failed_save),
+        ):
+            service.tasks.submit(ID1, "linux", self.spec())
+            service.tasks.submit(ID2, "linux", self.spec())
+            later = self._wait_for_task_state(service, ID2)
+            failed = service.tasks.status(ID1)
+
+        self.assertEqual(later["state"], "succeeded")
+        self.assertTrue(later["result"]["passed"])
+        self.assertEqual(failed["state"], "accepted")
+        self.assertIsNone(failed["result"])
+        self.assertEqual(failed["attempts"], 0)
+        self.assertTrue(self.turns)
+        self.assertTrue(all(path.name == ID2 for path in self.turns))
+
     def _wait_for_task_state(self, service, identifier):
         deadline = time.monotonic() + 2
         value = service.tasks.status(identifier)

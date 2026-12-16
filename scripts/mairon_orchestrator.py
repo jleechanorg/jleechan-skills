@@ -1031,10 +1031,21 @@ class TaskRunner:
             try:
                 self._run(identifier)
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
-                record = self._load(identifier)
-                if record and record["state"] in ("accepted", "running"):
-                    record["result"] = {"passed": False, "error": type(exc).__name__}
-                    self._event(record, "failed", "failed", error=type(exc).__name__)
+                try:
+                    record = self._load(identifier)
+                    if record and record["state"] in ("accepted", "running"):
+                        record["result"] = {"passed": False, "error": type(exc).__name__}
+                        self._event(record, "failed", "failed", error=type(exc).__name__)
+                    elif record is None:
+                        logging.getLogger(__name__).error(
+                            "Task %s failed (%s); task record is unavailable",
+                            identifier, type(exc).__name__,
+                        )
+                except Exception as persist_exc:  # noqa: BLE001 - preserve the worker
+                    logging.getLogger(__name__).error(
+                        "Task %s failed (%s); could not persist failure status (%s)",
+                        identifier, type(exc).__name__, type(persist_exc).__name__,
+                    )
 
     def _git(self, *args, cwd, pass_fds=()):
         return subprocess.run(
