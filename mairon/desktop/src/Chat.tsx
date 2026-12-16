@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,13 +32,17 @@ import {
   LaneDraft,
   ReplyQuote,
   ThreadMode,
+  ThreadItem,
   ThreadState,
-  clearThread,
+  clearThreadInvalidation,
+  clearComposerLane,
   emptyThread,
   failedDeliveryState,
+  isVerifiedPairingChange,
   loadComposer,
   loadThread,
   loadTurns,
+  invalidateThreadCache,
   mergeThread,
   mergeTurn,
   parseThreadPage,
@@ -45,11 +50,16 @@ import {
   saveThread,
   saveTurns,
   threadList,
+  turnMatchesRevision,
+  turnsForRevision,
   uncoveredTurns,
   withoutTurn,
 } from "./chatState";
 import "./chat.css";
 import {AppConversation} from "./AppConversation";
+import type {AttentionUpdate, ChatAttentionContext} from "./attentionRuntime.ts";
+import type {Reply as AttentionReply} from "./attention.ts";
+import {attentionReceiptSignature, isSufficientlyVisible, readIntersectionThresholds} from "./attentionVisibility.ts";
 
 type Lane = {
   revision?: string;
@@ -75,11 +85,26 @@ type TurnResponse = {
   message_id?: string;
   reply_id?: string;
   reply_to?: ChatReplyTarget;
+  revision?: string;
 };
 type AttachmentInput = { kind: string; name: string; data: string };
 type DeliveryError = Error & { notSent?: boolean };
 type Upload = { file: File; preview?: string };
 type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
+type AttentionCallbacks = {
+  active?: boolean;
+  attentionRoute?: string;
+  onAttentionContext?: (context: ChatAttentionContext) => void;
+  onAttentionReplies?: (update: AttentionUpdate) => void;
+  onAttentionRouteConsumed?: () => void;
+};
+const validLaneRevision = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
+const attentionRouteFor = (lane: Lane) => lane.revision!;
+
+function threadItemKey(item: ThreadItem): string {
+  return item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid;
+}
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
 const ATTACHMENT_COUNT_LIMIT = 10;
@@ -117,6 +142,29 @@ function foreground(signal: AbortSignal): Promise<void> {
     document.addEventListener("visibilitychange", check);
     signal.addEventListener("abort", done, { once: true });
   });
+}
+
+type ThreadAnchor = { guid: string; offset: number };
+
+function captureThreadAnchors(node: HTMLDivElement): ThreadAnchor[] {
+  const top = node.getBoundingClientRect().top;
+  const bottom = top + node.clientHeight;
+  return [...node.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')]
+    .map((row) => ({ row, rect: row.getBoundingClientRect() }))
+    .filter(({ rect }) => rect.bottom > top && rect.top < bottom)
+    .map(({ row, rect }) => ({ guid: row.dataset.guid!, offset: rect.top - top }));
+}
+
+function restoreThreadAnchor(node: HTMLDivElement, anchors: ThreadAnchor[]): boolean {
+  const top = node.getBoundingClientRect().top;
+  for (const anchor of anchors) {
+    const row = node.querySelector<HTMLElement>(`[data-guid="${CSS.escape(anchor.guid)}"]`);
+    if (!row) continue;
+    const offset = row.getBoundingClientRect().top - top;
+    if (Math.abs(offset - anchor.offset) > 0.5) node.scrollTop += offset - anchor.offset;
+    return true;
+  }
+  return false;
 }
 
 type Children = {
@@ -199,13 +247,17 @@ function Image({
   );
 }
 
-type ScrollHandle = { scrollToEnd: (options?: { animated?: boolean }) => void };
+type ScrollHandle = {
+  scrollToEnd: (options?: { animated?: boolean }) => void;
+  getNode: () => HTMLDivElement | null;
+};
 const ScrollView = forwardRef<
   ScrollHandle,
-  Children & { contentContainerClassName?: string }
->(({ children, className, contentContainerClassName }, ref) => {
+  Children & { contentContainerClassName?: string; onScroll?: React.UIEventHandler<HTMLDivElement>; onUserScrollIntent?: () => void; onScrollPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void; onScrollPointerUp?: () => void }
+>(({ children, className, contentContainerClassName, onScroll, onUserScrollIntent, onScrollPointerDown, onScrollPointerUp }, ref) => {
   const node = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => ({
+    getNode: () => node.current,
     scrollToEnd: (options) =>
       node.current?.scrollTo({
         top: node.current.scrollHeight,
@@ -213,7 +265,19 @@ const ScrollView = forwardRef<
       }),
   }));
   return (
-    <div ref={node} className={className}>
+    <div
+      ref={node}
+      className={className}
+      onScroll={onScroll}
+      onWheel={() => onUserScrollIntent?.()}
+      onPointerDown={onScrollPointerDown}
+      onPointerUp={onScrollPointerUp}
+      onPointerCancel={onScrollPointerUp}
+      onKeyDown={(event) => {
+        if (["ArrowUp", "PageUp", "Home", " "].includes(event.key)) onUserScrollIntent?.();
+      }}
+      tabIndex={-1}
+    >
       <div className={contentContainerClassName}>{children}</div>
     </div>
   );
@@ -327,8 +391,10 @@ function formatTime(timestamp: number): string {
   }).format(timestamp);
 }
 
-export default function Chat({ icon }: { icon: string }) {
+export default function Chat({ icon, active = true, attentionRoute = "", onAttentionContext,
+  onAttentionReplies, onAttentionRouteConsumed }: {icon: string} & AttentionCallbacks) {
   const [lanes, setLanes] = useState<Lane[]>([]);
+  const lanesRef = useRef(lanes);
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [savedSelected, setSavedSelected] = useState(false);
   const [appRefresh, setAppRefresh] = useState(0);
@@ -343,7 +409,10 @@ export default function Chat({ icon }: { icon: string }) {
   const [quotes, setQuotes] = useState<Record<string, ReplyQuote | null>>(
     () => loadComposer(turns).quotes,
   );
+  const draftsRef = useRef(drafts);
+  const quotesRef = useRef(quotes);
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
+  const uploadsRef = useRef(uploads);
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
@@ -353,10 +422,59 @@ export default function Chat({ icon }: { icon: string }) {
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
+  const [threadVerified, setThreadVerified] = useState(false);
   const [threadSupported, setThreadSupported] = useState(true);
   const [threadStale, setThreadStale] = useState(false);
+  const [threadRetry, setThreadRetry] = useState(0);
+  const [threadRecovery, setThreadRecovery] = useState<"none" | "required" | "blocked">("none");
+  const [threadRecoveryWake, setThreadRecoveryWake] = useState(0);
+  const historicalThreadGUIDs = useRef(new Set<string>());
+  const attentionContextCallback = useRef(onAttentionContext);
+  const attentionRepliesCallback = useRef(onAttentionReplies);
+  const attentionRouteConsumed = useRef(onAttentionRouteConsumed);
+  const attentionReadReceipts = useRef(new Set<string>());
+  const pendingReceiptAttention = useRef<Array<{scope: string; reply: AttentionReply; suppressAlerts: boolean}>>([]);
+  const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === "visible");
+  const attentionActiveRef = useRef(active && documentVisible);
+  attentionActiveRef.current = active && documentVisible;
+  useEffect(() => {
+    const syncVisibility = () => setDocumentVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
+  useEffect(() => { attentionContextCallback.current = onAttentionContext; }, [onAttentionContext]);
+  useEffect(() => { attentionRepliesCallback.current = onAttentionReplies; }, [onAttentionReplies]);
+  useEffect(() => { attentionRouteConsumed.current = onAttentionRouteConsumed; }, [onAttentionRouteConsumed]);
+  const markVisibleAttentionReplies = useCallback((scope: string, replies: AttentionReply[]) => {
+    attentionRepliesCallback.current?.({scope, replies});
+  }, []);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const loadingEarlierRef = useRef(false);
+  const [earlierError, setEarlierError] = useState(false);
+  const [latestError, setLatestError] = useState(false);
+  const [loadingLatest, setLoadingLatest] = useState(false);
+  const [threadReading, setThreadReading] = useState(false);
+  const [unseenThreadItems, setUnseenThreadItems] = useState(0);
+  const [threadAnnouncement, setThreadAnnouncement] = useState("");
   const threadRef = useRef(thread);
+  const threadGenerationRef = useRef(0);
+  const threadRecoveryRef = useRef<"none" | "required" | "blocked">("none");
+  const recoveryEpochRef = useRef<string | null>(null);
+  const forwardRequestRef = useRef<AbortController | null>(null);
+  const earlierRequestRef = useRef<AbortController | null>(null);
+  const followingThreadRef = useRef(true);
+  const pointerScrollingRef = useRef(false);
+  const unseenThreadItemsRef = useRef(0);
+  const threadIntentRef = useRef(0);
+  const jumpRequestRef = useRef<AbortController | null>(null);
+  const recoveryRequestRef = useRef<AbortController | null>(null);
+  const jumpLockRef = useRef<{ promise: Promise<void>; finish: () => void } | null>(null);
+  const pendingAnchorRef = useRef<ThreadAnchor[] | null>(null);
+  const pendingLatestScrollRef = useRef(false);
+  const pendingJumpFocusRef = useRef(false);
+  const readingAnchorRef = useRef<ThreadAnchor[]>([]);
+  const earlierButtonRef = useRef<HTMLButtonElement>(null);
+  const jumpButtonRef = useRef<HTMLButtonElement>(null);
 
   // Every writer goes through commitTurns, so the ref is always the newest turns even
   // before React renders; a handler in the same task never builds on a stale copy.
@@ -375,24 +493,181 @@ export default function Chat({ icon }: { icon: string }) {
   const mountedRef = useRef(true);
   const scrollRef = useRef<ScrollHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-
   const lane = lanes.find((item) => item.id === selectedLane);
+  const revision = lane?.revision;
+  const legacyThreadScope = useRef("legacy-instinct:" + newId()).current;
+  const threadScope = revision ?? legacyThreadScope;
+  const attentionLanes = useMemo(
+    () => lanes.filter((item): item is Lane & {revision: string} => validLaneRevision(item.revision)),
+    [lanes],
+  );
+  const attentionRoutes = useMemo(() => [...new Set(attentionLanes.map(attentionRouteFor))].sort(), [attentionLanes]);
+  const attentionScope = attentionRoutes.length ? JSON.stringify(attentionRoutes) : "";
+  const attentionAvailable = relayReachable && !loadingLanes;
+
+  const invalidateJump = useCallback(() => {
+    threadIntentRef.current += 1;
+    jumpRequestRef.current?.abort();
+    jumpRequestRef.current = null;
+    setLoadingLatest(false);
+  }, []);
+  const invalidateThreadReads = useCallback(() => {
+    threadGenerationRef.current += 1;
+    invalidateJump();
+    forwardRequestRef.current?.abort();
+    earlierRequestRef.current?.abort();
+    recoveryRequestRef.current?.abort();
+    forwardRequestRef.current = null;
+    earlierRequestRef.current = null;
+    recoveryRequestRef.current = null;
+    jumpLockRef.current?.finish();
+    jumpLockRef.current = null;
+    pendingAnchorRef.current = null;
+    setLoadingEarlier(false);
+  }, [invalidateJump]);
+  const setThreadRecoveryState = useCallback((value: "none" | "required" | "blocked") => {
+    threadRecoveryRef.current = value;
+    setThreadRecovery(value);
+  }, []);
+
+  const beginThreadRecovery = useCallback((epoch: string | null, preserveTombstones = true, wakePoller = false, clearPairingComposer = false) => {
+    const retired = new Set(preserveTombstones ? [
+      ...(threadRef.current.retractedGUIDs ?? []),
+      ...Object.values(threadRef.current.items).filter((item) => item.retracted).map((item) => item.guid),
+    ] : []);
+    threadGenerationRef.current += 1;
+    threadIntentRef.current += 1;
+    earlierRequestRef.current?.abort();
+    earlierRequestRef.current = null;
+    loadingEarlierRef.current = false;
+    pendingAnchorRef.current = null;
+    const cleared: ThreadState = {
+      ...emptyThread(),
+      invalidated: true,
+      scope: threadScope,
+      epoch,
+      retractedGUIDs: [...retired],
+    };
+    const composer = clearPairingComposer
+      ? clearComposerLane({ drafts: draftsRef.current, quotes: quotesRef.current }, THREAD_LANE)
+      : { drafts: { ...draftsRef.current }, quotes: { ...quotesRef.current } };
+    const instinctDraft = composer.drafts[THREAD_LANE];
+    if (!clearPairingComposer && instinctDraft?.replyTo) {
+      composer.drafts[THREAD_LANE] = { ...instinctDraft, replyTo: { ...instinctDraft.replyTo, text: "Earlier message" } };
+    }
+    const instinctQuote = composer.quotes[THREAD_LANE];
+    if (!clearPairingComposer && instinctQuote) composer.quotes[THREAD_LANE] = { ...instinctQuote, text: "Earlier message" };
+    draftsRef.current = composer.drafts;
+    quotesRef.current = composer.quotes;
+    setDrafts(composer.drafts);
+    setQuotes(composer.quotes);
+    saveComposer(composer);
+    if (clearPairingComposer) {
+      for (const upload of uploadsRef.current[THREAD_LANE] ?? []) if (upload.preview) URL.revokeObjectURL(upload.preview);
+      setUploads((current) => ({ ...current, [THREAD_LANE]: [] }));
+    }
+    commitTurns((current) => {
+      const existing = current[THREAD_LANE];
+      if (!existing?.length) return current;
+      return {
+        ...current,
+        [THREAD_LANE]: existing.map((turn) => ({ ...turn, reply: null, media: [], replyText: undefined })),
+      };
+    });
+    invalidateThreadCache(cleared);
+    threadRef.current = cleared;
+    setThread(cleared);
+    saveThread(cleared);
+    setThreadVerified(false);
+    setThreadStale(true);
+    setLoadingEarlier(false);
+    setEarlierError(false);
+    setLoadingLatest(false);
+    followingThreadRef.current = true;
+    readingAnchorRef.current = [];
+    unseenThreadItemsRef.current = 0;
+    setThreadReading(false);
+    setUnseenThreadItems(0);
+    recoveryEpochRef.current = epoch;
+    setThreadRecoveryState("required");
+    if (wakePoller) setThreadRecoveryWake((value) => value + 1);
+  }, [commitTurns, setThreadRecoveryState, setThreadRecoveryWake, threadScope]);
+  const enterThreadReading = useCallback(() => {
+    invalidateJump();
+    if (!followingThreadRef.current) return;
+    followingThreadRef.current = false;
+    setThreadReading(true);
+    setThreadAnnouncement("Reading earlier messages.");
+  }, [invalidateJump]);
+  const onThreadScroll = useCallback(() => {
+    const node = scrollRef.current?.getNode();
+    if (!node || !threadVerified) return;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+    if (atBottom && !followingThreadRef.current) {
+      followingThreadRef.current = true;
+      readingAnchorRef.current = [];
+      setThreadReading(false);
+      unseenThreadItemsRef.current = 0;
+      setUnseenThreadItems(0);
+      setThreadAnnouncement("Showing the latest messages.");
+    } else if (!atBottom && followingThreadRef.current && pointerScrollingRef.current) {
+      enterThreadReading();
+      readingAnchorRef.current = captureThreadAnchors(node);
+    } else if (!atBottom) {
+      readingAnchorRef.current = captureThreadAnchors(node);
+    }
+  }, [enterThreadReading, threadVerified]);
+  const onThreadScrollIntent = useCallback(() => {
+    if (jumpRequestRef.current) invalidateJump();
+    if (followingThreadRef.current) enterThreadReading();
+  }, [enterThreadReading, invalidateJump]);
+  const onThreadPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const node = scrollRef.current?.getNode();
+    if (node && event.button === 0 && event.target === node) {
+      pointerScrollingRef.current = true;
+      if (jumpRequestRef.current) invalidateJump();
+    }
+  }, [invalidateJump]);
+  const onThreadPointerUp = useCallback(() => { pointerScrollingRef.current = false; }, []);
+
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
+  const receiptObserverVersion = attentionReceiptSignature(laneTurns);
   const threadMode = selectedLane === THREAD_LANE && threadSupported;
+  const pairingChangePending = threadMode && isVerifiedPairingChange(thread.scope, revision);
   const threadItems = useMemo(
-    () => (threadMode ? threadList(thread) : []),
-    [thread, threadMode],
+    () => (threadMode && threadVerified ? threadList(thread) : []),
+    [thread, threadMode, threadVerified],
   );
-  const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
+  const attentionThreadItems = useMemo(() => threadList(thread), [thread]);
+  const scopedLaneTurns = threadMode ? turnsForRevision(laneTurns, revision) : laneTurns;
+  const visibleTurns = threadMode
+    ? uncoveredTurns(scopedLaneTurns, thread)
+        .filter((turn) => threadVerified || turn.state !== "replied")
+        .map((turn) => threadVerified ? turn : { ...turn, reply: null, media: [], replyText: undefined })
+    : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
+    if (!active || !documentVisible || !followingThreadRef.current) return;
     scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
-  const text = drafts[selectedLane]?.text ?? "";
-  const quote = quotes[selectedLane] ?? null;
+  }, [active, documentVisible, selectedLane, lastReply, laneTurns.length, lastThreadGuid, threadVerified]);
+  useEffect(() => {
+    if (!threadMode) return;
+    const node = scrollRef.current?.getNode();
+    const content = node?.firstElementChild;
+    if (!node || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followingThreadRef.current) scrollRef.current?.scrollToEnd({ animated: false });
+      else restoreThreadAnchor(node, readingAnchorRef.current);
+    });
+    observer.observe(node);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [threadMode]);
+  const text = pairingChangePending ? "" : drafts[selectedLane]?.text ?? "";
+  const quote = pairingChangePending ? null : quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
   const hasUpload = laneUploads.length > 0;
   const messageText = text.trim();
@@ -431,7 +706,7 @@ export default function Chat({ icon }: { icon: string }) {
     : null;
   const canCompose = Boolean(messageText || hasUpload);
   const canSend =
-    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
+    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane) && !pairingChangePending;
   const queuedFiles = useRef(new Map<string, File[]>());
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
@@ -485,90 +760,430 @@ export default function Chat({ icon }: { icon: string }) {
   useEffect(() => {
     setComposerSaveFailed(!saveComposer({ drafts, quotes }));
   }, [drafts, quotes]);
+  useEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  useEffect(() => { quotesRef.current = quotes; }, [quotes]);
+  useEffect(() => { uploadsRef.current = uploads; }, [uploads]);
 
-  const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
-    const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
+  const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false, scrubOnlyStale = false) => {
+    const parsed = parseThreadPage(page, mode);
+    if (parsed.reset) {
+      attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
+      throw new Error("Thread reset recovery required before merge");
+    }
+    if (parsed.stale) attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
+    const priorItems = Object.values(threadRef.current.items);
+    const priorGUIDs = new Set(priorItems.map((item) => item.guid));
+    const priorKeys = new Set(priorItems.map(threadItemKey));
+    if (!parsed.stale && mode === "before") {
+      for (const item of parsed.items) if (!priorGUIDs.has(item.guid)) historicalThreadGUIDs.current.add(item.guid);
+    }
+    const arrivals = mode === "after" && !parsed.stale
+      ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid) && !priorKeys.has(threadItemKey(item))).length
+      : 0;
+    const previousEpoch = threadRef.current.epoch;
+    if (previousEpoch !== null && previousEpoch !== parsed.epoch && mode !== "newest") {
+      throw new Error("Thread reset recovery required before merge");
+    }
+    const replaceWindow = replace || mode === "newest";
+    const safePage = parsed.stale && scrubOnlyStale
+      ? { ...parsed, items: parsed.items.filter((item) => item.retracted) }
+      : parsed;
+    const next = {
+      ...mergeThread(threadRef.current, safePage, mode, { replace: replaceWindow, stale: parsed.stale }),
+      invalidated: parsed.stale ? threadRef.current.invalidated : undefined,
+      scope: threadScope,
+    };
+    if (replaceWindow) {
+      threadGenerationRef.current += 1;
+      earlierRequestRef.current?.abort();
+      earlierRequestRef.current = null;
+      setLoadingEarlier(false);
+      loadingEarlierRef.current = false;
+      pendingAnchorRef.current = null;
+    }
+    if (mode !== "before") {
+      setThreadVerified(true);
+    }
+    if (mode !== "before") setThreadStale(parsed.stale);
+    if (mode === "newest" && replaceWindow && followingThreadRef.current) pendingLatestScrollRef.current = true;
     threadRef.current = next;
     setThread(next);
-    saveThread(next);
-  }, []);
+    const saved = saveThread(next);
+    if (arrivals && !followingThreadRef.current) {
+      if (unseenThreadItemsRef.current === 0) setThreadAnnouncement("New messages are available.");
+      unseenThreadItemsRef.current += arrivals;
+      setUnseenThreadItems(unseenThreadItemsRef.current);
+    }
+    return { next, page: parsed, mode, saved, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
+  }, [attentionScope, threadScope]);
 
   useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen) return;
+    const callback = attentionRepliesCallback.current;
+    if (!callback || !attentionScope) return;
+    if (!attentionAvailable || threadStale || !threadVerified || threadRecovery !== "none" ||
+        selectedLane !== THREAD_LANE || savedOpen) {
+      callback({scope: attentionScope, stale: true});
+      return;
+    }
+    const instinct = lanes.find((item) => item.id === THREAD_LANE && validLaneRevision(item.revision));
+    if (!instinct) return;
+    const route = attentionRouteFor(instinct);
+    const visibleGUIDs = new Set<string>();
+    if (active && documentVisible && document.visibilityState === "visible") {
+      const root = scrollRef.current?.getNode() ?? null;
+      const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+      const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+      for (const node of document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')) {
+        const guid = node.dataset.guid;
+        if (guid && isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) visibleGUIDs.add(guid);
+      }
+    }
+    const replies = attentionThreadItems.filter((item) => !item.from_me).map((item) => ({
+      route,
+      guid: item.guid,
+      ...(item.turn?.answers ? {turn: item.turn.answers} : {}),
+      ...(historicalThreadGUIDs.current.has(item.guid) ? {historical: true} : {}),
+      ...(visibleGUIDs.has(item.guid) ? {read: true} : {}),
+      retracted: item.retracted,
+    }));
+    callback({scope: attentionScope, replies});
+    historicalThreadGUIDs.current.clear();
+  }, [active, documentVisible, attentionScope, attentionAvailable, attentionThreadItems, lanes, savedOpen,
+    selectedLane, threadRecovery, threadStale, threadVerified]);
+
+  const recoverCleanHead = useCallback(async (signal: AbortSignal, expectedEpoch: string | null) => {
+    try {
+      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, limit: 200 }, signal);
+      if (signal.aborted) return false;
+      const page = parseThreadPage(response, "newest");
+      if (page.reset || page.stale || (expectedEpoch !== null && page.epoch !== expectedEpoch)) {
+        setThreadRecoveryState("blocked");
+        setThreadStale(true);
+        return false;
+      }
+      const applied = applyThread(response, "newest", true);
+      if (applied.saved) clearThreadInvalidation();
+      recoveryEpochRef.current = null;
+      setThreadRecoveryState("none");
+      setThreadStale(false);
+      return true;
+    } catch {
+      if (!signal.aborted) {
+        setThreadRecoveryState("blocked");
+        setThreadStale(true);
+      }
+      return false;
+    }
+  }, [applyThread, setThreadRecoveryState]);
+
+  useLayoutEffect(() => {
+    const node = scrollRef.current?.getNode();
+    if (!node) return;
+    if (pendingLatestScrollRef.current) {
+      node.scrollTop = node.scrollHeight;
+      pendingLatestScrollRef.current = false;
+      readingAnchorRef.current = [];
+      if (pendingJumpFocusRef.current) {
+        const active = document.activeElement;
+        if (active === document.body || active === jumpButtonRef.current) node.focus({ preventScroll: true });
+      }
+      pendingJumpFocusRef.current = false;
+      pendingAnchorRef.current = null;
+      return;
+    }
+    const anchor = pendingAnchorRef.current;
+    if (!anchor) return;
+    restoreThreadAnchor(node, anchor);
+    readingAnchorRef.current = anchor;
+    pendingAnchorRef.current = null;
+  }, [threadItems]);
+
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen || loadingLanes || threadRecoveryRef.current === "blocked") return;
+    if (threadRef.current.scope !== threadScope) return;
+    if (threadRef.current.after === null && Object.keys(threadRef.current.items).length > 0 && threadRecoveryRef.current === "none") return;
     const controller = new AbortController();
     const { signal } = controller;
     const run = async () => {
       let delay = POLL_ERROR_MIN;
       let lastSync = Date.now();
-      let catchUp = false;
+      let draining = false;
       while (!signal.aborted) {
+        if (threadRecoveryRef.current === "blocked") break;
+        const jump = jumpLockRef.current;
+        if (jump) {
+          await jump.promise;
+          continue;
+        }
         if (document.hidden) {
           await foreground(signal);
-          catchUp = Date.now() - lastSync > THREAD_STALE_MS;
+          if (Date.now() - lastSync > THREAD_STALE_MS) draining = true;
           continue;
         }
         const cursor = threadRef.current.after;
-        const mode: ThreadMode = catchUp || !cursor ? "newest" : "after";
+        const mode: ThreadMode = cursor ? "after" : "newest";
+        const generation = threadGenerationRef.current;
+        const request = new AbortController();
+        forwardRequestRef.current = request;
+        const cancelRequest = () => request.abort();
+        signal.addEventListener("abort", cancelRequest, { once: true });
         try {
           const page = await chat<unknown>(
             {
               op: "thread",
               lane: THREAD_LANE,
-              limit: catchUp ? 200 : 100,
-              ...(mode === "after" ? { after: cursor, wait_ms: 6000 } : {}),
+              limit: mode === "after" && draining ? 200 : 100,
+              ...(mode === "after" ? { after: cursor, ...(!draining ? { wait_ms: 6000 } : {}) } : {}),
             },
-            signal,
+            request.signal,
           );
           if (signal.aborted) break;
-          applyThread(page, mode);
-          catchUp = false;
+          if (generation !== threadGenerationRef.current) continue;
+          const parsed = parseThreadPage(page, mode);
+          const expectedEpoch = threadRef.current.epoch;
+          if (threadRecoveryRef.current === "required") {
+            const expected = recoveryEpochRef.current;
+            if (parsed.reset || parsed.stale || (expected !== null && parsed.epoch !== expected)) {
+              setThreadRecoveryState("blocked");
+              setThreadStale(true);
+              break;
+            }
+            const applied = applyThread(page, "newest", true);
+            if (applied.saved) clearThreadInvalidation();
+            recoveryEpochRef.current = null;
+            setThreadRecoveryState("none");
+            setThreadStale(false);
+            draining = false;
+            lastSync = Date.now();
+            delay = POLL_ERROR_MIN;
+            continue;
+          }
+          if (parsed.reset || (mode !== "newest" && expectedEpoch !== null && parsed.epoch !== expectedEpoch)) {
+            beginThreadRecovery(parsed.epoch);
+            const recovered = await recoverCleanHead(signal, parsed.epoch);
+            if (!recovered) break;
+            draining = false;
+            lastSync = Date.now();
+            delay = POLL_ERROR_MIN;
+            continue;
+          }
+          if (mode === "newest" && parsed.stale) {
+            beginThreadRecovery(parsed.epoch);
+            setThreadRecoveryState("blocked");
+            setThreadStale(true);
+            break;
+          }
+          if (parsed.stale) {
+            applyThread(page, mode, false, true);
+            draining = false;
+            await pause(delay, signal);
+            delay = Math.min(POLL_MAX, delay * 2);
+            continue;
+          }
+          if (mode === "after" && parsed.has_more && parsed.next_after === cursor) throw new Error("Thread cursor did not advance");
+          const applied = applyThread(page, mode, mode === "newest", parsed.stale);
+          if (applied.epochChanged && mode !== "newest" && !applied.page.reset) {
+            draining = true;
+            continue;
+          }
+          if (applied.page.stale) {
+            draining = false;
+            await pause(delay, signal);
+            delay = Math.min(POLL_MAX, delay * 2);
+            continue;
+          }
+          draining = applied.mode === "after" && applied.page.has_more;
+          if (applied.mode === "newest" && applied.saved) clearThreadInvalidation();
           lastSync = Date.now();
           delay = POLL_ERROR_MIN;
           setThreadStale(false);
         } catch (error) {
           if (signal.aborted) break;
+          if (request.signal.aborted) continue;
+          if (generation !== threadGenerationRef.current) continue;
           const failure = error as { status?: number; body?: { error?: string } };
           if (failure.status === 400 && failure.body?.error === "invalid operation") {
             setThreadSupported(false);
             break;
           }
           setThreadStale(true);
+          if (mode === "newest") {
+            setThreadRecoveryState("blocked");
+            break;
+          }
+          draining = false;
           await pause(delay, signal);
           delay = Math.min(POLL_MAX, delay * 2);
+        } finally {
+          signal.removeEventListener("abort", cancelRequest);
+          if (forwardRequestRef.current === request) forwardRequestRef.current = null;
         }
       }
     };
     void run();
     return () => controller.abort();
-  }, [selectedLane, threadSupported, savedOpen, applyThread]);
+  }, [selectedLane, threadSupported, savedOpen, applyThread, beginThreadRecovery, recoverCleanHead, setThreadRecoveryState, loadingLanes, threadRetry, threadRecoveryWake, thread.scope, threadScope]);
 
   const loadEarlier = async () => {
     const cursor = threadRef.current.before;
-    if (!cursor || loadingEarlier) return;
+    if (!cursor || loadingEarlierRef.current) return;
+    const earlierHadFocus = document.activeElement === earlierButtonRef.current;
+    enterThreadReading();
+    const generation = threadGenerationRef.current;
+    const request = new AbortController();
+    earlierRequestRef.current = request;
+    loadingEarlierRef.current = true;
     setLoadingEarlier(true);
+    setEarlierError(false);
     try {
-      applyThread(
-        await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }),
-        "before",
-      );
+      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }, request.signal);
+      if (request.signal.aborted || generation !== threadGenerationRef.current || threadRef.current.before !== cursor) return;
+      const parsed = parseThreadPage(response, "before");
+      if (parsed.reset || (threadRef.current.epoch !== null && parsed.epoch !== threadRef.current.epoch)) {
+        beginThreadRecovery(parsed.epoch);
+        return;
+      }
+      if (parsed.stale) {
+        applyThread(response, "before", false, true);
+        setEarlierError(true);
+        return;
+      }
+      if (parsed.has_earlier && parsed.prev_before === cursor) throw new Error("Earlier cursor did not advance");
+      const node = scrollRef.current?.getNode();
+      if (node) pendingAnchorRef.current = captureThreadAnchors(node);
+      const { page } = applyThread(response, "before");
+      if (!page.has_earlier && earlierHadFocus) requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active === document.body || active === earlierButtonRef.current) {
+          scrollRef.current?.getNode()?.focus({ preventScroll: true });
+        }
+      });
     } catch {
-      setThreadStale(true);
+      pendingAnchorRef.current = null;
+      attentionRepliesCallback.current?.({scope: attentionScope, stale: true});
+      if (generation === threadGenerationRef.current && !request.signal.aborted) setEarlierError(true);
     } finally {
-      setLoadingEarlier(false);
+      if (earlierRequestRef.current === request) earlierRequestRef.current = null;
+      if (generation === threadGenerationRef.current) {
+        loadingEarlierRef.current = false;
+        setLoadingEarlier(false);
+      }
     }
   };
 
-  const revision = lane?.revision;
-  const revisionRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !revision) return;
-    if (revisionRef.current && revisionRef.current !== revision) {
-      clearThread();
-      threadRef.current = emptyThread();
-      setThread(threadRef.current);
+  const jumpToLatest = async () => {
+    const jumpHadFocus = document.activeElement === jumpButtonRef.current;
+    const intent = ++threadIntentRef.current;
+    jumpRequestRef.current?.abort();
+    jumpLockRef.current?.finish();
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => { finish = resolve; });
+    const lock = { promise, finish };
+    jumpLockRef.current = lock;
+    threadGenerationRef.current += 1;
+    earlierRequestRef.current?.abort();
+    earlierRequestRef.current = null;
+    setLoadingEarlier(false);
+    loadingEarlierRef.current = false;
+    pendingAnchorRef.current = null;
+    forwardRequestRef.current?.abort();
+    const request = new AbortController();
+    jumpRequestRef.current = request;
+    setLatestError(false);
+    setLoadingLatest(true);
+    try {
+      const response = await chat<unknown>(
+        { op: "thread", lane: THREAD_LANE, limit: 200 },
+        request.signal,
+      );
+      const page = parseThreadPage(response, "newest");
+      const currentEpoch = threadRef.current.epoch;
+      const recovering = threadRecoveryRef.current !== "none" || !threadVerified;
+      let appliedHead = false;
+      if (recovering) {
+        const expected = recoveryEpochRef.current;
+        if (page.reset || page.stale || (expected !== null && page.epoch !== expected)) {
+          setThreadRecoveryState("blocked");
+          setThreadStale(true);
+          setLatestError(true);
+          return;
+        }
+        if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        followingThreadRef.current = true;
+        setThreadReading(false);
+        pendingJumpFocusRef.current = jumpHadFocus;
+        const applied = applyThread(response, "newest", true);
+        if (applied.saved) clearThreadInvalidation();
+        recoveryEpochRef.current = null;
+        setThreadRecoveryState("none");
+        setThreadRecoveryWake((value) => value + 1);
+        appliedHead = true;
+      } else if (page.reset || (currentEpoch !== null && page.epoch !== currentEpoch)) {
+        beginThreadRecovery(page.epoch);
+        pendingJumpFocusRef.current = jumpHadFocus;
+        const recovery = new AbortController();
+        recoveryRequestRef.current = recovery;
+        const recovered = await recoverCleanHead(recovery.signal, page.epoch);
+        if (recoveryRequestRef.current === recovery) recoveryRequestRef.current = null;
+        if (recovered) {
+          setLatestError(false);
+          followingThreadRef.current = true;
+          readingAnchorRef.current = [];
+          setThreadReading(false);
+          setThreadAnnouncement("Showing the latest messages.");
+        } else {
+          setLatestError(true);
+        }
+        return;
+      }
+      if (page.stale) {
+        applyThread(response, "after", false, true);
+        setThreadStale(true);
+        setLatestError(true);
+        return;
+      }
+      if (!appliedHead) {
+        if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        followingThreadRef.current = true;
+        setThreadReading(false);
+        pendingJumpFocusRef.current = jumpHadFocus;
+        const applied = applyThread(response, "newest", true);
+        if (applied.saved) clearThreadInvalidation();
+      }
+      setThreadStale(false);
+      setLatestError(false);
+      followingThreadRef.current = true;
+      readingAnchorRef.current = [];
+      setThreadReading(false);
+      unseenThreadItemsRef.current = 0;
+      setUnseenThreadItems(0);
+      setThreadAnnouncement("Showing the latest messages.");
+    } catch {
+      if (!request.signal.aborted && intent === threadIntentRef.current) setLatestError(true);
+    } finally {
+      if (jumpRequestRef.current === request) jumpRequestRef.current = null;
+      if (jumpLockRef.current === lock) jumpLockRef.current = null;
+      finish();
+      if (intent === threadIntentRef.current) setLoadingLatest(false);
     }
-    revisionRef.current = revision;
-  }, [selectedLane, revision]);
+  };
+
+  useEffect(() => {
+    if (selectedLane !== THREAD_LANE || loadingLanes) return;
+    if (threadRef.current.scope !== threadScope) {
+      beginThreadRecovery(null, false, true, isVerifiedPairingChange(threadRef.current.scope, revision));
+    } else if (threadRef.current.invalidated) {
+      beginThreadRecovery(threadRef.current.epoch, true, true);
+    } else if (threadRef.current.after === null && Object.keys(threadRef.current.items).length > 0) {
+      beginThreadRecovery(null, true, true);
+    } else {
+      setThreadVerified(threadRef.current.after !== null || (
+        Object.keys(threadRef.current.items).length === 0 && threadRecoveryRef.current === "none"
+      ));
+    }
+  }, [selectedLane, threadScope, revision, loadingLanes, beginThreadRecovery]);
+
+  useEffect(() => { historicalThreadGUIDs.current.clear(); }, [threadScope]);
 
   const refreshLanes = useCallback(async () => {
     const read = ++laneRead.current;
@@ -576,9 +1191,11 @@ export default function Chat({ icon }: { icon: string }) {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      lanesRef.current = result.lanes;
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
+      if (!document.hidden) setAppRefresh((value) => value + 1);
     } catch {
       if (read !== laneRead.current) return;
       setRelayReachable(false);
@@ -593,6 +1210,19 @@ export default function Chat({ icon }: { icon: string }) {
     const interval = window.setInterval(() => { void refreshLanes(); }, 15000);
     return () => { ++laneRead.current; window.clearInterval(interval); };
   }, [refreshLanes]);
+
+  useEffect(() => {
+    attentionContextCallback.current?.({scope: attentionScope, available: attentionAvailable, routes: attentionRoutes});
+  }, [attentionScope, attentionAvailable, attentionRoutes]);
+
+  useEffect(() => {
+    if (!attentionRoute || loadingLanes || !relayReachable) return;
+    const destination = lanes.find((item) => item.revision === attentionRoute);
+    if (!destination || !attentionRoutes.includes(attentionRoute)) return;
+    setSelectedLane(destination.id);
+    setSavedSelected(false);
+    attentionRouteConsumed.current?.();
+  }, [attentionRoute, attentionRoutes, lanes, loadingLanes, relayReachable]);
 
   const updateTurn = useCallback(
     (laneId: string, id: string, change: Partial<ChatTurn>) => {
@@ -615,9 +1245,51 @@ export default function Chat({ icon }: { icon: string }) {
       if (typeof result.message_id === "string") change.messageId = result.message_id;
       if (typeof result.reply_id === "string") change.replyId = result.reply_id;
       updateTurn(laneId, id, change);
+      const destination = lanes.find((item) => item.id === laneId);
+      const turn = turnsRef.current[laneId]?.find((item) => item.id === id);
+      if (result.state === "replied" && result.reply?.trim() && destination &&
+          validLaneRevision(destination.revision) && turn?.revision === destination.revision &&
+          (!result.revision || result.revision === destination.revision)) {
+        pendingReceiptAttention.current.push({
+          scope: attentionScope,
+          reply: {route: attentionRouteFor(destination), turn: id},
+          suppressAlerts: laneId === THREAD_LANE && !threadVerified,
+        });
+      }
     },
-    [updateTurn],
+    [updateTurn, lanes, attentionScope, threadVerified],
   );
+
+  useLayoutEffect(() => {
+    const pending = pendingReceiptAttention.current.splice(0);
+    if (!pending.length) return;
+    const selectedRoute = lanes.find((item) => item.id === selectedLane)?.revision;
+    if (active && documentVisible && document.visibilityState === "visible" && followingThreadRef.current &&
+        pending.some(({reply}) => reply.route === selectedRoute)) {
+      scrollRef.current?.scrollToEnd({animated: false});
+    }
+    const root = scrollRef.current?.getNode() ?? null;
+    const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const visible = new Set<string>();
+    if (active && documentVisible && document.visibilityState === "visible") {
+      for (const node of document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]')) {
+        const route = node.dataset.attentionRoute;
+        const turn = node.dataset.attentionTurn;
+        if (route && turn && isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) {
+          visible.add(route + ":" + turn);
+        }
+      }
+    }
+    for (const event of pending) {
+      const key = event.reply.route + ":" + event.reply.turn;
+      attentionRepliesCallback.current?.({
+        scope: event.scope,
+        replies: [visible.has(key) ? {...event.reply, read: true} : event.reply],
+        suppressAlerts: event.suppressAlerts,
+      });
+    }
+  }, [turns, active, documentVisible, attentionScope, lanes, selectedLane]);
 
   useEffect(() => {
     let stopped = false;
@@ -733,6 +1405,12 @@ export default function Chat({ icon }: { icon: string }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      threadGenerationRef.current += 1;
+      forwardRequestRef.current?.abort();
+      jumpRequestRef.current?.abort();
+      recoveryRequestRef.current?.abort();
+      jumpLockRef.current?.finish();
+      jumpLockRef.current = null;
       objectUrlsRef.current.forEach(URL.revokeObjectURL);
       objectUrlsRef.current.clear();
     };
@@ -813,6 +1491,13 @@ export default function Chat({ icon }: { icon: string }) {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
     const destination = lanes.find((item) => item.id === laneId);
+    if (laneId === THREAD_LANE && (!destination || !turnMatchesRevision(turn, destination.revision))) {
+      updateTurn(laneId, id, {
+        state: "not_sent",
+        error: "The destination changed. Nothing was sent.",
+      });
+      return;
+    }
     if (
       turn.replyTo &&
       (!destination ||
@@ -862,6 +1547,14 @@ export default function Chat({ icon }: { icon: string }) {
         })),
       );
       attachmentCount = attachments.length;
+      const currentDestination = lanesRef.current.find((item) => item.id === laneId);
+      if (laneId === THREAD_LANE && (!currentDestination || !turnMatchesRevision(turn, currentDestination.revision))) {
+        updateTurn(laneId, id, {
+          state: "not_sent",
+          error: "The destination changed. Nothing was sent.",
+        });
+        return;
+      }
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
@@ -908,7 +1601,12 @@ export default function Chat({ icon }: { icon: string }) {
     }
   };
   const send = async () => {
-    if (!lane || !canCompose) return;
+    if (!lane || !canCompose || pairingChangePending) return;
+    const currentLane = lanesRef.current.find((item) => item.id === lane.id);
+    if (lane.id === THREAD_LANE && (!currentLane || currentLane.revision !== lane.revision)) {
+      setSendError("The destination changed. Refresh this conversation before sending.");
+      return;
+    }
     if (!lane.attachments && hasUpload) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
       return;
@@ -1000,6 +1698,35 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
 
+  useEffect(() => { attentionReadReceipts.current.clear(); }, [attentionScope]);
+  useEffect(() => {
+    if (!active || !documentVisible || !attentionAvailable || !attentionScope || document.visibilityState !== "visible" ||
+        typeof IntersectionObserver === "undefined") return;
+    const scrollRoot = scrollRef.current?.getNode() ?? null;
+    const nodes = [...document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]')];
+    const container = scrollRoot?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const thresholds = readIntersectionThresholds(nodes.map((node) => node.getBoundingClientRect()), container, viewport);
+    const observer = new IntersectionObserver((entries) => {
+      if (!attentionActiveRef.current || document.visibilityState !== "visible") return;
+      const replies: AttentionReply[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !entry.target.isConnected) continue;
+        const node = entry.target as HTMLElement;
+        const currentContainer = scrollRoot?.getBoundingClientRect() ?? container;
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), currentContainer, viewport)) continue;
+        const route = node.dataset.attentionRoute;
+        const turn = node.dataset.attentionTurn;
+        if (!route || !turn || !attentionRoutes.includes(route) || attentionReadReceipts.current.has(route + ":" + turn)) continue;
+        attentionReadReceipts.current.add(route + ":" + turn);
+        replies.push({route, turn, ...(node.dataset.attentionGuid ? {guid: node.dataset.attentionGuid} : {}), read: true});
+      }
+      if (replies.length) attentionRepliesCallback.current?.({scope: attentionScope, replies});
+    }, {root: scrollRoot, threshold: thresholds});
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [active, documentVisible, attentionAvailable, attentionRoutes, attentionScope, receiptObserverVersion, selectedLane]);
+
   return (
     <View className="mairon-chat">
       <View className="chat-topbar">
@@ -1020,7 +1747,7 @@ export default function Chat({ icon }: { icon: string }) {
           <Pressable
             className="chat-icon-button"
             accessibilityLabel="Refresh destinations"
-            onPress={() => { setAppRefresh(value => value + 1); void refreshLanes(); }}
+              onPress={() => void refreshLanes()}
           >
             <RefreshCw size={17} />
           </Pressable>
@@ -1038,6 +1765,7 @@ export default function Chat({ icon }: { icon: string }) {
               (selectedLane === item.id ? "chat-lane--selected" : "")
             }
             onPress={() => {
+              if (selectedLane === THREAD_LANE && item.id !== THREAD_LANE) invalidateThreadReads();
               setSelectedLane(item.id);
               setSendError("");
               setAttachmentNotice("");
@@ -1085,8 +1813,8 @@ export default function Chat({ icon }: { icon: string }) {
         )}
       </View>
       {selectedLane === "instinct" && savedLane && <div className="app-history__switch" aria-label="Conversation view">
-        <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
-        <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
+        <button type="button" aria-pressed={!savedSelected} onClick={() => { if (savedSelected) invalidateThreadReads(); setSavedSelected(false); }}>Messages</button>
+        <button type="button" aria-pressed={savedSelected} onClick={() => { if (!savedSelected) invalidateThreadReads(); setSavedSelected(true); }}>Mairon</button>
       </div>}
       {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
       {!savedOpen && <><View className="chat-thread">
@@ -1105,10 +1833,25 @@ export default function Chat({ icon }: { icon: string }) {
         {threadMode && threadStale && (
           <View className="chat-banner chat-banner--notice" role="status">
             <Text>
-              {thread.syncedAt
-                ? "Showing the saved conversation as of " + formatTime(thread.syncedAt) + "."
+              {threadRecovery === "required"
+                ? "Refreshing the conversation…"
+                : threadVerified && thread.syncedAt
+                ? "The conversation could not be fully synchronized. Last complete check at " + formatTime(thread.syncedAt) + "."
                 : "The conversation could not be loaded."}
             </Text>
+            {threadRecovery !== "required" && (
+              <Pressable className="chat-banner__action" onPress={() => {
+                if (threadRecovery === "blocked") void jumpToLatest();
+                else setThreadRetry((attempt) => attempt + 1);
+              }}>
+                <Text>{threadRecovery === "blocked" ? "Retry latest" : "Retry sync"}</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+        {threadMode && threadAnnouncement && (
+          <View className="chat-thread__announcement" role="status" aria-live="polite">
+            <Text>{threadAnnouncement}</Text>
           </View>
         )}
         {sendError && (
@@ -1126,6 +1869,10 @@ export default function Chat({ icon }: { icon: string }) {
           ref={scrollRef}
           className="chat-thread__scroll"
           contentContainerClassName="chat-thread__content"
+          onScroll={onThreadScroll}
+          onUserScrollIntent={onThreadScrollIntent}
+          onScrollPointerDown={onThreadPointerDown}
+          onScrollPointerUp={onThreadPointerUp}
         >
           {visibleTurns.length === 0 && threadItems.length === 0 ? (
             <View className="chat-welcome">
@@ -1156,21 +1903,35 @@ export default function Chat({ icon }: { icon: string }) {
           ) : (
             <View className="chat-messages">
               {threadMode && thread.hasEarlier && (
-                <Pressable
+                <button
+                  ref={earlierButtonRef}
+                  type="button"
                   className="chat-thread__earlier"
                   data-testid="thread-load-earlier"
                   disabled={loadingEarlier}
-                  onPress={() => void loadEarlier()}
+                  onClick={() => void loadEarlier()}
                 >
-                  <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
-                </Pressable>
+                  {loadingEarlier ? "Loading…" : earlierError ? "Retry earlier" : "Load earlier messages"}
+                </button>
+              )}
+              {threadMode && !thread.hasEarlier && threadItems.length > 0 && (
+                <View className="chat-thread__beginning" role="status">
+                  <Text>Beginning of available history</Text>
+                </View>
               )}
               {threadMode && (
                 <ThreadMessages
+                  key={revision ?? "legacy"}
                   items={threadItems}
                   retractedGUIDs={thread.retractedGUIDs}
                   lane={THREAD_LANE}
                   laneName={lane?.name ?? "Instinct"}
+                  onNavigate={enterThreadReading}
+                  attentionRoute={validLaneRevision(revision) ? revision : undefined}
+                  attentionScope={attentionScope}
+                  attentionActive={active && documentVisible && threadVerified &&
+                    selectedLane === THREAD_LANE && !savedOpen && !threadStale && threadRecovery === "none"}
+                  onVisibleReplies={markVisibleAttentionReplies}
                 />
               )}
               {visibleTurns.map((turn) => (
@@ -1225,6 +1986,9 @@ export default function Chat({ icon }: { icon: string }) {
                     </View>
                   )}
                   {turn.state === "replied" && turn.reply && (
+                    <div data-attention-receipt="true"
+                      data-attention-route={validLaneRevision(lane?.revision) && turn.revision === lane.revision ? lane.revision : undefined}
+                      data-attention-turn={turn.id} data-attention-guid={turn.replyId || undefined}>
                     <View className="chat-message chat-message--incoming">
                       <View className="chat-message__sender">
                         <View className="chat-avatar">
@@ -1352,6 +2116,7 @@ export default function Chat({ icon }: { icon: string }) {
                         )}
                       </View>
                     </View>
+                    </div>
                   )}
                   {turn.state === "queued" && (
                     <div className="chat-delivery-note">
@@ -1388,6 +2153,14 @@ export default function Chat({ icon }: { icon: string }) {
             </View>
           )}
         </ScrollView>
+        {threadMode && threadReading && (
+          <div className="chat-thread__latest" role="group" aria-label="Latest messages">
+            {latestError && <span role="status">Latest messages could not be loaded.</span>}
+            <button ref={jumpButtonRef} type="button" data-testid="thread-jump-latest" onClick={() => void jumpToLatest()} disabled={loadingLatest}>
+              {loadingLatest ? "Loading latest…" : latestError ? "Retry latest" : unseenThreadItems > 0 ? "New messages · Jump to latest" : "Jump to latest"}
+            </button>
+          </div>
+        )}
       </View>
       <View className="chat-composer">
         {composerSaveFailed && (
@@ -1401,7 +2174,7 @@ export default function Chat({ icon }: { icon: string }) {
             <View className="chat-quote__copy">
               <Text className="chat-quote__label">Replying to</Text>
               <Text className="chat-quote__text" numberOfLines={2}>
-                {quote.text}
+                {threadMode && !threadVerified ? "Earlier message" : quote.text}
               </Text>
             </View>
             <Pressable

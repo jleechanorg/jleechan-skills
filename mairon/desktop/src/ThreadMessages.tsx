@@ -1,9 +1,11 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
 import { reactionChips } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
+import type { Reply as AttentionReply } from "./attention";
+import {isSufficientlyVisible, readIntersectionThresholds} from "./attentionVisibility.ts";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -114,16 +116,67 @@ export function ThreadMessages({
   retractedGUIDs,
   lane,
   laneName,
+  onNavigate,
+  attentionRoute,
+  attentionScope,
+  attentionActive = false,
+  onVisibleReplies,
 }: {
   items: ThreadItem[];
   retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
+  onNavigate?: () => void;
+  attentionRoute?: string;
+  attentionScope?: string;
+  attentionActive?: boolean;
+  onVisibleReplies?: (scope: string, replies: AttentionReply[]) => void;
 }) {
-  const jump = (guid: string) =>
-    document
-      .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
-      ?.scrollIntoView({ block: "center" });
+  const replyByGUID = useRef(new Map(items.map((item) => [item.guid, item])));
+  const retractedNow = useRef(new Set(retractedGUIDs));
+  const callback = useRef(onVisibleReplies);
+  const attentionContext = useRef({route: attentionRoute, scope: attentionScope, active: attentionActive});
+  callback.current = onVisibleReplies;
+  attentionContext.current = {route: attentionRoute, scope: attentionScope, active: attentionActive};
+  replyByGUID.current = new Map(items.map((item) => [item.guid, item]));
+  retractedNow.current = new Set(retractedGUIDs);
+  useEffect(() => {
+    if (!attentionActive || !attentionRoute || !attentionScope || !callback.current ||
+        document.visibilityState !== "visible" || typeof IntersectionObserver === "undefined") return;
+    const reported = new Set<string>();
+    const first = document.querySelector<HTMLElement>('[data-testid="thread-item"][data-guid]');
+    const root = first?.closest<HTMLElement>(".chat-thread__scroll") ?? null;
+    const nodes = [...document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')];
+    const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const thresholds = readIntersectionThresholds(nodes.map((node) => node.getBoundingClientRect()), container, viewport);
+    const observer = new IntersectionObserver((entries) => {
+      const current = attentionContext.current;
+      if (!current.active || current.route !== attentionRoute || current.scope !== attentionScope ||
+          document.visibilityState !== "visible") return;
+      const replies: AttentionReply[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !entry.target.isConnected) continue;
+        const node = entry.target as HTMLElement;
+        const currentContainer = root?.getBoundingClientRect() ?? container;
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), currentContainer, viewport)) continue;
+        const guid = node.dataset.guid;
+        if (!guid || reported.has(guid)) continue;
+        const item = replyByGUID.current.get(guid);
+        if (!item || item.from_me || item.retracted || retractedNow.current.has(guid)) continue;
+        reported.add(guid);
+        replies.push({route: current.route!, guid, ...(item.turn?.answers ? {turn: item.turn.answers} : {}), read: true});
+      }
+      if (replies.length && current.scope) callback.current?.(current.scope, replies);
+    }, {root, threshold: thresholds});
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [attentionActive, attentionRoute, attentionScope, items]);
+
+  const jump = (guid: string) => {
+    onNavigate?.();
+    document.querySelector(`.chat-thread__scroll [data-guid="${CSS.escape(guid)}"]`)?.scrollIntoView({ block: "center" });
+  };
   const loaded = new Set(items.map((item) => item.guid));
   const retracted = new Set(retractedGUIDs);
   // The relay does not re-send a turn row when its answer arrives, so the answer row settles it.

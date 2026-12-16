@@ -53,11 +53,34 @@ export type LaneDraft = {
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";
 const COMPOSER_KEY = "mairon.desktop.composer.v1";
+const THREAD_KEY = "mairon.desktop.thread.v1";
+const THREAD_INVALIDATION_KEY = "mairon.desktop.thread.invalidated.v1";
 
 export type ComposerState = {
   drafts: Record<string, LaneDraft>;
   quotes: Record<string, ReplyQuote | null>;
 };
+
+export function isVerifiedPairingChange(previousScope: string | null | undefined, nextScope: string | null | undefined): boolean {
+  const verified = (scope: string | null | undefined) => Boolean(scope && !scope.startsWith("legacy-instinct:"));
+  return verified(previousScope) && verified(nextScope) && previousScope !== nextScope;
+}
+
+export function clearComposerLane(value: ComposerState, lane: string): ComposerState {
+  const drafts = { ...value.drafts };
+  const quotes = { ...value.quotes };
+  delete drafts[lane];
+  delete quotes[lane];
+  return { drafts, quotes };
+}
+
+export function turnMatchesRevision(turn: ChatTurn, revision: string | undefined): boolean {
+  return turn.revision === revision;
+}
+
+export function turnsForRevision(turns: ChatTurn[], revision: string | undefined): ChatTurn[] {
+  return revision ? turns.filter((turn) => turnMatchesRevision(turn, revision)) : turns;
+}
 
 export function loadComposer(turns: Record<string, ChatTurn[]>): ComposerState {
   try {
@@ -217,10 +240,12 @@ export type ThreadItem = {
 
 export type ThreadPage = {
   items: ThreadItem[];
-  next_after: string;
+  next_after: string | null;
   prev_before: string | null;
   has_earlier: boolean;
   has_more: boolean;
+  stale: boolean;
+  reset: boolean;
   epoch: string;
   server_time: number;
 };
@@ -228,6 +253,8 @@ export type ThreadPage = {
 export type ThreadMode = "newest" | "after" | "before";
 
 export type ThreadState = {
+  invalidated?: boolean;
+  scope: string | null;
   epoch: string | null;
   items: Record<string, ThreadItem>;
   after: string | null;
@@ -237,7 +264,6 @@ export type ThreadState = {
   retractedGUIDs?: string[];
 };
 
-const THREAD_KEY = "mairon.desktop.thread.v1";
 const THREAD_PAGE_LIMIT = 200;
 const THREAD_TEXT_LIMIT = 64 * 1024;
 const THREAD_CACHE_LIMIT = 500;
@@ -245,7 +271,7 @@ const CURSOR_LIMIT = 256;
 const UNSAFE = /[\u0000-\u001f\u007f]/;
 
 export function emptyThread(): ThreadState {
-  return { epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
+  return { scope: null, epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
 }
 
 function fail(): never {
@@ -330,18 +356,28 @@ function parseItem(raw: unknown): ThreadItem {
   };
 }
 
-export function parseThreadPage(raw: unknown): ThreadPage {
+export function parseThreadPage(raw: unknown, mode: ThreadMode = "newest"): ThreadPage {
   const value = record(raw);
   if (!Array.isArray(value.items) || value.items.length > THREAD_PAGE_LIMIT) fail();
   const items = value.items.map(parseItem);
   if (new Set(items.map((entry) => entry.guid)).size !== items.length) fail();
   if (typeof value.has_earlier !== "boolean" || typeof value.has_more !== "boolean") fail();
+  if ((value.stale !== undefined && typeof value.stale !== "boolean")
+      || (value.reset !== undefined && typeof value.reset !== "boolean")) fail();
+  const nextAfter = mode === "before" && value.next_after === null
+    ? null
+    : token(value.next_after, CURSOR_LIMIT);
+  const prevBefore = value.prev_before === null ? null : token(value.prev_before, CURSOR_LIMIT);
+  if (mode !== "before" && nextAfter === null) fail();
+  if (value.has_earlier && prevBefore === null) fail();
   return {
     items,
-    next_after: token(value.next_after, CURSOR_LIMIT),
-    prev_before: value.prev_before === null ? null : token(value.prev_before, CURSOR_LIMIT),
+    next_after: nextAfter,
+    prev_before: prevBefore,
     has_earlier: value.has_earlier,
     has_more: value.has_more,
+    stale: value.stale === true,
+    reset: value.reset === true,
     epoch: token(value.epoch, CURSOR_LIMIT),
     server_time: typeof value.server_time === "number" ? value.server_time : 0,
   };
@@ -372,14 +408,15 @@ export function mergeThread(
   state: ThreadState,
   page: ThreadPage,
   mode: ThreadMode,
+  options: { replace?: boolean; stale?: boolean } = {},
 ): ThreadState {
   if (state.epoch !== null && state.epoch !== page.epoch) {
     // The chat changed under the cache. A partial page cannot rebuild it, so reload the newest page.
     return mode === "newest"
-      ? mergeThread({ ...emptyThread(), epoch: page.epoch }, page, mode)
+      ? mergeThread({ ...emptyThread(), epoch: page.epoch }, page, mode, options)
       : { ...emptyThread(), epoch: page.epoch };
   }
-  const items = { ...state.items };
+  const items = { ...(options.replace ? {} : state.items) };
   const retracted = retractionGUIDs(state);
   const loaded = mode === "before" ? new Set(Object.values(items).map((item) => item.guid)) : null;
   for (const incoming of page.items) if (incoming.retracted) retracted.add(incoming.guid);
@@ -394,14 +431,16 @@ export function mergeThread(
   const next: ThreadState = {
     ...state, epoch: page.epoch,
     items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
-    syncedAt: page.server_time || Date.now(),
+    syncedAt: mode === "before" || options.stale ? state.syncedAt : page.server_time || Date.now(),
   };
-  if (mode === "after") next.after = page.next_after;
-  if (mode === "before" || (mode === "newest" && state.before === null)) {
-    next.before = page.prev_before;
-    next.hasEarlier = page.has_earlier;
+  if (!options.stale) {
+    if (mode === "after") next.after = page.next_after;
+    if (mode === "before" || (mode === "newest" && (options.replace || state.before === null))) {
+      next.before = page.prev_before;
+      next.hasEarlier = page.has_earlier;
+    }
+    if (mode === "newest" && (options.replace || state.after === null)) next.after = page.next_after;
   }
-  if (mode === "newest" && state.after === null) next.after = page.next_after;
   return next;
 }
 
@@ -441,6 +480,19 @@ export function uncoveredTurns(turns: ChatTurn[], state: ThreadState): ChatTurn[
 
 export function loadThread(): ThreadState {
   try {
+    const invalidation = localStorage.getItem(THREAD_INVALIDATION_KEY) || sessionStorage.getItem(THREAD_INVALIDATION_KEY);
+    if (invalidation) {
+      let scope: string | null = null;
+      let retractedGUIDs: string[] = [];
+      try {
+        const manifest = JSON.parse(invalidation);
+        scope = typeof manifest.scope === "string" ? manifest.scope : null;
+        retractedGUIDs = Array.isArray(manifest.retractedGUIDs)
+          ? manifest.retractedGUIDs.map((guid: unknown) => token(guid, CURSOR_LIMIT))
+          : [];
+      } catch { /* legacy marker still invalidates all cached rows */ }
+      return { ...emptyThread(), invalidated: true, scope, retractedGUIDs };
+    }
     const stored = record(JSON.parse(localStorage.getItem(THREAD_KEY) ?? "null"));
     if (typeof stored.epoch !== "string") return emptyThread();
     const items = Object.values(record(stored.items)).map(parseItem);
@@ -449,6 +501,7 @@ export function loadThread(): ThreadState {
       ? stored.retractedGUIDs.map((guid: unknown) => token(guid, CURSOR_LIMIT)) : [];
     const retracted = retractionGUIDs({ ...emptyThread(), items: cached, retractedGUIDs: prior });
     return {
+      scope: typeof stored.scope === "string" ? stored.scope : null,
       epoch: stored.epoch,
       items: redactRetiredQuotes(cached, retracted),
       retractedGUIDs: [...retracted],
@@ -462,7 +515,7 @@ export function loadThread(): ThreadState {
   }
 }
 
-export function saveThread(state: ThreadState): void {
+export function saveThread(state: ThreadState): boolean {
   try {
     const retracted = retractionGUIDs(state);
     const list = threadList({ ...state, items: redactRetiredQuotes(state.items, retracted) });
@@ -480,9 +533,23 @@ export function saveThread(state: ThreadState): void {
         hasEarlier: capped ? true : state.hasEarlier,
       }),
     );
+    return true;
   } catch {
     // The thread is re-fetched from the relay if storage is full or disabled.
+    return false;
   }
+}
+
+export function invalidateThreadCache(state: Pick<ThreadState, "scope" | "retractedGUIDs"> = { scope: null, retractedGUIDs: [] }): void {
+  const marker = JSON.stringify({ scope: state.scope, retractedGUIDs: state.retractedGUIDs ?? [] });
+  try { localStorage.setItem(THREAD_INVALIDATION_KEY, marker); } catch { /* use session marker */ }
+  try { sessionStorage.setItem(THREAD_INVALIDATION_KEY, marker); } catch { /* memory remains empty */ }
+  clearThread();
+}
+
+export function clearThreadInvalidation(): void {
+  try { localStorage.removeItem(THREAD_INVALIDATION_KEY); } catch { /* fail closed */ }
+  try { sessionStorage.removeItem(THREAD_INVALIDATION_KEY); } catch { /* fail closed */ }
 }
 
 export function clearThread(): void {

@@ -374,6 +374,10 @@ async def run():
         await page.get_by_text("Reply to mac: Slow media switch", exact=True).wait_for()
         await asyncio.wait_for(media_fetch_started.wait(), timeout=8)
         await page.get_by_role("tab", name=re.compile("^Instinct")).click()
+        await page.wait_for_function("""() => {
+            const images = [...document.querySelectorAll('.chat-media__image')];
+            return images.length === 1 && images[0].complete && images[0].naturalWidth === 64;
+        }""")
         assert await page.locator(".chat-media__image").count() == 1
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
         media_fetch_release.set()
@@ -485,7 +489,7 @@ async def run():
 
 
 LANES = [
-    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
+    {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False, "revision": "synthetic-instinct-revision"},
     {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
 ]
 GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
@@ -500,10 +504,10 @@ def thread_item(guid, ts, text, *, from_me=False, **extra):
     }
 
 
-def thread_page(items, after, *, more=False, before=None, earlier=False):
+def thread_page(items, after, *, more=False, before=None, earlier=False, stale=False, reset=False, epoch=EPOCH):
     return {
         "items": items, "next_after": after, "prev_before": before, "has_earlier": earlier,
-        "has_more": more, "epoch": EPOCH, "server_time": 1765739000000,
+        "has_more": more, "stale": stale, "reset": reset, "epoch": epoch, "server_time": 1765739000000,
     }
 
 
@@ -512,28 +516,97 @@ async def run_thread():
     base_ts = GOLDEN["items"][0]["ts"]
     pushed = asyncio.Queue()
     thread_requests = []
+    drain_cursors = set()
     media_requests = []
     sends = []
     violations = []
     sent_turn = {}
     closed = asyncio.Event()
-    older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
+    fail_latest_next = False
+    hold_latest_next = False
+    hold_before_next = False
+    stale_next_after = False
+    reset_next_after = False
+    nonadvancing_next_after = False
+    clean_after_reset = False
+    clean_failure_next = False
+    repeated_reset_next = False
+    stale_clean_next = False
+    clean_reads = []
+    clean_reads_changed = asyncio.Event()
+    epoch_clean_next = False
+    epoch_clean_reads = []
+    latest_started = asyncio.Event()
+    latest_release = asyncio.Event()
+    before_started = asyncio.Event()
+    before_release = asyncio.Event()
+    before_completed = asyncio.Event()
+    active_poll_cancels = []
+    active_poll_changed = asyncio.Event()
+    aborted_after_cursors = set()
+    older = [
+        thread_item(
+            f"g-old-{index + 1}",
+            base_ts - 86_400_000 + index,
+            "Yesterday's note from the phone" if index == 1 else f"Yesterday's older note {index + 1}",
+            from_me=True,
+        )
+        for index in range(100)
+    ]
     current = copy.deepcopy(GOLDEN["items"])
+    current_after = "v3:41:0a1b"
+    current_revision = LANES[0]["revision"]
+    current_epoch = EPOCH
+
+    def record_clean_read(body):
+        clean_reads.append(body)
+        clean_reads_changed.set()
+
+    async def wait_clean_reads(count):
+        while len(clean_reads) < count:
+            clean_reads_changed.clear()
+            if len(clean_reads) >= count:
+                return
+            await clean_reads_changed.wait()
 
     def key(item):
         turn = item["turn"]
         return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
 
     async def push(page):
+        nonlocal current_after, current_epoch
         for item in page["items"]:
             current[:] = [other for other in current if key(other) != key(item) and other["guid"] != item["guid"]]
             current.append(item)
+        current_after = page["next_after"]
+        current_epoch = page["epoch"]
         await pushed.put(page)
 
     def newest():
-        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), "v3:41:0a1b", before="v3:5:0", earlier=True)
+        return thread_page(sorted(current, key=lambda item: (item["ts"], item["guid"])), current_after,
+                           before="v3:5:0", earlier=True, epoch=current_epoch)
+
+    async def wait_for_active_after_cursor(cursor):
+        while True:
+            active = [(active_cursor, cancelled) for active_cursor, cancelled in active_poll_cancels
+                      if not cancelled.is_set()]
+            if any(active_cursor == cursor for active_cursor, _ in active) and all(
+                active_cursor == cursor for active_cursor, _ in active
+            ):
+                return
+            active_poll_changed.clear()
+            active = [(active_cursor, cancelled) for active_cursor, cancelled in active_poll_cancels
+                      if not cancelled.is_set()]
+            if any(active_cursor == cursor for active_cursor, _ in active) and all(
+                active_cursor == cursor for active_cursor, _ in active
+            ):
+                return
+            await active_poll_changed.wait()
 
     async def route(request, *, receive_deltas=True):
+        nonlocal fail_latest_next, hold_latest_next, hold_before_next, stale_next_after, reset_next_after
+        nonlocal nonadvancing_next_after, clean_after_reset, clean_failure_next, repeated_reset_next
+        nonlocal stale_clean_next, epoch_clean_next, current_after, current_epoch
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -544,17 +617,123 @@ async def run_thread():
         if request.request.url.endswith("/v1/work"):
             await request.fulfill(json={"jobs": []})
         elif op == "lanes":
-            await request.fulfill(json={"lanes": LANES})
+            lanes = [{**lane, "revision": current_revision} if lane["id"] == "instinct" else lane for lane in LANES]
+            await request.fulfill(json={"lanes": lanes})
         elif op == "reviews":
             await request.fulfill(json={"cards": [], "history": [], "errors": []})
         elif op == "thread":
             thread_requests.append(body)
             if body.get("before"):
-                await request.fulfill(json=thread_page([older], "v3:5:0", earlier=False))
+                try:
+                    if hold_before_next:
+                        hold_before_next = False
+                        before_started.set()
+                        await before_release.wait()
+                    if body["before"] == "v3:1:0":
+                        await request.fulfill(json=thread_page(older[:1], None, before=None, earlier=False,
+                                                                epoch=current_epoch))
+                    else:
+                        await request.fulfill(json=thread_page(older[1:], None, before="v3:1:0", earlier=True,
+                                                                epoch=current_epoch))
+                except Exception:
+                    pass
+                finally:
+                    before_completed.set()
             elif "after" not in body:
-                await request.fulfill(json=newest())
+                if fail_latest_next:
+                    fail_latest_next = False
+                    await request.fulfill(status=503, json={"error": "synthetic latest failure"})
+                elif hold_latest_next:
+                    hold_latest_next = False
+                    latest_started.set()
+                    await latest_release.wait()
+                    try:
+                        delayed = newest()
+                        delayed["items"].append(thread_item("g-jump-only", base_ts + 999_999, "Cancelled latest response"))
+                        await request.fulfill(json=delayed)
+                    except Exception:
+                        pass
+                elif clean_failure_next:
+                    clean_failure_next = False
+                    record_clean_read(body)
+                    await request.fulfill(status=503, json={"error": "synthetic recovery head failure"})
+                elif clean_after_reset:
+                    clean_after_reset = False
+                    record_clean_read(body)
+                    if repeated_reset_next:
+                        repeated_reset_next = False
+                        clean_after_reset = True
+                        await request.fulfill(json=thread_page(
+                            [thread_item("g-repeated-reset-payload", base_ts + 860_000, "Repeated reset payload")],
+                            "repeated-reset-cursor",
+                            before="repeated-reset-before",
+                            earlier=True,
+                            reset=True,
+                            epoch=current_epoch,
+                        ))
+                        return
+                    if stale_clean_next:
+                        stale_clean_next = False
+                        clean_after_reset = True
+                        await request.fulfill(json=thread_page(
+                            [thread_item("g-stale-clean-payload", base_ts + 870_000, "Stale clean head payload")],
+                            "stale-clean-cursor",
+                            before="stale-clean-before",
+                            earlier=True,
+                            stale=True,
+                            epoch=current_epoch,
+                        ))
+                        return
+                    clean_head = thread_item("g-clean-head", base_ts + 850_000, "Clean conversation head")
+                    current[:] = [*current, clean_head]
+                    current_after = "clean-cursor"
+                    await request.fulfill(json=thread_page(
+                        sorted(current, key=lambda item: (item["ts"], item["guid"])),
+                        "clean-cursor",
+                        before="clean-before",
+                        earlier=True,
+                        epoch=current_epoch,
+                    ))
+                elif epoch_clean_next:
+                    epoch_clean_next = False
+                    epoch_clean_reads.append(body)
+                    record_clean_read(body)
+                    epoch_head = thread_item("g-epoch-clean-head", base_ts + 880_000, "Fresh head after epoch change")
+                    current[:] = [epoch_head]
+                    current_after = "epoch-clean-cursor"
+                    await request.fulfill(json=thread_page(
+                        [epoch_head], "epoch-clean-cursor", before=None, earlier=False, epoch=current_epoch
+                    ))
+                else:
+                    await request.fulfill(json=newest())
             else:
-                if body.get("wait_ms") != 6000:
+                if stale_next_after and body.get("after") == current_after:
+                    stale_next_after = False
+                    await request.fulfill(json=thread_page([], body["after"], stale=True))
+                    return
+                if nonadvancing_next_after and body.get("after") == "drain-3":
+                    nonadvancing_next_after = False
+                    await request.fulfill(json=thread_page([], body["after"], more=True))
+                    return
+                if reset_next_after and body.get("after") == "drain-3":
+                    reset_next_after = False
+                    reset_item = thread_item("g-reset-payload", base_ts + 800_000, "Unvalidated reset payload")
+                    retained = [other for other in current if other["guid"] == "g-concurrent-append"]
+                    current[:] = [*copy.deepcopy(GOLDEN["items"]), *retained]
+                    clean_after_reset = True
+                    clean_failure_next = True
+                    repeated_reset_next = True
+                    stale_clean_next = True
+                    await request.fulfill(json=thread_page(
+                        [reset_item],
+                        "reset-cursor",
+                        before="reset-before",
+                        earlier=True,
+                        reset=True,
+                        epoch=current_epoch,
+                    ))
+                    return
+                if body.get("wait_ms") != 6000 and not (body.get("wait_ms") is None and body.get("after") in drain_cursors):
                     violations.append("incremental thread poll did not long-poll")
                 if not receive_deltas:
                     await asyncio.sleep(0.25)
@@ -565,16 +744,32 @@ async def run_thread():
                     return
                 waiter = asyncio.ensure_future(pushed.get())
                 closer = asyncio.ensure_future(closed.wait())
-                done, pending = await asyncio.wait({waiter, closer}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
+                cancelled = asyncio.Event()
+                active_poll_cancels.append((body["after"], cancelled))
+                active_poll_changed.set()
+                cancel_waiter = asyncio.ensure_future(cancelled.wait())
+                done, pending = await asyncio.wait({waiter, closer, cancel_waiter}, timeout=6, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
                     task.cancel()
                 try:
-                    if waiter in done:
-                        await request.fulfill(json=waiter.result())
+                    if cancel_waiter in done:
+                        try:
+                            await request.fulfill(json=thread_page([], body["after"]))
+                        except Exception:
+                            pass
+                    elif waiter in done:
+                        response = waiter.result()
+                        if response.get("has_more") and response.get("next_after"):
+                            drain_cursors.add(response["next_after"])
+                        await request.fulfill(json=response)
                     else:
                         await request.fulfill(json=thread_page([], body["after"]))
                 except Exception:
                     pass
+                finally:
+                    if (body["after"], cancelled) in active_poll_cancels:
+                        active_poll_cancels.remove((body["after"], cancelled))
+                    active_poll_changed.set()
         elif op == "media":
             media_requests.append(body)
             if "id" in body or not body.get("guid"):
@@ -597,6 +792,14 @@ async def run_thread():
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        def on_request_failed(request):
+            try:
+                body = request.post_data_json or {}
+                if body.get("op") == "thread" and body.get("after"):
+                    aborted_after_cursors.add(body["after"])
+            except Exception:
+                pass
+        page.on("requestfailed", on_request_failed)
         async def route_primary(request):
             await route(request, receive_deltas=True)
 
@@ -623,12 +826,197 @@ async def run_thread():
         order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
         assert order == [item["guid"] for item in GOLDEN["items"]], order
 
-        # Load earlier pages by the stored cursor and prepends the older message.
+        scroll = page.locator(".chat-thread__scroll")
+        await quote.click()
+        jump = page.get_by_test_id("thread-jump-latest")
+        async def click_jump():
+            active = list(active_poll_cancels)
+            await jump.click()
+            if not active:
+                return
+            for _ in range(200):
+                cancelled = [(cursor, event) for cursor, event in active if cursor in aborted_after_cursors]
+                if cancelled:
+                    for _, event in cancelled:
+                        event.set()
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("Jump did not cancel its outstanding forward request")
+
+        await jump.wait_for()
+        anchor_guid = await items.nth(1).get_attribute("data-guid")
+        anchor = page.locator(f'[data-guid="{anchor_guid}"]')
+        anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
+        sends_before_jump = len(sends)
+        fail_latest_next = True
+        await click_jump()
+        retry_latest = page.get_by_role("button", name="Retry latest")
+        await retry_latest.wait_for()
+        assert abs((await anchor.evaluate("node => node.getBoundingClientRect().top")) - anchor_top) < 2
+        assert len(sends) == sends_before_jump
+        await retry_latest.click()
+        await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
+        await page.wait_for_function("""() => {
+            const node = document.querySelector('.chat-thread__scroll');
+            return node && node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+        }""")
+
+        await quote.click()
+        await scroll.evaluate("node => { node.scrollTop = 0; }")
+        anchor_guid = await items.first.get_attribute("data-guid")
+        anchor = page.locator(f'[data-guid="{anchor_guid}"]')
+        anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
         await page.get_by_test_id("thread-load-earlier").click()
         await page.get_by_text("Yesterday's note from the phone", exact=True).wait_for()
+        assert await items.count() == len(GOLDEN["items"]) + 99
+        assert await items.first.get_attribute("data-guid") == "g-old-2"
+        anchor_after = await anchor.evaluate("node => node.getBoundingClientRect().top")
+        assert abs(anchor_after - anchor_top) <= 2, {
+            "guid": await anchor.get_attribute("data-guid"),
+            "before": anchor_top,
+            "after": anchor_after,
+            "scroll": await scroll.evaluate("node => [node.scrollTop,node.scrollHeight,node.clientHeight]"),
+            "first": await items.first.get_attribute("data-guid"),
+        }
+        assert await page.get_by_test_id("thread-load-earlier").count() == 1
+
+        await quote.click()
+        await scroll.evaluate("node => { node.scrollTop = 0; }")
+        jump = page.get_by_test_id("thread-jump-latest")
+        await jump.wait_for()
+        anchor_guid = await items.first.get_attribute("data-guid")
+        anchor = page.locator(f'[data-guid="{anchor_guid}"]')
+        anchor_top = await anchor.evaluate("node => node.getBoundingClientRect().top")
+        hold_latest_next = True
+        await click_jump()
+        await latest_started.wait()
+        hold_before_next = True
+        await page.get_by_test_id("thread-load-earlier").click()
+        await before_started.wait()
+        before_release.set()
+        await page.get_by_test_id("thread-load-earlier").wait_for(state="detached")
+        assert await items.count() == len(GOLDEN["items"]) + 100
         assert await items.first.get_attribute("data-guid") == "g-old-1"
-        assert await page.get_by_test_id("thread-load-earlier").count() == 0
-        assert thread_requests[-1]["before"] == "v3:5:0"
+        assert [guid for guid in await items.evaluate_all("nodes => nodes.map(node => node.dataset.guid)") if guid.startswith("g-old-")] == [f"g-old-{index}" for index in range(1, 101)]
+        assert abs((await anchor.evaluate("node => node.getBoundingClientRect().top")) - anchor_top) <= 2
+        latest_release.set()
+        await asyncio.sleep(0.1)
+        await jump.wait_for()
+        assert await page.get_by_text("Cancelled latest response", exact=True).count() == 0
+
+        hold_latest_next = True
+        latest_started.clear()
+        latest_release.clear()
+        await click_jump()
+        await latest_started.wait()
+        await scroll.hover()
+        await scroll.evaluate("node => { node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight - 60); node.dataset.testScrollTop = String(node.scrollTop); node.dataset.testWheel = 'waiting'; node.addEventListener('wheel', () => { node.dataset.testWheel = 'seen'; }, { once: true }); }")
+        await page.mouse.wheel(0, -120)
+        await page.wait_for_function("""() => {
+            const node = document.querySelector('.chat-thread__scroll');
+            return node?.dataset.testWheel === 'seen' && Number(node.dataset.testScrollTop) > node.scrollTop;
+        }""")
+        await jump.wait_for()
+        latest_release.set()
+        await asyncio.sleep(0.1)
+        await jump.wait_for()
+        assert await page.get_by_text("Cancelled latest response", exact=True).count() == 0
+        await click_jump()
+        try:
+            await page.get_by_test_id("thread-jump-latest").wait_for(state="detached", timeout=3000)
+        except Exception:
+            print("Jump diagnostic:", await jump.inner_text(), await jump.is_disabled(), thread_requests[-8:], await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))"), flush=True)
+            raise
+        assert await items.count() == len(GOLDEN["items"]), "Jump to latest must discard the older window"
+        assert [request.get("before") for request in thread_requests if "before" in request][-2:] == ["v3:5:0", "v3:1:0"]
+
+        await quote.click()
+        await page.get_by_test_id("thread-jump-latest").wait_for()
+        hold_before_next = True
+        before_started.clear()
+        before_release.clear()
+        await page.get_by_test_id("thread-load-earlier").click()
+        await before_started.wait()
+        await push(thread_page(
+            [thread_item("g-concurrent-append", base_ts + 700_000, "Concurrent forward append")],
+            "cross-cursor",
+        ))
+        await page.get_by_text("Concurrent forward append", exact=True).wait_for()
+        before_release.set()
+        await page.locator('[data-guid="g-old-2"]').wait_for()
+        await page.wait_for_function("""() => {
+            const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'));
+            return cache?.after === 'cross-cursor' && cache?.before === 'v3:1:0';
+        }""")
+        cross_order = await items.evaluate_all("nodes => nodes.map(node => node.dataset.guid)")
+        assert "g-concurrent-append" in cross_order
+        assert [guid for guid in cross_order if guid.startswith("g-old-")] == [f"g-old-{index}" for index in range(2, 101)]
+
+        hold_before_next = True
+        before_started.clear()
+        before_release.clear()
+        await page.get_by_test_id("thread-load-earlier").click()
+        await before_started.wait()
+        await page.get_by_test_id("thread-jump-latest").click()
+        await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
+        assert await items.count() == len(GOLDEN["items"]) + 1
+        assert await items.locator('[data-guid^="g-old-"]').count() == 0
+        before_release.set()
+        await asyncio.sleep(0.1)
+        assert await items.locator('[data-guid^="g-old-"]').count() == 0, "late older response must be discarded after replacement"
+
+        await quote.click()
+        await page.get_by_test_id("thread-jump-latest").wait_for()
+        stale_next_after = True
+        await click_jump()
+        await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
+        await page.get_by_text("The conversation could not be fully synchronized", exact=False).wait_for()
+        nonadvancing_next_after = True
+        reset_next_after = True
+        await pushed.put(thread_page(
+            [thread_item("g-post-jump", base_ts + 500_000, "Post-jump update")],
+            "drain-1",
+            more=True,
+        ))
+        await page.get_by_text("Post-jump update", exact=True).wait_for()
+        await pushed.put(thread_page([], "drain-2", more=True))
+        await pushed.put(thread_page(
+            [thread_item("g-drain-final", base_ts + 600_000, "Final drained update")],
+            "drain-3",
+        ))
+        await page.get_by_text("Final drained update", exact=True).wait_for()
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))?.after === 'drain-3'""")
+        drain_requests = {request.get("after"): request for request in thread_requests if request.get("after") in {"drain-1", "drain-2"}}
+        assert set(drain_requests) == {"drain-1", "drain-2"}, drain_requests
+        assert "wait_ms" not in drain_requests["drain-1"]
+        assert "wait_ms" not in drain_requests["drain-2"]
+        await page.get_by_text("The conversation could not be fully synchronized", exact=False).wait_for()
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))?.after === 'drain-3'""")
+        assert await page.locator('[data-guid="g-drain-final"]').count() == 1
+        await page.get_by_text("The conversation could not be loaded.", exact=True).wait_for()
+        assert len(clean_reads) == 1, clean_reads
+        await asyncio.sleep(0.5)
+        assert len(clean_reads) == 1, "failed reset recovery must wait for an explicit retry"
+        await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(2)
+        await asyncio.sleep(0.5)
+        assert len(clean_reads) == 2, "a repeated reset during recovery must stop until another explicit retry"
+        assert await page.locator('[data-guid="g-repeated-reset-payload"]').count() == 0
+        await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(3)
+        await asyncio.sleep(0.5)
+        assert len(clean_reads) == 3, "a stale clean head must stop until another explicit retry"
+        assert await page.locator('[data-guid="g-stale-clean-payload"]').count() == 0
+        await page.get_by_role("button", name="Retry latest").click()
+        await wait_clean_reads(4)
+        await page.get_by_text("Clean conversation head", exact=True).wait_for()
+        assert len(clean_reads) == 4 and all("after" not in request and "before" not in request for request in clean_reads), clean_reads
+        assert await page.get_by_text("Unvalidated reset payload", exact=True).count() == 0
+        reset_rows = await items.evaluate_all("nodes => nodes.map(node => node.dataset.guid)")
+        assert "g-clean-head" in reset_rows
+        assert not any(guid.startswith("g-old-") or guid.startswith("g-drain-") or guid in {
+            "g-reset-payload", "g-repeated-reset-payload", "g-stale-clean-payload"
+        } for guid in reset_rows), reset_rows
 
         # A message typed elsewhere appears without a reload, with an image through the guid media op.
         await push(thread_page(
@@ -646,7 +1034,11 @@ async def run_thread():
         await page.locator('[data-guid="g-real-2"]').wait_for()
         assert await page.get_by_text("Follow up on the relay failures", exact=True).count() == 1
         afters = [request["after"] for request in thread_requests if "after" in request]
-        assert afters[:3] == ["v3:41:0a1b", "v3:42:0a1b", "v3:43:0a1b"], afters
+        assert "cross-cursor" in afters
+        assert afters[-2:] == ["v3:42:0a1b", "v3:43:0a1b"], afters
+        drained_requests = [request for request in thread_requests if request.get("after") in drain_cursors]
+        assert drained_requests, (drain_cursors, afters)
+        assert all("wait_ms" not in request for request in drained_requests), drained_requests
 
         # Send, then thread delivers the turn row and its answer: one bubble per message.
         await page.locator("textarea.chat-composer__input").fill("Please summarize the thread")
@@ -676,7 +1068,8 @@ async def run_thread():
         await second.locator('[data-guid="g-ext-1"]').wait_for()
         second_order = await second.get_by_test_id("thread-item").evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
         first_order = await items.evaluate_all("(nodes) => nodes.map((node) => node.dataset.guid)")
-        assert second_order == [guid for guid in first_order if guid != "g-old-1"], (second_order, first_order)
+        assert second_order == [guid for guid in first_order if not guid.startswith("g-old-")], (second_order, first_order)
+        assert not any(guid.startswith("g-old-") for guid in first_order), first_order
         assert len(second_order) == len(set(second_order))
         await second.close()
         await page.bring_to_front()
@@ -715,6 +1108,93 @@ async def run_thread():
             await phone.scroll_into_view_if_needed()
             await page.screenshot(path=str(Path(ARGS.screenshot).with_name("after-native-retraction.png")))
         print("Native retraction DOM and persisted cache clean on delta, late replay, and reload.")
+
+        # Reload preserves an existing pairing's draft. A later verified revision
+        # change clears its composer and keeps the old uncertain ID on its old scope.
+        old_pair_draft = "Keep this only for the current pairing"
+        await page.locator("textarea.chat-composer__input").fill(old_pair_draft)
+        await page.evaluate("""() => {
+            const key = 'mairon.desktop.chat.v1';
+            const turns = JSON.parse(localStorage.getItem(key) || '{}');
+            turns.instinct = [...(turns.instinct || []), {
+                id: 'uncertain-old-pair', lane: 'instinct', text: 'Uncertain old pairing send',
+                state: 'uncertain', createdAt: 1765739000000, revision: 'synthetic-instinct-revision'
+            }];
+            localStorage.setItem(key, JSON.stringify(turns));
+        }""")
+        await page.reload()
+        await page.get_by_role("button", name="Chat").click()
+        await page.get_by_text("Clean conversation head", exact=True).wait_for()
+        assert await page.locator("textarea.chat-composer__input").input_value() == old_pair_draft
+        await page.get_by_text("Uncertain old pairing send", exact=True).wait_for()
+        sends_before_pairing_change = len(sends)
+        current_revision = "synthetic-instinct-revision-next"
+        current[:] = [thread_item("g-new-pair-head", base_ts + 900_000, "New pairing conversation")]
+        current_after = "new-pair-cursor"
+        await page.get_by_label("Refresh destinations").click()
+        await page.get_by_text("New pairing conversation", exact=True).wait_for()
+        await page.wait_for_function("""() => {
+            const composer = JSON.parse(localStorage.getItem('mairon.desktop.composer.v1') || '{}');
+            return !composer.drafts?.instinct && !composer.quotes?.instinct;
+        }""")
+        assert await page.locator("textarea.chat-composer__input").input_value() == ""
+        assert await page.get_by_text(old_pair_draft, exact=True).count() == 0
+        assert await page.get_by_text("Uncertain old pairing send", exact=True).count() == 0
+        persisted_turns = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.chat.v1'))")
+        retained = next(turn for turn in persisted_turns["instinct"] if turn["id"] == "uncertain-old-pair")
+        assert retained["state"] == "uncertain" and retained["revision"] == "synthetic-instinct-revision"
+        assert await page.get_by_label("Send message").is_disabled()
+        assert len(sends) == sends_before_pairing_change, "a draft from the retired pairing was sent to the new destination"
+
+        # An epoch transition invalidates an older in-flight page and every cached quote excerpt.
+        await page.wait_for_function("""() => JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}')?.after === 'new-pair-cursor'""")
+        await wait_for_active_after_cursor("new-pair-cursor")
+        assert pushed.empty(), "the epoch setup must not be consumed by a stale queued poll"
+        old_parent = thread_item("g-epoch-parent", base_ts + 910_000, "Old epoch parent")
+        old_child = thread_item("g-epoch-child", base_ts + 920_000, "Old epoch reply",
+                                reply_to={"guid": old_parent["guid"], "excerpt": "Old cached quote excerpt"})
+        await push(thread_page([old_parent, old_child], "epoch-setup-cursor", epoch=current_epoch))
+        old_child_row = page.locator('[data-guid="g-epoch-child"]')
+        await old_child_row.wait_for()
+        old_quote = old_child_row.locator(".chat-message__quoted-text")
+        await old_quote.wait_for()
+        assert await old_quote.inner_text() == "Old cached quote excerpt"
+        await page.wait_for_function("""() => {
+            const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}');
+            return JSON.stringify(cache).includes('Old cached quote excerpt');
+        }""")
+        await wait_for_active_after_cursor("epoch-setup-cursor")
+        assert pushed.empty(), "the epoch transition must target the current cursor poll"
+
+        hold_before_next = True
+        before_started.clear()
+        before_release.clear()
+        before_completed.clear()
+        await page.get_by_test_id("thread-load-earlier").click()
+        await before_started.wait()
+        epoch_clean_next = True
+        next_epoch = "epoch-change-synthetic"
+        await push(thread_page(
+            [thread_item("g-epoch-payload", base_ts + 930_000, "Unvalidated epoch delta")],
+            "epoch-transition-cursor",
+            epoch=next_epoch,
+        ))
+        await page.get_by_text("Fresh head after epoch change", exact=True).wait_for()
+        assert await page.locator('[data-guid="g-epoch-payload"]').count() == 0
+        assert await page.get_by_text("Old cached quote excerpt", exact=True).count() == 0
+        before_release.set()
+        await before_completed.wait()
+        await page.wait_for_function("""() => {
+            const cache = JSON.parse(localStorage.getItem('mairon.desktop.thread.v1') || '{}');
+            return cache?.scope === 'synthetic-instinct-revision-next'
+                && cache?.epoch === 'epoch-change-synthetic'
+                && cache?.after === 'epoch-clean-cursor';
+        }""")
+        epoch_cache = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))")
+        assert set(epoch_cache["items"].keys()) == {"g:g-epoch-clean-head"}, epoch_cache["items"].keys()
+        assert "Old cached quote excerpt" not in json.dumps(epoch_cache)
+        assert all("after" not in request and "before" not in request for request in epoch_clean_reads), epoch_clean_reads
+        assert len(epoch_clean_reads) == 1, epoch_clean_reads
 
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()

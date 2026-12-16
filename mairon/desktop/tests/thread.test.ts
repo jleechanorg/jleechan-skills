@@ -2,14 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  clearComposerLane,
   emptyThread,
+  invalidateThreadCache,
+  isVerifiedPairingChange,
+  loadThread,
   mergeThread,
   parseThreadPage,
   reactionChips,
+  saveThread,
   threadList,
+  turnMatchesRevision,
+  turnsForRevision,
   uncoveredTurns,
 } from "../src/chatState.ts";
-import type { ChatTurn, ThreadItem, ThreadPage } from "../src/chatState.ts";
+import type { ChatTurn, ThreadItem, ThreadMode, ThreadPage } from "../src/chatState.ts";
 
 const golden = JSON.parse(
   readFileSync(new URL("./fixtures/thread_page.json", import.meta.url), "utf8"),
@@ -19,16 +26,16 @@ const guids = (items: ThreadItem[]) => items.map((item) => item.guid);
 // Fake relay: rows have a rowid; page size varies per store.
 function relay(rows: ThreadItem[], size: number) {
   const byRow = rows.map((item, index) => ({ item, rowid: index + 1 }));
-  const page = (picked: typeof byRow, more: boolean, earlier: boolean): ThreadPage =>
+  const page = (picked: typeof byRow, more: boolean, earlier: boolean, mode: ThreadMode = "newest"): ThreadPage =>
     parseThreadPage({
       items: picked.map((row) => row.item),
-      next_after: "v3:" + (picked.at(-1)?.rowid ?? 0) + ":0",
+      next_after: mode === "before" ? null : "v3:" + (picked.at(-1)?.rowid ?? 0) + ":0",
       prev_before: picked.length ? "v3:" + picked[0].rowid + ":0" : null,
       has_earlier: earlier,
       has_more: more,
       epoch: "e".repeat(64),
       server_time: 1,
-    });
+    }, mode);
   const rowid = (cursor: string) => Number(cursor.split(":")[1]);
   return {
     newest: () => {
@@ -41,7 +48,7 @@ function relay(rows: ThreadItem[], size: number) {
     },
     before: (cursor: string) => {
       const older = byRow.filter((row) => row.rowid < rowid(cursor));
-      return page(older.slice(-size), false, older.length > size);
+      return page(older.slice(-size), false, older.length > size, "before");
     },
   };
 }
@@ -141,6 +148,106 @@ test("restart converges: cached state caught up equals a fresh store", () => {
   const fresh = drain(emptyThread(), all);
   assert.deepEqual(guids(threadList(cached)), guids(threadList(fresh)));
   assert.equal(new Set(guids(threadList(cached))).size, 60);
+});
+
+test("fresh head replaces a disconnected cached tail and preserves same-epoch tombstones", () => {
+  const parent = { ...item(1), guid: "retired-parent", text: "private old text" };
+  const child = { ...item(2), guid: "child", reply_to: { guid: parent.guid, excerpt: parent.text } };
+  const disconnected = item(3, { guid: "cached-tail" });
+  const makePage = (items: ThreadItem[], before: string | null, after: string, earlier: boolean) =>
+    parseThreadPage({ ...golden, items, prev_before: before, next_after: after, has_earlier: earlier });
+  let state = mergeThread(emptyThread(), makePage([parent, child, disconnected], "v3:10:0", "v3:20:0", true), "newest");
+  state = mergeThread(state, makePage([{ ...parent, text: null, retracted: true }], "v3:10:0", "v3:20:0", true), "after");
+  const newest = makePage([
+    parent,
+    { ...child, reply_to: { guid: parent.guid, excerpt: parent.text } },
+    item(4, { guid: "fresh-head" }),
+  ], "v3:30:0", "v3:40:0", true);
+  state = mergeThread(state, newest, "newest", { replace: true });
+  const rows = threadList(state);
+  assert.deepEqual(new Set(guids(rows)), new Set(["child", "fresh-head"]));
+  assert.equal(rows.find((row) => row.guid === "child")?.reply_to?.excerpt, null);
+  assert.equal(state.before, "v3:30:0");
+  assert.equal(state.after, "v3:40:0");
+  assert.equal(state.hasEarlier, true);
+  assert.equal(state.retractedGUIDs?.includes(parent.guid), true);
+});
+
+test("backward and forward pages advance independent edges and only forward reads update freshness", () => {
+  const initial = parseThreadPage({ ...golden, server_time: 10 });
+  let state = mergeThread(emptyThread(), initial, "newest");
+  const forward = parseThreadPage({ ...golden, items: [item(40)], next_after: "after-2", prev_before: "before-1", server_time: 20 });
+  state = mergeThread(state, forward, "after");
+  const after = state.after;
+  const before = state.before;
+  const syncedAt = state.syncedAt;
+  const earlier = parseThreadPage({ ...golden, items: [item(1)], next_after: null, prev_before: "before-2", server_time: 30 }, "before");
+  state = mergeThread(state, earlier, "before");
+  assert.equal(state.after, after);
+  assert.notEqual(state.before, before);
+  assert.equal(state.syncedAt, syncedAt);
+  assert.equal(threadList(state).length, initial.items.length + 2);
+});
+
+test("reset pages replace a same-epoch window and stale pages preserve last complete freshness", () => {
+  const initial = parseThreadPage({ ...golden, server_time: 10 });
+  let state = mergeThread(emptyThread(), initial, "newest");
+  state = { ...state, items: { ...state.items, "g:disconnected-cache": item(88, { guid: "disconnected-cache" }) } };
+  const reset = parseThreadPage({
+    ...golden,
+    items: [item(89, { guid: "reset-head" })],
+    next_after: "after-reset",
+    prev_before: "before-reset",
+    has_earlier: true,
+    reset: true,
+    server_time: 20,
+  }, "after");
+  assert.equal(reset.reset, true);
+  assert.equal(reset.stale, false);
+  state = mergeThread(state, reset, "newest", { replace: true });
+  assert.deepEqual(guids(threadList(state)), ["reset-head"]);
+  assert.equal(state.after, "after-reset");
+  assert.equal(state.before, "before-reset");
+  const syncedAt = state.syncedAt;
+  const stale = parseThreadPage({ ...golden, items: [item(90, { guid: "partial" })], next_after: "partial-cursor", stale: true, server_time: 30 }, "after");
+  state = mergeThread(state, stale, "after", { stale: stale.stale });
+  assert.deepEqual(new Set(guids(threadList(state))), new Set(["partial", "reset-head"]));
+  assert.equal(state.after, "after-reset");
+  assert.equal(state.syncedAt, syncedAt);
+  assert.throws(() => parseThreadPage({ ...golden, reset: "yes" }));
+  assert.equal(parseThreadPage({ ...golden, reset: true }, "before").reset, true);
+});
+
+test("invalidation marker keeps old transcript hidden when removing storage fails", () => {
+  const priorLocal = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const priorSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => {
+      if (key === "mairon.desktop.thread.v1") throw new Error("synthetic storage removal failure");
+      data.delete(key);
+    },
+  };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage });
+  try {
+    const trusted = { ...mergeThread(emptyThread(), parseThreadPage(golden), "newest"), scope: "pairing-a" };
+    assert.equal(saveThread(trusted), true);
+    invalidateThreadCache({ scope: "pairing-a", retractedGUIDs: ["retired-guid"] });
+    const restored = loadThread();
+    assert.equal(restored.invalidated, true);
+    assert.equal(restored.scope, "pairing-a");
+    assert.deepEqual(restored.retractedGUIDs, ["retired-guid"]);
+    assert.equal(Object.keys(restored.items).length, 0);
+    assert.equal(data.has("mairon.desktop.thread.v1"), true, "the synthetic remove failure leaves old bytes in storage");
+  } finally {
+    if (priorLocal) Object.defineProperty(globalThis, "localStorage", priorLocal);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    if (priorSession) Object.defineProperty(globalThis, "sessionStorage", priorSession);
+    else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
 });
 
 test("a placeholder turn is replaced in place by the real row, keyed by turn id", () => {
@@ -271,6 +378,55 @@ test("the desktop parser accepts the relay's own golden thread page", () => {
   assert.equal(typeof sent?.turn?.id, "string");
 });
 
+test("older relay page accepts a null forward cursor and a backward cursor", () => {
+  const page = parseThreadPage({
+    ...golden,
+    next_after: null,
+    prev_before: "v3:5:0",
+    has_earlier: true,
+  }, "before");
+  assert.equal(page.next_after, null);
+  assert.equal(page.prev_before, "v3:5:0");
+  assert.equal(page.has_earlier, true);
+});
+
+test("before pages accept legacy forward cursors and validate the older edge", () => {
+  const legacy = parseThreadPage({ ...golden, next_after: "legacy-forward", prev_before: "v3:5:0", has_earlier: true }, "before");
+  assert.equal(legacy.next_after, "legacy-forward");
+  assert.throws(() => parseThreadPage({ ...golden, next_after: null }, "newest"));
+  assert.throws(() => parseThreadPage({ ...golden, prev_before: null, has_earlier: true }, "before"));
+  assert.throws(() => parseThreadPage({ ...golden, prev_before: "bad\u0000cursor", has_earlier: true }, "before"));
+  assert.throws(() => parseThreadPage({ ...golden, items: [golden.items[0], golden.items[0]], next_after: null }, "before"));
+  assert.doesNotThrow(() => parseThreadPage({ ...golden, items: [], next_after: null, prev_before: null, has_earlier: false }, "before"));
+});
+
+test("only a verified pairing change clears the composer and hides old revision turns", () => {
+  const composer = {
+    drafts: {
+      instinct: { text: "same pairing draft", replyTo: { lane: "instinct", kind: "reply_id" as const, id: "old-target", text: "old excerpt", revision: "rev-a" } },
+      mac: { text: "other lane draft" },
+    },
+    quotes: {
+      instinct: { lane: "instinct", kind: "reply_id" as const, id: "old-target", text: "old excerpt", revision: "rev-a" },
+      mac: null,
+    },
+  };
+  assert.equal(isVerifiedPairingChange(null, "rev-a"), false, "first pairing discovery keeps the draft");
+  assert.equal(isVerifiedPairingChange("legacy-instinct:old", "rev-a"), false, "a legacy scope is not verified identity");
+  assert.equal(isVerifiedPairingChange("rev-a", "rev-a"), false, "reload of the same pairing keeps the draft");
+  assert.equal(isVerifiedPairingChange("rev-a", "rev-b"), true);
+  assert.deepEqual(clearComposerLane(composer, "instinct"), {
+    drafts: { mac: { text: "other lane draft" } },
+    quotes: { mac: null },
+  });
+
+  const oldPending: ChatTurn = { id: "pending-old", lane: "instinct", text: "old pairing send", state: "uncertain", createdAt: 1, revision: "rev-a" };
+  const current: ChatTurn = { id: "new", lane: "instinct", text: "current pairing", state: "queued", createdAt: 2, revision: "rev-b" };
+  assert.deepEqual(turnsForRevision([oldPending, current], "rev-b"), [current]);
+  assert.equal(turnMatchesRevision(oldPending, "rev-b"), false);
+  assert.equal(oldPending.state, "uncertain", "the old uncertain ID remains available under its original revision");
+});
+
 test("app history orders exact ids, keeps an orphan, and caps visual indentation", async () => {
   const { appRows } = await import("../src/appHistory.ts");
   const row = (n: number, parent?: number) => ({id: String(n), accepted_at: n,
@@ -297,5 +453,39 @@ test("app history rejects an intervening deletion or superseded same-origin read
   }, () => current), AppHistoryChanged);
   const after = await collectAppHistory(rev, async () => ({...first, entries: [{...entry, text: undefined,
     answer: undefined, state: "removed"}], next: null}), () => true);
-  assert.equal(after[0].text, undefined);
+  assert.equal(after.entries[0].text, undefined);
+});
+
+test("app history reuses an unchanged snapshot and fetches changed or re-paired pages", async () => {
+  const { collectAppHistory } = await import("../src/appHistory.ts");
+  const entry = (id: string, text: string) => ({id, accepted_at: 1, parent_id: null, parent_kind: null,
+    state: "accepted" as const, text, answer: null});
+  const rev = "test-revision";
+  const page1 = {revision: rev, snapshot: "same", entries: [entry("00000000-0000-0000-0000-000000000001", "one")],
+    next: "cursor-1"};
+  const page2 = {...page1, entries: [entry("00000000-0000-0000-0000-000000000002", "two")], next: null};
+  let calls = 0;
+  const original = await collectAppHistory(rev, async (cursor) => { calls++; return cursor ? page2 : page1; }, () => true);
+  assert.equal(calls, 2);
+  calls = 0;
+  const unchanged = await collectAppHistory(rev, async () => { calls++; return page1; }, () => true, original);
+  assert.equal(calls, 1);
+  assert.equal(unchanged, original);
+
+  const changed1 = {...page1, snapshot: "changed", entries: [entry("00000000-0000-0000-0000-000000000001", "updated")]};
+  const changed2 = {...page2, snapshot: "changed"};
+  calls = 0;
+  const changed = await collectAppHistory(rev, async (cursor) => { calls++; return cursor ? changed2 : changed1; },
+    () => true, original);
+  assert.equal(calls, 2);
+  assert.equal(changed.entries[0].text, "updated");
+
+  const otherRevision = "re-paired-revision";
+  const paired1 = {...page1, revision: otherRevision};
+  const paired2 = {...page2, revision: otherRevision};
+  calls = 0;
+  const paired = await collectAppHistory(otherRevision, async (cursor) => { calls++; return cursor ? paired2 : paired1; },
+    () => true, original);
+  assert.equal(calls, 2);
+  assert.equal(paired.revision, otherRevision);
 });

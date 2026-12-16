@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {chat} from "./api";
 import {appRows, collectAppHistory, AppHistoryChanged} from "./appHistory";
-import type {AppEntry, AppSide} from "./appHistory";
+import type {AppEntry, AppHistorySnapshot, AppSide} from "./appHistory";
 
 type Reply = {id: string; side: AppSide};
+type ReplyMenu = Reply & {x: number; y: number; target: HTMLParagraphElement};
 type Receipt = {id: string; revision: string; state: "pending" | "replied" | "uncertain" | "removed"};
 type Failure = Error & {status?: number; notSent?: boolean};
 const pendingKey = "mairon.desktop.app-history.pending.v1";
@@ -23,6 +24,8 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   const [entries, setEntries] = useState<AppEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
+  const [replyMenu, setReplyMenu] = useState<ReplyMenu | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(() => pendingFor(revision));
@@ -34,6 +37,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   const excerpt = reply?.side === "reply_id" ? target?.answer : target?.text;
   const activeRef = useRef(active && connected); activeRef.current = active && connected;
   const operation = useRef(false), alive = useRef(true), scanning = useRef<AbortController | null>(null);
+  const historySnapshot = useRef<AppHistorySnapshot | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const inMemorySubmission = useRef<{id: string; text: string} | null>(null);
   const generation = useRef(0);
@@ -52,11 +56,15 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const snapshot = await collectAppHistory(revision, (cursor) => chat({op: "app_history", ...scope,
-            ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current);
-          if (check() && fence === generation.current) { setEntries(snapshot); setPhase("ready"); }
+            ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current,
+            historySnapshot.current);
+          if (check() && fence === generation.current) {
+            historySnapshot.current = snapshot; setEntries(snapshot.entries); setPhase("ready");
+          }
           return;
         } catch (error) {
           if (!check() || fence !== generation.current) return;
+          historySnapshot.current = null;
           setEntries([]);
           if (attempt === 0 && ((error as Failure).status === 409 || error instanceof AppHistoryChanged)) continue;
           setPhase("offline"); return;
@@ -89,11 +97,11 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   }, [invalidate]);
   useEffect(() => {
     if (!active || !connected) {
-      invalidate(); setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
+      invalidate(); historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
     }
     void refresh(); void reconcile();
     const resume = () => { if (!document.hidden) { void refresh(); void reconcile(); } };
-    const offline = () => { invalidate(); setEntries([]); setPhase("offline"); };
+    const offline = () => { invalidate(); historySnapshot.current = null; setEntries([]); setPhase("offline"); };
     window.addEventListener("online", resume); window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -105,7 +113,38 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     if (connected && reply && phase === "ready" && !excerpt) { setReply(null); setBlocked(true); }
   }, [connected, reply, phase, excerpt]);
 
+  const canReply = active && connected && phase === "ready";
+  useEffect(() => {
+    if (!replyMenu) return;
+    const entry = entries.find(entry => entry.id === replyMenu.id && entry.state === "accepted");
+    if (!canReply || !(replyMenu.side === "reply_id" ? entry?.answer : entry?.text)) {
+      setReplyMenu(null); return;
+    }
+    function outside(event: PointerEvent) {
+      if (!(event.target instanceof Node) || !menuRef.current?.contains(event.target)) setReplyMenu(null);
+    }
+    function dismiss() { setReplyMenu(null); }
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [canReply, entries, replyMenu]);
+
+  function openReplyMenu(event: React.MouseEvent<HTMLParagraphElement>, entry: AppEntry, side: AppSide) {
+    if (!canReply || entry.state !== "accepted" || !(side === "reply_id" ? entry.answer : entry.text)) return;
+    event.preventDefault();
+    setReplyMenu({id: entry.id, side, target: event.currentTarget,
+      x: Math.max(4, Math.min(event.clientX, window.innerWidth - 108)),
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - 50))});
+  }
   function choose(id: string, side: AppSide) {
+    setReplyMenu(null);
+    const entry = entries.find(value => value.id === id && value.state === "accepted");
+    if (!canReply || !(side === "reply_id" ? entry?.answer : entry?.text)) return;
     setReply({id, side}); setBlocked(false); editor.current?.focus();
   }
   async function send() {
@@ -144,7 +183,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     if (!connected || operation.current || !id || phase !== "ready") return;
     operation.current = true; setBusy(true); invalidate();
     const fence = generation.current;
-    setConfirm(null); setEntries([]); setPhase("loading");
+    historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase("loading");
     if (reply?.id === id) { setReply(null); setBlocked(true); }
     try {
       const result = await chat<Receipt>({op:"app_remove", ...scope, id});
@@ -170,14 +209,21 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
           data-depth={depth} key={entry.id} style={{marginInlineStart:`${depth * 0.85}rem`}}>
         {unavailableParent ? <small>Parent unavailable</small> : entry.parent_id && <small>{entry.parent_kind === "reply_id" ? "Reply to answer" : "Reply to your message"}</small>}
         {entry.state === "removed" ? <p>Message removed</p> : <>
-          <p><strong>You</strong> {entry.text}</p>
+          <p tabIndex={-1} onContextMenu={event => openReplyMenu(event, entry, "message_id")}><strong>You</strong> {entry.text}</p>
           <button type="button" aria-label={`Reply to your message: ${entry.text?.slice(0, 80)}`} onClick={() => choose(entry.id,"message_id")}>Reply</button>
           <button type="button" aria-label={`Remove message: ${entry.text?.slice(0, 80)}`} onClick={() => setConfirm(entry.id)}>Remove</button>
-          {entry.answer && <><p><strong>Instinct</strong> {entry.answer}</p>
+          {entry.answer && <><p tabIndex={-1} onContextMenu={event => openReplyMenu(event, entry, "reply_id")}><strong>Instinct</strong> {entry.answer}</p>
             <button type="button" aria-label={`Reply to answer: ${entry.answer.slice(0, 80)}`} onClick={() => choose(entry.id,"reply_id")}>Reply to answer</button></>}
         </>}
       </article>)}
     </div>
+    {canReply && replyMenu && <div ref={menuRef} className="app-history__reply-menu" role="menu" aria-label="Message actions"
+      style={{left: replyMenu.x, top: replyMenu.y}} onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); setReplyMenu(null); replyMenu.target.focus({preventScroll:true}); }
+        if (event.key === "Tab") setReplyMenu(null);
+      }}>
+      <button type="button" autoFocus role="menuitem" onClick={() => choose(replyMenu.id, replyMenu.side)}>Reply</button>
+    </div>}
     {confirm && <div role="alertdialog" aria-modal="true" aria-label="Remove from Mairon?" className="app-history__confirm">
       <p>Remove the message and any answer from Mairon on paired clients? The Messages copy is unchanged.</p>
       <button type="button" autoFocus onClick={() => setConfirm(null)}>Cancel</button>
