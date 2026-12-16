@@ -19,7 +19,9 @@ from pathlib import Path
 
 from scripts.mairon_orchestrator import (
     AdapterError,
+    LaneUnavailable,
     Orchestrator,
+    TaskRecordUnavailable,
     create_handler,
     parse_usage_limit_reset,
     verify_pinned,
@@ -1137,6 +1139,108 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(service.tasks._load(ID1)["state"], "interrupted")
         service.tasks.submit(ID1, "linux", self.spec())
         self.assertTrue(self.finish(service, "succeeded")["result"]["passed"])
+
+    def test_initial_task_record_read_failure_keeps_work_recoverable(self):
+        service = self.service()
+        load_record = service.tasks._load
+        failed_read = False
+
+        def fail_initial_read_once(identifier):
+            nonlocal failed_read
+            record = load_record(identifier)
+            if identifier == ID1 and record and record["state"] == "accepted" and not failed_read:
+                failed_read = True
+                raise TaskRecordUnavailable("synthetic transient record read failure")
+            return record
+
+        with patch.object(service.tasks, "_load", side_effect=fail_initial_read_once):
+            service.tasks.submit(ID1, "linux", self.spec())
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not failed_read:
+                time.sleep(0.02)
+            self.assertTrue(failed_read)
+            time.sleep(0.05)
+            self.assertTrue(service.tasks.worker.is_alive())
+            value = service.tasks.status(ID1)
+
+        self.assertEqual(value["state"], "interrupted")
+        self.assertEqual(value["attempts"], 0)
+        self.assertEqual(self.turns, [])
+        service.tasks.submit(ID1, "linux", self.spec())
+        self.assertTrue(self.finish(service, "succeeded")["result"]["passed"])
+
+    def test_malformed_task_record_is_not_reported_as_missing(self):
+        service = self.service()
+        path = service.tasks._path(ID1)
+        path.write_bytes(b"{broken")
+        with self.assertRaises(TaskRecordUnavailable):
+            service.tasks.status(ID1)
+        with self.assertRaises(TaskRecordUnavailable):
+            service.tasks.submit(ID1, "linux", self.spec())
+
+        path.write_text(json.dumps({
+            "id": ID1,
+            "lane": "linux",
+            "spec": self.spec(),
+            "state": "interrupted",
+            "attempts": 0,
+            "max_attempts": 3,
+            "result": None,
+            "thread": None,
+            "events": [{"seq": 1, "ts": 1, "type": "accepted"}],
+        }))
+        value = service.tasks.status(ID1)
+        self.assertEqual(value["state"], "interrupted")
+        self.assertEqual(self.turns, [])
+        service.tasks.submit(ID1, "linux", self.spec())
+        self.assertTrue(self.finish(service, "succeeded")["result"]["passed"])
+
+    def test_record_read_failure_recovery_uses_latest_attempt_and_cursor(self):
+        service = self.service()
+        original_run = service.run
+        original_load = service.tasks._load
+        fail_engine = True
+        fail_read = True
+
+        def engine_once_fails(command, **kwargs):
+            nonlocal fail_engine
+            if fail_engine:
+                fail_engine = False
+                raise RuntimeError("synthetic engine result was interrupted")
+            return original_run(command, **kwargs)
+
+        def read_after_attempt_fails_once(identifier):
+            nonlocal fail_read
+            record = original_load(identifier)
+            if (
+                identifier == ID1
+                and fail_read
+                and record
+                and any(event["type"] == "attempt_started" for event in record["events"])
+            ):
+                fail_read = False
+                raise TaskRecordUnavailable("synthetic transient record read failure")
+            return record
+
+        service.run = engine_once_fails
+        with patch.object(service.tasks, "_load", side_effect=read_after_attempt_fails_once):
+            service.tasks.submit(ID1, "linux", self.spec())
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and fail_read:
+                time.sleep(0.02)
+            self.assertFalse(fail_read)
+            value = service.tasks.status(ID1)
+
+        event_types = [event["type"] for event in value["events"]]
+        self.assertEqual(value["state"], "interrupted")
+        self.assertEqual(value["attempts"], 1)
+        self.assertIn("attempt_started", event_types)
+        self.assertEqual(event_types[-1], "interrupted")
+        self.assertEqual([event["seq"] for event in value["events"]], list(range(1, value["next"] + 1)))
+        self.assertEqual(self.turns, [])
+        service.tasks.submit(ID1, "linux", self.spec())
+        result = self.finish(service, "succeeded")
+        self.assertEqual(result["attempts"], 3)
 
     def test_failure_record_persistence_error_does_not_stop_next_task(self):
         service = self.service()

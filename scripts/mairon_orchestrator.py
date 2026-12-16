@@ -355,6 +355,10 @@ class LaneUnavailable(AdapterError):
     pass
 
 
+class TaskRecordUnavailable(LaneUnavailable):
+    pass
+
+
 class UnsupportedAttachment(AdapterError):
     pass
 
@@ -1152,9 +1156,28 @@ class TaskRunner:
         self.active = set()
         self.pending_recovery = {}
         for path in self.directory.glob("*.json"):
-            record = self._load(path.stem)
+            try:
+                record = self._load(path.stem)
+            except TaskRecordUnavailable as exc:
+                self._remember_interrupted_id(
+                    path.stem, "task record could not be read during recovery"
+                )
+                logging.getLogger(__name__).error(
+                    "Task %s could not be read during recovery (%s)",
+                    path.stem, type(exc).__name__,
+                )
+                continue
             if record and record["state"] in ("accepted", "running"):
-                self._event(record, "interrupted", "interrupted", note="worker stopped mid-task")
+                try:
+                    self._event(record, "interrupted", "interrupted", note="worker stopped mid-task")
+                except Exception as exc:
+                    self._remember_interrupted(
+                        record, "task interruption could not be persisted during recovery"
+                    )
+                    logging.getLogger(__name__).error(
+                        "Task %s remains interrupted; recovery save failed (%s)",
+                        path.stem, type(exc).__name__,
+                    )
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
 
@@ -1163,9 +1186,30 @@ class TaskRunner:
 
     def _load(self, identifier):
         try:
-            return json.loads(self._path(identifier).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            text = self._path(identifier).read_text(encoding="utf-8")
+        except FileNotFoundError:
             return None
+        except (OSError, UnicodeError) as exc:
+            raise TaskRecordUnavailable("task record is unreadable") from exc
+        try:
+            record = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise TaskRecordUnavailable("task record is malformed") from exc
+        if (
+            not isinstance(record, dict)
+            or record.get("id") != identifier
+            or not isinstance(record.get("lane"), str)
+            or not isinstance(record.get("spec"), dict)
+            or record.get("state") not in TASK_ID_STATES
+            or isinstance(record.get("attempts"), bool)
+            or not isinstance(record.get("attempts"), int)
+            or record["attempts"] < 0
+            or isinstance(record.get("max_attempts"), bool)
+            or not isinstance(record.get("max_attempts"), int)
+            or not isinstance(record.get("events"), list)
+        ):
+            raise TaskRecordUnavailable("task record is malformed")
+        return record
 
     def _save(self, record):
         fd, temporary = tempfile.mkstemp(prefix=".task-", dir=self.directory)
@@ -1318,10 +1362,22 @@ class TaskRunner:
             self.pending_recovery[pending["id"]] = pending
             return pending
 
+    def _remember_interrupted_id(self, identifier, note):
+        with self.lock:
+            marker = {"id": identifier, "recovery_note": note}
+            self.pending_recovery[identifier] = marker
+            return marker
+
     def _persist_pending_recovery(self, identifier):
         pending = self.pending_recovery.get(identifier)
         if pending is None:
             return None
+        if "events" not in pending:
+            record = self._load(identifier)
+            if record is None:
+                self.pending_recovery.pop(identifier, None)
+                return None
+            pending = self._remember_interrupted(record, pending["recovery_note"])
         try:
             self._save(pending)
         except Exception as exc:
@@ -1346,46 +1402,71 @@ class TaskRunner:
             identifier = self.queue.get()
             with self.lock:
                 self.queued.discard(identifier)
-                started = self._load(identifier)
+                try:
+                    started = self._load(identifier)
+                except TaskRecordUnavailable as exc:
+                    self._remember_interrupted_id(
+                        identifier, "task record could not be read before execution"
+                    )
+                    logging.getLogger(__name__).error(
+                        "Task %s remains recoverable; initial record read failed (%s)",
+                        identifier, type(exc).__name__,
+                    )
+                    continue
                 if not started or started["state"] != "accepted":
                     continue
                 self.active.add(identifier)
             try:
                 self._run(identifier)
+            except TaskRecordUnavailable as exc:
+                self._remember_interrupted_id(
+                    identifier, "task record became unreadable during execution"
+                )
+                logging.getLogger(__name__).error(
+                    "Task %s remains recoverable; record read failed (%s)",
+                    identifier, type(exc).__name__,
+                )
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
                 try:
                     record = self._load(identifier)
+                except TaskRecordUnavailable as read_exc:
+                    self._remember_interrupted_id(
+                        identifier, "task record could not be read while recording failure"
+                    )
+                    logging.getLogger(__name__).error(
+                        "Task %s remains recoverable; failure record read failed (%s)",
+                        identifier, type(read_exc).__name__,
+                    )
+                else:
                     if record and record["state"] in ("accepted", "running"):
-                        failure_snapshot = dict(record)
-                        failure_snapshot["events"] = list(record.get("events", []))
                         record["result"] = {"passed": False, "error": type(exc).__name__}
                         try:
                             self._event(record, "failed", "failed", error=type(exc).__name__)
                         except Exception as persist_exc:  # noqa: BLE001
-                            durable = self._load(identifier) or failure_snapshot
-                            self._remember_interrupted(
-                                durable, "task failed but terminal status could not be saved"
-                            )
-                            logging.getLogger(__name__).error(
-                                "Task %s failed (%s); could not persist failure status (%s)",
-                                identifier, type(exc).__name__, type(persist_exc).__name__,
-                            )
+                            try:
+                                durable = self._load(identifier)
+                            except TaskRecordUnavailable as read_exc:
+                                self._remember_interrupted_id(
+                                    identifier, "task record could not be read after failure"
+                                )
+                                logging.getLogger(__name__).error(
+                                    "Task %s remains recoverable; failure record read failed (%s)",
+                                    identifier, type(read_exc).__name__,
+                                )
+                            else:
+                                if durable is not None:
+                                    self._remember_interrupted(
+                                        durable, "task failed but terminal status could not be saved"
+                                    )
+                                logging.getLogger(__name__).error(
+                                    "Task %s failed (%s); could not persist failure status (%s)",
+                                    identifier, type(exc).__name__, type(persist_exc).__name__,
+                                )
                     elif record is None:
-                        self._remember_interrupted(
-                            started, "task failed and its status record is unavailable"
-                        )
                         logging.getLogger(__name__).error(
                             "Task %s failed (%s); task record is unavailable",
                             identifier, type(exc).__name__,
                         )
-                except Exception as persist_exc:  # noqa: BLE001 - preserve the worker
-                    self._remember_interrupted(
-                        started, "task failed but failure status could not be saved"
-                    )
-                    logging.getLogger(__name__).error(
-                        "Task %s failed (%s); could not persist failure status (%s)",
-                        identifier, type(exc).__name__, type(persist_exc).__name__,
-                    )
             finally:
                 with self.lock:
                     self.active.discard(identifier)
