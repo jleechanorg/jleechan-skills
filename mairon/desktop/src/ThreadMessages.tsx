@@ -5,7 +5,7 @@ import { ChatLinkText } from "./ChatLinkText";
 import { reactionChips } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
 import type { Reply as AttentionReply } from "./attention";
-import {isSufficientlyVisible} from "./attentionVisibility.ts";
+import {isSufficientlyVisible, readIntersectionThresholds} from "./attentionVisibility.ts";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -146,6 +146,10 @@ export function ThreadMessages({
     const reported = new Set<string>();
     const first = document.querySelector<HTMLElement>('[data-testid="thread-item"][data-guid]');
     const root = first?.closest<HTMLElement>(".chat-thread__scroll") ?? null;
+    const nodes = [...document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')];
+    const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const thresholds = readIntersectionThresholds(nodes.map((node) => node.getBoundingClientRect()), container, viewport);
     const observer = new IntersectionObserver((entries) => {
       const current = attentionContext.current;
       if (!current.active || current.route !== attentionRoute || current.scope !== attentionScope ||
@@ -154,9 +158,8 @@ export function ThreadMessages({
       for (const entry of entries) {
         if (!entry.isIntersecting || !entry.target.isConnected) continue;
         const node = entry.target as HTMLElement;
-        const container = root?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
-        const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
-        if (!isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) continue;
+        const currentContainer = root?.getBoundingClientRect() ?? container;
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), currentContainer, viewport)) continue;
         const guid = node.dataset.guid;
         if (!guid || reported.has(guid)) continue;
         const item = replyByGUID.current.get(guid);
@@ -165,9 +168,8 @@ export function ThreadMessages({
         replies.push({route: current.route!, guid, ...(item.turn?.answers ? {turn: item.turn.answers} : {}), read: true});
       }
       if (replies.length && current.scope) callback.current?.(current.scope, replies);
-    }, {root, threshold: [0, 0.5]});
-    document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')
-      .forEach((node) => observer.observe(node));
+    }, {root, threshold: thresholds});
+    nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
   }, [attentionActive, attentionRoute, attentionScope, items]);
 

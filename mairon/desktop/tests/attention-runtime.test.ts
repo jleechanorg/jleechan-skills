@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopAttentionRuntime } from "../src/attentionRuntime.ts";
-import { attentionReceiptSignature, isSufficientlyVisible } from "../src/attentionVisibility.ts";
+import { attentionReceiptSignature, isSufficientlyVisible, minimumReadIntersectionRatio, readIntersectionThresholds } from "../src/attentionVisibility.ts";
 
 class MemoryStorage {
   values = new Map<string, string>();
@@ -189,6 +189,20 @@ test("visible geometry reads tall replies only when they cover half the viewport
   assert.equal(isSufficientlyVisible({left: 0, right: 1000, top: -2900, bottom: 100}, root, viewport), false);
   assert.equal(isSufficientlyVisible({left: 0, right: 1000, top: 0, bottom: 200},
     {left: 0, right: 1000, top: 0, bottom: 100}, viewport), true);
+});
+
+test("observer threshold reaches meaningful visibility for a 3174px reply row", () => {
+  const viewport = {left: 0, right: 1000, top: 177, bottom: 623};
+  const item = {left: 0, right: 1000, top: 603, bottom: 3777};
+  const threshold = minimumReadIntersectionRatio(item, viewport, viewport);
+  const thresholds = readIntersectionThresholds([item], viewport, viewport);
+  const initialRatio = 20 / 3174;
+  const meaningfulRatio = 446 / 3174;
+  assert.ok(initialRatio < threshold);
+  assert.ok(meaningfulRatio > threshold);
+  assert.deepEqual(thresholds, [0, threshold]);
+  assert.equal(isSufficientlyVisible({...item, top: 603}, viewport, viewport), false);
+  assert.equal(isSufficientlyVisible({...item, top: 177}, viewport, viewport), true);
 });
 
 test("pending-to-replied same-length lane updates change receipt observer version", () => {

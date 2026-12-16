@@ -59,7 +59,7 @@ import "./chat.css";
 import {AppConversation} from "./AppConversation";
 import type {AttentionUpdate, ChatAttentionContext} from "./attentionRuntime.ts";
 import type {Reply as AttentionReply} from "./attention.ts";
-import {attentionReceiptSignature, isSufficientlyVisible} from "./attentionVisibility.ts";
+import {attentionReceiptSignature, isSufficientlyVisible, readIntersectionThresholds} from "./attentionVisibility.ts";
 
 type Lane = {
   revision?: string;
@@ -1703,15 +1703,18 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
     if (!active || !documentVisible || !attentionAvailable || !attentionScope || document.visibilityState !== "visible" ||
         typeof IntersectionObserver === "undefined") return;
     const scrollRoot = scrollRef.current?.getNode() ?? null;
+    const nodes = [...document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]')];
+    const container = scrollRoot?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
+    const thresholds = readIntersectionThresholds(nodes.map((node) => node.getBoundingClientRect()), container, viewport);
     const observer = new IntersectionObserver((entries) => {
       if (!attentionActiveRef.current || document.visibilityState !== "visible") return;
       const replies: AttentionReply[] = [];
       for (const entry of entries) {
         if (!entry.isIntersecting || !entry.target.isConnected) continue;
         const node = entry.target as HTMLElement;
-        const container = scrollRoot?.getBoundingClientRect() ?? {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
-        const viewport = {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight};
-        if (!isSufficientlyVisible(node.getBoundingClientRect(), container, viewport)) continue;
+        const currentContainer = scrollRoot?.getBoundingClientRect() ?? container;
+        if (!isSufficientlyVisible(node.getBoundingClientRect(), currentContainer, viewport)) continue;
         const route = node.dataset.attentionRoute;
         const turn = node.dataset.attentionTurn;
         if (!route || !turn || !attentionRoutes.includes(route) || attentionReadReceipts.current.has(route + ":" + turn)) continue;
@@ -1719,8 +1722,8 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
         replies.push({route, turn, ...(node.dataset.attentionGuid ? {guid: node.dataset.attentionGuid} : {}), read: true});
       }
       if (replies.length) attentionRepliesCallback.current?.({scope: attentionScope, replies});
-    }, {root: scrollRoot, threshold: [0, 0.5]});
-    document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]').forEach((node) => observer.observe(node));
+    }, {root: scrollRoot, threshold: thresholds});
+    nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
   }, [active, documentVisible, attentionAvailable, attentionRoutes, attentionScope, receiptObserverVersion, selectedLane]);
 
