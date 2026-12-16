@@ -213,6 +213,7 @@ export type ThreadItem = {
   origin: "mairon" | "external";
   turn: ThreadTurn | null;
   truncated?: boolean;
+  track?: string;
 };
 
 export type ThreadPage = {
@@ -243,6 +244,8 @@ const THREAD_TEXT_LIMIT = 64 * 1024;
 const THREAD_CACHE_LIMIT = 500;
 const CURSOR_LIMIT = 256;
 const UNSAFE = /[\u0000-\u001f\u007f]/;
+// Same structure the relay accepts for a reply's final `Track:` line.
+const TRACK = /^(none|[A-Za-z0-9][A-Za-z0-9._-]{1,80})$/;
 
 export function emptyThread(): ThreadState {
   return { epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
@@ -327,7 +330,14 @@ function parseItem(raw: unknown): ThreadItem {
     origin: value.origin,
     turn,
     ...(value.truncated === true ? { truncated: true } : {}),
+    ...(typeof value.track === "string" && TRACK.test(value.track) ? { track: value.track } : {}),
   };
+}
+
+/** Caption for an Instinct answer that names its tracking record; "" otherwise. */
+export function trackLabel(item: ThreadItem): string {
+  if (item.retracted || !item.turn?.answers || !item.track || item.track === "none") return "";
+  return "Tracked " + item.track;
 }
 
 export function parseThreadPage(raw: unknown): ThreadPage {
