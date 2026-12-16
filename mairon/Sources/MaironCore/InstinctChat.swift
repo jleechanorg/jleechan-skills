@@ -295,6 +295,56 @@ public struct InstinctChatClient: Sendable {
         try await perform(id: id, text: nil, lane: lane)
     }
 
+    /// The relay's exact state for one turn the Instinct thread shows, whether it is an ordinary
+    /// Instinct turn or a Saved Mairon turn. One request serves both: the relay's status op checks the
+    /// lane's current revision for every turn and, for a Saved Mairon turn, also that the turn was
+    /// accepted at that revision, so nothing is guessed and no revision check is skipped. It is sent
+    /// only under the current pairing, like the other Saved Mairon requests. The reply is either an
+    /// ordinary turn or a Saved Mairon receipt; each is checked for this exact turn, lane and revision.
+    public func threadTurnStatus(id: UUID, revision: String, pairing: String) async throws -> ThreadTurnRef {
+        let (data, response) = try await savedResponse(try Self.threadTurnStatusFields(id: id, revision: revision),
+                                                       pairing: pairing)
+        try Self.validateStatus(response.statusCode)
+        return try Self.decodeThreadTurnStatus(data, id: id, revision: revision)
+    }
+
+    static func threadTurnStatusFields(id: UUID, revision: String) throws -> [String: Any] {
+        guard revision.utf8.count == 64, revision.allSatisfy({ $0.isHexDigit && !$0.isUppercase })
+        else { throw InstinctClientError.invalidResponse }
+        return ["op": "status", "lane": "instinct", "id": id.uuidString.lowercased(),
+                "revision": revision, "wait_ms": 6000]
+    }
+
+    /// The exact bytes `threadTurnStatus` sends, for tests.
+    func threadTurnStatusRequest(id: UUID, revision: String) throws -> URLRequest {
+        try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"),
+                             body: Self.threadTurnStatusFields(id: id, revision: revision))
+    }
+
+    static func decodeThreadTurnStatus(_ data: Data, id: UUID, revision: String) throws -> ThreadTurnRef {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw InstinctClientError.invalidResponse }
+        let key = id.uuidString.lowercased()
+        guard object["revision"] != nil else {
+            // An ordinary Instinct turn: the relay's public turn, decoded as every status reply is.
+            let turn = try decode(data, id: id, text: nil, lane: "instinct")
+            return ThreadTurnRef(id: key, state: turn.state)
+        }
+        // A Saved Mairon receipt: the relay names the turn, lane and revision it answered for.
+        struct Saved: Decodable {
+            let id: UUID, lane: String, revision: String, state: String
+            let message_id: String?, reply_id: String?
+        }
+        let saved = try JSONDecoder().decode(Saved.self, from: data)
+        guard saved.id == id, saved.lane == "instinct", saved.revision == revision,
+              ["pending", "uncertain", "replied", "removed"].contains(saved.state),
+              saved.message_id == nil || saved.message_id == key,
+              saved.reply_id == nil || saved.reply_id == key + ":reply",
+              saved.state != "replied" || saved.reply_id == key + ":reply"
+        else { throw InstinctClientError.invalidResponse }
+        return ThreadTurnRef(id: key, state: saved.state)
+    }
+
     /// One page of the whole Instinct conversation, including messages sent outside Mairon.
     public func thread(_ request: ThreadRequest) async throws -> ThreadPage {
         try await thread(after: request.after, before: request.before, limit: request.limit, waitMs: request.waitMs)

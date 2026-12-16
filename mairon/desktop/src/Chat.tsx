@@ -23,6 +23,7 @@ import {
 } from "react";
 import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
+import { BrowserShortcuts } from "./BrowserShortcuts";
 import { ChatLinkText } from "./ChatLinkText";
 import { ThreadMessages } from "./ThreadMessages";
 import {
@@ -1767,6 +1768,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
           </View>
         </View>
         <View className="chat-topbar__actions">
+          <BrowserShortcuts />
           <Text className="chat-secure">
             <span className="chat-secure__dot" /> Private workspace
           </Text>

@@ -72,7 +72,11 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             window.title = "Fixture opened https://example.invalid/reply"
             return
         }
-        NSWorkspace.shared.open(url)
+        if let notice = LinkHandoff.perform(url, using: { NSWorkspace.shared.open($0) }) {
+            NSSound.beep()
+            window.title = "Mairon: " + notice
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.window.title = "Mairon" }
+        }
     }
 
     static func main() {

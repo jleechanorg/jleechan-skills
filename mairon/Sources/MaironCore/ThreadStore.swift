@@ -317,9 +317,12 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     private var byGUID: [String: ThreadItem] = [:]
     private var moreWaiting = false
     private var retractedGUIDs: Set<String>?
+    /// Final ledger states the relay confirmed for exact turn IDs in this chat. Later pages never
+    /// re-send a cached header, so without this an answered turn keeps saying "no reply yet".
+    private var settledTurns: [String: String]?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
+        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs, settledTurns
     }
 
     public init() {}
@@ -399,7 +402,35 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     /// True when the store holds the peer's answer to the Mairon turn.
     public func answered(turn id: UUID) -> Bool {
         let key = id.uuidString.lowercased()
-        return byGUID.values.contains { $0.turn?.answers?.lowercased() == key }
+        return settledTurns?[key] == "replied" || byGUID.values.contains { $0.turn?.answers?.lowercased() == key }
+    }
+
+    /// Every awaiting Mairon turn in this cache that has a native iMessage reply edge to its own
+    /// header row (the reply's thread originator is that exact row). These are the only turns a later
+    /// page can't settle by itself, and the only ones worth asking the relay about. There is no cap;
+    /// text, time and neighbouring rows play no part, and a turn with no such edge is never asked about.
+    public func replyEdgeTurns() -> [UUID] {
+        let targets = Set(byGUID.values.filter { !$0.fromMe && !$0.isPlaceholder && !$0.retracted }
+            .compactMap { $0.replyTo?.guid })
+        var seen = Set<String>(), ids = [UUID]()
+        for item in items where item.fromMe && item.origin == "mairon" && !item.retracted && !item.isPlaceholder
+            && targets.contains(item.guid) {
+            guard let key = item.turn?.id?.lowercased(), let id = UUID(uuidString: key), seen.insert(key).inserted,
+                  item.turn?.state == "pending" || item.turn?.state == "uncertain", !answered(turn: id) else { continue }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// Records the relay's own final state for one exact cached turn. Only "replied" and "removed"
+    /// are final; anything else, or a turn this chat's cache doesn't hold, changes nothing.
+    @discardableResult
+    public mutating func settle(turn id: UUID, state: String) -> Bool {
+        let key = id.uuidString.lowercased()
+        guard state == "replied" || state == "removed", settledTurns?[key] == nil, covers(turn: id) else { return false }
+        settledTurns = (settledTurns ?? [:]).merging([key: state]) { old, _ in old }
+        applySettledTurns()
+        return true
     }
 
     /// The older history has a cursor to continue from.
@@ -431,6 +462,8 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         // previously rendered row. Preserve matching known fields, not old missing rows.
         let sameEpochRetractions = epoch == page.epoch ? (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid)) : []
         let resetSnapshot = page.reset && kind == .after && epoch == page.epoch ? byGUID : [:]
+        // Final ledger states never move back, so a same-chat reset or a racing page keeps them.
+        let keptSettled = epoch == page.epoch ? settledTurns : nil
         if let epoch, epoch != page.epoch {
             clear()
             guard kind == .newest else { return .restarted }
@@ -445,6 +478,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             kind = .newest
         }
         epoch = page.epoch
+        settledTurns = keptSettled
         retractedGUIDs = sameEpochRetractions.union(page.items.filter(\.retracted).map(\.guid))
         for item in page.items {
             if !item.retracted, isRetracted(guid: item.guid) { continue }
@@ -457,6 +491,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         }
         byGUID = byGUID.mapValues(redactRetiredQuote)
         dropSettledPlaceholders()
+        applySettledTurns()
         switch kind {
         case .newest:
             after = page.nextAfter
@@ -495,6 +530,8 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         var copy = self
         copy.retractedGUIDs = (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid))
         copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })
+        let kept = Set(copy.byGUID.values.compactMap { $0.turn?.id?.lowercased() })
+        copy.settledTurns = settledTurns?.filter { kept.contains($0.key) }
         guard byGUID.count > Self.persistedLimit else { return copy }
         copy.before = nil
         copy.hasEarlier = true
@@ -524,6 +561,19 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: text,
                           replyTo: item.replyTo, reactions: item.reactions, attachments: attachments,
                           edited: item.edited, origin: item.origin, turn: item.turn, truncated: item.truncated)
+    }
+
+    private mutating func applySettledTurns() {
+        guard let settledTurns, !settledTurns.isEmpty else { return }
+        for (guid, item) in byGUID where item.fromMe && item.origin == "mairon" {
+            guard let turn = item.turn, let state = turn.id.flatMap({ settledTurns[$0.lowercased()] }),
+                  turn.state != state else { continue }
+            byGUID[guid] = ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: item.text,
+                                      replyTo: item.replyTo, reactions: item.reactions, attachments: item.attachments,
+                                      edited: item.edited, retracted: item.retracted, origin: item.origin,
+                                      turn: ThreadTurnRef(id: turn.id, state: state, answers: turn.answers),
+                                      truncated: item.truncated)
+        }
     }
 
     private mutating func dropSettledPlaceholders() {
@@ -657,4 +707,153 @@ public struct SavedHistoryReceipt: Decodable, Sendable {
     public let id: UUID
     public let revision: String
     public let state: String
+}
+
+/// Fair order for asking the relay about edge-backed turns: least recently asked first, then cache
+/// order. There is no per-turn limit, so a turn the relay settles only after many feed pages is still
+/// asked on a later page, and a turn that never settles can't crowd out the others.
+public struct ReplyEdgeChecks: Sendable, Equatable {
+    private var pass = 0
+    private var lastAsked: [UUID: Int] = [:]
+    public init() {}
+
+    /// Up to `limit` of `ids`, skipping `excluding` (asks already in flight). Turns no longer
+    /// awaiting drop out of the rotation.
+    public mutating func take(_ ids: [UUID], limit: Int, excluding: Set<UUID> = []) -> [UUID] {
+        let live = Set(ids)
+        lastAsked = lastAsked.filter { live.contains($0.key) }
+        guard limit > 0 else { return [] }
+        let seen = lastAsked
+        let picked = ids.enumerated()
+            .filter { !excluding.contains($0.element) }
+            .sorted { (seen[$0.element] ?? -1, $0.offset) < (seen[$1.element] ?? -1, $1.offset) }
+            .prefix(limit).map { $0.element }
+        guard !picked.isEmpty else { return [] }
+        pass += 1
+        for id in picked { lastAsked[id] = pass }
+        return picked
+    }
+}
+
+/// Asks the relay about edge-backed turns beside the thread feed, never inside it. The feed calls
+/// `offer` after each page it already fetched; `offer` starts asks and returns at once, so a slow or
+/// failing ask never holds up a page. At most `maxInFlight` asks run at a time, one per turn, chosen
+/// in fair rotation; each answer is delivered on its own as soon as it arrives, and only when its
+/// receipt names the exact turn asked about. A finished ask starts nothing by itself: the next ask
+/// waits for the next page, so there is no timer and no loop of its own. `cancel()`, or releasing the
+/// checker when the sync session ends, cancels every ask still in flight, delivery included; a
+/// delivery already queued elsewhere is stopped by the sink's `SyncSessionFence`.
+public actor ReplyEdgeChecker {
+    public static let maxInFlight = 4
+    public typealias Status = (UUID) async throws -> ThreadTurnRef
+    public typealias Deliver = (UUID, String) async -> Void
+
+    private let status: Status
+    private let deliver: Deliver
+    private var rotation = ReplyEdgeChecks()
+    private var inFlight: [UUID: Task<Void, Never>] = [:]
+    private var generation = 0
+
+    public init(status: @escaping Status, deliver: @escaping Deliver) {
+        self.status = status
+        self.deliver = deliver
+    }
+
+    deinit { for task in inFlight.values { task.cancel() } }
+
+    /// Starts asks for this page's candidates and returns the turns it started on.
+    @discardableResult
+    public func offer(_ candidates: [UUID]) -> [UUID] {
+        let picked = rotation.take(candidates, limit: Self.maxInFlight - inFlight.count,
+                                   excluding: Set(inFlight.keys))
+        let status = status, current = generation
+        for id in picked {
+            inFlight[id] = Task { [weak self] in
+                let receipt = try? await status(id)
+                await self?.finish(id, receipt: receipt, generation: current)
+            }
+        }
+        return picked
+    }
+
+    /// Turns with an ask in flight.
+    public var asking: Set<UUID> { Set(inFlight.keys) }
+
+    public func cancel() {
+        generation += 1
+        for task in inFlight.values { task.cancel() }
+        inFlight = [:]
+    }
+
+    private func finish(_ id: UUID, receipt: ThreadTurnRef?, generation started: Int) async {
+        guard started == generation else { return } // Superseded: cancelled or a new session.
+        // The ask stays in flight until its delivery is over, so `cancel()` still reaches a delivery
+        // that has started. The sink must also check its own session fence where it writes.
+        if !Task.isCancelled, let receipt, receipt.id?.lowercased() == id.uuidString.lowercased(),
+           let state = receipt.state {
+            await deliver(id, state)
+        }
+        if started == generation { inFlight[id] = nil }
+    }
+}
+
+/// Which sync session may still write. `begin` makes a new session current, so everything an earlier
+/// session started is invalid from that moment, even at the same origin and pairing. `end` clears only
+/// the session it names, so an old session's cleanup can't close its replacement. `commit` checks and
+/// writes under one lock, so no `begin` or `end` can land between the check and the write. Call `end`
+/// as soon as a session is cancelled, not only when it returns.
+public final class SyncSessionFence: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var current: UInt64 = 0
+    private var issued: UInt64 = 0
+
+    public init() {}
+
+    public func begin() -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        issued += 1
+        current = issued
+        return issued
+    }
+
+    public func end(_ session: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        if current == session { current = 0 }
+    }
+
+    public func isCurrent(_ session: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return session != 0 && current == session
+    }
+
+    /// Runs `write` only while `session` is current; false means nothing was written.
+    @discardableResult
+    public func commit(_ session: UInt64, _ write: () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard session != 0, current == session else { return false }
+        write()
+        return true
+    }
+}
+
+/// Which saved snapshot a view shows. Only a complete read that started after the one on screen
+/// replaces it, as a unit; a failed, partial, older or duplicate read leaves it alone. Clearing is
+/// for unpairing, teardown and lost connection only.
+public struct SavedHistoryView: Sendable, Equatable {
+    public private(set) var entries = [SavedHistoryEntry]()
+    public private(set) var ready = false
+    private var started = 0
+    private var shown = 0
+    public init() {}
+    /// Call when a read starts; pass the number back with its result.
+    public mutating func begin() -> Int { started &+= 1; return started }
+    @discardableResult
+    public mutating func accept(_ snapshot: [SavedHistoryEntry]?, read: Int) -> Bool {
+        guard let snapshot, read > shown, read <= started else { return false }
+        entries = snapshot; ready = true; shown = read
+        return true
+    }
+    public mutating func clear() { entries = []; ready = false; shown = started }
+    /// No read started after this one.
+    public func isLatest(_ read: Int) -> Bool { read == started }
 }

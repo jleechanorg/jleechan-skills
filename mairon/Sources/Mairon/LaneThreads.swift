@@ -172,6 +172,7 @@ struct ThreadSyncContext {
     let revision: String?
     let cacheIdentity: ThreadCacheIdentity?
     let fetch: (ThreadRequest) async throws -> ThreadPage
+    let status: (UUID) async throws -> ThreadTurnRef
     let attention: AttentionApplicationState
 }
 
@@ -183,6 +184,7 @@ final class ThreadSyncState: ObservableObject {
     @Published var attentionRevision = ""
     @Published var historicalGUIDs = Set<String>()
     @Published var needsBaseline = false
+    @Published private(set) var resetRecoveryIdentity: ThreadCacheIdentity?
     @Published var replyLinks = AppReplyLinkSession()
     @Published private(set) var isRunning = false
     private var runGeneration: UInt64 = 0
@@ -200,12 +202,20 @@ final class ThreadSyncState: ObservableObject {
         needsBaseline = true
         lastSync = nil
         failing = false
+        resetRecoveryIdentity = nil
     }
 
     func apply(_ page: ThreadPage, kind: ThreadPageKind, identity: ThreadCacheIdentity?) {
+        let hadVisibleRows = !store.items.isEmpty
         var next = store
-        next.apply(page, kind: kind)
+        let result = next.apply(page, kind: kind)
         lastSync = Date()
+        if kind == .after, result == .restarted, hadVisibleRows, next.items.isEmpty {
+            resetRecoveryIdentity = identity
+        } else if (kind == .newest || kind == .after), result == .applied, !page.stale,
+                  resetRecoveryIdentity == identity {
+            resetRecoveryIdentity = nil
+        }
         guard next != store else { return }
         store = next
         if let identity {
@@ -227,6 +237,26 @@ final class ThreadSyncState: ObservableObject {
         let cacheIdentity = context.cacheIdentity
         let expectedPairing = context.pairing
         let expectedRevision = context.revision
+        let edgeFence = SyncSessionFence()
+        let edgeSession = edgeFence.begin()
+        let edgeChecker = ReplyEdgeChecker(status: context.status, deliver: { [weak self] id, state in
+            await MainActor.run {
+                _ = edgeFence.commit(edgeSession) {
+                    guard let self, !Task.isCancelled, self.runGeneration == run else { return }
+                    var next = self.store
+                    guard next.settle(turn: id, state: state) else { return }
+                    self.store = next
+                    if let cacheIdentity {
+                        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()),
+                                                  forKey: cacheIdentity.transcriptKey)
+                    }
+                }
+            }
+        })
+        defer {
+            edgeFence.end(edgeSession)
+            Task { await edgeChecker.cancel() }
+        }
         if attentionRevision != (expectedRevision ?? "") {
             attentionRevision = expectedRevision ?? ""
             lastSync = nil
@@ -260,6 +290,7 @@ final class ThreadSyncState: ObservableObject {
                     replyLinks.accept(page, requestedAt: linkGeneration, currentPairing: expectedPairing)
                 }
                 apply(page, kind: request.kind, identity: cacheIdentity)
+                await edgeChecker.offer(store.replyEdgeTurns())
                 failing = false
                 let epochChanged = previousEpoch != nil && previousEpoch != page.epoch
                 if page.stale || page.reset || epochChanged {
@@ -415,6 +446,8 @@ private final class ThreadSyncTaskLifetime: @unchecked Sendable {
 
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
+    enum Option { case settings, buildInfo }
+    private let openOption: ((Option) -> Void)?
     var isVisible = true
     private let threadSyncOwner: ThreadSyncWorkspaceOwner
     @ObservedObject private var threadSyncState: ThreadSyncState
@@ -457,6 +490,7 @@ struct LaneThreads: View {
     @State private var attachmentTasks: [UUID: Task<Void, Never>] = [:]
     @State private var dispatchedAttachmentIDs = Set<UUID>()
     @State private var chooseLane = false
+    @State private var showWebShortcuts = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
     @State private var destinationSnapshotPairing: String?
@@ -499,12 +533,16 @@ struct LaneThreads: View {
     @State private var laneAttentionNeedsBaseline = true
     @State private var attentionGeometry = ThreadAttentionGeometry()
     @State private var routingAttentionDestination = false
+    @State private var readerAnchor = ReaderAnchor()
+    @State private var ownSendTick = 0
+    @State private var restoreTick = 0
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
     @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
     @State private var foregroundSubmission: ForegroundSubmission?
 
-    init(isVisible: Bool = true, threadSyncOwner: ThreadSyncWorkspaceOwner) {
+    init(isVisible: Bool = true, threadSyncOwner: ThreadSyncWorkspaceOwner, openOption: ((Option) -> Void)? = nil) {
+        self.openOption = openOption
         self.isVisible = isVisible
         self.threadSyncOwner = threadSyncOwner
         _threadSyncState = ObservedObject(wrappedValue: threadSyncOwner.state)
@@ -583,6 +621,10 @@ struct LaneThreads: View {
         }
         if fixture == "relay-recovers" {
             let relay = UIFixtureRecoveringThread()
+            return { try await relay.serve($0) }
+        }
+        if fixture == "scroll-away" {
+            let relay = UIFixtureScrollThread()
             return { try await relay.serve($0) }
         }
         if fixture == "relay-downgrade" {
@@ -776,7 +818,7 @@ struct LaneThreads: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                recipientHeader
+                chatHeader
                 if let lane = selectedLane, !lane.online {
                     HStack(spacing: 8) {
                         Image(systemName: "wifi.slash")
@@ -849,7 +891,9 @@ struct LaneThreads: View {
                     }
                 }
                 Button("Refresh destinations") { Task { await refreshLanes() } }
+                Button("Browser shortcuts…") { showWebShortcuts = true }
             }
+            .sheet(isPresented: $showWebShortcuts) { BrowserShortcutsSheet() }
             .task {
                 await refreshLanes()
                 await reconnectWhileQueued()
@@ -913,6 +957,12 @@ struct LaneThreads: View {
     }
     private var showsThread: Bool { selectedLaneID == "instinct" && !savedHistoryVisible }
 
+    private var showsThreadRecovery: Bool {
+        showsThread && currentThreadCacheIdentity != nil
+            && threadSyncState.resetRecoveryIdentity == currentThreadCacheIdentity
+            && threadStore.items.isEmpty && localTurns.isEmpty
+    }
+
     private var localTurns: [LaneMessage] {
         guard showsThread else { return messages }
         return messages.filter { message in
@@ -934,6 +984,7 @@ struct LaneThreads: View {
     private var transcriptTail: String {
         "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.count)"
     }
+
 
     private var threadSyncKey: String {
         "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(selectedLane?.online ?? false)|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")|\(attention.verificationToken)"
@@ -1042,6 +1093,20 @@ struct LaneThreads: View {
         }
     }
 
+    private enum TranscriptRow: Identifiable {
+        case relay(ThreadItem)
+        case anchored(LaneMessage)
+        case local(ThreadEntry)
+
+        var id: String {
+            switch self {
+            case .relay(let row): return "relay:" + row.guid
+            case .anchored(let row): return "local:" + row.id.uuidString
+            case .local(let entry): return "local:" + entry.message.id.uuidString
+            }
+        }
+    }
+
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
         let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
         if !links.isEmpty {
@@ -1075,12 +1140,43 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-notice")
         }
-        if threadStore.stale || threadSyncFailing {
+        if (threadStore.stale || threadSyncFailing) && !showsThreadRecovery {
             Label(staleBannerText, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-stale-banner")
         }
+        ForEach(chronologicalThreadRows) { row in
+            switch row {
+            case .relay(let item):
+                ThreadItemRow(
+                    item: item,
+                    answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                    quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
+                    showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
+                    onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
+                )
+                .environment(\.openURL, linkOpener)
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: ReaderRowFramesKey.self,
+                                           value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
+                        .preference(key: ThreadAttentionGeometryKey.self,
+                                    value: ThreadAttentionGeometry(rows: [item.guid: geometry.frame(in: .global)]))
+                })
+                .id(item.guid)
+            case .anchored(let message):
+                messageRow(message, showAnswer: false).id(message.id)
+            case .local(let entry):
+                let message = entry.message
+                let visibility = Self.threadVisibility(message, by: threadStore)
+                threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                            showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                    .id(message.id)
+            }
+        }
+    }
+
+    private var chronologicalThreadRows: [TranscriptRow] {
         let visibleLocalTurns = localTurns
         let outgoing = visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).outgoing }
         let outgoingIDs = Set(outgoing.map(\.id))
@@ -1098,32 +1194,36 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
-            if let local = outgoingAnchors[item.guid] {
-                messageRow(local, showAnswer: false).id(local.id)
-            }
-            ThreadItemRow(
-                item: item,
-                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
-                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
-                showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
-            )
-            .environment(\.openURL, linkOpener)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: ThreadAttentionGeometryKey.self,
-                                       value: ThreadAttentionGeometry(rows: [item.guid: geometry.frame(in: .global)]))
-            })
-            .id(item.guid)
-        }
-        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+        // Standalone accepted waits keep their original place. The timestamp is
+        // used only for placement, never to infer delivery, reply or coverage.
+        let layout = threadLayout(visibleLocalTurns.filter { !anchoredIDs.contains($0.id) })
+        var timeline: [ThreadEntry] = [], fallback: [ThreadEntry] = []
+        for entry in layout {
             let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+            if message.delivery == .waiting, !message.hasCachedAnswer, !threadStore.answered(turn: message.id),
+               entry.depth == 0, entry.replyCount == 0, message.inReplyTo == nil {
+                timeline.append(entry)
+            } else { fallback.append(entry) }
         }
+        timeline.sort { a, b in
+            (a.message.createdAt, a.message.id.uuidString) < (b.message.createdAt, b.message.id.uuidString)
+        }
+        var result: [TranscriptRow] = []
+        var next = timeline.startIndex
+        for item in relayRows {
+            // When earlier pages aren't loaded, older waits appear at the
+            // leading boundary. Additional pages naturally refine that position.
+            let time = Date(timeIntervalSince1970: Double(item.ts) / 1000)
+            while next < timeline.endIndex, timeline[next].message.createdAt < time {
+                result.append(.local(timeline[next]))
+                next += 1
+            }
+            if let local = outgoingAnchors[item.guid] { result.append(.anchored(local)) }
+            result.append(.relay(item))
+        }
+        result.append(contentsOf: timeline[next...].map(TranscriptRow.local))
+        result.append(contentsOf: fallback.map(TranscriptRow.local))
+        return result
     }
 
     /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
@@ -1152,6 +1252,15 @@ struct LaneThreads: View {
     private func restoreThread() {
         threadSyncState.restore(identity: currentThreadCacheIdentity)
     }
+
+    #if MAIRON_UI_TEST_FIXTURES
+    /// UI-test readback only: records which synthetic first/last rows the store has committed.
+    private static func markAppliedForUITest(_ store: ThreadStore) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty else { return }
+        if let last = store.items.last?.guid { FileManager.default.createFile(atPath: dir + "/applied-last-\(last)", contents: Data()) }
+        if let first = store.items.first?.guid { FileManager.default.createFile(atPath: dir + "/applied-first-\(first)", contents: Data()) }
+    }
+    #endif
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         threadSyncState.apply(page, kind: kind, identity: currentThreadCacheIdentity)
@@ -1191,10 +1300,21 @@ struct LaneThreads: View {
         let context: ThreadSyncContext?
         if showsThread, let selectedLane, selectedLane.online, scenePhase == .active,
            !origin.isEmpty, let fetch = threadFetcher() {
+            let statusClient = client
+            let expectedPairing = client?.currentReplyPairing
+            let expectedRevision = selectedLane.revision
+            let status: (UUID) async throws -> ThreadTurnRef = { id in
+                guard let statusClient else { throw InstinctClientError.invalidResponse }
+                if let pairing = expectedPairing, let revision = expectedRevision {
+                    return try await statusClient.threadTurnStatus(id: id, revision: revision, pairing: pairing)
+                }
+                let turn = try await statusClient.status(id: id, lane: "instinct")
+                return ThreadTurnRef(id: turn.id.uuidString, state: turn.state)
+            }
             context = ThreadSyncContext(origin: origin, pairing: client?.currentReplyPairing,
                                         binding: currentAttentionBinding, revision: selectedLane.revision,
                                         cacheIdentity: currentThreadCacheIdentity,
-                                        fetch: fetch, attention: attention)
+                                        fetch: fetch, status: status, attention: attention)
         } else {
             context = nil
         }
@@ -1208,17 +1328,28 @@ struct LaneThreads: View {
         let expectedOrigin = origin
         let expectedPairing = client?.currentReplyPairing
         let expectedRevision = selectedLane?.revision
+        let expectedLane = selectedLaneID
+        readerAnchor.remember()
+        let token = readerAnchor.generation
+        let anchorGuid = readerAnchor.pendingGuid
         Task {
             defer { threadLoadingEarlier = false }
             do {
                 let page = try await fetch(request)
                 guard !Task.isCancelled, origin == expectedOrigin,
                       client?.currentReplyPairing == expectedPairing,
-                      selectedLane?.revision == expectedRevision else { return }
+                      selectedLane?.revision == expectedRevision,
+                      selectedLaneID == expectedLane else { readerAnchor.invalidate(); return }
                 if !page.stale && !page.reset {
                     historicalAttentionGUIDs.formUnion(page.items.map(\.guid))
                 }
+                let headNow = threadStore.items.first?.guid
                 applyThread(page, kind: .before)
+                if readerAnchor.generation == token,
+                   let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow,
+                   threadStore.contains(guid: anchorGuid ?? "") {
+                    restoreTick += 1
+                } else { readerAnchor.invalidate() }
                 if !page.stale && !page.reset,
                    let binding = currentAttentionBinding {
                     await Task.yield()
@@ -1227,10 +1358,40 @@ struct LaneThreads: View {
                     attentionNeedsBaseline = true
                 }
             } catch {
+                readerAnchor.invalidate()
                 guard origin == expectedOrigin else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
         }
+    }
+
+    @ViewBuilder private var chatHeader: some View {
+        #if os(iOS)
+        if let openOption {
+            HStack(spacing: 0) {
+                Menu {
+                    Button { openOption(.settings) } label: { Label("Settings", systemImage: "gearshape") }
+                    Button { openOption(.buildInfo) } label: { Label("Build Info", systemImage: "info.circle") }
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.primary)
+                        .background(.quaternary, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel("Options")
+                .accessibilityIdentifier("chat-options")
+                recipientHeader
+            }
+            .padding(.leading, 12)
+        } else {
+            recipientHeader
+        }
+        #else
+        recipientHeader
+        #endif
     }
 
     private var recipientHeader: some View {
@@ -1296,18 +1457,59 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
+            .overlay {
+                if showsThreadRecovery {
+                    Text(threadStore.stale || threadSyncFailing
+                         ? "Couldn’t refresh messages. Retrying…" : "Refreshing messages…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .accessibilityIdentifier("thread-refresh-after-reset")
+                        .allowsHitTesting(false)
+                }
+            }
+            .coordinateSpace(name: "transcript-scroll")
+            .onPreferenceChange(ReaderRowFramesKey.self) { readerAnchor.frames = $0 }
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { readerAnchor.viewportHeight = geometry.size.height }
+                    .onChange(of: geometry.size.height) { _, height in readerAnchor.viewportHeight = height }
+            })
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in readerAnchor.invalidate() }.onEnded { gesture in
                 let delta = gesture.translation
                 if composerFocused && delta.height > 64 && delta.height > abs(delta.width) {
                     composerFocused = false
                 }
             })
-            .onChange(of: transcriptTail) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("lane-bottom", anchor: .bottom)
+            // Only the reader's own send (an explicit event, not a change in the local fallback list) and a lane
+            // switch go to the bottom. A row arriving from elsewhere leaves the view alone:
+            // defaultScrollAnchor(.bottom) keeps a reader who is at the bottom there.
+            .onChange(of: selectedLaneID) { _, _ in
+                readerAnchor.invalidate()
+                scrollToTranscriptBottom(proxy)
+            }
+            .onChange(of: origin) { _, _ in readerAnchor.invalidate() }
+            .onDisappear { readerAnchor.invalidate() }
+            .onChange(of: ownSendTick) { _, _ in
+                readerAnchor.invalidate()
+                scrollToTranscriptBottom(proxy)
+            }
+            // Restore the reading position only for one exact successful older-page prepend that the reader
+            // has not interacted with since it was requested.
+            .onChange(of: restoreTick) { _, _ in
+                guard let pending = readerAnchor.takePending() else { return }
+                let room = readerAnchor.viewportHeight - pending.height
+                let unit = room > 1 ? min(max(pending.minY / room, 0), 1) : 0
+                DispatchQueue.main.async {
+                    // One-shot ownership: any drag, send, lane/origin change, view disappearance or newer
+                    // capture bumped the generation after this restore was scheduled.
+                    guard readerAnchor.generation == pending.generation else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(pending.guid, anchor: UnitPoint(x: 0.5, y: unit)) }
                 }
             }
             .background(GeometryReader { geometry in
@@ -1502,6 +1704,12 @@ struct LaneThreads: View {
         laneAttentionNeedsBaseline = true
         threadAttentionRevision = ""
         threadLastSync = nil
+    }
+
+    private func scrollToTranscriptBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo("lane-bottom", anchor: .bottom)
+        }
     }
 
     /// In-app threading only. Replies are tracked by relay message ID and sent as ordinary flat messages.
@@ -2156,6 +2364,12 @@ struct LaneThreads: View {
         selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
+        ownSendTick += 1
+        #if MAIRON_UI_TEST_FIXTURES
+        if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
+            FileManager.default.createFile(atPath: dir + "/local-turn-id", contents: Data(message.id.uuidString.utf8))
+        }
+        #endif
         persistMessages()
         #if MAIRON_UI_TEST_FIXTURES
         if Self.uiFixtureLanes != nil, let outcome = ProcessInfo.processInfo.environment["MAIRON_UI_KEYBOARD_OUTCOME"] {
@@ -2681,6 +2895,60 @@ private actor UIFixtureRecoveringThread {
         }
     }
 }
+
+/// UI-test only: synthetic rows m101...m120, then one forward row per release file the XCUITest writes.
+private actor UIFixtureScrollThread {
+    private var forwardRequests = 0
+    private let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] ?? ""
+    private let base = 1_700_100_000_000
+    private let epoch = "scroll-fixture"
+    private let holdBefore = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] == "1"
+    private let tallOldest = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TALL_OLDEST"] == "1"
+    private let promoteLocal = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] == "1"
+
+    private func row(_ n: Int) -> ThreadItem {
+        let filler = (n == 101 && tallOldest)
+            ? " " + Array(repeating: "tall synthetic filler line for the oldest row.", count: 60).joined(separator: " ")
+            : ""
+        return ThreadItem(guid: "m\(n)", ts: base + n * 1000, fromMe: n % 2 == 0,
+                          text: "Synthetic row m\(n)" + filler)
+    }
+
+    func serve(_ request: ThreadRequest) async throws -> ThreadPage {
+        switch request.kind {
+        case .newest, .anchor:
+            return ThreadPage(items: (101...120).map(row), nextAfter: "v3:20:0000000000000000",
+                              prevBefore: "v3:10:0000000000000000", hasEarlier: true, epoch: epoch)
+        case .before:
+            // Overlaps the existing oldest row m101 with identical content on purpose.
+            while holdBefore && !dir.isEmpty && !FileManager.default.fileExists(atPath: dir + "/release-before") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return ThreadPage(items: (91...101).map(row), hasEarlier: false, epoch: epoch)
+        case .after:
+            forwardRequests += 1
+            let n = forwardRequests
+            guard n <= 2, !dir.isEmpty else {
+                try await Task.sleep(for: .seconds(2))
+                return ThreadPage(items: [], nextAfter: "v3:\(20 + 2):0000000000000000", epoch: epoch)
+            }
+            while !FileManager.default.fileExists(atPath: dir + "/release-\(n)") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            var item = row(120 + n)
+            if promoteLocal, n == 1,
+               let data = FileManager.default.contents(atPath: dir + "/local-turn-id"),
+               let id = String(data: data, encoding: .utf8) {
+                // The relay now holds the reader's own send under the same durable turn ID as the local fallback.
+                item = ThreadItem(guid: "m121", ts: base + 121_000, fromMe: true, text: "Synthetic own send probe",
+                                  origin: "mairon", turn: ThreadTurnRef(id: id, state: "replied"))
+            }
+            let page = ThreadPage(items: [item], nextAfter: "v3:\(20 + n):0000000000000000", epoch: epoch)
+            FileManager.default.createFile(atPath: dir + "/served-\(n)", contents: Data())
+            return page
+        }
+    }
+}
 #endif
 
 private extension View {
@@ -2690,6 +2958,38 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+/// Viewport bookkeeping for the Messages transcript. Not observed state: reading it never re-renders.
+private final class ReaderAnchor {
+    struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let generation: Int }
+    var frames: [String: CGRect] = [:]
+    var viewportHeight: CGFloat = 0
+    /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
+    /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
+    private(set) var generation = 0
+    private var pending: Pending?
+    var pendingGuid: String? { pending?.guid }
+
+    /// Anchor on the topmost row that is fully inside the viewport and shorter than it, so the restore never
+    /// has to place a clipped or taller-than-viewport row. If no row qualifies, there is no anchor and the
+    /// transcript is left alone.
+    func remember() {
+        generation += 1
+        let usable = frames.filter { $0.value.minY >= 0 && $0.value.maxY <= viewportHeight && $0.value.height < viewportHeight }
+        guard let top = usable.min(by: { $0.value.minY < $1.value.minY }) else { pending = nil; return }
+        pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, generation: generation)
+    }
+
+    func invalidate() { generation += 1; pending = nil }
+    func takePending() -> Pending? { defer { pending = nil }; return pending }
+}
+
+private struct ReaderRowFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 
@@ -2706,7 +3006,7 @@ private struct SavedMaironConversation: View {
     let refreshToken: Int
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var writing: Bool
-    @State private var entries: [SavedHistoryEntry] = []
+    @State private var history = SavedHistoryView()
     @State private var draft = ""
     @State private var reply: Target?
     @State private var confirm: UUID?
@@ -2714,12 +3014,12 @@ private struct SavedMaironConversation: View {
     @State private var pendingDraft: String?
     @State private var busy = false
     @State private var reading = false
-    @State private var ready = false
     @State private var offline = false
     @State private var blocked = false
     @State private var requestGeneration = 0
     @State private var notice = ""
 
+    private static let staleCopy = "Couldn't refresh. Showing the last saved copy."
     private var queueURL: URL {
         URL.applicationSupportDirectory.appending(path: "mairon-app-history-receipt.json")
     }
@@ -2727,6 +3027,8 @@ private struct SavedMaironConversation: View {
         guard let reply, let parent = entries.first(where: { $0.id == reply.id && $0.state == .accepted }) else { return nil }
         return reply.side == .message ? parent.text : parent.answer
     }
+    private var entries: [SavedHistoryEntry] { history.entries }
+    private var ready: Bool { history.ready }
     private var refreshKey: String { "\(active)|\(connected)|\(scenePhase == .active)|\(refreshToken)" }
 
     var body: some View {
@@ -2809,7 +3111,7 @@ private struct SavedMaironConversation: View {
     }
 
     private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
-    private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
+    private func clearHistory() { requestGeneration &+= 1; history.clear(); offline = true; confirm = nil; reading = false }
     private func current(_ generation: Int) -> Bool {
         requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
     }
@@ -2829,25 +3131,28 @@ private struct SavedMaironConversation: View {
         if loadPending() == record { try? FileManager.default.removeItem(at: queueURL) }
         if pending == record { pending = nil }
     }
+    /// Every call reads; the newest complete snapshot wins. A read that started earlier, failed or
+    /// stopped partway leaves what is on screen, so it can neither erase nor bring back a row.
     private func refresh() async {
-        guard active, connected, !busy, !reading else { return }
+        guard active, connected, !busy else { return }
         #if MAIRON_UI_TEST_FIXTURES
         if let fixtureSession {
             let parent = UUID(uuidString: "a0000000-0000-4000-8000-000000000001")!
             let child = UUID(uuidString: "a0000000-0000-4000-8000-000000000002")!
             let removed = UserDefaults.standard.bool(forKey: "mairon.ui.saved-removed." + fixtureSession)
-            entries = [SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
-                                         text: "Saved synthetic parent", answer: "Saved synthetic answer"),
-                       SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
-                                         text: "Saved synthetic nested child")]
-            ready = true; offline = false
+            let read = history.begin()
+            history.accept([SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
+                                              text: "Saved synthetic parent", answer: "Saved synthetic answer"),
+                            SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
+                                              text: "Saved synthetic nested child")], read: read)
+            offline = false
             return
         }
         #endif
         guard let client, client.currentReplyPairing == pairing else { return }
+        let generation = requestGeneration, read = history.begin()
         reading = true
-        let generation = requestGeneration
-        defer { if requestGeneration == generation { reading = false } }
+        defer { if requestGeneration == generation && history.isLatest(read) { reading = false } }
         for attempt in 0...1 {
             do {
                 var assembly = SavedHistoryAssembly(revision: revision), cursor: String?
@@ -2856,15 +3161,16 @@ private struct SavedMaironConversation: View {
                     guard current(generation) else { return }
                     cursor = try assembly.add(page)
                 } while cursor != nil
-                guard current(generation), let snapshot = assembly.complete else { return }
-                entries = snapshot; ready = true; offline = false
+                guard current(generation), history.accept(assembly.complete, read: read) else { return }
+                offline = false
+                if notice == Self.staleCopy { notice = "" }
                 if reply != nil && excerpt == nil { reply = nil; blocked = true }
                 return
             } catch {
                 guard current(generation) else { return }
-                entries = []; ready = false
                 if attempt == 0, case InstinctClientError.server(409) = error { continue }
-                offline = true; return
+                if history.isLatest(read) { offline = !ready; if ready { notice = Self.staleCopy } }
+                return
             }
         }
     }
@@ -2922,5 +3228,82 @@ private struct SavedMaironConversation: View {
             if current(generation), receipt.state == "removed" { notice = "Removed from Mairon." }
         } catch { if current(generation) { notice = "Removal not confirmed. Checking the current conversation." } }
         busy = false; await refresh()
+    }
+}
+
+/// Separate from LaneThreads state: no relay client, transcript, draft, or selected lane.
+private struct BrowserShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("mairon.browser-shortcuts.v1") private var saved = Data()
+    @State private var name = ""
+    @State private var address = ""
+    @State private var browserCouldNotOpen = false
+
+    private var shortcuts: [WebChatShortcut] {
+        (try? JSONDecoder().decode([WebChatShortcut].self, from: saved)) ?? []
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Open web chat") {
+                    Text("Opens the link outside Mairon with your device's default handler. If an app is associated with the site it may open instead of a browser. Mairon cannot tell whether the page loaded or you signed in, and never sends or syncs messages through shortcuts.")
+                        .foregroundStyle(.secondary)
+                    ForEach(shortcuts) { shortcut in
+                        if let url = shortcut.url {
+                            HStack {
+                                Button {
+                                    openURL(url) { accepted in browserCouldNotOpen = !accepted }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Label(shortcut.name, systemImage: "arrow.up.right.square")
+                                        Text(url.host ?? "").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.borderless)
+                                Spacer()
+                                Button(role: .destructive) { save(shortcuts.filter { $0.id != shortcut.id }) } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove \(shortcut.name)")
+                            }
+                        }
+                    }
+                }
+                Section("Add on this device") {
+                    TextField("Name", text: $name)
+                    TextField("HTTPS address", text: $address)
+                        .autocorrectionDisabled()
+                    Text("Use a browser chat link without credentials, query parameters, or a fragment.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Add shortcut") {
+                        guard let shortcut = WebChatShortcut(name: name, address: address),
+                              shortcuts.count < 20, !shortcuts.contains(where: { $0.url == shortcut.url }) else { return }
+                        save(shortcuts + [shortcut])
+                        name = ""
+                        address = ""
+                    }
+                    .disabled(!canAdd)
+                }
+            }
+            .navigationTitle("Browser shortcuts")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Couldn't open this link", isPresented: $browserCouldNotOpen) {
+                Button("OK", role: .cancel) {}
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 330)
+        #endif
+    }
+
+    private var canAdd: Bool {
+        guard let shortcut = WebChatShortcut(name: name, address: address) else { return false }
+        return shortcuts.count < 20 && !shortcuts.contains { $0.url == shortcut.url }
+    }
+
+    private func save(_ shortcuts: [WebChatShortcut]) {
+        if let data = try? JSONEncoder().encode(shortcuts) { saved = data }
     }
 }

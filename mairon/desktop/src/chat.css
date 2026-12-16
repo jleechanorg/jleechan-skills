@@ -919,3 +919,28 @@
 .app-history__reply-menu button { width: 100%; text-align: start; }
 .app-history__reply-menu button:is(:hover, :focus-visible) { background: #e2edeb; }
 .app-history__confirm { border: 1px solid #91aaa3; padding: .6rem; border-radius: .45rem; }
+
+.chat-web-shortcuts { position: relative; }
+.chat-web-shortcuts summary { color: var(--chat-teal); cursor: pointer; white-space: nowrap; }
+.chat-web-shortcuts__panel {
+  position: absolute;
+  right: 0;
+  z-index: 5;
+  width: min(320px, 72vw);
+  max-height: 65vh;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--chat-line);
+  border-radius: 10px;
+  background: var(--chat-panel);
+  box-shadow: 0 8px 24px #0002;
+}
+.chat-web-shortcuts__panel ul { padding: 0; list-style: none; }
+.chat-web-shortcuts__panel li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chat-web-shortcuts__panel a { color: var(--chat-teal); overflow-wrap: anywhere; }
+.chat-web-shortcuts__panel form { display: grid; gap: 6px; }
+.chat-web-shortcuts__panel input {
+  width: 100%; box-sizing: border-box; border: 1px solid #a2adaa;
+  border-radius: 5px; padding: 5px 7px; font: inherit;
+}
+.chat-web-shortcuts__panel small { color: var(--chat-muted); }

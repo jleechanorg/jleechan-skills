@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {chat} from "./api";
-import {appRows, collectAppHistory, AppHistoryChanged} from "./appHistory";
-import type {AppEntry, AppHistorySnapshot, AppSide} from "./appHistory";
+import {appRows, applySavedOutcome, savedRefresh, SavedReads} from "./appHistory";
+import type {AppEntry, AppSide} from "./appHistory";
 
 type Reply = {id: string; side: AppSide};
 type ReplyMenu = Reply & {x: number; y: number; target: HTMLParagraphElement};
@@ -36,41 +36,30 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   const target = connected ? entries.find(row => row.id === reply?.id && row.state === "accepted") : undefined;
   const excerpt = reply?.side === "reply_id" ? target?.answer : target?.text;
   const activeRef = useRef(active && connected); activeRef.current = active && connected;
-  const operation = useRef(false), alive = useRef(true), scanning = useRef<AbortController | null>(null);
-  const historySnapshot = useRef<AppHistorySnapshot | null>(null);
+  const operation = useRef(false), alive = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
   const inMemorySubmission = useRef<{id: string; text: string} | null>(null);
   const generation = useRef(0);
   const scope = useMemo(() => ({lane: "instinct", revision}), [revision]);
 
-  const invalidate = useCallback(() => {
+  const reads = useRef(new SavedReads());
+  // Stops every open read so none can land. `cleared` when the screen is emptied (unpairing, route
+  // change, deactivation, offline, removal); a send keeps the screen. Drafts are never touched.
+  const invalidate = useCallback((cleared: boolean) => {
     generation.current++;
-    scanning.current?.abort(); scanning.current = null;
+    reads.current.invalidate(cleared);
   }, []);
+  // The newest complete read wins (see SavedReads): a refresh never cancels an older read in the same
+  // scope, so a newer read that fails can't discard an older one that completes, and an older one
+  // never lands over a newer one. A failed or partial read keeps the snapshot on screen.
   const refresh = useCallback(async () => {
-    if (!activeRef.current || operation.current || scanning.current) return;
-    const controller = new AbortController(); scanning.current = controller;
-    const check = () => alive.current && activeRef.current && !controller.signal.aborted && scanning.current === controller;
+    if (!activeRef.current || operation.current) return;
     const fence = generation.current;
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const snapshot = await collectAppHistory(revision, (cursor) => chat({op: "app_history", ...scope,
-            ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current,
-            historySnapshot.current);
-          if (check() && fence === generation.current) {
-            historySnapshot.current = snapshot; setEntries(snapshot.entries); setPhase("ready");
-          }
-          return;
-        } catch (error) {
-          if (!check() || fence !== generation.current) return;
-          historySnapshot.current = null;
-          setEntries([]);
-          if (attempt === 0 && ((error as Failure).status === 409 || error instanceof AppHistoryChanged)) continue;
-          setPhase("offline"); return;
-        }
-      }
-    } finally { if (scanning.current === controller) scanning.current = null; }
+    const current = () => alive.current && activeRef.current && fence === generation.current;
+    const outcome = await savedRefresh(reads.current, `instinct:${revision}`, revision,
+      (cursor, signal) => chat({op: "app_history", ...scope, ...(cursor ? {cursor} : {})}, signal),
+      current, () => { setEntries([]); setPhase("loading"); });
+    if (current()) applySavedOutcome(outcome, {entries: setEntries, phase: setPhase, notice: setNotice});
   }, [revision, scope]);
 
   const reconcile = useCallback(async () => {
@@ -93,15 +82,15 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; invalidate(); };
+    return () => { alive.current = false; invalidate(true); };
   }, [invalidate]);
   useEffect(() => {
     if (!active || !connected) {
-      invalidate(); historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
+      invalidate(true); setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
     }
     void refresh(); void reconcile();
     const resume = () => { if (!document.hidden) { void refresh(); void reconcile(); } };
-    const offline = () => { invalidate(); historySnapshot.current = null; setEntries([]); setPhase("offline"); };
+    const offline = () => { invalidate(true); setEntries([]); setPhase("offline"); };
     window.addEventListener("online", resume); window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -141,6 +130,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
       x: Math.max(4, Math.min(event.clientX, window.innerWidth - 108)),
       y: Math.max(4, Math.min(event.clientY, window.innerHeight - 50))});
   }
+
   function choose(id: string, side: AppSide) {
     setReplyMenu(null);
     const entry = entries.find(value => value.id === id && value.state === "accepted");
@@ -152,7 +142,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     const id = crypto.randomUUID(), text = draft, selected = reply;
     try { localStorage.setItem(pendingKey, JSON.stringify({id, revision})); }
     catch { setNotice("Could not save a receipt ID. Nothing was sent."); return; }
-    operation.current = true; setBusy(true); invalidate();
+    operation.current = true; setBusy(true); invalidate(false);
     inMemorySubmission.current = {id, text};
     const fence = generation.current;
     setPending(id); setNotice("");
@@ -181,9 +171,9 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   }
   async function remove(id: string) {
     if (!connected || operation.current || !id || phase !== "ready") return;
-    operation.current = true; setBusy(true); invalidate();
+    operation.current = true; setBusy(true); invalidate(true);
     const fence = generation.current;
-    historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase("loading");
+    setConfirm(null); setEntries([]); setPhase("loading");
     if (reply?.id === id) { setReply(null); setBlocked(true); }
     try {
       const result = await chat<Receipt>({op:"app_remove", ...scope, id});

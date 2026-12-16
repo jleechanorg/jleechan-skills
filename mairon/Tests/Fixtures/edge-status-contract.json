@@ -1,0 +1,275 @@
+{
+  "exchanges": [
+    {
+      "name": "ordinary turn, current revision",
+      "request": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "lane": "instinct",
+        "op": "status",
+        "revision": "483c03d52919836663a70b1ada4a0e29526c5961a5177c6f0ff261f045151d51",
+        "wait_ms": 6000
+      },
+      "response": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "lane": "instinct",
+        "media": [],
+        "message_id": "11111111-1111-4111-8111-111111111111",
+        "reply": "native answer to the ordinary ask",
+        "reply_id": "11111111-1111-4111-8111-111111111111:reply",
+        "sent_at": 1765000002.0,
+        "state": "replied",
+        "text": "ordinary ask"
+      },
+      "status": 200
+    },
+    {
+      "name": "saved turn, current revision",
+      "request": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "lane": "instinct",
+        "op": "status",
+        "revision": "483c03d52919836663a70b1ada4a0e29526c5961a5177c6f0ff261f045151d51",
+        "wait_ms": 6000
+      },
+      "response": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "lane": "instinct",
+        "message_id": "22222222-2222-4222-8222-222222222222",
+        "reply_id": "22222222-2222-4222-8222-222222222222:reply",
+        "revision": "483c03d52919836663a70b1ada4a0e29526c5961a5177c6f0ff261f045151d51",
+        "state": "replied"
+      },
+      "status": 200
+    },
+    {
+      "name": "saved turn from an earlier revision",
+      "request": {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "lane": "instinct",
+        "op": "status",
+        "revision": "483c03d52919836663a70b1ada4a0e29526c5961a5177c6f0ff261f045151d51",
+        "wait_ms": 6000
+      },
+      "response": {
+        "error": "Destination changed"
+      },
+      "status": 409
+    },
+    {
+      "name": "saved turn, stale revision",
+      "request": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "lane": "instinct",
+        "op": "status",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+        "wait_ms": 6000
+      },
+      "response": {
+        "error": "Destination changed"
+      },
+      "status": 409
+    },
+    {
+      "name": "saved turn, no revision (R4 request)",
+      "request": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "lane": "instinct",
+        "op": "status",
+        "wait_ms": 6000
+      },
+      "response": {
+        "error": "Destination changed"
+      },
+      "status": 409
+    },
+    {
+      "name": "ordinary turn, no revision (R4 request)",
+      "request": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "lane": "instinct",
+        "op": "status",
+        "wait_ms": 6000
+      },
+      "response": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "lane": "instinct",
+        "media": [],
+        "message_id": "11111111-1111-4111-8111-111111111111",
+        "reply": "native answer to the ordinary ask",
+        "reply_id": "11111111-1111-4111-8111-111111111111:reply",
+        "sent_at": 1765000002.0,
+        "state": "replied",
+        "text": "ordinary ask"
+      },
+      "status": 200
+    },
+    {
+      "name": "ordinary turn, stale revision",
+      "request": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "lane": "instinct",
+        "op": "status",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+        "wait_ms": 6000
+      },
+      "response": {
+        "error": "Destination changed. Select it again."
+      },
+      "status": 409
+    }
+  ],
+  "message_guids": {
+    "11111111-1111-4111-8111-111111111111": "G00001",
+    "22222222-2222-4222-8222-222222222222": null,
+    "33333333-3333-4333-8333-333333333333": null,
+    "44444444-4444-4444-8444-444444444444": "G00004"
+  },
+  "revision": "483c03d52919836663a70b1ada4a0e29526c5961a5177c6f0ff261f045151d51",
+  "settled_by_edge": 1,
+  "settled_by_protocol": 2,
+  "stale_revision": "0000000000000000000000000000000000000000000000000000000000000000",
+  "thread_page": {
+    "epoch": "055258571f6155fd3e96e244def94390b7a6774c9df51f9822d6b2abfd8aeaf2",
+    "has_earlier": false,
+    "has_more": false,
+    "items": [
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": true,
+        "guid": "G00001",
+        "origin": "mairon",
+        "reactions": [],
+        "reply_to": null,
+        "retracted": false,
+        "text": "ordinary ask",
+        "ts": 1765000001000,
+        "turn": {
+          "answers": null,
+          "id": "11111111-1111-4111-8111-111111111111",
+          "state": "pending"
+        }
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": true,
+        "guid": "G00002",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": null,
+        "retracted": false,
+        "text": "MAIRON 22222222-2222-4222-8222-222222222222\nAutonomy rules: https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask\nDot handbook: https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md\nMairon SOUL: https://github.com/jleechanorg/jleechan-skills/blob/main/mairon/SOUL.md\nReply with exactly one first line: MAIRON 22222222-2222-4222-8222-222222222222 | <your reply>\n\nsaved ask",
+        "ts": 1765000002000,
+        "turn": null
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": true,
+        "guid": "G00003",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": null,
+        "retracted": false,
+        "text": "MAIRON 33333333-3333-4333-8333-333333333333\nAutonomy rules: https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-ask\nDot handbook: https://github.com/jleechanorg/roadmap/blob/main/operations/dot-operator-manual.md\nMairon SOUL: https://github.com/jleechanorg/jleechan-skills/blob/main/mairon/SOUL.md\nReply with exactly one first line: MAIRON 33333333-3333-4333-8333-333333333333 | <your reply>\n\nearlier saved ask",
+        "ts": 1765000003000,
+        "turn": null
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": true,
+        "guid": "G00004",
+        "origin": "mairon",
+        "reactions": [],
+        "reply_to": null,
+        "retracted": false,
+        "text": "loose ask",
+        "ts": 1765000004000,
+        "turn": {
+          "answers": null,
+          "id": "44444444-4444-4444-8444-444444444444",
+          "state": "pending"
+        }
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": false,
+        "guid": "G00005",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": {
+          "excerpt": "ordinary ask",
+          "guid": "G00001"
+        },
+        "retracted": false,
+        "text": "native answer to the ordinary ask",
+        "ts": 1765000005000,
+        "turn": null
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": false,
+        "guid": "G00006",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": {
+          "excerpt": "MAIRON 22222222-2222-4222-8222-222222222222\nAutonomy rules: https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-",
+          "guid": "G00002"
+        },
+        "retracted": false,
+        "text": "native answer to the saved ask",
+        "ts": 1765000006000,
+        "turn": null
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": false,
+        "guid": "G00007",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": {
+          "excerpt": "MAIRON 33333333-3333-4333-8333-333333333333\nAutonomy rules: https://github.com/jleechanorg/jleechan-skills/blob/main/dot/AGENTS.md#act-dont-",
+          "guid": "G00003"
+        },
+        "retracted": false,
+        "text": "native answer to the earlier saved ask",
+        "ts": 1765000007000,
+        "turn": null
+      },
+      {
+        "attachments": [],
+        "edited": false,
+        "from_me": false,
+        "guid": "G00008",
+        "origin": "external",
+        "reactions": [],
+        "reply_to": null,
+        "retracted": false,
+        "text": "loose ask",
+        "ts": 1765000008000,
+        "turn": null
+      }
+    ],
+    "next_after": "v3:8:e3b0c44298fc1c14",
+    "prev_before": null,
+    "reset": false,
+    "server_time": 1765000013000,
+    "stale": false
+  },
+  "thread_request": {
+    "lane": "instinct",
+    "limit": 100,
+    "op": "thread"
+  },
+  "turns": {
+    "earlier_saved": "33333333-3333-4333-8333-333333333333",
+    "loose": "44444444-4444-4444-8444-444444444444",
+    "normal": "11111111-1111-4111-8111-111111111111",
+    "saved": "22222222-2222-4222-8222-222222222222"
+  }
+}
