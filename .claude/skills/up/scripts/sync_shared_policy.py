@@ -189,8 +189,16 @@ def _always_on_markdown(directory: Path, key: str, value: str, proposed=None, pr
 def markdown_lines(text: str, include_code=False):
     # Keep source indices for the single line replaced during Claude expansion.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"\A---[ \t]*\n.*?^---[ \t]*(?=\n|$)",
-                  lambda m: "\n" * m[0].count("\n"), text, count=1, flags=re.M | re.S)
+    # A pair of Markdown horizontal rules is not necessarily frontmatter.
+    front = re.match(r"---[ \t]*\n(.*?)^---[ \t]*(?=\n|$)", text, re.M | re.S)
+    if front:
+        import yaml
+        try:
+            metadata = yaml.safe_load(front[1])
+        except yaml.YAMLError:
+            metadata = None
+        if isinstance(metadata, dict):
+            text = "\n" * front[0].count("\n") + text[front.end():]
     for token in MarkdownIt("commonmark").parse(text):
         if token.type != "inline" or not token.map:
             continue
@@ -307,6 +315,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() else None
     if codexa is not None:
+        codexa = codexa.replace("\r\n", "\n").replace("\r", "\n")
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
         # The documented clean benchmark setup installs an intentionally empty
         # guide alongside a link to the regular config. Never write to either.
@@ -348,27 +357,32 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if (HOME / name).is_file():
             errors.append(f"home-level {name} is an ambient startup policy; reconcile it with the runtime owner")
 
-    # Only block projection writes for the policy consumers being regenerated.
-    # The post-write audit still reports every independent runtime failure.
-    if staged is not None:
-        check_limits(surfaces, errors)
-        return {"errors": errors}
+    # Validate all consumers of proposed bytes, including symlink aliases.
+    # Unrelated optional installations are still audited by the final check.
+    def affected(paths):
+        return staged is None or any(p.resolve() in projections for p in paths)
 
-    cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true")
-    if CURSOR_RULES_DIR.is_dir() or CURSOR_RULES_DIR.parent.is_dir():
+    def available(path):
+        return path.is_file() or path.resolve() in projections
+
+    cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true", proposed, projections)
+    if (CURSOR_RULES_DIR.is_dir() or CURSOR_RULES_DIR.parent.is_dir()) and affected(p for p, _ in cursor_files):
         surfaces.append(_surface("Cursor", cursor_files))
         if not any(path == CURSOR_RULES_DIR / "env-preferences.mdc" and has_pointer(text) for path, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
 
     # Hermes startup reads AGENTS, SOUL, and USER; detailed common rules stay on demand.
     soul = HERMES_DIR.parent / "SOUL.md"
-    if soul.exists() or HERMES_DIR.parent.is_dir():
+    hermes_inputs = [soul, HERMES_DIR / "SOUL.md", HERMES_DIR / "USER.md"]
+    hermes_inputs.extend(directory / name for directory in (HERMES_DIR.parent, HERMES_DIR)
+                         for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"))
+    if (available(soul) or HERMES_DIR.parent.is_dir()) and affected(hermes_inputs):
         paths = [soul]
         # Discovery uses the first nonempty guide per directory, even for linked copies.
         for directory in (HERMES_DIR.parent, HERMES_DIR):
             for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
                 guide = directory / name
-                if guide.is_file() and (required(guide, "Hermes") or "").strip():
+                if available(guide) and (required(guide, "Hermes") or "").strip():
                     paths.append(guide)
                     break
             else:
@@ -385,52 +399,62 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             errors.append("Hermes identity lacks an on-demand SHARED.md pointer")
 
     opencode_paths = []
+    config_errors = []
+    configured_inputs = []
     roots = (OPENCODE_DIR, HOME / ".opencode", MANAGED_OPENCODE)
     configs = [root / name for root in roots for name in ("opencode.json", "opencode.jsonc", "config.json")]
     if any(os.getenv(key) for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT")):
-        errors.append("OpenCode custom configuration requires manual verification")
+        config_errors.append("OpenCode custom configuration requires manual verification")
     for opencode_config in configs:
-        if not opencode_config.is_file():
+        if not available(opencode_config):
             if opencode_config.exists() or opencode_config.is_symlink():
-                errors.append("OpenCode configuration must be a readable file")
+                config_errors.append("OpenCode configuration must be a readable file")
             continue
         try:
-            config = json.loads(opencode_config.read_text(encoding="utf-8"))
+            config = json.loads(proposed(opencode_config))
         except (OSError, UnicodeError, json.JSONDecodeError):
-            errors.append("OpenCode config is unreadable JSON")
+            config_errors.append("OpenCode config is unreadable JSON")
             continue
         if not isinstance(config, dict):
-            errors.append("OpenCode config must be an object")
+            config_errors.append("OpenCode config must be an object")
             continue
         configured = config.get("instructions", [])
         if isinstance(configured, str):
             configured = [configured]
         if not isinstance(configured, list):
-            errors.append("invalid OpenCode instruction list")
+            config_errors.append("invalid OpenCode instruction list")
             continue
         for item in configured:
             if not isinstance(item, str):
-                errors.append("OpenCode instruction entry has an unsupported type")
+                config_errors.append("OpenCode instruction entry has an unsupported type")
                 continue
             candidate = HOME / item[2:] if item.startswith("~/") else Path(item)
+            if candidate.is_absolute():
+                configured_inputs.append(candidate)
             if not candidate.is_absolute() or candidate.name != "AGENTS.md" or candidate.is_symlink():
-                errors.append("OpenCode instruction source is unverified; only absolute AGENTS.md files are audited")
+                config_errors.append("OpenCode instruction source is unverified; only absolute AGENTS.md files are audited")
                 continue
             try:
                 candidate.resolve().relative_to(HOME.resolve())
             except (OSError, ValueError):
-                errors.append("OpenCode instruction source outside HOME is unverified and was not read")
+                config_errors.append("OpenCode instruction source outside HOME is unverified and was not read")
                 continue
-            if not candidate.is_file():
-                errors.append("configured OpenCode instruction file missing")
+            if not available(candidate):
+                config_errors.append("configured OpenCode instruction file missing")
             else:
                 opencode_paths.append(candidate)
     local_agent = OPENCODE_DIR / "AGENTS.md"
-    if local_agent.is_file():
+    if available(local_agent):
         opencode_paths.append(local_agent)
     opencode_paths = list(dict.fromkeys(opencode_paths))
-    if any(p.exists() for p in configs) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir():
-        if not local_agent.is_file():
+    inputs = configs + configured_inputs + [local_agent]
+    if not available(local_agent):
+        inputs.append(CLAUDE_PATH)
+    if affected(inputs):
+        errors.extend(config_errors)
+    installed = any(p.exists() for p in configs) or available(local_agent) or OPENCODE_DIR.is_dir() or (HOME / ".opencode").is_dir()
+    if installed and affected(inputs):
+        if not available(local_agent):
             errors.append("OpenCode global AGENTS.md missing; Claude fallback requires review")
             if CLAUDE_PATH.is_file():
                 opencode_paths.append(CLAUDE_PATH)
@@ -442,6 +466,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
             errors.append("OpenCode startup instructions lack an on-demand SHARED.md pointer")
 
     check_limits(surfaces, errors)
+    if staged is not None:
+        return {"errors": errors}
 
     common_codex = None
     if codex is not None:

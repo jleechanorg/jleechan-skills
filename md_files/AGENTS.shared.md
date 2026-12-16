@@ -29,10 +29,10 @@ User-only gates: merge approval (`MERGE APPROVED`/`merge approved` or obvious ty
 Use async handles while jobs run, do safe parallel work, yield foreground checks within cadence, background multi-minute CLI delegations with timeouts and captured logs, and never end a turn merely because an active job is still running.
 
 ## Credentials and environment
-Never read, create, edit or commit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Never export OPENAI_API_KEY. Confirm authentication failures with a low-cost check before requesting login. Do not change shell wrappers unasked. Use the project’s documented toolchain.
+Never read, create, edit or commit .env files. Use an authorized secret manager or existing session. Never print credentials or put secrets in arguments. Never export OPENAI_API_KEY. Before requesting login, confirm both a failed credential-store probe and a failed low-cost tool call. Do not change shell wrappers unasked. Use the project’s documented toolchain.
 
 ## Workspace and method fidelity
-Follow requested workflows. Default to Rust for new tools unless the project or platform dictates otherwise. Use `diskm worktree-new <repo> <branch>` for worktrees and verify the returned checkout. Use `diskm scratch-new` for disposable work and finish each lease. Never remap TMPDIR. Report missing prerequisites before affected actions.
+Follow requested workflows and preserve explicitly authorized permission flags. Default to Rust for new tools unless the project or platform dictates otherwise. Use `diskm worktree-new <repo> <branch>` for worktrees and verify the returned checkout under `~/.worktrees/<repo>/<name>`. Never clone a workspace in `/tmp`. Use `diskm scratch-new` for disposable work and finish each lease. Never remap TMPDIR. Report missing prerequisites before affected actions.
 
 ## Reports and Markdown deliverables go in the roadmap repo, not `/tmp`
 Write all durable human-readable Markdown deliverables (`<topic>-YYYY-MM-DD.md`) to `~/roadmap/` before reporting; commit Markdown/small text only (**never** files `>5 MiB` or generated JSONL/telemetry/media — publish bulky evidence via unlisted gist or `diskm evidence-push` and link it). In chat replies, print local file paths as full expanded plain text on their own line, keeping GitHub/web URLs as links.
@@ -47,8 +47,8 @@ Never aim `rm -r`, `rsync --delete*`/`--del`, `find -delete`, or `mv` at an unva
 Two readers of one capture/message equal one unverified claim; verify from an independent source/layer and bind mechanical verdicts directly to their artifacts (`ps`, two-sample diff, coverage receipt). **Re-pin mutable state** (`git rev-parse HEAD`, `gh pr view --json headRefOid`, live file reads) immediately before every verification round. **Before claiming code/flag absence**, `git fetch` and search `origin/main`, citing the exact commit; check both `~` and the active repo when locating skills/configs.
 
 ## Core behavior
-Models own domain decisions. Backends execute explicit operations, authorization and storage. Do not route semantic decisions by keyword. Measure host capacity before parallel jobs.
-When a host blocks work, check other authorized hosts if configured. Keep device-bound work on the owning host.
+Models own domain decisions. Backends execute explicit operations, authorization and storage. Never route semantic decisions by keyword, regex or heuristic. Follow the zero-framework-cognition and parallelize-to-ceiling skills when installed. Measure CPU idle before heavy jobs. Below 25% idle limit heavy work to two lanes and serialize test suites. Below 10% start no heavy work.
+When a host blocks portable work, measure and use other eligible authorized hosts before escalating. Keep device-bound work on the owning host.
 
 ## Upstream and root-cause engineering
 Inspect upstream before editing forks in a worktree. Complete `~/.claude/skills/root-cause-first/SKILL.md` (prompt/schema/instruction first) before adding any backend guard, fallback, clamp, sanitizer, or retry, and load `~/.claude/skills/ponytail/SKILL.md` (`/ponytail`) before coding or `/cs`/`/advice` reviews to reuse existing pipelines and delete dead paths.
@@ -88,7 +88,7 @@ State the primary deliverable before coding; touch formatting only on edited lin
 Execute remaining authorized steps (`/er`, `/advice`, local checks, evidence gists, independent PRs for pre-existing `origin/main` failures, agent-settled branch ownership with `/dot` FYI) rather than handing them to the human. Before escalating any human-only decision, complete the first pass, state **Why the LLM cannot do this**, link **Work completed and proof**, give options + recommendation, and ask for the smallest human action.
 
 ## Skill, command, and shared execution contracts
-Resolve skills and commands through configured roots. Preserve unrelated local changes and never clear a goal without a user request. Before replacing a service verify authority, ownership and shutdown of the old instance.
+Resolve commands through configured roots. Keep one canonical skill home (by default `~/.claude/skills`) and link other discovery roots to it. Preserve unrelated local changes and never clear a goal without a user request. Before replacing a service verify authority, ownership and shutdown of the old instance.
 
 ## Native build authority — canary rules (2026-10-19)
 - `localbuildallowedwhenrequested`: user/operator "local build" requests authorize local `xcodebuild`/simulator/TestFlight builds; runner/load pressure is scheduling, not a ban (mark stale blanket "no local build" notes superseded with date citing this section without deleting history).

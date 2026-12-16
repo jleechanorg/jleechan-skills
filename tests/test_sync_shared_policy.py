@@ -360,6 +360,45 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_linked_cursor_rule_uses_proposed_projection_before_writes(self):
+        header = "---\nalwaysApply: true\n---\n"
+        guide = self._write(".codex/AGENTS.md", header + self._synced(self.shared))
+        (POLICY.CURSOR_RULES_DIR / "linked.mdc").symlink_to(guide)
+        self._write(".cursor/rules/other.mdc", header + "x\n" * 90)
+        self.assertTrue(POLICY.collect_report()["ok"])
+        original = guide.read_bytes()
+        self._write(".claude/SHARED.md", "updated\n" * 110)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertEqual(guide.read_bytes(), original)
+
+    def test_linked_hermes_guide_uses_proposed_projection(self):
+        guide = POLICY.CODEX_PATH
+        (POLICY.HERMES_DIR.parent / "AGENTS.md").symlink_to(guide)
+        self._write(".hermes/workspace/AGENTS.md", "x\n" * 95)
+        self.assertTrue(POLICY.collect_report()["ok"])
+        self._write(".claude/SHARED.md", "updated\n" * 110)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+
+    def test_opencode_configured_projection_counts_before_writes(self):
+        self._write(".config/opencode/opencode.json", '{"instructions":["~/.codex/AGENTS.md"]}')
+        self._write(".config/opencode/AGENTS.md", "~/.claude/SHARED.md\n" + "x\n" * 94)
+        self.assertTrue(POLICY.collect_report()["ok"])
+        original = POLICY.CODEX_PATH.read_bytes()
+        self._write(".claude/SHARED.md", "updated\n" * 110)
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+
+    def test_isolated_guide_crlf_is_equivalent(self):
+        POLICY.CODEXA_PATH.write_bytes(self.minimal.replace("\n", "\r\n").encode())
+        self.assertTrue(POLICY.collect_report()["ok"])
+
+    def test_separator_pair_does_not_hide_an_import(self):
+        self._write(".claude/CLAUDE.md", "---\n\n@extra.md\n\n---\n@~/.claude/SHARED.md\n")
+        self.assertFalse(POLICY.collect_report()["ok"])
+
     def test_alternate_home(self):
         with patch.dict("os.environ", {"CODEX_HOME": str(self.home / "other")}):
             self.assertEqual(POLICY.runtime_home("CODEX_HOME", self.home), self.home / "other")

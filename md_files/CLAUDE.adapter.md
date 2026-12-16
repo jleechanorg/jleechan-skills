@@ -13,7 +13,7 @@ Confirm a delegated result against its own artifact before repeating its claim t
 
 Gemini Model Invariant: Never use Gemini 3.1 Pro (or older Gemini Pro models). When using the `agy` CLI, always pass `--model gemini-4-hydrogen-high` (or `gemini-4-hydrogen-medium` / `gemini-4-hydrogen`); when spawning subagents via `invoke_subagent` in Antigravity, always pass `Model: "flash"` (or `"flash_lite"`), never `Model: "inherit"`.
 
-Check available memory and CPU using the current platform’s tools before dispatch. Respect local resource limits. Below 4 GB available or at critical pressure, inspect the largest processes and defer heavy work. Run long CLI jobs in the background with a timeout and captured output.
+Check available memory and CPU using the current platform’s tools before dispatch. Follow the parallelize-to-ceiling skill when installed. Never use swap utilization as the admission threshold. Below 4 GB available or at critical pressure, inspect the largest processes and defer heavy work. Run long CLI jobs in the background with a timeout and captured output.
 
 ## User-facing language — Opus 5 calibration
 
