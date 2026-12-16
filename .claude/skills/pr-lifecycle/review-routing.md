@@ -100,7 +100,16 @@ The small deterministic row and qualifying one-vote UI rows use the direct stati
 
 Initial gate applicability follows the rules above. For a later delta, read the full change and identify which claims, contracts, assertions or drivers it can invalidate before choosing full re-review or focused reaffirmation. Use `../4layer/SKILL.md` (`/4layer`), `../testing-layers/SKILL.md` and the repository testing-layers overlay to select the lowest sufficient layer. Evidence classification (`/es`) does not by itself require a paid model call or browser run.
 
-When a fix round returns findings, compare them with the prior review and intervening fix: distinguish newly exposed findings from regressions introduced by that fix. For self-introduced churn, prefer removing or simplifying the cause over adding compensating logic. Keep fixing and re-verifying material blockers and affected claims; this general rule does not cap rounds for other drivers, while the Codex-specific dispatch limit above still applies.
+**Name and fix the entire failure class in PR scope.** The driver owns this from the first confirmed defect, including during self-review. Before submitting or resubmitting, use the existing PR record to answer these questions.
+
+1. **What pattern failed?** Give it a specific name, state the rule that should hold and explain how it was violated. Group current and prior findings by that mechanism. Compare the intervening diff to distinguish a regression from a newly exposed defect.
+2. **Where else can it happen?** Derive scope from the PR goal, full diff and affected behavior. Trace every relevant caller and implementation, including unchanged dependencies on those paths, alternate inputs, early returns, errors and recovery. List the paths examined and why each is affected or unaffected. A search for identical text cannot establish coverage.
+3. **What did we fix?** Predict the observable consequence on each affected path. Fix the shared cause and every remaining in-scope instance in one batch. Remove obsolete workarounds where safe. Track unrelated findings separately. No speculative changes or expansion into unrelated systems.
+4. **How do we know?** Verify every affected path through its downstream effect, including combinations that can occur together, a valid control and restart when state persists. One check may cover several paths if it demonstrably exercises each. Where reproducible, run the same check on the failing revision and the repair. Capture revisions, inputs, commands and actual results as they run. If an affected path remains broken or unverified, keep the class open, name the gap and continue the authorized work before requesting another review of the fix.
+
+For example, name the class **incomplete cache invalidation** when changing the export language returns an old download. The rule is that every change to a rendering input invalidates that export. Identify all rendering inputs and cache readers, fix every affected key and verify fresh and cached downloads, including unchanged-input hits. Testing language and one extra field leaves any other inputs unaccounted for.
+
+For a proof-only gap, repair delivery or recapture the affected claim under the SHA-binding rules. Keep the reviewer independent and the prescribed prompt, severity rules, quorum and budgets unchanged. This adds no separate artifact or approval. Continue authorized repairs and checks when dispatch limits are exhausted.
 
 | Actual change or claim | Proof and review depth |
 |---|---|
