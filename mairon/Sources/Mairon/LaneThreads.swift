@@ -924,6 +924,14 @@ struct LaneThreads: View {
         return result
     }
 
+    /// Mac acceptance is not confirmed delivery: an hour-old waiting row shows
+    /// its age instead of a bare "Sent" that reads as freshly on its way.
+    private func waitingLabel(for message: LaneMessage) -> String {
+        let age = Date().timeIntervalSince(message.createdAt)
+        guard age >= 3600 else { return "Accepted · awaiting reply" }
+        return "Accepted · \(Int(age / 3600))h, no reply yet"
+    }
+
     @ViewBuilder private func threadedRow(_ entry: ThreadEntry, showOutgoing: Bool = true, showAnswer: Bool = true,
                                           showReplyQuote: Bool = true) -> some View {
         let outgoingOnly = !entry.message.hasCachedAnswer
@@ -1074,7 +1082,7 @@ struct LaneThreads: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-        case .waiting: Text("Sent").font(.caption).foregroundStyle(.secondary)
+        case .waiting: Text(waitingLabel(for: message)).font(.caption).foregroundStyle(.secondary)
         case .replied: EmptyView()
         case .uncertain: Text("Delivery unconfirmed").font(.caption).foregroundStyle(.orange)
         case .handedOff: Text(message.statusNote ?? "Sent with Messages").font(.caption).foregroundStyle(.secondary)

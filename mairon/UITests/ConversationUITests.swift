@@ -812,6 +812,22 @@ final class ConversationUITests: XCTestCase {
                       "the unaffected failed row keeps its honest label")
     }
 
+    func testStaleLocalWaitingRowShowsItsAge() {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_REPLY_THREAD"] = "1"
+        app.launch()
+        openTab(app, "Chat")
+        XCTAssertTrue(app.staticTexts["Child follow-up"].waitForExistence(timeout: 10),
+                      "fixture local waiting row is visible")
+        let aged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no reply yet"))
+        XCTAssertTrue(aged.firstMatch.waitForExistence(timeout: 5),
+                      "a stale local waiting row shows its age")
+        XCTAssertFalse(app.staticTexts["Sent"].exists,
+                       "a stale local waiting row is not labeled a bare Sent")
+    }
+
     func testStalePendingTurnShowsItsAge() {
         let app = XCUIApplication()
         app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
