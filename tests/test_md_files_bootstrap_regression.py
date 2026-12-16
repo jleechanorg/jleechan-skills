@@ -94,6 +94,14 @@ def _run(script_text: str, env: dict, cwd: str | None = None) -> subprocess.Comp
         with os.fdopen(fd, "w") as f:
             f.write("#!/usr/bin/env bash\nset +e\n" + script_text)
         os.chmod(path, 0o755)
+        # Keep inherited runtime selectors outside the fixture out of the bootstrap.
+        env = env.copy()
+        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"):
+            env.pop(key, None)
+        if "HOME" in env:
+            for key in ("CODEX_HOME", "CLAUDE_HOME"):
+                if env.get(key) and not Path(env[key]).resolve().is_relative_to(Path(env["HOME"]).resolve()):
+                    raise AssertionError(f"{key} escaped the test home")
         return subprocess.run(["bash", path], capture_output=True, text=True, env=env, cwd=cwd)
     finally:
         try:
