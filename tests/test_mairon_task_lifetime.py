@@ -579,6 +579,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
 
     def test_untrustworthy_supervisor_response_shapes_are_ambiguous(self):
         responses = (
+            '{"error":{},"launched":false,"returncode":0,"stdout":"","stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
             '{"returncode":false,"stdout":"","stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
             '{"returncode":0,"stdout":"%%%","stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',
             '{"returncode":0,"stderr":"","descendants_active":false,"timed_out":false,"capture_output":true}\n',

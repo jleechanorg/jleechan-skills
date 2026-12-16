@@ -898,6 +898,30 @@ class AgentLoopTests(unittest.TestCase):
     def kinds(self, value):
         return [event["type"] for event in value["events"]]
 
+    def test_incomplete_engine_result_cannot_authorize_verification(self):
+        def incomplete(command, **kwargs):
+            if command[1:3] in (["login", "status"], ["auth", "status"]):
+                return subprocess.CompletedProcess(command, 0, "", "")
+            (Path(kwargs["cwd"]) / "value.txt").write_text("good\n")
+            return subprocess.CompletedProcess(command, 0, "unusable", "")
+
+        for engine in ("codex", "claude", "agy"):
+            with self.subTest(engine=engine):
+                state = self.root / ("state-" + engine)
+                state.write_text(TOKEN)
+                state.chmod(0o600)
+                service = Orchestrator(state, "linux", self.repo, self.exe, incomplete, engine=engine)
+                service.tasks.submit(ID1, "linux", self.spec(attempts=1))
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    value = service.tasks.status(ID1)
+                    if value["state"] not in ("accepted", "running"):
+                        break
+                    time.sleep(0.02)
+                self.assertNotIn("verify_started", self.kinds(value))
+                self.assertEqual(value["state"], "interrupted")
+                self.assertIsNone(value["result"])
+
     def test_unreadable_codex_task_reply_cannot_authorize_verification(self):
         def invalid_reply(command, **kwargs):
             if "-o" in command:

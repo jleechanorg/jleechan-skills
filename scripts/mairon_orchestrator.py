@@ -281,7 +281,12 @@ def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
         error = message["error"]
         if message.get("launched") is not False:
             raise _TaskExecutionAmbiguous("task command launched but supervisor could not capture its result")
-        if not isinstance(error, dict):
+        if (
+            set(message) != {"error", "launched", "descendants_active"}
+            or not isinstance(error, dict)
+            or not isinstance(error.get("type"), str)
+            or not isinstance(error.get("message"), str)
+        ):
             raise _TaskExecutionAmbiguous("task process supervisor error result is invalid")
         if error.get("errno") is not None:
             raise OSError(error["errno"], error.get("message", "task subprocess failed"))
@@ -1742,10 +1747,11 @@ class TaskRunner:
                 owner.ledger.mark_unavailable(record["lane"], *limit)
                 self._event(record, "unavailable", "unavailable", reason=limit[0], until=limit[1])
                 return
-            self._event(
-                record, "engine_finished", attempt=number,
-                ok=bool(result and result.returncode == 0 and reply),
-            )
+            engine_ok = bool(result and result.returncode == 0 and reply)
+            self._event(record, "engine_finished", attempt=number, ok=engine_ok)
+            if not engine_ok:
+                interrupt_uncertain("engine", "engine did not confirm completion")
+                return
             self._event(record, "verify_started", attempt=number)
             try:
                 verify_result = _run_task_subprocess(
