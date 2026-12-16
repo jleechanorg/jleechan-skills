@@ -11,10 +11,12 @@ final class AttentionApplicationState: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var tapStatus = ""
     @Published private(set) var permissionStatus = ""
+    @Published private(set) var fixturePresentationResult = "not scheduled"
     @Published private(set) var verificationToken = 0
     var isBound: Bool { binding != nil && coordinator != nil }
 
     private let platform: any AttentionPlatformDriving
+    private var fixturePlatform: AttentionFixturePlatform?
     private let consentStore: UserDefaultsAttentionConsentStore
     private let tapRouter: IOSAttentionTapRouter
     private let fixtureDirectory: URL?
@@ -46,7 +48,9 @@ final class AttentionApplicationState: ObservableObject {
                                                    decisionAlertsOptedIn: true, badgeOptedIn: true,
                                                    permissionRequested: true), binding: binding)
             }
-            platform = AttentionFixturePlatform()
+            let fixturePlatform = AttentionFixturePlatform()
+            self.fixturePlatform = fixturePlatform
+            platform = fixturePlatform
         } else {
             consentStore = UserDefaultsAttentionConsentStore()
             tapRouter = IOSAttentionTapRouter(defaults: .standard, persistent: true)
@@ -83,6 +87,11 @@ final class AttentionApplicationState: ObservableObject {
     }
 
     func activate(binding newBinding: UUID) async {
+        if let fixturePlatform {
+            await fixturePlatform.setPresentationProbe { [weak self] opaqueID in
+                await self?.shouldPresentLocalNotification(opaqueID) ?? false
+            }
+        }
         if binding != newBinding || coordinator == nil {
             activationGeneration &+= 1
             activationTask?.cancel()
@@ -191,6 +200,9 @@ final class AttentionApplicationState: ObservableObject {
             guard binding == expectedBinding else { return false }
             summary = updated
             status = ""
+            if let result = await fixturePlatform?.lastPresentationAllowed() {
+                fixturePresentationResult = result ? "presented" : "suppressed"
+            }
             return true
         } catch {
             if binding == expectedBinding { status = "Unread status is unavailable on this device." }
@@ -585,6 +597,15 @@ private struct AttentionNoopPlatform: AttentionPlatformDriving {
 #endif
 
 private actor AttentionFixturePlatform: AttentionPlatformDriving {
+    private var presentationProbe: (@Sendable (UUID) async -> Bool)?
+    private var presentationAllowed: Bool?
+
+    func setPresentationProbe(_ probe: @escaping @Sendable (UUID) async -> Bool) {
+        presentationProbe = probe
+    }
+
+    func lastPresentationAllowed() -> Bool? { presentationAllowed }
+
     func authorization() async -> AttentionAuthorization {
         let environment = ProcessInfo.processInfo.environment
         if environment["MAIRON_UI_FIXTURE_ATTENTION_DENIED"] == "1" {
@@ -601,5 +622,7 @@ private actor AttentionFixturePlatform: AttentionPlatformDriving {
         return AttentionAuthorization(status: .authorized, alertsEnabled: true, badgesEnabled: true)
     }
     func setBadge(_ count: Int) async {}
-    func schedule(_ alert: AttentionLocalAlert) async {}
+    func schedule(_ alert: AttentionLocalAlert) async {
+        presentationAllowed = await presentationProbe?(alert.opaqueID)
+    }
 }
