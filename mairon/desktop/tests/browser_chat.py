@@ -526,6 +526,9 @@ async def run_thread():
     hold_latest_next = False
     hold_before_next = False
     stale_next_after = False
+    unsupported_after_cursor = None
+    cold_unsupported_next = False
+    unsupported_seen = asyncio.Event()
     reset_next_after = False
     nonadvancing_next_after = False
     clean_after_reset = False
@@ -538,6 +541,7 @@ async def run_thread():
     epoch_clean_reads = []
     latest_started = asyncio.Event()
     latest_release = asyncio.Event()
+    recovery_poll_started = asyncio.Event()
     before_started = asyncio.Event()
     before_release = asyncio.Event()
     before_completed = asyncio.Event()
@@ -607,6 +611,7 @@ async def run_thread():
         nonlocal fail_latest_next, hold_latest_next, hold_before_next, stale_next_after, reset_next_after
         nonlocal nonadvancing_next_after, clean_after_reset, clean_failure_next, repeated_reset_next
         nonlocal stale_clean_next, epoch_clean_next, current_after, current_epoch
+        nonlocal unsupported_after_cursor, cold_unsupported_next
         if request.request.url.split("?", 1)[0].endswith("/v1/cmux"):
             await request.fulfill(
                 json={"config_state": "unconfigured", "state": "unconfigured", "config_revision": 0, "observed_at": 100, "workspaces": []}
@@ -640,7 +645,11 @@ async def run_thread():
                 finally:
                     before_completed.set()
             elif "after" not in body:
-                if fail_latest_next:
+                if cold_unsupported_next:
+                    cold_unsupported_next = False
+                    unsupported_seen.set()
+                    await request.fulfill(status=400, json={"error": "invalid operation"})
+                elif fail_latest_next:
                     fail_latest_next = False
                     await request.fulfill(status=503, json={"error": "synthetic latest failure"})
                 elif hold_latest_next:
@@ -743,6 +752,8 @@ async def run_thread():
                         pass
                     return
                 waiter = asyncio.ensure_future(pushed.get())
+                if body.get("after") == "epoch-clean-cursor":
+                    recovery_poll_started.set()
                 closer = asyncio.ensure_future(closed.wait())
                 cancelled = asyncio.Event()
                 active_poll_cancels.append((body["after"], cancelled))
@@ -759,6 +770,11 @@ async def run_thread():
                             pass
                     elif waiter in done:
                         response = waiter.result()
+                        if unsupported_after_cursor == body.get("after"):
+                            unsupported_after_cursor = None
+                            unsupported_seen.set()
+                            await request.fulfill(status=400, json={"error": "invalid operation"})
+                            return
                         if response.get("has_more") and response.get("next_after"):
                             drain_cursors.add(response["next_after"])
                         await request.fulfill(json=response)
@@ -1195,6 +1211,56 @@ async def run_thread():
         assert "Old cached quote excerpt" not in json.dumps(epoch_cache)
         assert all("after" not in request and "before" not in request for request in epoch_clean_reads), epoch_clean_reads
         assert len(epoch_clean_reads) == 1, epoch_clean_reads
+
+        # A transient unsupported response must leave the verified matching-scope
+        # transcript visible and allow the existing forward poll to recover.
+        composer = page.locator("textarea.chat-composer__input")
+        draft = "Keep this draft through a transient poll error"
+        unsupported_seen.clear()
+        recovery_poll_started.clear()
+        await wait_for_active_after_cursor("epoch-clean-cursor")
+        unsupported_after_cursor = "epoch-clean-cursor"
+        await push(thread_page(
+            [thread_item("g-epoch-clean-head", base_ts + 880_000, "Unseen update rejected by transient poll error")],
+            "rejected-update-cursor",
+            epoch=current_epoch,
+        ))
+        await unsupported_seen.wait()
+        assert await items.count() == 1, "a transient 400 hid the last verified transcript"
+        await page.get_by_text("The conversation could not be fully synchronized", exact=False).wait_for()
+        await composer.fill(draft)
+        assert await composer.input_value() == draft
+        await recovery_poll_started.wait()
+        await push(thread_page(
+            [thread_item("g-epoch-clean-head", base_ts + 880_000, "Recovered after transient poll error")],
+            "reconnected-cursor",
+            epoch=current_epoch,
+        ))
+        await page.get_by_text("Recovered after transient poll error", exact=True).wait_for()
+        await page.get_by_text("The conversation could not be fully synchronized", exact=False).wait_for(state="detached")
+        assert await composer.input_value() == draft
+
+        # A cold unsupported relay still uses legacy mode until the owner retries
+        # destination discovery; that explicit action retries thread support once.
+        await page.evaluate("localStorage.removeItem('mairon.desktop.thread.v1')")
+        cold_head_reads_before = sum(
+            1 for request in thread_requests if "after" not in request and "before" not in request
+        )
+        cold_unsupported_next = True
+        unsupported_seen.clear()
+        await page.reload()
+        await page.get_by_role("button", name="Chat").click()
+        await unsupported_seen.wait()
+        assert await page.get_by_test_id("thread-item").count() == 0
+        await composer.fill(draft)
+        assert await composer.input_value() == draft
+        await page.get_by_label("Refresh destinations").click()
+        await page.get_by_text("Recovered after transient poll error", exact=True).wait_for()
+        assert await composer.input_value() == draft
+        cold_head_reads_after = sum(
+            1 for request in thread_requests if "after" not in request and "before" not in request
+        )
+        assert cold_head_reads_after - cold_head_reads_before == 2, thread_requests[-4:]
 
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()
