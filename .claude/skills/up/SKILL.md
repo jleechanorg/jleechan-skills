@@ -82,9 +82,7 @@ conflicts untouched and report the exact missing decision. Verify the resulting
 bytes on the target host. If the host or a scoped path is unavailable, report
 the exact failed route and leave the PR intact.
 
-Only mapped paths go through `sync-live-config apply`. Shared-policy exports
-such as `md_files/AGENTS.shared.md` use their declared canonical projection
-owner; apply the scoped policy change there without replacing unrelated rules.
+Use `sync-live-config apply` only for mapped paths. Never bootstrap over configured homes.
 
 ## Repo-Markdown catalog (default surfaces)
 
@@ -99,48 +97,22 @@ If the repo has both `CLAUDE.md` and `AGENTS.md`, resolve their declared scope,
 symlink/import relationship and current owner. Reconcile a real contradiction
 at that owner; prior apparent success does not establish instruction authority.
 
-## Cross-runtime surfaces (only when `--global` or `--both`)
+## Shared startup files (only for `--global` or `--both`)
 
-| Runtime | Effective instruction source |
-|---|---|
-| Claude | `~/.claude/CLAUDE.md` imports `@~/.claude/SHARED.md` once. |
-| Regular Codex | Check the active Codex home. A nonempty `AGENTS.override.md` takes precedence over the generated `AGENTS.md`. Review the compact guide separately, including the pointer to the full policy. Keep normal project and skill discovery. |
-| Minimal Codex (codexa), if installed | Preserve the isolated `~/.codex/codexa/AGENTS.md`. Compare its disk and on-demand rules to [the reviewed minimal guide](references/codexa.md). Review local differences manually. Never overwrite the guide during sync. Preserve the documented blank benchmark variant only with its regular config link. Do not copy the full policy, enable the picker or preload project guides. |
-| Gemini and Antigravity | `~/.gemini/GEMINI.md` contains a generated block. Include always-on rules in `~/.gemini/config/rules/` in the Antigravity total. |
-| Pi | `~/.pi/agent/AGENTS.md` links directly to the shared owner. |
-| Cursor | Check all always-applied `~/.cursor/rules/*.mdc` files together. Keep the policy pointer in `env-preferences.mdc`. |
-| Hermes | Check `~/.hermes/SOUL.md` and its real target. Include the workspace guide and required user guide for workspace launches. Preserve trigger headings and follow the harness repository’s change workflow. Only edit resolver metadata for routing changes. |
-| OpenCode | `~/.config/opencode/AGENTS.md` points to the shared owner. Check configured extra instructions and fallback behavior. |
-
-### Projection and combined budget
-
-The checker uses Python 3.10+, markdown-it-py and PyYAML for rule frontmatter. Extra imports and unsupported OpenCode configuration require manual resolution before claiming verified coverage. Run it outside the isolated profile.
-
-1. Inspect actual launcher paths, home overrides, imports and symlinks. Never
-   create `~/AGENTS.md`. If a stale home-root file interferes, back it up,
-   verify its contents and ownership, and retire it only with authority.
-2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check`
-   before edits. For shared changes review the marked Codex and Gemini targets
-   and Pi link before running the same command without `--check` to regenerate.
-   The final audit can report independent profile failures after successful writes.
-   Do not replace unrelated adapter content or assume the active override changed.
-3. Keep each CLI's combined shared startup Markdown **under 200 lines** (the
-   stricter local rule). Count imports where expanded and all always-on layers
-   together. Read each pointer in context and add mandatory follow-up reads
-   manually. The checker measures automatic files and cannot infer prose obligations. Distinguish unloaded on-demand
-   references, project guidance and private memory. Keep each Gemini policy
-   file below 24,000 bytes. Move detailed procedures to named on-demand
-   references while retaining autonomy, safety, and escalation in the startup text.
-4. Run the checker with `--check --json` on each authorized host. Preserve each
-   exit status. Save one report privately on Scratch and run the checker on
-   the other host with `--check --compare <peer-report.json>`. Check host-local
-   differences independently. Never copy an entire profile to fix one rule.
-5. A file check alone cannot establish runtime activation. Compare fresh
-   `codex debug prompt-input` and `codexa debug prompt-input` from home and a
-   repository with distinctive guidance. Confirm the right active policy,
-   project visibility and skill catalog in each. Check the interactive picker
-   when discovery changes. For other CLIs use their resolved configuration,
-   loader diagnostics or no-tool startup probes. Report unverified coverage.
+1. Inspect the actual home files and back up the source. Edit universal rules once in
+   `~/.claude/SHARED.md`. Claude imports it once and Pi links to it. Never create `~/AGENTS.md`.
+2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check --json` on each host
+   before and after changes (Python 3.10+, PyYAML). Compare shared hashes and inspect each total.
+   Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
+3. Run the same command without flags to update existing marked Codex and Gemini blocks.
+   It backs up changed files in `~/.local/state/up-backups/`. Preserve host adapters and overrides.
+   Keep [codexa](references/codexa.md) separate, with no preloaded catalog or repo guides.
+4. The standard count includes Claude rules, the selected Codex guide, Gemini/AGY and Cursor
+   always-on rules, Hermes root/workspace guides and OpenCode’s global guide. For extra imports,
+   nonstandard homes, linked rules or extra config, audit the actual inputs separately before
+   writing or claiming coverage. This is not an installer or a simulation of each CLI loader.
+5. Verify activation separately using fresh `codex debug prompt-input` and `codexa debug prompt-input`
+   probes in a repo. Report which runtimes were checked only on disk.
 
 ## Brief-report contract (operational table goes in Markdown, not chat)
 

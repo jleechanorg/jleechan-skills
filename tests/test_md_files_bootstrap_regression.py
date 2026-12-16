@@ -94,15 +94,6 @@ def _run(script_text: str, env: dict, cwd: str | None = None) -> subprocess.Comp
         with os.fdopen(fd, "w") as f:
             f.write("#!/usr/bin/env bash\nset +e\n" + script_text)
         os.chmod(path, 0o755)
-        # Keep inherited runtime selectors outside the fixture out of the bootstrap.
-        env = env.copy()
-        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG",
-                    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "HERMES_HOME", "XDG_CONFIG_HOME"):
-            env.pop(key, None)
-        if "HOME" in env:
-            for key in ("CODEX_HOME", "CLAUDE_HOME"):
-                if env.get(key) and not Path(env[key]).resolve().is_relative_to(Path(env["HOME"]).resolve()):
-                    raise AssertionError(f"{key} escaped the test home")
         return subprocess.run(["bash", path], capture_output=True, text=True, env=env, cwd=cwd)
     finally:
         try:
@@ -128,9 +119,6 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
         ).replace(
             "md_files/CLAUDE.adapter.md", str(SRC_DIR / "CLAUDE.adapter.md")
         )
-        cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
-        helper = ".claude/skills/up/scripts/sync_shared_policy.py"
-        cls.bootstrap = cls.bootstrap.replace(helper, str(REPO_ROOT / helper))
         cls.scan = _find_unique_bash_block(blocks, "portable: clean")
 
     # ----- Bootstrap: idempotent re-run preserves mtime -----
@@ -232,7 +220,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
 
     # ----- Bootstrap: non-default CODEX_HOME rewires adapter import -----
 
-    def test_custom_claude_home_rewires_import(self):
+    def test_non_default_codex_home_rewires_import(self):
         home = tempfile.mkdtemp(prefix="md_bootstrap_alt_")
         try:
             codex_dir = f"{home}/my_codex"
@@ -247,8 +235,8 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
 
             ad = open(f"{claude_dir}/CLAUDE.md").read()
             self.assertIn(
-                f"@{claude_dir}/SHARED.md", ad,
-                "non-default CLAUDE_HOME was not rewired into Claude's @import",
+                f"@{codex_dir}/AGENTS.md", ad,
+                "non-default CODEX_HOME was not rewired into Claude's @import",
             )
             self.assertNotIn(
                 "@~/.codex/AGENTS.md", ad,
@@ -273,7 +261,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             self.assertEqual(r1.returncode, 0, f"first run failed: {r1.stderr}")
             mtime1 = os.stat(f"{claude_dir}/CLAUDE.md").st_mtime
             self.assertEqual(
-                sorted(os.listdir(claude_dir)), ["CLAUDE.md", "SHARED.md"],
+                sorted(os.listdir(claude_dir)), ["CLAUDE.md"],
                 f"unexpected files after first run: {os.listdir(claude_dir)}",
             )
 
@@ -283,7 +271,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             self.assertEqual(r2.returncode, 0, f"second run failed: {r2.stderr}")
             mtime2 = os.stat(f"{claude_dir}/CLAUDE.md").st_mtime
             self.assertEqual(
-                sorted(os.listdir(claude_dir)), ["CLAUDE.md", "SHARED.md"],
+                sorted(os.listdir(claude_dir)), ["CLAUDE.md"],
                 f"second run created spurious files: {os.listdir(claude_dir)}",
             )
             self.assertEqual(
@@ -316,7 +304,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
                 home = tempfile.mkdtemp(prefix=f"md_bootstrap_spec_{hash(spec) & 0xffff:04x}_")
                 try:
                     codex_dir = f"{home}/{spec}"
-                    claude_dir = f"{home}/claude-{spec}"
+                    claude_dir = f"{home}/claude"
                     os.makedirs(codex_dir)
                     os.makedirs(claude_dir)
                     with open(f"{codex_dir}/AGENTS.md", "w") as f:
@@ -335,7 +323,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
                     )
 
                     ad = open(f"{claude_dir}/CLAUDE.md").read()
-                    target = f"@{claude_dir}/SHARED.md".replace(" ", r"\ ")
+                    target = f"@{codex_dir}/AGENTS.md"
                     self.assertIn(
                         target, ad,
                         f"spec={spec!r}: rewired import {target!r} not found in adapter",
@@ -357,7 +345,6 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             os.makedirs(md)
             open(f"{md}/AGENTS.shared.md", "w").write("# clean\n")
             open(f"{md}/CLAUDE.adapter.md", "w").write("# clean\n")
-            open(f"{md}/CODEX.adapter.md", "w").write("# clean\n")
             r = _run(self.scan, env={}, cwd=tmp)
             self.assertEqual(r.returncode, 0, f"scan failed: {r.stderr}")
             self.assertIn("portable: clean", r.stdout)
@@ -373,7 +360,6 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             os.makedirs(md)
             open(f"{md}/AGENTS.shared.md", "w").write("# /Users/john/foo\n")
             open(f"{md}/CLAUDE.adapter.md", "w").write("# clean\n")
-            open(f"{md}/CODEX.adapter.md", "w").write("# clean\n")
             r = _run(self.scan, env={}, cwd=tmp)
             self.assertNotEqual(r.returncode, 0, "scan on HIT must exit non-zero")
             self.assertIn("HIT", r.stdout + r.stderr)
@@ -387,7 +373,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="md_scan_missing_")
         try:
             patched = self.scan.replace(
-                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)",
+                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)",
                 "files=(/nonexistent/foo.md)",
             )
             r = _run(patched, env={}, cwd=tmp)
@@ -626,7 +612,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
                 f"{r.stderr or r.stdout}",
             )
 
-            target = f"@{claude_dir}/SHARED.md"
+            target = f"@{codex_dir}/AGENTS.md"
             ad = Path(f"{claude_dir}/CLAUDE.md").read_text()
             self.assertIn(
                 target, ad,
@@ -684,7 +670,7 @@ class MdFilesBootstrapRegressionTests(unittest.TestCase):
             as_dir = f"{tmp}/fakefile.md"
             os.makedirs(as_dir)  # Path is a directory; grep exits 2 on it.
             patched = self.scan.replace(
-                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)",
+                "files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)",
                 f"files=({as_dir})",
             )
             r = _run(patched, env={}, cwd=tmp)
@@ -854,252 +840,6 @@ class SharedPolicyThreadRepairTests(unittest.TestCase):
                 any(h.startswith(required) for h in headings),
                 f"README promises heading {required!r} but no such '## ' heading exists",
             )
-
-
-@unittest.skipUnless(README_PATH.exists(), "md_files/README.md not present")
-class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        blocks = _extract_bash_blocks(README_PATH.read_text())
-        cls.bootstrap = _find_unique_bash_block(blocks, "backup_and_write")
-        for source in ("AGENTS.shared.md", "CLAUDE.adapter.md"):
-            cls.bootstrap = cls.bootstrap.replace(f"md_files/{source}", str(SRC_DIR / source))
-        cls.bootstrap = cls.bootstrap.replace("md_files/CODEX.adapter.md", str(SRC_DIR / "CODEX.adapter.md"))
-        helper = ".claude/skills/up/scripts/sync_shared_policy.py"
-        cls.bootstrap = cls.bootstrap.replace(helper, str(REPO_ROOT / helper))
-        cls.scan = _find_unique_bash_block(blocks, "portable: clean")
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="md_policy_home_")
-        self.addCleanup(temp.cleanup)
-        self.home = temp.name
-        self.codex = Path(self.home) / "codex home"
-        self.claude = Path(self.home) / ".claude"
-        self.gemini = Path(self.home) / ".gemini"
-        self.pi = Path(self.home) / ".pi/agent"
-        self.env = os.environ.copy()
-        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
-                    "OPENCODE_CONFIG_CONTENT", "HERMES_HOME", "XDG_CONFIG_HOME"):
-            self.env.pop(key, None)
-        self.env.update(HOME=self.home, CODEX_HOME=str(self.codex), CLAUDE_HOME=str(self.claude))
-
-    def install(self, script=None):
-        return _run(script or self.bootstrap, self.env, str(REPO_ROOT))
-
-    def test_bootstrap_rejects_file_as_runtime_directory_before_writes(self):
-        script = 'export PI_CODING_AGENT_DIR="$HOME/.gemini/GEMINI.md"\n' + self.bootstrap
-        result = self.install(script)
-        self.assertNotEqual(result.returncode, 0)
-        for path in (self.codex, self.claude, self.gemini):
-            self.assertFalse(path.exists(), path)
-
-    def test_prospective_case_aliases_obey_volume_semantics(self):
-        root = Path(self.home)
-        (root / "VolumeProbe").touch()
-        insensitive = (root / "volumeprobe").exists()
-        for name in (".codex/CODEXA", ".claude/RULES"):
-            with self.subTest(name=name):
-                home = root / name.split("/")[1]
-                home.mkdir()
-                env = dict(self.env, HOME=str(home), CODEX_HOME=str(home / name),
-                           CLAUDE_HOME=str(home / ".claude"))
-                result = _run(self.bootstrap, env, str(REPO_ROOT))
-                if insensitive:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse((home / name).exists())
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertTrue((home / name / "AGENTS.md").is_file())
-
-    def test_relative_pi_owner_survives_bootstrap(self):
-        self.claude.mkdir()
-        (self.claude / "SHARED.md").write_text("previous\n")
-        self.pi.mkdir(parents=True)
-        link = self.pi / "AGENTS.md"
-        link.symlink_to("../../.claude/SHARED.md")
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(os.readlink(link), "../../.claude/SHARED.md")
-        self.assertTrue(link.samefile(self.claude / "SHARED.md"))
-
-    def test_invalid_late_destination_preserves_existing_guide(self):
-        self.codex.mkdir()
-        guide = self.codex / "AGENTS.md"
-        guide.write_text("original")
-        (self.gemini / "GEMINI.md").mkdir(parents=True)
-        self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(guide.read_text(), "original")
-
-    def test_fresh_bootstrap_generates_shared_runtime_files(self):
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        shared = (self.claude / "SHARED.md").read_text()
-        self.assertEqual(shared, (SRC_DIR / "AGENTS.shared.md").read_text())
-        self.assertIn("@~/.claude/SHARED.md", (self.claude / "CLAUDE.md").read_text())
-        for generated in ((self.codex / "AGENTS.md").read_text(), (self.gemini / "GEMINI.md").read_text()):
-            self.assertIn("<!-- BEGIN SHARED: ~/.claude/SHARED.md -->", generated)
-            self.assertIn(shared.strip(), generated)
-            self.assertIn("<!-- END SHARED: ~/.claude/SHARED.md -->", generated)
-        self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
-        self.assertIn("effective lines", result.stdout)
-
-    def test_bootstrap_rejects_implicit_codexa_profile(self):
-        result = self.install('export PI_CODING_AGENT_DIR="$HOME/.codex/codexa/child"\n' + self.bootstrap)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("codexa startup file missing", result.stderr)
-        self.assertFalse((Path(self.home) / ".codex/codexa").exists())
-
-    def test_bootstrap_preserves_deactivated_cursor_owner(self):
-        self.claude.mkdir()
-        adapter = self.claude / "CLAUDE.md"
-        original = "---\nalwaysApply: true\n---\nSee ~/.claude/SHARED.md\n"
-        adapter.write_text(original)
-        rules = Path(self.home) / ".cursor/rules"
-        rules.mkdir(parents=True)
-        (rules / "env-preferences.mdc").symlink_to(adapter)
-        result = self.install()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Cursor", result.stderr)
-        self.assertEqual(adapter.read_text(), original)
-        self.assertFalse((self.codex / "AGENTS.md").exists())
-
-    def test_crlf_bootstrap_passes_installed_audit(self):
-        source = SRC_DIR / "AGENTS.shared.md"
-        crlf = Path(self.home) / "shared-crlf.md"
-        crlf.write_bytes(source.read_text().replace("\n", "\r\n").encode())
-        result = self.install(self.bootstrap.replace(str(source), str(crlf)))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        helper = REPO_ROOT / ".claude/skills/up/scripts/sync_shared_policy.py"
-        check = subprocess.run(["python3", str(helper), "--check"], env=self.env,
-                               capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-
-    def test_bootstrap_checks_created_workspace(self):
-        root = Path(self.home) / ".hermes"
-        root.mkdir()
-        (root / "SOUL.md").write_text("See ~/.claude/SHARED.md\n")
-        result = self.install('export PI_CODING_AGENT_DIR="$HOME/.hermes/workspace"\n' + self.bootstrap)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("USER.md", result.stderr)
-        self.assertFalse((self.codex / "AGENTS.md").exists())
-
-    def test_bootstrap_cannot_activate_a_dangling_home_alias(self):
-        for name in ("AGENTS.md", "AGENTS.override.md", "agents.md"):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as home:
-                root = Path(home)
-                guide = root / ".codex/AGENTS.md"
-                alias = root / name
-                alias.symlink_to(guide)
-                env = dict(self.env, HOME=home, CODEX_HOME=str(guide.parent),
-                           CLAUDE_HOME=str(root / ".claude"))
-                result = _run(self.bootstrap, env, str(REPO_ROOT))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(alias.is_symlink())
-                self.assertFalse(alias.exists())
-                self.assertFalse(guide.exists())
-                self.assertFalse((root / ".claude/SHARED.md").exists())
-                self.assertFalse((root / ".gemini/GEMINI.md").exists())
-
-    def test_new_guide_cannot_become_a_rule_through_a_linked_directory(self):
-        rules = self.claude / "rules"
-        rules.mkdir(parents=True)
-        self.codex.mkdir()
-        (rules / "alias").symlink_to(self.codex, target_is_directory=True)
-        result = self.install()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.codex / "AGENTS.md").exists())
-        self.assertFalse((self.claude / "SHARED.md").exists())
-
-    def test_new_codex_destination_cannot_become_a_claude_rule(self):
-        rules = self.claude / "rules"
-        self.env["CODEX_HOME"] = str(rules)
-        result = self.install()
-        self.assertFalse((rules / "AGENTS.md").exists())
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.claude / "SHARED.md").exists())
-        self.assertFalse((self.gemini / "GEMINI.md").exists())
-
-    def test_local_rules_can_exhaust_the_combined_budget_before_install(self):
-        for directory in (self.claude / "rules", self.gemini / "config/rules"):
-            with self.subTest(directory=directory):
-                directory.mkdir(parents=True)
-                rule = directory / "local.md"
-                rule.write_text("---\ntrigger: always_on\n---\n" + "x\n" * 195)
-                self.assertNotEqual(self.install().returncode, 0)
-                self.assertFalse((self.codex / "AGENTS.md").exists())
-                rule.write_text("")
-
-    def test_refuses_to_overwrite_minimal_profile(self):
-        isolated = Path(self.home) / ".codex/codexa"
-        isolated.mkdir(parents=True)
-        guide = isolated / "AGENTS.md"
-        guide.write_text("minimal")
-        self.env["CODEX_HOME"] = str(isolated)
-        self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(guide.read_text(), "minimal")
-
-    def test_custom_homes_preserve_override_and_idempotent_files(self):
-        override = self.codex / "AGENTS.override.md"
-        self.codex.mkdir(parents=True)
-        override.write_text("local Codex override ~/.claude/SHARED.md\n")
-        first = self.install()
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(override.read_text(), "local Codex override ~/.claude/SHARED.md\n")
-        targets = (self.codex / "AGENTS.md", self.claude / "SHARED.md", self.claude / "CLAUDE.md")
-        mtimes = [path.stat().st_mtime_ns for path in targets]
-        second = self.install()
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(mtimes, [path.stat().st_mtime_ns for path in targets])
-        self.assertIn(str(override), second.stdout)
-
-    def test_linked_rule_prevents_oversize_install(self):
-        guide = self.codex / "AGENTS.md"
-        guide.parent.mkdir()
-        guide.write_text("local\n")
-        rules = self.claude / "rules"
-        rules.mkdir(parents=True)
-        (rules / "linked.md").symlink_to(guide)
-        self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(guide.read_text(), "local\n")
-        self.assertFalse((self.claude / "SHARED.md").exists())
-
-    def test_private_guide_modes_survive_initial_and_repeat_install(self):
-        guides = [self.codex / "AGENTS.md", self.gemini / "GEMINI.md"]
-        for guide in guides:
-            guide.parent.mkdir(parents=True, exist_ok=True)
-            guide.write_text("private\n")
-            guide.chmod(0o600)
-        for _ in range(2):
-            result = self.install()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for guide in guides:
-                self.assertEqual(guide.stat().st_mode & 0o777, 0o600)
-
-    def test_divergent_files_are_backed_up_before_replacement(self):
-        originals = ((self.claude / "SHARED.md", "shared local\n"), (self.claude / "CLAUDE.md", "Claude local\n"), (self.codex / "AGENTS.md", "Codex local\n"), (self.gemini / "GEMINI.md", "Gemini local\n"))
-        for path, content in originals:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for directory, expected in ((self.claude, {"shared local\n", "Claude local\n"}), (self.codex, {"Codex local\n"}), (self.gemini, {"Gemini local\n"})):
-            backups = list(directory.glob("*.bak.*"))
-            self.assertEqual({backup.read_text() for backup in backups}, expected)
-
-    def test_missing_source_aborts_before_changing_destinations(self):
-        self.claude.mkdir(parents=True)
-        destination = self.claude / "SHARED.md"
-        destination.write_text("preserve\n")
-        broken = self.bootstrap.replace(str(SRC_DIR / "AGENTS.shared.md"), "/missing/AGENTS.shared.md")
-        result = self.install(broken)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(destination.read_text(), "preserve\n")
-        self.assertEqual(list(self.claude.glob("*.bak.*")), [])
-
-    def test_portability_scan_checks_source_templates(self):
-        result = _run(self.scan, {}, str(REPO_ROOT))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("portable: clean", result.stdout)
 
 
 if __name__ == "__main__":

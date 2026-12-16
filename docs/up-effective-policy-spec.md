@@ -1,22 +1,15 @@
-# Effective CLI startup policy
+# Shared policy sync for configured homes
 
-## Outcome
-Keep one shared instruction owner. Check each CLI’s combined shared startup Markdown, including imports, selected overrides and always-on rules. Use the stricter existing limit of fewer than 200 lines. Keep Gemini below 24,000 bytes per file.
+**Goal.** Edit one shared policy and keep each CLI’s combined startup Markdown below 200 lines. Preserve the isolated codexa guide.
 
-## Non-goals
-Do not change permissions, models, credentials, project guidance, service lifecycle or session history. Keep intentionally minimal profiles separate. On-demand references, personal memory, project content and skill catalogs are outside the shared startup budget.
+**Non-goals.** Fresh installation, changing launcher settings, resolving custom loaders, and parsing arbitrary Markdown are outside this workflow.
 
-## Acceptance
-Resolve the active home files before editing. Detect an unexpected home-root guide, missing required pointers, over-budget combinations and mismatched shared policy across configured peers. Preserve platform-specific runtime instructions. Validate both generated files and effective startup inputs.
+**Acceptance.** Only the marked blocks in the regular Codex and Gemini guides may change. Back them up first. Count the standard files before writing, including Claude’s expanded import, active overrides and always-on rules. Check the Gemini byte limit. Compare the shared source hash across hosts.
 
-## User stories
-A maintainer changes a universal rule once. Claude imports it, the standard Codex and Gemini projections stay synchronized, and Pi follows the shared link. The maintainer can distinguish a compact override from its generated fallback, protect an isolated profile and diagnose a stale peer.
+**User story.** A maintainer edits the shared source once per host, runs sync, and verifies that the full and minimal Codex profiles stay separate.
 
-## Proof plan
-Exercise the checker against fixtures and two installations. Compare captured startup instructions, check before/after read-only behavior and authority boundaries, and verify that repository guidance stays available in the normal profile. Check portable installation, review scoped diffs, and verify installed bytes.
+**Proof.** Exercise updates and failures in temporary homes. Compare host reports and check fresh Mac prompt inputs separately.
 
-## Mock exemption
-This is a text configuration and command-line change. No graphical interface is involved.
+**Mock exemption.** There is no graphical UI. Fixtures prove file behavior only.
 
-## Risk
-Hidden overrides and stale duplicate files can silently defeat synchronization. A line count does not prove semantic equivalence. Keep backups, review each adapter, and report unverified runtimes separately.
+**Risk.** Extra imports, unusual links, custom homes and externally configured instructions need a separate audit. Restore the printed backups if a later write fails. The helper does not provide a transaction across files.

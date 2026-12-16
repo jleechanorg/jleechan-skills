@@ -1,6 +1,6 @@
-# Shared agent policy templates
+# Shared `CLAUDE.md` / `AGENTS.md` setup
 
-Portable templates for installing and regenerating cross-runtime policy files. These files are **machine-portable** — they contain no user-specific paths. The canonical shared policy is `~/.claude/SHARED.md`; this directory contains its portable source template. Local runtime files may include adapters and concise runtime-specific instructions.
+Portable templates for the shared Codex/Claude policy layout. These files are **machine-portable** — they contain no user-specific paths, so a fresh machine can install them and have the same two-runtime setup the author uses.
 
 If you fork or refresh these files, run the path-scan in the "Refreshing" section before committing.
 
@@ -8,10 +8,8 @@ If you fork or refresh these files, run the path-scan in the "Refreshing" sectio
 
 | File | Install destination | What it is |
 |------|---------------------|------------|
-| `AGENTS.shared.md` | copied to `~/.claude/SHARED.md` by bootstrap | Portable source template for shared policy. The live `~/.claude/SHARED.md` is canonical. |
-| `CLAUDE.adapter.md` | `~/.claude/CLAUDE.md` | Claude adapter that imports shared policy with `@~/.claude/SHARED.md`. |
-| `CODEX.adapter.md` | After the generated block in the Codex file | Codex-only defaults for fresh installations. Keep existing local adapters. |
-| Generated Codex policy | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Shared text between sync markers plus a Codex-only adapter. The optional `AGENTS.override.md` takes precedence when present and must keep the effective startup policy under 200 lines. |
+| `AGENTS.shared.md` | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | The **canonical shared global policy** loaded by every Codex/Claude session. Edit shared rules here once. |
+| `CLAUDE.adapter.md` | `~/.claude/CLAUDE.md` | The thin Claude adapter that imports the shared policy via `@~/.codex/AGENTS.md`. |
 | [`../.codex/agents/`](../.codex/agents/) | `${CODEX_HOME:-$HOME/.codex}/agents/` | Native Codex role configurations, including their effective model pins. |
 
 Native agent TOMLs use the Codex configuration owner rather than the skill-sync
@@ -31,31 +29,30 @@ entire `config.toml` to update a model default.
 
 ## How the "shared file setup" wires together
 
-Shared source with runtime-specific projections:
+Two runtimes, one source of truth:
 
 ```text
-~/.claude/SHARED.md       ← canonical live shared policy
-    ├── ~/.claude/CLAUDE.md imports it with @~/.claude/SHARED.md
-    ├── ~/.codex/AGENTS.md receives a marked shared copy + Codex adapter
-    └── ~/.gemini/GEMINI.md receives a marked shared copy + Gemini adapter
+~/.codex/AGENTS.md      ← canonical shared policy (Codex reads natively)
+        │
+        │ imported via
+        ▼
+~/.claude/CLAUDE.md     ← Claude Code adapter: "@~/.codex/AGENTS.md"
+                         + Claude-specific additions only
 ```
 
-Claude's `@` import is literal and resolves from the importing file. Keep it pointed at the canonical `~/.claude/SHARED.md`. Codex's synced file is generated from the shared source and preserves its Codex-only adapter. Codex loads `AGENTS.override.md` in place of `AGENTS.md` when present; check the effective override too. Keep effective startup Markdown below 200 lines for every CLI, counting imports and files the CLI requires at startup. A task-time pointer does not count as a startup import when the target is read only on demand.
+`@~/.codex/AGENTS.md` is a literal text import — it does not expand environment variables, so the file must be installed at the default `~/.codex/AGENTS.md`. If your `CODEX_HOME` is non-default, edit the `@` line in `~/.claude/CLAUDE.md` after installation so it points at the actual Codex home (the bootstrap shows you how below).
 
 ### Why the indirection exists
 
-- **Shared source.** Universal rules live in `~/.claude/SHARED.md`. The sync
-  script updates marked copies in Codex and Gemini while preserving their
-  runtime adapters. Pi links directly to the shared file.
-- **Runtime adapters.** Runtime-specific rules stay in the owning runtime file.
-  Codex may have a shorter `AGENTS.override.md`; it replaces its generated
-  global file at startup. Audit the effective startup context, not only its
-  generated source.
+- **Single source of truth.** Universal rules live in `~/.codex/AGENTS.md`. Both
+  Codex (native load) and Claude Code (via `@` import) read it. No drift.
+- **Adapter pattern.** Runtime-specific behavior lives in the adapter
+  (`~/.claude/CLAUDE.md` adds Claude-only subagent rules, model routing,
+  voice/calibration). Edit the adapter; the shared rules stay untouched.
 
 ## Where the autonomy guidance lives
 
-`AGENTS.shared.md` is the portable shared-policy source template; the live
-`~/.claude/SHARED.md` is its canonical owner. It is the autonomy owner. The "stop and ask dumb questions"
+`AGENTS.shared.md` is the autonomy owner. The "stop and ask dumb questions"
 failure mode is addressed by these sections (all present in the committed
 template — verify with the grep below after any refresh):
 
@@ -72,7 +69,7 @@ template — verify with the grep below after any refresh):
 | `## Editing shared policy or runtime adapters` | Shipping a shorten/restructure that drops enforcement behavior. |
 
 The Claude adapter (`CLAUDE.adapter.md`) does **not** duplicate these — it
-imports them via `@~/.claude/SHARED.md` and adds only Claude-specific rules
+imports them via `@~/.codex/AGENTS.md` and adds only Claude-specific rules
 (subagent routing, resource admission, voice calibration).
 
 Autonomy-presence check (run after any refresh):
@@ -84,96 +81,73 @@ $ grep -cE '^## (Authorization, scope|Do not offload|Act, don.t ask|A required a
 
 ## Reproducing this layout on a fresh machine
 
-Requires Python 3.10+, markdown-it-py and PyYAML. Run this bootstrap from the repository root on a fresh machine only. For configured homes use the checker and preserve local adapters. It installs the
-shared source, Claude adapter, and generated Codex and Gemini copies. It backs
-up divergent regular files before replacing them. It leaves an existing Codex
-`AGENTS.override.md` alone and checks the effective Codex startup budget.
-
 ```bash
-# 0. Run from the root of this repository.
+# 0. From the root of this repo, after `git clone` of jleechan-skills.
 
-# 1. Resolve the runtime homes.
+# 1. Resolve the Codex home. Defaults to ~/.codex if CODEX_HOME is unset.
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
-CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-${CLAUDE_HOME:-$HOME/.claude}}"
-GEMINI_HOME="$HOME/.gemini"
-PI_HOME="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
-# Do not use the general bootstrap to provision an isolated profile.
-python3 - "$CODEX_HOME" "$PI_HOME" "$CLAUDE_HOME" <<'PYHOME' || exit 1
-from pathlib import Path
-import sys
-if not all(Path(home).is_absolute() for home in sys.argv[1:]):
-    raise SystemExit("bootstrap requires absolute runtime homes")
-if Path(sys.argv[1]).resolve() == Path(sys.argv[2]).resolve():
-    raise SystemExit("Pi and Codex cannot share an AGENTS.md destination")
-if any(Path(home).resolve() in {Path.home().resolve(), (Path.home()/".codex/codexa").resolve()} for home in sys.argv[1:]):
-    raise SystemExit("bootstrap: ERROR -- isolated profile selected")
-PYHOME
+CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
+mkdir -p "$CODEX_HOME" "$CLAUDE_HOME"
 
-# 2. Stage portable source files and generated runtime projections.
-ts="$(date -u +%Y%m%dT%H%M%SZ).$$"
-for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md" "md_files/CODEX.adapter.md"; do
+# 2. Install each policy: back up any divergent existing file, then copy.
+#    Both files are identical regardless of CODEX_HOME on a default install;
+#    the Claude adapter only differs when CODEX_HOME is non-default (its
+#    @import is rewritten). Stage the post-rewrite adapter as a temp file so
+#    the backup check compares against the post-rewrite form (not the raw
+#    source) and a re-run is a true no-op.
+ts="$(date -u +%Y%m%dT%H%M%SZ)"
+
+# Stage both intended payloads as temp files. Bash $() command substitution
+# strips trailing newlines, so we cannot use shell variables for the
+# content -- use files instead.
+# Fail fast if either source template is missing or unreadable: the temp
+# file below would otherwise be created empty and silently overwrite the
+# destination via backup_and_write, deleting a valid policy.
+for src in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
   if [ ! -f "$src" ] || [ ! -r "$src" ]; then
     echo "bootstrap: ERROR -- $src is missing or unreadable; aborting before any install" >&2
     exit 1
   fi
 done
-tmp_root="$(mktemp -d)" || exit 1
-[ -n "$tmp_root" ] && [ -d "$tmp_root" ] && [ "$tmp_root" != / ] || exit 1
-shared_tmp="$tmp_root/SHARED.md"
-claude_tmp="$tmp_root/CLAUDE.md"
-codex_tmp="$tmp_root/codex/AGENTS.md"
-gemini_tmp="$tmp_root/gemini/GEMINI.md"
-trap 'rm -f "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp"; rmdir "$tmp_root/codex" "$tmp_root/gemini" "$tmp_root"' EXIT
-mkdir -p "$tmp_root/codex" "$tmp_root/gemini" || exit 1
-if ! install -m 0644 "md_files/AGENTS.shared.md" "$shared_tmp"; then
-  echo "bootstrap: ERROR -- cannot stage shared policy" >&2
+intended_ag_tmp="$(mktemp -t md_bootstrap_ag.XXXXXX)"
+intended_ad_tmp="$(mktemp -t md_bootstrap_ad.XXXXXX)"
+trap 'rm -f "$intended_ag_tmp" "$intended_ad_tmp"' EXIT
+# Capture install's exit status explicitly: a partial write that returns
+# nonzero would otherwise pass the [ ! -s ] size check and be installed as
+# the real policy via backup_and_write.
+if ! install -m 0644 "md_files/AGENTS.shared.md" "$intended_ag_tmp"; then
+  echo "bootstrap: ERROR -- install failed for md_files/AGENTS.shared.md; aborting" >&2
   exit 1
 fi
-if ! install -m 0644 "md_files/CLAUDE.adapter.md" "$claude_tmp"; then
-  echo "bootstrap: ERROR -- cannot stage Claude adapter" >&2
+if [ ! -s "$intended_ag_tmp" ]; then
+  echo "bootstrap: ERROR -- staged AGENTS payload is empty ($intended_ag_tmp); aborting" >&2
   exit 1
 fi
-# Validate all payloads before writing any live file.
-if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_HOME" "$CODEX_HOME" "$GEMINI_HOME" "md_files/CODEX.adapter.md" "$PI_HOME" <<'PYTHON'
-from pathlib import Path
+
+if [ "$CODEX_HOME" != "$HOME/.codex" ]; then
+  target_import="@$CODEX_HOME/AGENTS.md"
+  # Use Python for the @import rewrite because BSD sed and POSIX awk gsub
+  # both lack a portable way to emit a literal `&` in the replacement
+  # (the GNU `\&` extension is not in BSD sed). Python's str.replace()
+  # is unambiguous.
+  if ! python3 -c '
 import sys
-src, adapter, codex, gemini, claude_home, codex_home, gemini_home, codex_adapter, pi_home = map(Path, sys.argv[1:])
-import os, runpy
-os.environ.update(CLAUDE_CONFIG_DIR=str(claude_home), CODEX_HOME=str(codex_home),
-                  PI_CODING_AGENT_DIR=str(pi_home))
-policy = runpy.run_path(".claude/skills/up/scripts/sync_shared_policy.py")
-shared = src.read_text().rstrip()
-text = adapter.read_text()
-include = "@~/.claude/SHARED.md"
-if not shared or text.splitlines().count(include) != 1:
-    raise SystemExit("empty policy or invalid Claude adapter")
-if claude_home != Path.home() / ".claude":
-    text = text.replace(include, policy["CLAUDE_INCLUDE"])
-    text = text.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
-    shared = shared.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
-adapter.write_text(text)
-src.write_text(shared + "\n")
-begin, end = policy["BEGIN_MARKER"], policy["END_MARKER"]
-for tmp, live in [(codex, policy["CODEX_PATH"]), (gemini, policy["GEMINI_PATH"])]:
-    if live.is_symlink():
-        raise SystemExit("reconcile a linked destination before installing")
-    old = live.read_text() if live.is_file() else ""
-    if begin not in old and end not in old:
-        suffix = old if old.strip() and old.strip() != shared else ""
-        if not suffix and tmp == codex:
-            suffix = codex_adapter.read_text()
-        old = f"{begin}\n{end}\n\n{suffix}"
-    block = policy["project"](old, shared)
-    tmp.write_text(block.rstrip() + "\n")
-# Use the same proposed bytes and rule discovery as subsequent syncs.
-staged = {policy["SHARED_PATH"]: src.read_text(), policy["CLAUDE_PATH"]: text,
-          policy["CODEX_PATH"]: codex.read_text(), policy["GEMINI_PATH"]: gemini.read_text()}
-report = policy["collect_report"](staged)
-if report["errors"]:
-    raise SystemExit(" | ".join(report["errors"]))
-PYTHON
-then
-  echo "bootstrap: ERROR -- cannot stage runtime policies" >&2
+target = sys.argv[1]
+src = open(sys.argv[2]).read()
+sys.stdout.write(src.replace("@~/.codex/AGENTS.md", target))
+' "$target_import" "md_files/CLAUDE.adapter.md" > "$intended_ad_tmp"; then
+    echo "bootstrap: ERROR -- python rewrite failed for md_files/CLAUDE.adapter.md; aborting" >&2
+    exit 1
+  fi
+else
+  target_import="@~/.codex/AGENTS.md"
+  if ! install -m 0644 "md_files/CLAUDE.adapter.md" "$intended_ad_tmp"; then
+    echo "bootstrap: ERROR -- install failed for md_files/CLAUDE.adapter.md; aborting" >&2
+    exit 1
+  fi
+fi
+if [ ! -s "$intended_ad_tmp" ]; then
+  echo "bootstrap: ERROR -- staged adapter payload is empty ($intended_ad_tmp); aborting" >&2
   exit 1
 fi
 
@@ -181,7 +155,6 @@ backup_and_write() {
   # Back up `$2` if it differs from the supplied `intended` file, then copy
   # `intended` over `$2` (idempotent — preserves mtime when no change).
   local intended="$1" dst="$2" ts="$3"
-  if [ -L "$dst" ] || { [ -e "$dst" ] && [ ! -f "$dst" ]; }; then echo "bootstrap: ERROR -- invalid destination $dst" >&2; exit 1; fi
   if [ -f "$dst" ] && ! cmp -s "$intended" "$dst"; then
     # Abort if the backup copy fails. A failed backup would leave the
     # following `install` to overwrite the destination without a valid
@@ -193,42 +166,35 @@ backup_and_write() {
     echo "backed up $dst -> $dst.bak.$ts"
   fi
   if [ ! -f "$dst" ] || ! cmp -s "$intended" "$dst"; then
-    local mode=0600
-    if [ -f "$dst" ]; then
-      mode=$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "04o"))' "$dst") || exit 1
-    fi
-    if ! install -m "$mode" "$intended" "$dst"; then
+    if ! install -m 0644 "$intended" "$dst"; then
       echo "bootstrap: ERROR -- install of $intended to $dst failed; aborting" >&2
       exit 1
     fi
   fi
 }
 
-for dst in "$CODEX_HOME/AGENTS.md" "$CLAUDE_HOME/SHARED.md" "$CLAUDE_HOME/CLAUDE.md" "$GEMINI_HOME/GEMINI.md"; do
-  if [ -L "$dst" ] || { [ -e "$dst" ] && [ ! -f "$dst" ]; }; then
-    echo "bootstrap: ERROR -- invalid destination $dst" >&2
-    exit 1
-  fi
-done
-mkdir -p "$CODEX_HOME" "$CLAUDE_HOME" "$GEMINI_HOME" "$PI_HOME" || exit 1
-pi_link="$PI_HOME/AGENTS.md"
-# The shared preflight already validated any existing Pi link by its resolved target.
-backup_and_write "$codex_tmp" "$CODEX_HOME/AGENTS.md" "$ts"
-backup_and_write "$shared_tmp" "$CLAUDE_HOME/SHARED.md" "$ts"
-backup_and_write "$claude_tmp" "$CLAUDE_HOME/CLAUDE.md" "$ts"
-backup_and_write "$gemini_tmp" "$GEMINI_HOME/GEMINI.md" "$ts"
-[ -L "$pi_link" ] || ln -s "$CLAUDE_HOME/SHARED.md" "$pi_link" || exit 1
-active="$CODEX_HOME/AGENTS.md"
-if [ -s "$CODEX_HOME/AGENTS.override.md" ] && grep -q "[^[:space:]]" "$CODEX_HOME/AGENTS.override.md"; then active="$CODEX_HOME/AGENTS.override.md"; fi
-echo "Codex policy: OK ($active; $(awk 'END {print NR}' "$active") effective lines)"
+backup_and_write "$intended_ag_tmp"  "$CODEX_HOME/AGENTS.md"  "$ts"
+backup_and_write "$intended_ad_tmp" "$CLAUDE_HOME/CLAUDE.md" "$ts"
+
+if [ "$CODEX_HOME" != "$HOME/.codex" ] && ! grep -qF "$target_import" "$CLAUDE_HOME/CLAUDE.md"; then
+  echo "ERROR: rewired adapter is missing target import $target_import" >&2
+  exit 1
+fi
+[ "$CODEX_HOME" != "$HOME/.codex" ] && echo "rewired Claude adapter import to $target_import"
+
+# 4. Verify both files are at their expected paths.
+[ -f "$CODEX_HOME/AGENTS.md"  ] && echo "shared policy: OK ($CODEX_HOME/AGENTS.md)"
+[ -f "$CLAUDE_HOME/CLAUDE.md" ] && echo "Claude adapter: OK ($CLAUDE_HOME/CLAUDE.md)"
 
 # 5. Sanity check: the SOURCE files under md_files/ must not contain
-#    absolute user paths. Runtime destinations are selected from environment
-#    variables, so scan the portable source files shipped in version control.
+#    absolute user paths. The installed copies are intentionally
+#    machine-specific when CODEX_HOME is non-default (the @import is
+#    rewired to an absolute path), so we scan the source files instead --
+#    the portable artifacts that ship in version control.
 #    Fail loudly if any input is missing, unreadable, or non-regular
 #    (directories, fifos, symlinks to nowhere, etc.) — no false-positive OK.
 ok=1
-for f in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md" "md_files/CODEX.adapter.md"; do
+for f in "md_files/AGENTS.shared.md" "md_files/CLAUDE.adapter.md"; do
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then
     echo "portable: ERROR -- $f is missing, unreadable, or not a regular file" >&2
     ok=0
@@ -246,10 +212,6 @@ done
 [ "$ok" = "1" ] && echo "portable: OK (no /Users/<name> or /home/<name> paths in source files)"
 ```
 
-### Migrating an existing installation
-
-Back up each guide and verify its owner. For a legacy Codex-owned policy, move only shared rules into Claude’s SHARED.md. Replace the corresponding text in Codex and Gemini with the marked block shown in the bootstrap, retaining each local adapter. Set the single Claude import and verify the Pi link. Review the selected Codex override separately. For installed Cursor and OpenCode profiles, add a short on-demand reference to `~/.claude/SHARED.md` in an always-applied rule and global AGENTS.md respectively. Use the Hermes repository workflow for its SOUL.md reference. Run the /up checker before and after regeneration. Resolve remaining independent profile errors separately.
-
 Notes on the install path:
 
 - `backup_and_write` uses bash functions that take a path-to-intended-content
@@ -257,11 +219,20 @@ Notes on the install path:
   `CODEX_HOME="$HOME/codex with space"`) are handled correctly. Do not replace
   this with `set -- $pair` — that word-splits on whitespace and silently
   skips backups.
-- A custom `CLAUDE_HOME` selects the shared file imported by Claude. Changing
-  `CODEX_HOME` moves the generated Codex file and leaves Claude independent.
-  The sync helper audits active homes. Review any custom destinations
-  separately. For existing installations use the sync workflow instead of
-  rerunning this fresh-machine bootstrap.
+- The comparison uses the **post-rewrite** adapter form (with `@$CODEX_HOME/AGENTS.md`
+  substituted in when CODEX_HOME is non-default), not the raw source file. Without
+  this, `cmp` would always see a "divergence" between the on-disk adapter and the
+  raw source after the @import rewrite, and the bootstrap would create spurious
+  backups on every re-run.
+- `python3` (not awk or sed) is used for the @import rewrite. Awk gsub's `&` in
+  the replacement always expands to the regex match — there is no portable way
+  to emit a literal `&` when the match is something other than `&` itself
+  (GNU `\\&` is not in BSD sed, and POSIX awk gsub has the same limitation).
+  Python's `str.replace()` is byte-exact and unambiguous for any path.
+- The portability check scans the SOURCE files under `md_files/`, not the
+  installed copies. A non-default `CODEX_HOME` legitimately rewrites the
+  installed adapter to contain an absolute path; scanning the installed file
+  would produce a false ERROR on every run, including idempotent re-runs.
 - `install`'s exit status is captured explicitly (`if ! install ...`). A
   partial write that returns nonzero would otherwise pass `[ ! -s ]` and be
   installed as the real policy via `backup_and_write`.
@@ -289,7 +260,7 @@ If you copy a fresh policy file from your `~` into this directory, run the path-
 ```bash
 # Reject any missing/unreadable/non-regular input; map grep exit codes
 # (0=match, 1=no-match, >=2=error) to the right verdict.
-files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md md_files/CODEX.adapter.md)
+files=(md_files/AGENTS.shared.md md_files/CLAUDE.adapter.md)
 ok=1
 for f in "${files[@]}"; do
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then

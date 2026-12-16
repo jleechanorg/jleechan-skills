@@ -39,9 +39,6 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 | `GITHUB_REPOSITORY` | `owner/repo` the task targets | `gh repo view --json nameWithOwner -q .nameWithOwner` | — |
 | `GITHUB_ORG` | GitHub org/owner for org-wide queries | `${GITHUB_REPOSITORY%%/*}` | — |
 | `CLAUDE_HOME` | Claude Code home | — | `$HOME/.claude` |
-| `CLAUDE_CONFIG_DIR` | Active Claude policy home | — | `CLAUDE_HOME` |
-| `PI_CODING_AGENT_DIR` | Active Pi agent directory | — | `$HOME/.pi/agent` |
-| `XDG_CONFIG_HOME` | Base for OpenCode configuration | — | `$HOME/.config` |
 | `CODEX_HOME` | Codex home | — | `$HOME/.codex` |
 | `ANTIGRAVITY_APP_DATA_DIR` | Antigravity CLI state directory (`brain/`, `conversation_summaries.db`) | — | `$HOME/.gemini/antigravity-cli` |
 | `ROADMAP_DIR` | Durable planning/report repository | — | `$HOME/roadmap` if it exists and is a git repository; otherwise skip roadmap steps |
@@ -65,7 +62,6 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 | Variable | Meaning | Derived from | Default |
 |---|---|---|---|
 | `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | Claude Code goal check-in base interval in minutes; `0` disables check-ins and automatic retries | runtime configuration | `30` (later intervals back off) |
-| `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT` | Extra OpenCode sources require manual verification. Contents are never printed. | — | unset |
 | `HERMES_HOME` | Hermes agent home | — | `$HOME/.hermes` if it exists; otherwise skip Hermes steps |
 | `AO_CONFIG_PATH` | Agent Orchestrator config file | — | `${HERMES_HOME:-$HOME/.hermes}/agent-orchestrator.yaml` when it exists, else required |
 | `AO_REPO_ROOT` | Local Agent Orchestrator checkout | — | required where used |
