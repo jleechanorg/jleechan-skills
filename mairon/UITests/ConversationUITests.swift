@@ -1151,10 +1151,26 @@ extension ConversationUITests {
         XCTAssertTrue(app.staticTexts["Reply to answer"].exists)
         snap("saved-history-before-removal")
         app.buttons["Remove message: Saved synthetic parent"].tap()
-        app.buttons["Cancel"].tap()
+        let removeConfirmation = app.buttons["Remove from Mairon"]
+        XCTAssertTrue(removeConfirmation.waitForExistence(timeout: 5), "removal confirmation should be shown")
+        let cancel = app.buttons["Cancel"]
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+        } else {
+            // The native popover has no Cancel action on this platform. The already-selected
+            // Chat tab is outside the popover and tapping it only dismisses the confirmation.
+            app.tabBars.buttons["Chat"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                  object: removeConfirmation)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed,
+                       "dismissal must leave the saved history in place")
         XCTAssertTrue(app.staticTexts["Saved synthetic parent"].exists)
+        XCTAssertTrue(app.staticTexts["Reply to answer"].exists)
+        XCTAssertTrue(app.staticTexts["Saved synthetic nested child"].exists)
         app.buttons["Remove message: Saved synthetic parent"].tap()
-        app.buttons["Remove from Mairon"].tap()
+        XCTAssertTrue(removeConfirmation.waitForExistence(timeout: 5))
+        removeConfirmation.tap()
         XCTAssertTrue(app.staticTexts["Message removed"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["Saved synthetic parent"].exists)
         XCTAssertFalse(app.staticTexts["Saved synthetic answer"].exists)
