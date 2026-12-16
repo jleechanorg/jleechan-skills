@@ -161,10 +161,10 @@ def rule_files(directory, suffixes, projections=()):
                 yield path
 
 
-def _always_on_markdown(directory: Path, key: str, value: str, proposed=None, projections=()) -> list[tuple[Path, str]]:
+def _always_on_markdown(paths, key: str, value: str, proposed) -> list[tuple[Path, str]]:
     result = []
-    for path in rule_files(directory, {".mdc"} if key == "alwaysApply" else {".md", ".mdc"}, projections):
-        text = proposed(path) if proposed else path.read_bytes().decode("utf-8")
+    for path in paths:
+        text = proposed(path)
         if key == "trigger" and len(text.encode()) >= 24000 and not text.startswith("---"):
             raise ValueError(f"Gemini rule reaches byte cap: {_display_path(path)}")
         if not text.startswith("---"):
@@ -266,6 +266,14 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     new_pi = staged is not None and not PI_PATH.exists() and not PI_PATH.is_symlink()
     if new_pi and shared:
         projections[PI_PATH.resolve()] = shared
+    created = {parent for path in projections for parent in path.parents if not parent.is_dir()}
+
+    def directory_exists(path):
+        return path.is_dir() or path.resolve() in created
+
+    def exists(path):
+        return path.exists() or path.resolve() in created or path.resolve() in projections
+
     # A new guide inside a rule tree would be discovered only after installation.
     # Keep every proposed output separate from automatic rule discovery.
     for directory in (CLAUDE_PATH.parent / "rules", GEMINI_RULES_DIR, CURSOR_RULES_DIR):
@@ -316,7 +324,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         if active and not has_pointer(codex):
             errors.append("Main Codex override lacks the shared policy pointer")
 
-    codexa = required(CODEXA_PATH, "codexa") if CODEXA_PATH.parent.is_dir() or available(CODEXA_PATH) else None
+    codexa = required(CODEXA_PATH, "codexa") if directory_exists(CODEXA_PATH.parent) or available(CODEXA_PATH) else None
     if codexa is not None:
         codexa = codexa.replace("\r\n", "\n").replace("\r", "\n")
         surfaces.append(_surface("codexa", [(CODEXA_PATH, codexa)]))
@@ -329,14 +337,15 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         template = Path(__file__).resolve().parents[1] / "references/codexa.md"
         minimal = bool(codexa.strip()) and codexa == template.read_text(encoding="utf-8")
         override_path = CODEXA_PATH.with_name("AGENTS.override.md")
-        if (CODEXA_PATH.is_symlink() or override_path.exists() or override_path.is_symlink()
+        if (CODEXA_PATH.is_symlink() or exists(override_path) or override_path.is_symlink()
                 or CODEXA_PATH.resolve() == CODEX_PATH.resolve() or codexa == codex
                 or not (minimal or clean)):
             errors.append("isolated codexa profile differs from the reviewed minimal guide or blank benchmark")
 
     gemini = projection(GEMINI_PATH, "Gemini")
     gemini_files = [(GEMINI_PATH, gemini)] if gemini is not None else []
-    gemini_files.extend(_always_on_markdown(GEMINI_RULES_DIR, "trigger", "always_on", proposed, projections))
+    gemini_rules = rule_files(GEMINI_RULES_DIR, {".md", ".mdc"}, projections)
+    gemini_files.extend(_always_on_markdown(gemini_rules, "trigger", "always_on", proposed))
     for path, text in gemini_files:
         if active_imports(text):
             errors.append(f"additional Gemini import unverified in {_display_path(path)}")
@@ -362,18 +371,14 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     # Validate all consumers of proposed bytes, including symlink aliases.
     # Unrelated optional installations are still audited by the final check.
-    created = {parent for path in projections for parent in path.parents if not parent.is_dir()}
-
-    def directory_exists(path):
-        return path.is_dir() or path.resolve() in created
-
     def affected(paths, directories):
         return (staged is None or any(p.resolve() in created for p in directories)
                 or any(p.resolve() in projections for p in paths))
 
-    cursor_files = _always_on_markdown(CURSOR_RULES_DIR, "alwaysApply", "true", proposed, projections)
+    cursor_rules = list(rule_files(CURSOR_RULES_DIR, {".mdc"}, projections))
+    cursor_files = _always_on_markdown(cursor_rules, "alwaysApply", "true", proposed)
     cursor_dirs = (CURSOR_RULES_DIR, CURSOR_RULES_DIR.parent)
-    if any(map(directory_exists, cursor_dirs)) and affected((p for p, _ in cursor_files), cursor_dirs):
+    if any(map(directory_exists, cursor_dirs)) and affected(cursor_rules, cursor_dirs):
         surfaces.append(_surface("Cursor", cursor_files))
         if not any(path == CURSOR_RULES_DIR / "env-preferences.mdc" and has_pointer(text) for path, text in cursor_files):
             errors.append("Cursor always-apply rules lack an on-demand SHARED.md pointer")
@@ -415,7 +420,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         errors.append("OpenCode custom configuration requires manual verification")
     for opencode_config in configs:
         if not available(opencode_config):
-            if opencode_config.exists() or opencode_config.is_symlink():
+            if exists(opencode_config) or opencode_config.is_symlink():
                 errors.append("OpenCode configuration must be a readable file")
             continue
         try:
@@ -460,11 +465,11 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     inputs = configs + configured_inputs + [local_agent]
     if not available(local_agent):
         inputs.append(CLAUDE_PATH)
-    installed = any(p.exists() for p in configs) or available(local_agent) or any(map(directory_exists, roots[:2]))
+    installed = any(map(exists, configs)) or available(local_agent) or any(map(directory_exists, roots[:2]))
     if installed and affected(inputs, roots[:2]):
         if not available(local_agent):
             errors.append("OpenCode global AGENTS.md missing; Claude fallback requires review")
-            if CLAUDE_PATH.is_file():
+            if available(CLAUDE_PATH):
                 opencode_paths.append(CLAUDE_PATH)
         opencode_files = [(p, text) for p in opencode_paths if (text := required(p, "OpenCode")) is not None]
         surfaces.append(_surface("OpenCode", opencode_files, configured=bool(opencode_files)))

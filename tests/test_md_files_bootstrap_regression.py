@@ -903,6 +903,26 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_bootstrap_rejects_implicit_codexa_profile(self):
+        result = self.install('export PI_CODING_AGENT_DIR="$HOME/.codex/codexa/child"\n' + self.bootstrap)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("codexa startup file missing", result.stderr)
+        self.assertFalse((Path(self.home) / ".codex/codexa").exists())
+
+    def test_bootstrap_preserves_deactivated_cursor_owner(self):
+        self.claude.mkdir()
+        adapter = self.claude / "CLAUDE.md"
+        original = "---\nalwaysApply: true\n---\nSee ~/.claude/SHARED.md\n"
+        adapter.write_text(original)
+        rules = Path(self.home) / ".cursor/rules"
+        rules.mkdir(parents=True)
+        (rules / "env-preferences.mdc").symlink_to(adapter)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cursor", result.stderr)
+        self.assertEqual(adapter.read_text(), original)
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+
     def test_crlf_bootstrap_passes_installed_audit(self):
         source = SRC_DIR / "AGENTS.shared.md"
         crlf = Path(self.home) / "shared-crlf.md"

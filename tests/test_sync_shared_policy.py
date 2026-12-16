@@ -381,6 +381,14 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_sync_rejects_implicit_codexa_profile(self):
+        isolated = self.home / "fresh/codexa"
+        with (patch.object(POLICY, "CODEXA_PATH", isolated / "AGENTS.md"),
+              patch.object(POLICY, "PI_PATH", isolated / "child/AGENTS.md")):
+            with self.assertRaisesRegex(ValueError, "codexa startup file missing"):
+                POLICY.sync()
+        self.assertFalse(isolated.exists())
+
     def test_sync_checks_created_runtime_directories(self):
         for relative, runtime in (("new-hermes/workspace", "Hermes"),
                                   ("new-cursor/profile", "Cursor"),
