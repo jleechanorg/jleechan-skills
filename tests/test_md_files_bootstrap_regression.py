@@ -911,6 +911,17 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue((home / name / "AGENTS.md").is_file())
 
+    def test_relative_pi_owner_survives_bootstrap(self):
+        self.claude.mkdir()
+        (self.claude / "SHARED.md").write_text("previous\n")
+        self.pi.mkdir(parents=True)
+        link = self.pi / "AGENTS.md"
+        link.symlink_to("../../.claude/SHARED.md")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(link), "../../.claude/SHARED.md")
+        self.assertTrue(link.samefile(self.claude / "SHARED.md"))
+
     def test_invalid_late_destination_preserves_existing_guide(self):
         self.codex.mkdir()
         guide = self.codex / "AGENTS.md"

@@ -212,12 +212,7 @@ for dst in "$CODEX_HOME/AGENTS.md" "$CLAUDE_HOME/SHARED.md" "$CLAUDE_HOME/CLAUDE
 done
 mkdir -p "$CODEX_HOME" "$CLAUDE_HOME" "$GEMINI_HOME" "$PI_HOME" || exit 1
 pi_link="$PI_HOME/AGENTS.md"
-if [ -e "$pi_link" ] || [ -L "$pi_link" ]; then
-  if [ ! -L "$pi_link" ] || [ "$(readlink "$pi_link")" != "$CLAUDE_HOME/SHARED.md" ]; then
-    echo "bootstrap: ERROR -- reconcile existing Pi policy before installing" >&2
-    exit 1
-  fi
-fi
+# The shared preflight already validated any existing Pi link by its resolved target.
 backup_and_write "$codex_tmp" "$CODEX_HOME/AGENTS.md" "$ts"
 backup_and_write "$shared_tmp" "$CLAUDE_HOME/SHARED.md" "$ts"
 backup_and_write "$claude_tmp" "$CLAUDE_HOME/CLAUDE.md" "$ts"

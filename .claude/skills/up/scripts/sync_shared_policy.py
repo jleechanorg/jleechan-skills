@@ -68,9 +68,13 @@ def path_key(path: Path) -> Path:
 def project(content: str, shared: str) -> str:
     if content.count(BEGIN_MARKER) != 1 or content.count(END_MARKER) != 1:
         raise ValueError("expected exactly one pair of shared-policy markers")
+    # Preserve local instructions even when they illustrate the markers (up/SKILL.md:126).
+    markers = [token.content.rstrip("\n") for token in MarkdownIt("commonmark").parse(content)
+               if token.type == "html_block" and token.level == 0
+               and token.content.rstrip("\n") in (BEGIN_MARKER, END_MARKER)]
+    if markers != [BEGIN_MARKER, END_MARKER]:
+        raise ValueError("expected standalone shared-policy markers in order")
     before, rest = content.split(BEGIN_MARKER)
-    if END_MARKER not in rest:
-        raise ValueError("reversed shared-policy markers")
     return before + BEGIN_MARKER + "\n" + shared.rstrip() + "\n" + END_MARKER + rest.split(END_MARKER)[1]
 
 
@@ -91,6 +95,8 @@ def sync() -> None:
     # Stage both projections before writing. Preserve local adapters and existing Pi files.
     if path_key(CODEX_PATH) in {path_key(CODEXA_PATH), path_key(HOME / "AGENTS.md")}:
         raise ValueError("cannot sync full policy into the isolated profile or home root")
+    if not SHARED_PATH.is_file():
+        raise ValueError(f"expected regular file: {SHARED_PATH}")
     shared = SHARED_PATH.read_bytes().decode("utf-8")
     staged = {}
     originals = {}
@@ -296,7 +302,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     def required(path: Path, runtime: str) -> str | None:
         try:
-            text = proposed(path)
+            text = proposed(path) if available(path) else None
         except (OSError, UnicodeError):
             text = None
         if text is None:

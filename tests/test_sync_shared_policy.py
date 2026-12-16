@@ -304,6 +304,19 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_example_markers_never_replace_local_instructions(self):
+        begin, end = POLICY.BEGIN_MARKER, POLICY.END_MARKER
+        for content in (f"Use `{begin}`\nLOCAL POLICY\nthen `{end}`\n",
+                        f"```md\n{begin}\nLOCAL POLICY\n{end}\n```\n",
+                        f"    {begin}\n    LOCAL POLICY\n    {end}\n"):
+            with self.subTest(content=content):
+                POLICY.CODEX_PATH.write_text(content)
+                original = POLICY.GEMINI_PATH.read_bytes()
+                with self.assertRaisesRegex(ValueError, "marker"):
+                    POLICY.sync()
+                self.assertEqual(POLICY.CODEX_PATH.read_text(), content)
+                self.assertEqual(POLICY.GEMINI_PATH.read_bytes(), original)
+
     def test_case_alias_of_linked_rule_follows_filesystem(self):
         guide = POLICY.CODEX_PATH
         alias = guide.with_name("agents.md")
