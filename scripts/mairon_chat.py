@@ -566,11 +566,12 @@ class Imessage:
             output.append({"id": identifier, "kind": kind, "label": label})
         return output
 
-    def indexed_replies(self, database, identifiers):
+    def indexed_replies(self, database, identifiers, app_history=()):
         """Use read-only, exact peer + turn lookups for text receipts outside the recent window."""
         found = {}
         if not self.peer or not identifiers:
             return found
+        app_history = set(app_history)
         try:
             with closing(
                 sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -602,8 +603,11 @@ class Imessage:
                             and match.group(1).lower() == identifier
                             and match.group(2).strip()
                         ):
+                            answer = match.group(2).strip()
+                            if identifier in app_history and not app_reply_eligible(answer):
+                                continue
                             found[identifier] = {
-                                "reply": match.group(2).strip(),
+                                "reply": answer,
                                 "media": [],
                             }
                             break
@@ -669,10 +673,13 @@ class Imessage:
             return {}
         return found
 
-    def replies(self, identifiers, full=False):
+    def replies(self, identifiers, full=False, app_history=()):
+        app_history = set(app_history)
         if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
-                Path.home() / "Library/Messages/chat.db", identifiers
+                Path.home() / "Library/Messages/chat.db",
+                identifiers,
+                app_history=app_history,
             )
             if indexed or time.monotonic() - self.last_full_read < 15:
                 return indexed
@@ -702,14 +709,20 @@ class Imessage:
             if not match:
                 continue
             identifier, answer = match.group(1).lower(), match.group(2).strip()
-            if identifier in identifiers and answer:
+            if (
+                identifier in identifiers
+                and answer
+                and (identifier not in app_history or app_reply_eligible(answer))
+            ):
                 found.setdefault(
                     identifier, {"reply": answer, "media": self._media(message)}
                 )
         return found
 
-    def matched_message(self, message_id):
-        return self.replies({message_id}).get(message_id)
+    def matched_message(self, message_id, app_history=False):
+        return self.replies(
+            {message_id}, app_history={message_id} if app_history else ()
+        ).get(message_id)
 
     def attachment(self, message_id, attachment_id):
         chat = self.chat_id()
@@ -767,14 +780,18 @@ def stamp(item, stage):
     item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
 
 
+def app_reply_eligible(reply):
+    try:
+        return isinstance(reply, str) and len(reply.encode("utf-8")) <= 64 * 1024
+    except UnicodeEncodeError:
+        return False
+
+
 def accept_reply(item, result):
     if not result or item["state"] not in ("pending", "uncertain"):
         return False
     if item.get("app_history"):
-        try:
-            if len(result["reply"].encode("utf-8")) > 64 * 1024:
-                return False
-        except UnicodeEncodeError:
+        if not app_reply_eligible(result.get("reply")):
             return False
         stamp(item, "accepted")  # A verified peer answer can resolve uncertainty.
     item.update(result, state="replied")
@@ -863,19 +880,25 @@ def app_history_page(ledger, revision, cursor, secret):
 
 def reconcile_replies(store, imsg, *, indexed_only=False, full=False, database=None):
     """Read only peer receipts. This path has no send or worker operation."""
-    pending = {
-        turn["id"]
+    pending_turns = [
+        turn
         for key, turn in store.snapshot().items()
         if key == "instinct:" + turn["id"] and turn["state"] in ("pending", "uncertain")
-    }
-    if not pending:
+    ]
+    if not pending_turns:
         return 0
+    pending = {turn["id"] for turn in pending_turns}
+    app_history = {turn["id"] for turn in pending_turns if turn.get("app_history")}
     matches = (
-        imsg.indexed_replies(Path.home() / "Library/Messages/chat.db", pending)
+        imsg.indexed_replies(
+            database or Path.home() / "Library/Messages/chat.db",
+            pending,
+            app_history=app_history,
+        )
         if indexed_only and imsg.run is subprocess.run
-        else imsg.replies(pending, full=True)
+        else imsg.replies(pending, full=True, app_history=app_history)
         if full
-        else imsg.replies(pending)
+        else imsg.replies(pending, app_history=app_history)
     )
     if imsg.run is subprocess.run:
         guid_map = {}
@@ -1820,7 +1843,10 @@ def create_handler(
                             return self.respond(404, {"error": "message not found"})
                         if not background and item["state"] in ("pending", "uncertain"):
                             try:
-                                answer = imsg.matched_message(identifier)
+                                answer = imsg.matched_message(
+                                    identifier,
+                                    app_history=bool(item.get("app_history")),
+                                )
                             except BridgeError:
                                 answer = None
                             if accept_reply(item, answer):
