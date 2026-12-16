@@ -61,12 +61,14 @@ The repository owner grants a standing approval, dated 2026-12-14: a coding agen
 - one independent review (a different model or reviewer than the author) passed at that head;
 - the merge uses `--match-head-commit <head>`.
 
-After a merge that changes the Mairon app, rebuild and reinstall it on a macOS host with Xcode, without asking:
+For every new commit on this repository's `origin/main`, rebuild and reinstall **both** Mairon development apps without asking. This includes documentation, skills and other changes outside the app. The agent landing a change or observing an advance must fetch and verify the upstream revision and coordinate one installer on the owner's designated Mac with Xcode.
 
-- the desktop app with `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it.
-- the iOS app as a signed device build installed with `xcrun devicectl` on the owner's already-paired device. Do not drive the phone UI, launch the app or take screenshots on the phone.
+Check the install record on that Mac under one writer. Process new first-parent commits oldest first, including advances spanning multiple commits. Build each revision in an isolated checkout with fresh build numbers. Recheck the upstream tip before reporting that both apps are current.
 
-When no such host or device is available, report the rebuild as pending instead of substituting another route.
+- **Mac** — rebuild the desktop web assets, then run `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it. Keep the install pending until the replacement is in the installed location and verified.
+- **iPhone** — build and sign for the owner's already-paired iPhone and install in place with `xcrun devicectl`. Match the install receipt to fresh app inventory on that device. Do not drive the phone UI, launch the app or take screenshots on the phone.
+
+Record the full source SHA, version, build number and verified outcome separately for each platform. A staged bundle, simulator result or preview with local changes cannot satisfy an exact main install. If a host or device is unavailable, report the pending work and complete what is possible on the other target. Resume pending installs on the next check. Skip verified installs and report any historical gaps without rolling a device back.
 
 This grant does not cover:
 
