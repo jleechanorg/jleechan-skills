@@ -131,7 +131,7 @@ def _surface(name: str, files: list[tuple[Path, str]], configured: bool = True) 
             "within_budget": total < MAX_LINES}
 
 
-def rule_files(directory, suffixes):
+def rule_files(directory, suffixes, projections=()):
     # Path.rglob can silently ignore directory access errors.
     try:
         directory.lstat()
@@ -144,21 +144,26 @@ def rule_files(directory, suffixes):
     seen = set()
     for root, children, files in os.walk(directory, onerror=fail, followlinks=True):
         target = Path(root).resolve(strict=True)
+        # A linked subtree can expose new guides that are absent from files.
+        if any(path.is_relative_to(target) for path in projections):
+            raise ValueError(f"proposed guide overlaps a rule directory: {root}")
         if target in seen:
             raise ValueError(f"duplicate rule directory or cycle: {root}")
         seen.add(target)
         children.sort()
         for name in sorted(files):
             path = Path(root) / name
+            if path.is_symlink() and not path.exists():
+                raise ValueError(f"unresolved rule link: {path}")
             if path.suffix in suffixes:
                 if not path.is_file():
                     raise ValueError(f"invalid rule file: {path}")
                 yield path
 
 
-def _always_on_markdown(directory: Path, key: str, value: str, proposed=None) -> list[tuple[Path, str]]:
+def _always_on_markdown(directory: Path, key: str, value: str, proposed=None, projections=()) -> list[tuple[Path, str]]:
     result = []
-    for path in rule_files(directory, {".mdc"} if key == "alwaysApply" else {".md", ".mdc"}):
+    for path in rule_files(directory, {".mdc"} if key == "alwaysApply" else {".md", ".mdc"}, projections):
         text = proposed(path) if proposed else path.read_bytes().decode("utf-8")
         if key == "trigger" and len(text.encode()) >= 24000 and not text.startswith("---"):
             raise ValueError(f"Gemini rule reaches byte cap: {_display_path(path)}")
@@ -217,16 +222,7 @@ def has_pointer(text: str) -> bool:
     text = visible_text(text)
     owner = re.escape(_display_path(SHARED_PATH) if SHARED_PATH.is_relative_to(HOME) else str(SHARED_PATH))
     absolute = re.escape(str(SHARED_PATH))
-    return bool(re.search(r"(?<![\w/])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
-
-
-def contains_policy(guide: str, shared: str) -> bool:
-    # Compare the actual policy words independently of list and heading markup.
-    def words(text):
-        return " ".join(re.findall(r"\w+", text.casefold()))
-
-    policy = words(shared)
-    return bool(policy) and f" {policy} " in f" {words(guide)} "
+    return bool(re.search(r"(?<![\w/.-])(?:" + owner + "|" + absolute + r")(?=$|[\s`),;:]|\.(?:\s|$))", text))
 
 
 def check_limits(surfaces: list, errors: list) -> None:
@@ -281,7 +277,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         adapter = "".join(line for i, line in enumerate(claude.splitlines(keepends=True)) if i not in includes)
         layers = [(SHARED_PATH, shared), (CLAUDE_PATH, adapter)]
         # Count all user rules conservatively, including path-scoped rules.
-        for path in rule_files(CLAUDE_PATH.parent / "rules", {".md"}):
+        for path in rule_files(CLAUDE_PATH.parent / "rules", {".md"}, projections):
             layers.append((path, proposed(path)))
         for path, text in layers:
             if active_imports(text):
@@ -317,16 +313,18 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         config_link = CODEXA_PATH.with_name("config.toml")
         clean = (codexa == "" and config_link.is_symlink() and config_link.is_file()
                  and config_link.resolve() == (HOME / ".codex/config.toml").resolve())
-        if (CODEXA_PATH.is_symlink() or codexa == codex or active_imports(codexa)
-                or (not clean and not all(token in visible_text(codexa) for token in ("diskm worktree-new", "diskm scratch-new", "SKILL.md")))
-                or any(not line.startswith("- ") for line in codexa.strip().splitlines()[1:] if line.strip())
-                or CODEXA_PATH.with_name("AGENTS.override.md").exists() or BEGIN_MARKER in codexa
-                or (shared and contains_policy(codexa, shared)) or CODEXA_PATH.resolve() == CODEX_PATH.resolve()):
-            errors.append("isolated codexa profile must be a separate minimal disk and skill pointer guide without policy sections")
+        # Compare to a separate reviewed source, never to a changing full policy.
+        template = Path(__file__).resolve().parents[1] / "references/codexa.md"
+        minimal = bool(codexa.strip()) and codexa == template.read_text(encoding="utf-8")
+        override_path = CODEXA_PATH.with_name("AGENTS.override.md")
+        if (CODEXA_PATH.is_symlink() or override_path.exists() or override_path.is_symlink()
+                or CODEXA_PATH.resolve() == CODEX_PATH.resolve() or codexa == codex
+                or not (minimal or clean)):
+            errors.append("isolated codexa profile differs from the reviewed minimal guide or blank benchmark")
 
     gemini = projection(GEMINI_PATH, "Gemini")
     gemini_files = [(GEMINI_PATH, gemini)] if gemini is not None else []
-    gemini_files.extend(_always_on_markdown(GEMINI_RULES_DIR, "trigger", "always_on", proposed))
+    gemini_files.extend(_always_on_markdown(GEMINI_RULES_DIR, "trigger", "always_on", proposed, projections))
     for path, text in gemini_files:
         if active_imports(text):
             errors.append(f"additional Gemini import unverified in {_display_path(path)}")

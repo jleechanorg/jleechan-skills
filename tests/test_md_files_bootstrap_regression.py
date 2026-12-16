@@ -903,6 +903,16 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.pi / "AGENTS.md"), str(self.claude / "SHARED.md"))
         self.assertIn("effective lines", result.stdout)
 
+    def test_new_guide_cannot_become_a_rule_through_a_linked_directory(self):
+        rules = self.claude / "rules"
+        rules.mkdir(parents=True)
+        self.codex.mkdir()
+        (rules / "alias").symlink_to(self.codex, target_is_directory=True)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+        self.assertFalse((self.claude / "SHARED.md").exists())
+
     def test_new_codex_destination_cannot_become_a_claude_rule(self):
         rules = self.claude / "rules"
         self.env["CODEX_HOME"] = str(rules)

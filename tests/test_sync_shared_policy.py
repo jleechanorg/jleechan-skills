@@ -21,12 +21,13 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.shared_dir = self.home / ".claude"
         self.shared_dir.mkdir()
+        self.minimal = (SCRIPT.parents[1] / "references/codexa.md").read_text()
         self.shared = "shared\n"
         self._write(".claude/SHARED.md", self.shared)
         self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\nclaude\n")
         self._write(".codex/AGENTS.md", self._synced(self.shared))
         self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md\n")
-        self._write(".codex/codexa/AGENTS.md", "diskm worktree-new, diskm scratch-new, SKILL.md\n")
+        self._write(".codex/codexa/AGENTS.md", self.minimal)
         self._write(".gemini/GEMINI.md", self._synced(self.shared))
         self._write(".gemini/config/rules/runtime.md", "---\ntrigger: always_on\n---\nruntime\n")
         self._write(".cursor/rules/env-preferences.mdc", "---\nalwaysApply: true\n---\nRead shared policy from ~/.claude/SHARED.md on demand.\ncursor\n")
@@ -126,7 +127,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.assertEqual(POLICY.CODEX_PATH.read_text(), self._synced(self.shared))
         bad.write_text(self._synced(self.shared))
         POLICY.sync()
-        self.assertEqual(POLICY.CODEXA_PATH.read_text(), "diskm worktree-new, diskm scratch-new, SKILL.md\n")
+        self.assertEqual(POLICY.CODEXA_PATH.read_text(), self.minimal)
         self.assertTrue(POLICY.collect_report()["ok"])
 
 
@@ -182,7 +183,7 @@ class EffectivePolicyReportTests(unittest.TestCase):
     def test_empty_isolated_guide_and_wrong_pointer_are_rejected(self):
         self._write(".codex/codexa/AGENTS.md", "")
         self.assertFalse(POLICY.collect_report()["ok"])
-        self._write(".codex/codexa/AGENTS.md", "diskm worktree-new, diskm scratch-new, SKILL.md\n")
+        self._write(".codex/codexa/AGENTS.md", self.minimal)
         self._write(".codex/AGENTS.override.md", "~/.claude/SHARED.md.bak")
         self.assertFalse(POLICY.collect_report()["ok"])
 
@@ -342,6 +343,19 @@ class EffectivePolicyReportTests(unittest.TestCase):
         header = "# codexa\n- diskm worktree-new, diskm scratch-new, SKILL.md\n"
         bullets = "\n".join("- " + line.lstrip("# ") for line in shared.splitlines() if line.strip())
         self._write(".codex/codexa/AGENTS.md", header + bullets)
+        self.assertFalse(POLICY.collect_report()["ok"])
+        with self.assertRaises(ValueError):
+            POLICY.sync()
+
+    def test_renaming_policy_title_cannot_bypass_profile_isolation(self):
+        shared = (REPO_ROOT / "md_files/AGENTS.shared.md").read_text()
+        self._write(".claude/SHARED.md", shared)
+        self._write(".codex/AGENTS.md", self._synced(shared))
+        self._write(".gemini/GEMINI.md", self._synced(shared))
+        self.assertTrue(POLICY.collect_report()["ok"])
+        original = POLICY.CODEXA_PATH.read_text()
+        bullets = "\n".join("- " + line.lstrip("# ") for line in shared.splitlines()[1:] if line.strip())
+        POLICY.CODEXA_PATH.write_text(original + "\n- Earlier policy\n" + bullets)
         self.assertFalse(POLICY.collect_report()["ok"])
         with self.assertRaises(ValueError):
             POLICY.sync()
