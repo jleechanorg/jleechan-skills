@@ -1003,8 +1003,12 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
           if (generation !== threadGenerationRef.current) continue;
           const failure = error as { status?: number; body?: { error?: string } };
           if (failure.status === 400 && failure.body?.error === "invalid operation") {
-            setThreadSupported(false);
-            break;
+            const hasVerifiedMatchingWindow = threadRef.current.scope === threadScope &&
+              typeof threadRef.current.after === "string" && threadRef.current.after.length > 0;
+            if (!hasVerifiedMatchingWindow) {
+              setThreadSupported(false);
+              break;
+            }
           }
           setThreadStale(true);
           if (mode === "newest") {
@@ -1185,7 +1189,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
 
   useEffect(() => { historicalThreadGUIDs.current.clear(); }, [threadScope]);
 
-  const refreshLanes = useCallback(async () => {
+  const refreshLanes = useCallback(async (retryThreadSupport = false) => {
     const read = ++laneRead.current;
     try {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
@@ -1195,6 +1199,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
+      if (retryThreadSupport) setThreadSupported(true);
       if (!document.hidden) setAppRefresh((value) => value + 1);
     } catch {
       if (read !== laneRead.current) return;
@@ -1747,7 +1752,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
           <Pressable
             className="chat-icon-button"
             accessibilityLabel="Refresh destinations"
-              onPress={() => void refreshLanes()}
+              onPress={() => void refreshLanes(selectedLane === THREAD_LANE)}
           >
             <RefreshCw size={17} />
           </Pressable>
