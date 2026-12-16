@@ -1,8 +1,10 @@
 """Real subprocess-tree coverage for the Mairon task lock lifetime."""
 
 import fcntl
+import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,11 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from scripts.mairon_orchestrator import Orchestrator, TaskRunner, _TaskCommandResult, _run_task_subprocess
+from scripts.mairon_orchestrator import (
+    Orchestrator, TaskRunner, _TaskCommandResult, _TaskExecutionAmbiguous,
+    _run_task_subprocess,
+    _task_process_supervisor,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +51,9 @@ class TaskProcessLifetimeTests(unittest.TestCase):
         self.launcher_pid = self.root / "launcher-pid"
         self.descendant_pid = self.root / "descendant-pid"
         self.stop = self.root / "stop-descendant"
+        self.verify_started = None
+        self.verify_finished = None
+        self.verify_stop = None
 
         child_code = (
             "import pathlib,sys,time; "
@@ -76,9 +85,17 @@ class TaskProcessLifetimeTests(unittest.TestCase):
             self.listener.terminate()
             self.listener.wait(timeout=3)
         self.stop.touch(exist_ok=True)
-        deadline = time.monotonic() + 4
-        while time.monotonic() < deadline and not self.finished.exists():
-            time.sleep(0.01)
+        if self.verify_stop is not None:
+            self.verify_stop.touch(exist_ok=True)
+        for started, finished in (
+            (self.started, self.finished),
+            (self.verify_started, self.verify_finished),
+        ):
+            if started is None or finished is None or not started.exists():
+                continue
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline and not finished.exists():
+                time.sleep(0.01)
         if self.restarted is not None:
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
@@ -192,6 +209,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         start = self.root / "verify-descendant-started"
         finished = self.root / "verify-descendant-finished"
         stop = self.root / "stop-verify-descendant"
+        self.verify_started, self.verify_finished, self.verify_stop = start, finished, stop
         once = self.root / "verify-spawned-once"
         child_code = (
             "import pathlib,sys,time; "
@@ -439,6 +457,157 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         self.assertEqual(result["state"], "interrupted", result)
         self.assertEqual(result["events"][-1].get("phase"), "engine", result)
         self.assertNotIn("succeeded", [event["type"] for event in result["events"]])
+
+    def test_invalid_engine_utf8_is_uncertain_and_does_not_verify(self):
+        engine = self.root / "invalid-utf8-engine"
+        engine.write_text("#!/usr/bin/env python3\nimport os; os.write(1, b'\\xff')\n")
+        engine.chmod(0o700)
+        verify_marker = self.root / "verify-ran-after-invalid-utf8"
+        verify = f"{sys.executable} -c \"from pathlib import Path; Path('{verify_marker}').write_text('ran')\""
+        service = Orchestrator(
+            self.state, "linux", self.repo, codex=engine, engine="claude"
+        )
+        service.tasks.submit(TASK_ID, "linux", {
+            "acceptance": "synthetic", "verify": verify, "max_attempts": 2,
+        })
+        deadline = time.monotonic() + 5
+        result = None
+        while time.monotonic() < deadline:
+            result = service.tasks.status(TASK_ID)
+            if result and result["state"] in ("interrupted", "succeeded", "failed"):
+                break
+            time.sleep(0.01)
+
+        self.assertFalse(verify_marker.exists(), result)
+        self.assertEqual(result["state"], "interrupted", result)
+        self.assertEqual(result["events"][-1].get("phase"), "engine", result)
+
+    def test_input_encoding_fails_before_spawn_and_releases_task_lock(self):
+        started = self.root / "encoding-child-started"
+        child_pid = self.root / "encoding-child-pid"
+        lock_path = self.root / "encoding.lock"
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        command = [sys.executable, "-c", (
+            "import os,pathlib,sys; "
+            f"pathlib.Path({str(started)!r}).write_text('started'); "
+            f"pathlib.Path({str(child_pid)!r}).write_text(str(os.getpid())); "
+            "sys.stdin.buffer.read()"
+        )]
+        try:
+            with self.assertRaises(subprocess.SubprocessError):
+                _run_task_subprocess(
+                    subprocess.run, command, lock_fd, cwd=self.root,
+                    input="non-ascii: é", encoding="ascii", capture_output=True,
+                    text=True, timeout=None, check=False, pass_fds=(lock_fd,),
+                )
+        finally:
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and not child_pid.exists():
+                time.sleep(0.01)
+            if child_pid.exists():
+                try:
+                    os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            os.close(lock_fd)
+
+        self.assertFalse(started.exists(), "input encoding must fail before engine launch")
+        probe = "import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDWR); fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)"
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            check = subprocess.run([sys.executable, "-c", probe, str(lock_path)], check=False)
+            if check.returncode == 0:
+                return
+            time.sleep(0.02)
+        self.fail("encoding failure left a task supervisor holding the lock")
+
+    def test_exception_after_spawn_closes_stdin_kills_and_reaps_child(self):
+        config_read, config_write = os.pipe()
+        os.write(config_write, json.dumps({
+            "command": ["synthetic-engine"], "cwd": str(self.root),
+            "input": "prompt", "capture_output": False,
+            "timeout": None, "pass_fds": [],
+        }).encode())
+        os.close(config_write)
+
+        class FakeStdin:
+            closed = False
+
+            def close(self):
+                self.closed = True
+
+        class FakeChild:
+            pid = 43210
+            returncode = None
+
+            def __init__(self):
+                self.stdin = FakeStdin()
+                self.killed = False
+                self.wait_calls = 0
+
+            def communicate(self, **kwargs):
+                raise OSError("synthetic communication failure")
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, **kwargs):
+                self.wait_calls += 1
+                self.returncode = -9
+                return self.returncode
+
+        child = FakeChild()
+        output = io.StringIO()
+        try:
+            with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", return_value=child), \
+                 mock.patch("scripts.mairon_orchestrator._task_process_group_exists", return_value=False), \
+                 mock.patch("scripts.mairon_orchestrator.sys.stdout", output):
+                _task_process_supervisor(config_read, -1)
+        finally:
+            try:
+                os.close(config_read)
+            except OSError:
+                pass
+
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["launched"])
+        self.assertFalse(result["descendants_active"])
+        self.assertTrue(child.stdin.closed)
+        self.assertTrue(child.killed)
+        self.assertEqual(child.wait_calls, 1)
+
+    def test_untrustworthy_supervisor_response_shapes_are_ambiguous(self):
+        responses = (
+            '{"returncode":false,"stdout":"","stderr":"","descendants_active":false,"timed_out":false}\n',
+            '{"returncode":0,"stdout":"%%%","stderr":"","descendants_active":false,"timed_out":false}\n',
+            '{"returncode":0,"stderr":"","descendants_active":false,"timed_out":false}\n',
+        )
+        for response in responses:
+            with self.subTest(response=response):
+                lock_fd = os.open(self.root / "shape.lock", os.O_CREAT | os.O_RDWR, 0o600)
+
+                class FakeSupervisor:
+                    def __init__(self):
+                        self.stdout = io.StringIO(response)
+
+                    def wait(self):
+                        return 0
+
+                try:
+                    with mock.patch(
+                        "scripts.mairon_orchestrator.subprocess.Popen", return_value=FakeSupervisor()
+                    ), self.assertRaises(_TaskExecutionAmbiguous):
+                        _run_task_subprocess(
+                            subprocess.run, ["synthetic-engine"], lock_fd,
+                            cwd=self.root, capture_output=True, text=True, timeout=None,
+                            check=False, pass_fds=(lock_fd,),
+                        )
+                finally:
+                    os.close(lock_fd)
 
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))
