@@ -205,6 +205,15 @@ final class ThreadSyncState: ObservableObject {
         resetRecoveryIdentity = nil
     }
 
+    #if MAIRON_UI_TEST_FIXTURES
+    /// UI-test readback only: records which synthetic first/last rows the store has committed.
+    private static func markAppliedForUITest(_ store: ThreadStore) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty else { return }
+        if let last = store.items.last?.guid { FileManager.default.createFile(atPath: dir + "/applied-last-\(last)", contents: Data()) }
+        if let first = store.items.first?.guid { FileManager.default.createFile(atPath: dir + "/applied-first-\(first)", contents: Data()) }
+    }
+    #endif
+
     func apply(_ page: ThreadPage, kind: ThreadPageKind, identity: ThreadCacheIdentity?) {
         let hadVisibleRows = !store.items.isEmpty
         var next = store
@@ -218,6 +227,9 @@ final class ThreadSyncState: ObservableObject {
         }
         guard next != store else { return }
         store = next
+        #if MAIRON_UI_TEST_FIXTURES
+        Self.markAppliedForUITest(next)
+        #endif
         if let identity {
             UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: identity.transcriptKey)
         }
@@ -1252,15 +1264,6 @@ struct LaneThreads: View {
     private func restoreThread() {
         threadSyncState.restore(identity: currentThreadCacheIdentity)
     }
-
-    #if MAIRON_UI_TEST_FIXTURES
-    /// UI-test readback only: records which synthetic first/last rows the store has committed.
-    private static func markAppliedForUITest(_ store: ThreadStore) {
-        guard let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty else { return }
-        if let last = store.items.last?.guid { FileManager.default.createFile(atPath: dir + "/applied-last-\(last)", contents: Data()) }
-        if let first = store.items.first?.guid { FileManager.default.createFile(atPath: dir + "/applied-first-\(first)", contents: Data()) }
-    }
-    #endif
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         threadSyncState.apply(page, kind: kind, identity: currentThreadCacheIdentity)
