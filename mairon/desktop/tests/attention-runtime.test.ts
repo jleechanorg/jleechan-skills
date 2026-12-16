@@ -205,6 +205,15 @@ test("observer threshold reaches meaningful visibility for a 3174px reply row", 
   assert.equal(isSufficientlyVisible({...item, top: 177}, viewport, viewport), true);
 });
 
+test("narrow 113px by 3443px replies use viewport-bounded visibility thresholds", () => {
+  const viewport = {left: 0, right: 780, top: 0, bottom: 446};
+  const narrowTallReply = {left: 0, right: 113, top: 0, bottom: 3443};
+  const threshold = minimumReadIntersectionRatio(narrowTallReply, viewport, viewport);
+  assert.ok(threshold < 0.5);
+  assert.equal(isSufficientlyVisible(narrowTallReply, viewport, viewport), true);
+  assert.equal(isSufficientlyVisible({...narrowTallReply, top: 436}, viewport, viewport), false);
+});
+
 test("pending-to-replied same-length lane updates change receipt observer version", () => {
   const pending = [{id: "turn-a", state: "pending"}];
   const replied = [{id: "turn-a", state: "replied", replyId: "turn-a:reply", reply: "Reply arrived"}];

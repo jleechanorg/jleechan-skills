@@ -566,9 +566,11 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         switch type {
         case "ready":
             attentionReady = true
-            if let pending = queuedAttentionOpen, pending.scope == scope {
+            if let pending = queuedAttentionOpen {
                 queuedAttentionOpen = nil
-                emitAttentionOpen(id: pending.id, scope: pending.scope)
+                if pending.scope == scope, attentionTargets[pending.id]?.scope == scope {
+                    emitAttentionOpen(id: pending.id, scope: scope)
+                }
             }
             reportNotificationPermission()
         case "permission_request":
@@ -725,7 +727,15 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
            target.scope.utf8.count <= 4096 {
             let scope = target.scope
             DispatchQueue.main.async {
-                guard scope == self.attentionScope else { completionHandler(); return }
+                if self.attentionScope.isEmpty {
+                    self.queuedAttentionOpen = (id, scope)
+                    completionHandler()
+                    return
+                }
+                guard scope == self.attentionScope, self.attentionTargets[id]?.scope == scope else {
+                    completionHandler()
+                    return
+                }
                 if self.attentionReady { self.emitAttentionOpen(id: id, scope: scope) }
                 else { self.queuedAttentionOpen = (id, scope) }
                 completionHandler()

@@ -23,10 +23,14 @@ export function minimumReadIntersectionRatio(
   container: AttentionRect,
   viewport: AttentionRect,
 ): number {
-  const itemArea = area(item);
-  const clipArea = area(clippedContainer(container, viewport));
-  if (itemArea <= 0 || clipArea <= 0) return 1;
-  return 0.5 * Math.min(itemArea, clipArea) / itemArea;
+  const clip = clippedContainer(container, viewport);
+  const itemWidth = Math.max(0, item.right - item.left);
+  const itemHeight = Math.max(0, item.bottom - item.top);
+  const clipWidth = Math.max(0, clip.right - clip.left);
+  const clipHeight = Math.max(0, clip.bottom - clip.top);
+  if (!itemWidth || !itemHeight || !clipWidth || !clipHeight) return 1;
+  const requiredArea = 0.5 * Math.min(itemWidth, clipWidth) * Math.min(itemHeight, clipHeight);
+  return requiredArea / (itemWidth * itemHeight);
 }
 
 export function isSufficientlyVisible(
@@ -41,9 +45,7 @@ export function isSufficientlyVisible(
     top: Math.max(item.top, clip.top),
     bottom: Math.min(item.bottom, clip.bottom),
   };
-  const itemArea = area(item);
-  return itemArea > 0 && area(clip) > 0 &&
-    area(visible) >= itemArea * minimumReadIntersectionRatio(item, container, viewport);
+  return area(visible) >= area(item) * minimumReadIntersectionRatio(item, container, viewport);
 }
 
 export function readIntersectionThresholds(
