@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   emptyThread,
+  invalidateThreadCache,
+  loadThread,
   mergeThread,
   parseThreadPage,
   reactionChips,
+  saveThread,
   threadList,
   uncoveredTurns,
 } from "../src/chatState.ts";
@@ -205,10 +208,42 @@ test("reset pages replace a same-epoch window and stale pages preserve last comp
   const stale = parseThreadPage({ ...golden, items: [item(90, { guid: "partial" })], next_after: "partial-cursor", stale: true, server_time: 30 }, "after");
   state = mergeThread(state, stale, "after", { stale: stale.stale });
   assert.deepEqual(new Set(guids(threadList(state))), new Set(["partial", "reset-head"]));
-  assert.equal(state.after, "partial-cursor");
+  assert.equal(state.after, "after-reset");
   assert.equal(state.syncedAt, syncedAt);
   assert.throws(() => parseThreadPage({ ...golden, reset: "yes" }));
-  assert.throws(() => parseThreadPage({ ...golden, reset: true }, "before"));
+  assert.equal(parseThreadPage({ ...golden, reset: true }, "before").reset, true);
+});
+
+test("invalidation marker keeps old transcript hidden when removing storage fails", () => {
+  const priorLocal = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const priorSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => {
+      if (key === "mairon.desktop.thread.v1") throw new Error("synthetic storage removal failure");
+      data.delete(key);
+    },
+  };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage });
+  try {
+    const trusted = { ...mergeThread(emptyThread(), parseThreadPage(golden), "newest"), scope: "pairing-a" };
+    assert.equal(saveThread(trusted), true);
+    invalidateThreadCache({ scope: "pairing-a", retractedGUIDs: ["retired-guid"] });
+    const restored = loadThread();
+    assert.equal(restored.invalidated, true);
+    assert.equal(restored.scope, "pairing-a");
+    assert.deepEqual(restored.retractedGUIDs, ["retired-guid"]);
+    assert.equal(Object.keys(restored.items).length, 0);
+    assert.equal(data.has("mairon.desktop.thread.v1"), true, "the synthetic remove failure leaves old bytes in storage");
+  } finally {
+    if (priorLocal) Object.defineProperty(globalThis, "localStorage", priorLocal);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    if (priorSession) Object.defineProperty(globalThis, "sessionStorage", priorSession);
+    else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
 });
 
 test("a placeholder turn is replaced in place by the real row, keyed by turn id", () => {

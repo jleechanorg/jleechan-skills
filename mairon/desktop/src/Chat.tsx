@@ -34,12 +34,13 @@ import {
   ThreadMode,
   ThreadItem,
   ThreadState,
-  clearThread,
+  clearThreadInvalidation,
   emptyThread,
   failedDeliveryState,
   loadComposer,
   loadThread,
   loadTurns,
+  invalidateThreadCache,
   mergeThread,
   mergeTurn,
   parseThreadPage,
@@ -385,6 +386,8 @@ export default function Chat({ icon }: { icon: string }) {
   const [quotes, setQuotes] = useState<Record<string, ReplyQuote | null>>(
     () => loadComposer(turns).quotes,
   );
+  const draftsRef = useRef(drafts);
+  const quotesRef = useRef(quotes);
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
@@ -395,14 +398,14 @@ export default function Chat({ icon }: { icon: string }) {
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
-  const [threadVerified, setThreadVerified] = useState(() => {
-    const cached = loadThread();
-    return Object.keys(cached.items).length === 0;
-  });
+  const [threadVerified, setThreadVerified] = useState(false);
   const [threadSupported, setThreadSupported] = useState(true);
   const [threadStale, setThreadStale] = useState(false);
   const [threadRetry, setThreadRetry] = useState(0);
+  const [threadRecovery, setThreadRecovery] = useState<"none" | "required" | "blocked">("none");
+  const [threadRecoveryWake, setThreadRecoveryWake] = useState(0);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const loadingEarlierRef = useRef(false);
   const [earlierError, setEarlierError] = useState(false);
   const [latestError, setLatestError] = useState(false);
   const [loadingLatest, setLoadingLatest] = useState(false);
@@ -411,11 +414,15 @@ export default function Chat({ icon }: { icon: string }) {
   const [threadAnnouncement, setThreadAnnouncement] = useState("");
   const threadRef = useRef(thread);
   const threadGenerationRef = useRef(0);
+  const threadRecoveryRef = useRef<"none" | "required" | "blocked">("none");
+  const recoveryEpochRef = useRef<string | null>(null);
   const forwardRequestRef = useRef<AbortController | null>(null);
+  const earlierRequestRef = useRef<AbortController | null>(null);
   const followingThreadRef = useRef(true);
   const unseenThreadItemsRef = useRef(0);
   const threadIntentRef = useRef(0);
   const jumpRequestRef = useRef<AbortController | null>(null);
+  const recoveryRequestRef = useRef<AbortController | null>(null);
   const jumpLockRef = useRef<{ promise: Promise<void>; finish: () => void } | null>(null);
   const pendingAnchorRef = useRef<ThreadAnchor[] | null>(null);
   const readingAnchorRef = useRef<ThreadAnchor[]>([]);
@@ -439,6 +446,10 @@ export default function Chat({ icon }: { icon: string }) {
   const mountedRef = useRef(true);
   const scrollRef = useRef<ScrollHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const lane = lanes.find((item) => item.id === selectedLane);
+  const revision = lane?.revision;
+  const legacyThreadScope = useRef("legacy-instinct:" + newId()).current;
+  const threadScope = revision ?? legacyThreadScope;
 
   const invalidateJump = useCallback(() => {
     threadIntentRef.current += 1;
@@ -450,12 +461,78 @@ export default function Chat({ icon }: { icon: string }) {
     threadGenerationRef.current += 1;
     invalidateJump();
     forwardRequestRef.current?.abort();
+    earlierRequestRef.current?.abort();
+    recoveryRequestRef.current?.abort();
     forwardRequestRef.current = null;
+    earlierRequestRef.current = null;
+    recoveryRequestRef.current = null;
     jumpLockRef.current?.finish();
     jumpLockRef.current = null;
     pendingAnchorRef.current = null;
     setLoadingEarlier(false);
   }, [invalidateJump]);
+  const setThreadRecoveryState = useCallback((value: "none" | "required" | "blocked") => {
+    threadRecoveryRef.current = value;
+    setThreadRecovery(value);
+  }, []);
+
+  const beginThreadRecovery = useCallback((epoch: string | null, preserveTombstones = true, wakePoller = false) => {
+    const retired = new Set(preserveTombstones ? [
+      ...(threadRef.current.retractedGUIDs ?? []),
+      ...Object.values(threadRef.current.items).filter((item) => item.retracted).map((item) => item.guid),
+    ] : []);
+    threadGenerationRef.current += 1;
+    threadIntentRef.current += 1;
+    earlierRequestRef.current?.abort();
+    earlierRequestRef.current = null;
+    loadingEarlierRef.current = false;
+    pendingAnchorRef.current = null;
+    const cleared: ThreadState = {
+      ...emptyThread(),
+      invalidated: true,
+      scope: threadScope,
+      epoch,
+      retractedGUIDs: [...retired],
+    };
+    const nextDrafts = { ...draftsRef.current };
+    const instinctDraft = nextDrafts[THREAD_LANE];
+    if (instinctDraft?.replyTo) {
+      nextDrafts[THREAD_LANE] = { ...instinctDraft, replyTo: { ...instinctDraft.replyTo, text: "Earlier message" } };
+    }
+    const nextQuotes = { ...quotesRef.current };
+    const instinctQuote = nextQuotes[THREAD_LANE];
+    if (instinctQuote) nextQuotes[THREAD_LANE] = { ...instinctQuote, text: "Earlier message" };
+    draftsRef.current = nextDrafts;
+    quotesRef.current = nextQuotes;
+    setDrafts(nextDrafts);
+    setQuotes(nextQuotes);
+    saveComposer({ drafts: nextDrafts, quotes: nextQuotes });
+    commitTurns((current) => {
+      const existing = current[THREAD_LANE];
+      if (!existing?.length) return current;
+      return {
+        ...current,
+        [THREAD_LANE]: existing.map((turn) => ({ ...turn, reply: null, media: [], replyText: undefined })),
+      };
+    });
+    invalidateThreadCache(cleared);
+    threadRef.current = cleared;
+    setThread(cleared);
+    saveThread(cleared);
+    setThreadVerified(false);
+    setThreadStale(true);
+    setLoadingEarlier(false);
+    setEarlierError(false);
+    setLoadingLatest(false);
+    followingThreadRef.current = true;
+    readingAnchorRef.current = [];
+    unseenThreadItemsRef.current = 0;
+    setThreadReading(false);
+    setUnseenThreadItems(0);
+    recoveryEpochRef.current = epoch;
+    setThreadRecoveryState("required");
+    if (wakePoller) setThreadRecoveryWake((value) => value + 1);
+  }, [commitTurns, setThreadRecoveryState, setThreadRecoveryWake, threadScope]);
   const enterThreadReading = useCallback(() => {
     invalidateJump();
     if (!followingThreadRef.current) return;
@@ -486,10 +563,6 @@ export default function Chat({ icon }: { icon: string }) {
     if (followingThreadRef.current) enterThreadReading();
   }, [enterThreadReading, invalidateJump]);
 
-  const lane = lanes.find((item) => item.id === selectedLane);
-  const revision = lane?.revision;
-  const legacyThreadScope = useRef("legacy-instinct:" + newId()).current;
-  const threadScope = revision ?? legacyThreadScope;
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
@@ -502,9 +575,9 @@ export default function Chat({ icon }: { icon: string }) {
     ? laneTurns.filter((turn) => !turn.revision || turn.revision === revision)
     : laneTurns;
   const visibleTurns = threadMode
-    ? uncoveredTurns(scopedLaneTurns, thread).filter((turn) =>
-        threadVerified || turn.state !== "replied",
-      )
+    ? uncoveredTurns(scopedLaneTurns, thread)
+        .filter((turn) => threadVerified || turn.state !== "replied")
+        .map((turn) => threadVerified ? turn : { ...turn, reply: null, media: [], replyText: undefined })
     : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
@@ -618,43 +691,78 @@ export default function Chat({ icon }: { icon: string }) {
   useEffect(() => {
     setComposerSaveFailed(!saveComposer({ drafts, quotes }));
   }, [drafts, quotes]);
+  useEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  useEffect(() => { quotesRef.current = quotes; }, [quotes]);
 
-  const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false) => {
+  const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false, scrubOnlyStale = false) => {
     const parsed = parseThreadPage(page, mode);
+    if (parsed.reset) throw new Error("Thread reset recovery required before merge");
     const priorItems = Object.values(threadRef.current.items);
     const priorGUIDs = new Set(priorItems.map((item) => item.guid));
     const priorKeys = new Set(priorItems.map(threadItemKey));
-    const arrivals = mode === "after" && !parsed.reset
+    const arrivals = mode === "after" && !parsed.stale
       ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid) && !priorKeys.has(threadItemKey(item))).length
       : 0;
     const previousEpoch = threadRef.current.epoch;
-    const appliedMode: ThreadMode = parsed.reset ? "newest" : mode;
-    const replaceWindow = replace || parsed.reset || appliedMode === "newest";
-    const next = { ...mergeThread(threadRef.current, parsed, appliedMode, { replace: replaceWindow, stale: parsed.stale }), scope: threadScope };
+    if (previousEpoch !== null && previousEpoch !== parsed.epoch && mode !== "newest") {
+      throw new Error("Thread reset recovery required before merge");
+    }
+    const replaceWindow = replace || mode === "newest";
+    const safePage = parsed.stale && scrubOnlyStale
+      ? { ...parsed, items: parsed.items.filter((item) => item.retracted) }
+      : parsed;
+    const next = {
+      ...mergeThread(threadRef.current, safePage, mode, { replace: replaceWindow, stale: parsed.stale }),
+      invalidated: parsed.stale ? threadRef.current.invalidated : undefined,
+      scope: threadScope,
+    };
     if (replaceWindow) {
       threadGenerationRef.current += 1;
+      earlierRequestRef.current?.abort();
+      earlierRequestRef.current = null;
       setLoadingEarlier(false);
+      loadingEarlierRef.current = false;
       pendingAnchorRef.current = null;
     }
-    if (previousEpoch !== null && previousEpoch !== parsed.epoch && appliedMode !== "newest") {
-      threadGenerationRef.current += 1;
-      setLoadingEarlier(false);
-      pendingAnchorRef.current = null;
-      setThreadVerified(false);
-    } else if (appliedMode !== "before") {
+    if (mode !== "before") {
       setThreadVerified(true);
     }
-    if (appliedMode !== "before") setThreadStale(parsed.stale);
+    if (mode !== "before") setThreadStale(parsed.stale);
     threadRef.current = next;
     setThread(next);
-    saveThread(next);
+    const saved = saveThread(next);
     if (arrivals && !followingThreadRef.current) {
       if (unseenThreadItemsRef.current === 0) setThreadAnnouncement("New messages are available.");
       unseenThreadItemsRef.current += arrivals;
       setUnseenThreadItems(unseenThreadItemsRef.current);
     }
-    return { next, page: parsed, mode: appliedMode, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
+    return { next, page: parsed, mode, saved, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
   }, [threadScope]);
+
+  const recoverCleanHead = useCallback(async (signal: AbortSignal, expectedEpoch: string | null) => {
+    try {
+      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, limit: 200 }, signal);
+      if (signal.aborted) return false;
+      const page = parseThreadPage(response, "newest");
+      if (page.reset || page.stale || (expectedEpoch !== null && page.epoch !== expectedEpoch)) {
+        setThreadRecoveryState("blocked");
+        setThreadStale(true);
+        return false;
+      }
+      const applied = applyThread(response, "newest", true);
+      if (applied.saved) clearThreadInvalidation();
+      recoveryEpochRef.current = null;
+      setThreadRecoveryState("none");
+      setThreadStale(false);
+      return true;
+    } catch {
+      if (!signal.aborted) {
+        setThreadRecoveryState("blocked");
+        setThreadStale(true);
+      }
+      return false;
+    }
+  }, [applyThread, setThreadRecoveryState]);
 
   useLayoutEffect(() => {
     const anchor = pendingAnchorRef.current;
@@ -666,7 +774,9 @@ export default function Chat({ icon }: { icon: string }) {
   }, [threadItems]);
 
   useEffect(() => {
-    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen || loadingLanes) return;
+    if (selectedLane !== THREAD_LANE || !threadSupported || savedOpen || loadingLanes || threadRecoveryRef.current === "blocked") return;
+    if (threadRef.current.scope !== threadScope) return;
+    if (threadRef.current.after === null && Object.keys(threadRef.current.items).length > 0 && threadRecoveryRef.current === "none") return;
     const controller = new AbortController();
     const { signal } = controller;
     const run = async () => {
@@ -674,6 +784,7 @@ export default function Chat({ icon }: { icon: string }) {
       let lastSync = Date.now();
       let draining = false;
       while (!signal.aborted) {
+        if (threadRecoveryRef.current === "blocked") break;
         const jump = jumpLockRef.current;
         if (jump) {
           await jump.promise;
@@ -704,10 +815,48 @@ export default function Chat({ icon }: { icon: string }) {
           if (signal.aborted) break;
           if (generation !== threadGenerationRef.current) continue;
           const parsed = parseThreadPage(page, mode);
-          if (mode === "after" && parsed.has_more && parsed.next_after === cursor) {
-            throw new Error("Thread cursor did not advance");
+          const expectedEpoch = threadRef.current.epoch;
+          if (threadRecoveryRef.current === "required") {
+            const expected = recoveryEpochRef.current;
+            if (parsed.reset || parsed.stale || (expected !== null && parsed.epoch !== expected)) {
+              setThreadRecoveryState("blocked");
+              setThreadStale(true);
+              break;
+            }
+            const applied = applyThread(page, "newest", true);
+            if (applied.saved) clearThreadInvalidation();
+            recoveryEpochRef.current = null;
+            setThreadRecoveryState("none");
+            setThreadStale(false);
+            draining = false;
+            lastSync = Date.now();
+            delay = POLL_ERROR_MIN;
+            continue;
           }
-          const applied = applyThread(page, mode, mode === "newest");
+          if (parsed.reset || (mode !== "newest" && expectedEpoch !== null && parsed.epoch !== expectedEpoch)) {
+            beginThreadRecovery(parsed.epoch);
+            const recovered = await recoverCleanHead(signal, parsed.epoch);
+            if (!recovered) break;
+            draining = false;
+            lastSync = Date.now();
+            delay = POLL_ERROR_MIN;
+            continue;
+          }
+          if (mode === "newest" && parsed.stale) {
+            beginThreadRecovery(parsed.epoch);
+            setThreadRecoveryState("blocked");
+            setThreadStale(true);
+            break;
+          }
+          if (parsed.stale) {
+            applyThread(page, mode, false, true);
+            draining = false;
+            await pause(delay, signal);
+            delay = Math.min(POLL_MAX, delay * 2);
+            continue;
+          }
+          if (mode === "after" && parsed.has_more && parsed.next_after === cursor) throw new Error("Thread cursor did not advance");
+          const applied = applyThread(page, mode, mode === "newest", parsed.stale);
           if (applied.epochChanged && mode !== "newest" && !applied.page.reset) {
             draining = true;
             continue;
@@ -719,6 +868,7 @@ export default function Chat({ icon }: { icon: string }) {
             continue;
           }
           draining = applied.mode === "after" && applied.page.has_more;
+          if (applied.mode === "newest" && applied.saved) clearThreadInvalidation();
           lastSync = Date.now();
           delay = POLL_ERROR_MIN;
           setThreadStale(false);
@@ -732,6 +882,10 @@ export default function Chat({ icon }: { icon: string }) {
             break;
           }
           setThreadStale(true);
+          if (mode === "newest") {
+            setThreadRecoveryState("blocked");
+            break;
+          }
           draining = false;
           await pause(delay, signal);
           delay = Math.min(POLL_MAX, delay * 2);
@@ -743,21 +897,29 @@ export default function Chat({ icon }: { icon: string }) {
     };
     void run();
     return () => controller.abort();
-  }, [selectedLane, threadSupported, savedOpen, applyThread, loadingLanes, threadRetry]);
+  }, [selectedLane, threadSupported, savedOpen, applyThread, beginThreadRecovery, recoverCleanHead, setThreadRecoveryState, loadingLanes, threadRetry, threadRecoveryWake, thread.scope, threadScope]);
 
   const loadEarlier = async () => {
     const cursor = threadRef.current.before;
-    if (!cursor || loadingEarlier) return;
+    if (!cursor || loadingEarlierRef.current) return;
     const earlierHadFocus = document.activeElement === earlierButtonRef.current;
     enterThreadReading();
     const generation = threadGenerationRef.current;
+    const request = new AbortController();
+    earlierRequestRef.current = request;
+    loadingEarlierRef.current = true;
     setLoadingEarlier(true);
     setEarlierError(false);
     try {
-      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 });
-      if (generation !== threadGenerationRef.current || threadRef.current.before !== cursor) return;
+      const response = await chat<unknown>({ op: "thread", lane: THREAD_LANE, before: cursor, limit: 100 }, request.signal);
+      if (request.signal.aborted || generation !== threadGenerationRef.current || threadRef.current.before !== cursor) return;
       const parsed = parseThreadPage(response, "before");
+      if (parsed.reset || (threadRef.current.epoch !== null && parsed.epoch !== threadRef.current.epoch)) {
+        beginThreadRecovery(parsed.epoch);
+        return;
+      }
       if (parsed.has_earlier && parsed.prev_before === cursor) throw new Error("Earlier cursor did not advance");
+      if (parsed.stale) throw new Error("Earlier page was stale");
       const node = scrollRef.current?.getNode();
       if (node) pendingAnchorRef.current = captureThreadAnchors(node);
       const { page } = applyThread(response, "before");
@@ -769,9 +931,13 @@ export default function Chat({ icon }: { icon: string }) {
       });
     } catch {
       pendingAnchorRef.current = null;
-      if (generation === threadGenerationRef.current) setEarlierError(true);
+      if (generation === threadGenerationRef.current && !request.signal.aborted) setEarlierError(true);
     } finally {
-      if (generation === threadGenerationRef.current) setLoadingEarlier(false);
+      if (earlierRequestRef.current === request) earlierRequestRef.current = null;
+      if (generation === threadGenerationRef.current) {
+        loadingEarlierRef.current = false;
+        setLoadingEarlier(false);
+      }
     }
   };
 
@@ -785,7 +951,10 @@ export default function Chat({ icon }: { icon: string }) {
     const lock = { promise, finish };
     jumpLockRef.current = lock;
     threadGenerationRef.current += 1;
+    earlierRequestRef.current?.abort();
+    earlierRequestRef.current = null;
     setLoadingEarlier(false);
+    loadingEarlierRef.current = false;
     pendingAnchorRef.current = null;
     forwardRequestRef.current?.abort();
     const request = new AbortController();
@@ -797,8 +966,53 @@ export default function Chat({ icon }: { icon: string }) {
         { op: "thread", lane: THREAD_LANE, limit: 200 },
         request.signal,
       );
-      if (request.signal.aborted || intent !== threadIntentRef.current) return;
-      const { epochChanged } = applyThread(response, "newest", true);
+      const page = parseThreadPage(response, "newest");
+      const currentEpoch = threadRef.current.epoch;
+      const recovering = threadRecoveryRef.current !== "none" || !threadVerified;
+      let appliedHead = false;
+      if (recovering) {
+        const expected = recoveryEpochRef.current;
+        if (page.reset || page.stale || (expected !== null && page.epoch !== expected)) {
+          setThreadRecoveryState("blocked");
+          setThreadStale(true);
+          setLatestError(true);
+          return;
+        }
+        if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        const applied = applyThread(response, "newest", true);
+        if (applied.saved) clearThreadInvalidation();
+        recoveryEpochRef.current = null;
+        setThreadRecoveryState("none");
+        setThreadRecoveryWake((value) => value + 1);
+        appliedHead = true;
+      } else if (page.reset || (currentEpoch !== null && page.epoch !== currentEpoch)) {
+        beginThreadRecovery(page.epoch);
+        const recovery = new AbortController();
+        recoveryRequestRef.current = recovery;
+        const recovered = await recoverCleanHead(recovery.signal, page.epoch);
+        if (recoveryRequestRef.current === recovery) recoveryRequestRef.current = null;
+        if (recovered) {
+          setLatestError(false);
+          followingThreadRef.current = true;
+          readingAnchorRef.current = [];
+          setThreadReading(false);
+          setThreadAnnouncement("Showing the latest messages.");
+        } else {
+          setLatestError(true);
+        }
+        return;
+      }
+      if (page.stale) {
+        applyThread(response, "after", false, true);
+        setThreadStale(true);
+        setLatestError(true);
+        return;
+      }
+      if (!appliedHead) {
+        if (request.signal.aborted || intent !== threadIntentRef.current) return;
+        const applied = applyThread(response, "newest", true);
+        if (applied.saved) clearThreadInvalidation();
+      }
       setThreadStale(false);
       setLatestError(false);
       followingThreadRef.current = true;
@@ -815,7 +1029,6 @@ export default function Chat({ icon }: { icon: string }) {
           scrollRef.current?.getNode()?.focus({ preventScroll: true });
         }
       });
-      if (epochChanged) setThreadVerified(true);
     } catch {
       if (!request.signal.aborted && intent === threadIntentRef.current) setLatestError(true);
     } finally {
@@ -829,30 +1042,17 @@ export default function Chat({ icon }: { icon: string }) {
   useEffect(() => {
     if (selectedLane !== THREAD_LANE || loadingLanes) return;
     if (threadRef.current.scope !== threadScope) {
-      threadGenerationRef.current += 1;
-      threadIntentRef.current += 1;
-      forwardRequestRef.current?.abort();
-      jumpRequestRef.current?.abort();
-      jumpLockRef.current?.finish();
-      jumpLockRef.current = null;
-      forwardRequestRef.current = null;
-      jumpRequestRef.current = null;
-      clearThread();
-      threadRef.current = { ...emptyThread(), scope: threadScope };
-      setThread(threadRef.current);
-      setThreadVerified(false);
-      setThreadStale(false);
-      setEarlierError(false);
-      followingThreadRef.current = true;
-      readingAnchorRef.current = [];
-      unseenThreadItemsRef.current = 0;
-      setThreadReading(false);
-      setUnseenThreadItems(0);
-      saveThread(threadRef.current);
+      beginThreadRecovery(null, false, true);
+    } else if (threadRef.current.invalidated) {
+      beginThreadRecovery(threadRef.current.epoch, true, true);
+    } else if (threadRef.current.after === null && Object.keys(threadRef.current.items).length > 0) {
+      beginThreadRecovery(null, true, true);
     } else {
-      setThreadVerified(threadRef.current.after !== null || Object.keys(threadRef.current.items).length === 0);
+      setThreadVerified(threadRef.current.after !== null || (
+        Object.keys(threadRef.current.items).length === 0 && threadRecoveryRef.current === "none"
+      ));
     }
-  }, [selectedLane, threadScope, loadingLanes]);
+  }, [selectedLane, threadScope, loadingLanes, beginThreadRecovery]);
 
   const refreshLanes = useCallback(async () => {
     const read = ++laneRead.current;
@@ -1020,6 +1220,7 @@ export default function Chat({ icon }: { icon: string }) {
       threadGenerationRef.current += 1;
       forwardRequestRef.current?.abort();
       jumpRequestRef.current?.abort();
+      recoveryRequestRef.current?.abort();
       jumpLockRef.current?.finish();
       jumpLockRef.current = null;
       objectUrlsRef.current.forEach(URL.revokeObjectURL);
@@ -1395,13 +1596,20 @@ export default function Chat({ icon }: { icon: string }) {
         {threadMode && threadStale && (
           <View className="chat-banner chat-banner--notice" role="status">
             <Text>
-              {threadVerified && thread.syncedAt
+              {threadRecovery === "required"
+                ? "Refreshing the conversation…"
+                : threadVerified && thread.syncedAt
                 ? "The conversation could not be fully synchronized. Last complete check at " + formatTime(thread.syncedAt) + "."
                 : "The conversation could not be loaded."}
             </Text>
-            <Pressable className="chat-banner__action" onPress={() => setThreadRetry((attempt) => attempt + 1)}>
-              <Text>Retry sync</Text>
-            </Pressable>
+            {threadRecovery !== "required" && (
+              <Pressable className="chat-banner__action" onPress={() => {
+                if (threadRecovery === "blocked") void jumpToLatest();
+                else setThreadRetry((attempt) => attempt + 1);
+              }}>
+                <Text>{threadRecovery === "blocked" ? "Retry latest" : "Retry sync"}</Text>
+              </Pressable>
+            )}
           </View>
         )}
         {threadMode && threadAnnouncement && (
@@ -1717,7 +1925,7 @@ export default function Chat({ icon }: { icon: string }) {
             <View className="chat-quote__copy">
               <Text className="chat-quote__label">Replying to</Text>
               <Text className="chat-quote__text" numberOfLines={2}>
-                {quote.text}
+                {threadMode && !threadVerified ? "Earlier message" : quote.text}
               </Text>
             </View>
             <Pressable

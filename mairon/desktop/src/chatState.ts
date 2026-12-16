@@ -53,6 +53,8 @@ export type LaneDraft = {
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";
 const COMPOSER_KEY = "mairon.desktop.composer.v1";
+const THREAD_KEY = "mairon.desktop.thread.v1";
+const THREAD_INVALIDATION_KEY = "mairon.desktop.thread.invalidated.v1";
 
 export type ComposerState = {
   drafts: Record<string, LaneDraft>;
@@ -230,6 +232,7 @@ export type ThreadPage = {
 export type ThreadMode = "newest" | "after" | "before";
 
 export type ThreadState = {
+  invalidated?: boolean;
   scope: string | null;
   epoch: string | null;
   items: Record<string, ThreadItem>;
@@ -240,7 +243,6 @@ export type ThreadState = {
   retractedGUIDs?: string[];
 };
 
-const THREAD_KEY = "mairon.desktop.thread.v1";
 const THREAD_PAGE_LIMIT = 200;
 const THREAD_TEXT_LIMIT = 64 * 1024;
 const THREAD_CACHE_LIMIT = 500;
@@ -341,7 +343,6 @@ export function parseThreadPage(raw: unknown, mode: ThreadMode = "newest"): Thre
   if (typeof value.has_earlier !== "boolean" || typeof value.has_more !== "boolean") fail();
   if ((value.stale !== undefined && typeof value.stale !== "boolean")
       || (value.reset !== undefined && typeof value.reset !== "boolean")) fail();
-  if (value.reset === true && mode === "before") fail();
   const nextAfter = mode === "before" && value.next_after === null
     ? null
     : token(value.next_after, CURSOR_LIMIT);
@@ -411,12 +412,14 @@ export function mergeThread(
     items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
     syncedAt: mode === "before" || options.stale ? state.syncedAt : page.server_time || Date.now(),
   };
-  if (mode === "after") next.after = page.next_after;
-  if (mode === "before" || (mode === "newest" && (options.replace || state.before === null))) {
-    next.before = page.prev_before;
-    next.hasEarlier = page.has_earlier;
+  if (!options.stale) {
+    if (mode === "after") next.after = page.next_after;
+    if (mode === "before" || (mode === "newest" && (options.replace || state.before === null))) {
+      next.before = page.prev_before;
+      next.hasEarlier = page.has_earlier;
+    }
+    if (mode === "newest" && (options.replace || state.after === null)) next.after = page.next_after;
   }
-  if (mode === "newest" && (options.replace || state.after === null)) next.after = page.next_after;
   return next;
 }
 
@@ -456,6 +459,19 @@ export function uncoveredTurns(turns: ChatTurn[], state: ThreadState): ChatTurn[
 
 export function loadThread(): ThreadState {
   try {
+    const invalidation = localStorage.getItem(THREAD_INVALIDATION_KEY) || sessionStorage.getItem(THREAD_INVALIDATION_KEY);
+    if (invalidation) {
+      let scope: string | null = null;
+      let retractedGUIDs: string[] = [];
+      try {
+        const manifest = JSON.parse(invalidation);
+        scope = typeof manifest.scope === "string" ? manifest.scope : null;
+        retractedGUIDs = Array.isArray(manifest.retractedGUIDs)
+          ? manifest.retractedGUIDs.map((guid: unknown) => token(guid, CURSOR_LIMIT))
+          : [];
+      } catch { /* legacy marker still invalidates all cached rows */ }
+      return { ...emptyThread(), invalidated: true, scope, retractedGUIDs };
+    }
     const stored = record(JSON.parse(localStorage.getItem(THREAD_KEY) ?? "null"));
     if (typeof stored.epoch !== "string") return emptyThread();
     const items = Object.values(record(stored.items)).map(parseItem);
@@ -478,7 +494,7 @@ export function loadThread(): ThreadState {
   }
 }
 
-export function saveThread(state: ThreadState): void {
+export function saveThread(state: ThreadState): boolean {
   try {
     const retracted = retractionGUIDs(state);
     const list = threadList({ ...state, items: redactRetiredQuotes(state.items, retracted) });
@@ -496,9 +512,23 @@ export function saveThread(state: ThreadState): void {
         hasEarlier: capped ? true : state.hasEarlier,
       }),
     );
+    return true;
   } catch {
     // The thread is re-fetched from the relay if storage is full or disabled.
+    return false;
   }
+}
+
+export function invalidateThreadCache(state: Pick<ThreadState, "scope" | "retractedGUIDs"> = { scope: null, retractedGUIDs: [] }): void {
+  const marker = JSON.stringify({ scope: state.scope, retractedGUIDs: state.retractedGUIDs ?? [] });
+  try { localStorage.setItem(THREAD_INVALIDATION_KEY, marker); } catch { /* use session marker */ }
+  try { sessionStorage.setItem(THREAD_INVALIDATION_KEY, marker); } catch { /* memory remains empty */ }
+  clearThread();
+}
+
+export function clearThreadInvalidation(): void {
+  try { localStorage.removeItem(THREAD_INVALIDATION_KEY); } catch { /* fail closed */ }
+  try { sessionStorage.removeItem(THREAD_INVALIDATION_KEY); } catch { /* fail closed */ }
 }
 
 export function clearThread(): void {
