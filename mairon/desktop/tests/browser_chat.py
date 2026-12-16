@@ -544,6 +544,7 @@ async def run_thread():
     ]
     current = copy.deepcopy(GOLDEN["items"])
     current_after = "v3:41:0a1b"
+    current_revision = LANES[0]["revision"]
 
     def key(item):
         turn = item["turn"]
@@ -572,7 +573,8 @@ async def run_thread():
         if request.request.url.endswith("/v1/work"):
             await request.fulfill(json={"jobs": []})
         elif op == "lanes":
-            await request.fulfill(json={"lanes": LANES})
+            lanes = [{**lane, "revision": current_revision} if lane["id"] == "instinct" else lane for lane in LANES]
+            await request.fulfill(json={"lanes": lanes})
         elif op == "reviews":
             await request.fulfill(json={"cards": [], "history": [], "errors": []})
         elif op == "thread":
@@ -1008,6 +1010,43 @@ async def run_thread():
             await phone.scroll_into_view_if_needed()
             await page.screenshot(path=str(Path(ARGS.screenshot).with_name("after-native-retraction.png")))
         print("Native retraction DOM and persisted cache clean on delta, late replay, and reload.")
+
+        # Reload preserves an existing pairing's draft. A later verified revision
+        # change clears its composer and keeps the old uncertain ID on its old scope.
+        old_pair_draft = "Keep this only for the current pairing"
+        await page.locator("textarea.chat-composer__input").fill(old_pair_draft)
+        await page.evaluate("""() => {
+            const key = 'mairon.desktop.chat.v1';
+            const turns = JSON.parse(localStorage.getItem(key) || '{}');
+            turns.instinct = [...(turns.instinct || []), {
+                id: 'uncertain-old-pair', lane: 'instinct', text: 'Uncertain old pairing send',
+                state: 'uncertain', createdAt: 1765739000000, revision: 'synthetic-instinct-revision'
+            }];
+            localStorage.setItem(key, JSON.stringify(turns));
+        }""")
+        await page.reload()
+        await page.get_by_role("button", name="Chat").click()
+        await page.get_by_text("Clean conversation head", exact=True).wait_for()
+        assert await page.locator("textarea.chat-composer__input").input_value() == old_pair_draft
+        await page.get_by_text("Uncertain old pairing send", exact=True).wait_for()
+        sends_before_pairing_change = len(sends)
+        current_revision = "synthetic-instinct-revision-next"
+        current[:] = [thread_item("g-new-pair-head", base_ts + 900_000, "New pairing conversation")]
+        current_after = "new-pair-cursor"
+        await page.get_by_label("Refresh destinations").click()
+        await page.get_by_text("New pairing conversation", exact=True).wait_for()
+        await page.wait_for_function("""() => {
+            const composer = JSON.parse(localStorage.getItem('mairon.desktop.composer.v1') || '{}');
+            return !composer.drafts?.instinct && !composer.quotes?.instinct;
+        }""")
+        assert await page.locator("textarea.chat-composer__input").input_value() == ""
+        assert await page.get_by_text(old_pair_draft, exact=True).count() == 0
+        assert await page.get_by_text("Uncertain old pairing send", exact=True).count() == 0
+        persisted_turns = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.chat.v1'))")
+        retained = next(turn for turn in persisted_turns["instinct"] if turn["id"] == "uncertain-old-pair")
+        assert retained["state"] == "uncertain" and retained["revision"] == "synthetic-instinct-revision"
+        assert await page.get_by_label("Send message").is_disabled()
+        assert len(sends) == sends_before_pairing_change, "a draft from the retired pairing was sent to the new destination"
 
         # Switching lanes aborts the poller: no further thread request starts.
         await page.get_by_role("tab", name=re.compile("^Mac")).click()

@@ -35,8 +35,10 @@ import {
   ThreadItem,
   ThreadState,
   clearThreadInvalidation,
+  clearComposerLane,
   emptyThread,
   failedDeliveryState,
+  isVerifiedPairingChange,
   loadComposer,
   loadThread,
   loadTurns,
@@ -48,6 +50,8 @@ import {
   saveThread,
   saveTurns,
   threadList,
+  turnMatchesRevision,
+  turnsForRevision,
   uncoveredTurns,
   withoutTurn,
 } from "./chatState";
@@ -375,6 +379,7 @@ function formatTime(timestamp: number): string {
 
 export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
+  const lanesRef = useRef(lanes);
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [savedSelected, setSavedSelected] = useState(false);
   const [appRefresh, setAppRefresh] = useState(0);
@@ -392,6 +397,7 @@ export default function Chat({ icon }: { icon: string }) {
   const draftsRef = useRef(drafts);
   const quotesRef = useRef(quotes);
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
+  const uploadsRef = useRef(uploads);
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
@@ -482,7 +488,7 @@ export default function Chat({ icon }: { icon: string }) {
     setThreadRecovery(value);
   }, []);
 
-  const beginThreadRecovery = useCallback((epoch: string | null, preserveTombstones = true, wakePoller = false) => {
+  const beginThreadRecovery = useCallback((epoch: string | null, preserveTombstones = true, wakePoller = false, clearPairingComposer = false) => {
     const retired = new Set(preserveTombstones ? [
       ...(threadRef.current.retractedGUIDs ?? []),
       ...Object.values(threadRef.current.items).filter((item) => item.retracted).map((item) => item.guid),
@@ -500,19 +506,24 @@ export default function Chat({ icon }: { icon: string }) {
       epoch,
       retractedGUIDs: [...retired],
     };
-    const nextDrafts = { ...draftsRef.current };
-    const instinctDraft = nextDrafts[THREAD_LANE];
-    if (instinctDraft?.replyTo) {
-      nextDrafts[THREAD_LANE] = { ...instinctDraft, replyTo: { ...instinctDraft.replyTo, text: "Earlier message" } };
+    const composer = clearPairingComposer
+      ? clearComposerLane({ drafts: draftsRef.current, quotes: quotesRef.current }, THREAD_LANE)
+      : { drafts: { ...draftsRef.current }, quotes: { ...quotesRef.current } };
+    const instinctDraft = composer.drafts[THREAD_LANE];
+    if (!clearPairingComposer && instinctDraft?.replyTo) {
+      composer.drafts[THREAD_LANE] = { ...instinctDraft, replyTo: { ...instinctDraft.replyTo, text: "Earlier message" } };
     }
-    const nextQuotes = { ...quotesRef.current };
-    const instinctQuote = nextQuotes[THREAD_LANE];
-    if (instinctQuote) nextQuotes[THREAD_LANE] = { ...instinctQuote, text: "Earlier message" };
-    draftsRef.current = nextDrafts;
-    quotesRef.current = nextQuotes;
-    setDrafts(nextDrafts);
-    setQuotes(nextQuotes);
-    saveComposer({ drafts: nextDrafts, quotes: nextQuotes });
+    const instinctQuote = composer.quotes[THREAD_LANE];
+    if (!clearPairingComposer && instinctQuote) composer.quotes[THREAD_LANE] = { ...instinctQuote, text: "Earlier message" };
+    draftsRef.current = composer.drafts;
+    quotesRef.current = composer.quotes;
+    setDrafts(composer.drafts);
+    setQuotes(composer.quotes);
+    saveComposer(composer);
+    if (clearPairingComposer) {
+      for (const upload of uploadsRef.current[THREAD_LANE] ?? []) if (upload.preview) URL.revokeObjectURL(upload.preview);
+      setUploads((current) => ({ ...current, [THREAD_LANE]: [] }));
+    }
     commitTurns((current) => {
       const existing = current[THREAD_LANE];
       if (!existing?.length) return current;
@@ -581,13 +592,12 @@ export default function Chat({ icon }: { icon: string }) {
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
   const threadMode = selectedLane === THREAD_LANE && threadSupported;
+  const pairingChangePending = threadMode && isVerifiedPairingChange(thread.scope, revision);
   const threadItems = useMemo(
     () => (threadMode && threadVerified ? threadList(thread) : []),
     [thread, threadMode, threadVerified],
   );
-  const scopedLaneTurns = threadMode && revision
-    ? laneTurns.filter((turn) => !turn.revision || turn.revision === revision)
-    : laneTurns;
+  const scopedLaneTurns = threadMode ? turnsForRevision(laneTurns, revision) : laneTurns;
   const visibleTurns = threadMode
     ? uncoveredTurns(scopedLaneTurns, thread)
         .filter((turn) => threadVerified || turn.state !== "replied")
@@ -611,8 +621,8 @@ export default function Chat({ icon }: { icon: string }) {
     observer.observe(content);
     return () => observer.disconnect();
   }, [threadMode]);
-  const text = drafts[selectedLane]?.text ?? "";
-  const quote = quotes[selectedLane] ?? null;
+  const text = pairingChangePending ? "" : drafts[selectedLane]?.text ?? "";
+  const quote = pairingChangePending ? null : quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
   const hasUpload = laneUploads.length > 0;
   const messageText = text.trim();
@@ -651,7 +661,7 @@ export default function Chat({ icon }: { icon: string }) {
     : null;
   const canCompose = Boolean(messageText || hasUpload);
   const canSend =
-    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
+    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane) && !pairingChangePending;
   const queuedFiles = useRef(new Map<string, File[]>());
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
@@ -707,6 +717,7 @@ export default function Chat({ icon }: { icon: string }) {
   }, [drafts, quotes]);
   useEffect(() => { draftsRef.current = drafts; }, [drafts]);
   useEffect(() => { quotesRef.current = quotes; }, [quotes]);
+  useEffect(() => { uploadsRef.current = uploads; }, [uploads]);
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false, scrubOnlyStale = false) => {
     const parsed = parseThreadPage(page, mode);
@@ -1073,7 +1084,7 @@ export default function Chat({ icon }: { icon: string }) {
   useEffect(() => {
     if (selectedLane !== THREAD_LANE || loadingLanes) return;
     if (threadRef.current.scope !== threadScope) {
-      beginThreadRecovery(null, false, true);
+      beginThreadRecovery(null, false, true, isVerifiedPairingChange(threadRef.current.scope, revision));
     } else if (threadRef.current.invalidated) {
       beginThreadRecovery(threadRef.current.epoch, true, true);
     } else if (threadRef.current.after === null && Object.keys(threadRef.current.items).length > 0) {
@@ -1083,7 +1094,7 @@ export default function Chat({ icon }: { icon: string }) {
         Object.keys(threadRef.current.items).length === 0 && threadRecoveryRef.current === "none"
       ));
     }
-  }, [selectedLane, threadScope, loadingLanes, beginThreadRecovery]);
+  }, [selectedLane, threadScope, revision, loadingLanes, beginThreadRecovery]);
 
   const refreshLanes = useCallback(async () => {
     const read = ++laneRead.current;
@@ -1091,6 +1102,7 @@ export default function Chat({ icon }: { icon: string }) {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      lanesRef.current = result.lanes;
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
@@ -1334,6 +1346,13 @@ export default function Chat({ icon }: { icon: string }) {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
     const destination = lanes.find((item) => item.id === laneId);
+    if (laneId === THREAD_LANE && (!destination || !turnMatchesRevision(turn, destination.revision))) {
+      updateTurn(laneId, id, {
+        state: "not_sent",
+        error: "The destination changed. Nothing was sent.",
+      });
+      return;
+    }
     if (
       turn.replyTo &&
       (!destination ||
@@ -1383,6 +1402,14 @@ export default function Chat({ icon }: { icon: string }) {
         })),
       );
       attachmentCount = attachments.length;
+      const currentDestination = lanesRef.current.find((item) => item.id === laneId);
+      if (laneId === THREAD_LANE && (!currentDestination || !turnMatchesRevision(turn, currentDestination.revision))) {
+        updateTurn(laneId, id, {
+          state: "not_sent",
+          error: "The destination changed. Nothing was sent.",
+        });
+        return;
+      }
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
@@ -1429,7 +1456,12 @@ export default function Chat({ icon }: { icon: string }) {
     }
   };
   const send = async () => {
-    if (!lane || !canCompose) return;
+    if (!lane || !canCompose || pairingChangePending) return;
+    const currentLane = lanesRef.current.find((item) => item.id === lane.id);
+    if (lane.id === THREAD_LANE && (!currentLane || currentLane.revision !== lane.revision)) {
+      setSendError("The destination changed. Refresh this conversation before sending.");
+      return;
+    }
     if (!lane.attachments && hasUpload) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
       return;

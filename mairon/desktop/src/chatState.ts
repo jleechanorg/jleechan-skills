@@ -61,6 +61,27 @@ export type ComposerState = {
   quotes: Record<string, ReplyQuote | null>;
 };
 
+export function isVerifiedPairingChange(previousScope: string | null | undefined, nextScope: string | null | undefined): boolean {
+  const verified = (scope: string | null | undefined) => Boolean(scope && !scope.startsWith("legacy-instinct:"));
+  return verified(previousScope) && verified(nextScope) && previousScope !== nextScope;
+}
+
+export function clearComposerLane(value: ComposerState, lane: string): ComposerState {
+  const drafts = { ...value.drafts };
+  const quotes = { ...value.quotes };
+  delete drafts[lane];
+  delete quotes[lane];
+  return { drafts, quotes };
+}
+
+export function turnMatchesRevision(turn: ChatTurn, revision: string | undefined): boolean {
+  return turn.revision === revision;
+}
+
+export function turnsForRevision(turns: ChatTurn[], revision: string | undefined): ChatTurn[] {
+  return revision ? turns.filter((turn) => turnMatchesRevision(turn, revision)) : turns;
+}
+
 export function loadComposer(turns: Record<string, ChatTurn[]>): ComposerState {
   try {
     const value: unknown = JSON.parse(

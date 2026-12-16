@@ -2,14 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  clearComposerLane,
   emptyThread,
   invalidateThreadCache,
+  isVerifiedPairingChange,
   loadThread,
   mergeThread,
   parseThreadPage,
   reactionChips,
   saveThread,
   threadList,
+  turnMatchesRevision,
+  turnsForRevision,
   uncoveredTurns,
 } from "../src/chatState.ts";
 import type { ChatTurn, ThreadItem, ThreadMode, ThreadPage } from "../src/chatState.ts";
@@ -394,6 +398,33 @@ test("before pages accept legacy forward cursors and validate the older edge", (
   assert.throws(() => parseThreadPage({ ...golden, prev_before: "bad\u0000cursor", has_earlier: true }, "before"));
   assert.throws(() => parseThreadPage({ ...golden, items: [golden.items[0], golden.items[0]], next_after: null }, "before"));
   assert.doesNotThrow(() => parseThreadPage({ ...golden, items: [], next_after: null, prev_before: null, has_earlier: false }, "before"));
+});
+
+test("only a verified pairing change clears the composer and hides old revision turns", () => {
+  const composer = {
+    drafts: {
+      instinct: { text: "same pairing draft", replyTo: { lane: "instinct", kind: "reply_id" as const, id: "old-target", text: "old excerpt", revision: "rev-a" } },
+      mac: { text: "other lane draft" },
+    },
+    quotes: {
+      instinct: { lane: "instinct", kind: "reply_id" as const, id: "old-target", text: "old excerpt", revision: "rev-a" },
+      mac: null,
+    },
+  };
+  assert.equal(isVerifiedPairingChange(null, "rev-a"), false, "first pairing discovery keeps the draft");
+  assert.equal(isVerifiedPairingChange("legacy-instinct:old", "rev-a"), false, "a legacy scope is not verified identity");
+  assert.equal(isVerifiedPairingChange("rev-a", "rev-a"), false, "reload of the same pairing keeps the draft");
+  assert.equal(isVerifiedPairingChange("rev-a", "rev-b"), true);
+  assert.deepEqual(clearComposerLane(composer, "instinct"), {
+    drafts: { mac: { text: "other lane draft" } },
+    quotes: { mac: null },
+  });
+
+  const oldPending: ChatTurn = { id: "pending-old", lane: "instinct", text: "old pairing send", state: "uncertain", createdAt: 1, revision: "rev-a" };
+  const current: ChatTurn = { id: "new", lane: "instinct", text: "current pairing", state: "queued", createdAt: 2, revision: "rev-b" };
+  assert.deepEqual(turnsForRevision([oldPending, current], "rev-b"), [current]);
+  assert.equal(turnMatchesRevision(oldPending, "rev-b"), false);
+  assert.equal(oldPending.state, "uncertain", "the old uncertain ID remains available under its original revision");
 });
 
 test("app history orders exact ids, keeps an orphan, and caps visual indentation", async () => {
