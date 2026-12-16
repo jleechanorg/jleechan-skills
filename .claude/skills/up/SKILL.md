@@ -102,15 +102,14 @@ at that owner; prior apparent success does not establish instruction authority.
 1. Inspect the actual home files and back up the source. Edit universal rules once in
    `~/.claude/SHARED.md`. Claude imports it once and Pi links to it. Never create `~/AGENTS.md`.
 2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check --json` on each host
-   before and after changes (Python 3.10+, PyYAML). Compare shared hashes and inspect each total.
-   Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
+   before and after changes (Python 3.10+, PyYAML). Compare source hashes and on-disk totals. Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
 3. Run the same command without flags to update existing marked Codex and Gemini blocks.
    It backs up changed files in `~/.local/state/up-backups/`. Preserve host adapters and overrides.
    Keep [codexa](references/codexa.md) separate, with no preloaded catalog or repo guides.
 4. The standard count includes Claude rules, the selected Codex guide, Gemini/AGY and Cursor
    always-on rules, Hermes root/workspace guides and OpenCode’s global guide. For extra imports,
    nonstandard homes, linked rules or extra config, audit the actual inputs separately before
-   writing or claiming coverage. This is not an installer or a simulation of each CLI loader.
+   writing or claiming coverage. Review adapters with fences before the managed block manually.
 5. Verify activation separately using fresh `codex debug prompt-input` and `codexa debug prompt-input`
    probes in a repo. Report which runtimes were checked only on disk.
 

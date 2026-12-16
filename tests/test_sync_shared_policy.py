@@ -83,3 +83,21 @@ class SharedPolicyTests(unittest.TestCase):
         original = [path.read_bytes() for path in (self.codex, self.gemini)]
         self.run_sync(status=1)
         self.assertEqual([path.read_bytes() for path in (self.codex, self.gemini)], original)
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory permissions")
+    def test_unreadable_rules_abort_before_writes(self):
+        blocked = self.home / ".claude/rules/private"
+        blocked.mkdir(parents=True)
+        (blocked / "rule.md").write_text("line\n" * 200)
+        originals = [path.read_bytes() for path in (self.codex, self.gemini)]
+        blocked.chmod(0)
+        try:
+            self.run_sync(status=1)
+            self.assertEqual([path.read_bytes() for path in (self.codex, self.gemini)], originals)
+        finally:
+            blocked.chmod(0o700)
+
+    def test_source_digest_tracks_exact_bytes(self):
+        first = self.run_sync()["shared_sha256"]
+        self.owner.write_bytes(b"shared\r\n")
+        self.assertNotEqual(self.run_sync()["shared_sha256"], first)

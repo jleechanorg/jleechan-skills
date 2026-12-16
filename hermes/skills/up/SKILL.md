@@ -23,13 +23,9 @@ A rule gets one editable canonical copy. Other runtimes receive only the minimum
 
 ## Shared policy and verification
 
-Use the installed `~/.claude/skills/up/SKILL.md` for global ownership,
-effective startup budgets, backup and peer verification. The canonical
-cross-runtime source is `~/.claude/SHARED.md`. Preserve the minimal Codex
-profile and review any active override separately. Keep each CLI’s combined
-shared Markdown under 200 lines. Follow the Hermes repository workflow for
-its own adapter. If the shared workflow is unavailable, report that gap
-before changing global files.
+Follow `~/.claude/skills/up/SKILL.md` for backups, peer checks and startup budgets.
+Edit shared rules in `~/.claude/SHARED.md`. Keep codexa isolated and follow
+the Hermes repository workflow for its adapter.
 
 ## Post-completion reply discipline (loop-breaking)
 

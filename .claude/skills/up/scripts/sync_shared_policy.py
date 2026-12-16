@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -31,21 +32,32 @@ def project(original, shared):
     return "".join(lines[:start + 1]) + shared.rstrip() + "\n" + "".join(lines[stop:])
 
 
-def active_rules(directory, key, value):
-    for path in sorted(directory.rglob("*.md*")):
-        if path.suffix not in (".md", ".mdc") or not path.is_file():
-            continue
-        parts = path.read_text().split("\n---", 1)
-        if len(parts) != 2 or not parts[0].startswith("---\n"):
-            continue
-        metadata = yaml.safe_load(parts[0]) or {}
-        if isinstance(metadata, dict) and metadata.get(key) == value:
-            yield path
+def rule_texts(directory, key=None, value=None):
+    # A partial scan cannot establish the combined budget (/up SKILL.md:105).
+    def fail(error):
+        raise error
+
+    try:
+        directory.stat()
+    except FileNotFoundError:
+        return
+    for root, _, files in os.walk(directory, onerror=fail):
+        for name in files:
+            if not name.endswith((".md", ".mdc") if key else ".md"):
+                continue
+            text = (Path(root) / name).read_bytes().decode()
+            if key is None:
+                yield text
+                continue
+            front, end, _ = text.replace("\r\n", "\n").partition("\n---")
+            metadata = yaml.safe_load(front) if end and front.startswith("---\n") else None
+            if isinstance(metadata, dict) and metadata.get(key) == value:
+                yield text
 
 
 def audit(home, apply=False):
     home = home.resolve()
-    shared = (home / OWNER).read_text()
+    shared = (home / OWNER).read_bytes().decode()
     if not shared.strip() or BEGIN in shared or END in shared:
         raise ValueError("expected nonempty, unmarked shared policy")
     originals, updates, totals, errors = {}, {}, {}, []
@@ -73,8 +85,7 @@ def audit(home, apply=False):
     adapter = read(home / ".claude/CLAUDE.md")
     if adapter.splitlines().count("@~/.claude/SHARED.md") != 1:
         errors.append("expected one Claude shared policy import")
-    rules = (home / ".claude/rules").rglob("*.md")
-    count("Claude", [shared, adapter, *map(read, rules)], imported=1)
+    count("Claude", [shared, adapter, *rule_texts(home / ".claude/rules")], imported=1)
     override = home / ".codex/AGENTS.override.md"
     selected = read(override) if override.exists() or override.is_symlink() else ""
     count("Main Codex", [selected if selected.strip() else read(home / CODEX)])
@@ -85,11 +96,10 @@ def audit(home, apply=False):
         reference = Path(__file__).resolve().parents[1] / "references/codexa.md"
         config = isolated.with_name("config.toml")
         blank = not text and config.is_symlink() and config.resolve(strict=True) == home / ".codex/config.toml"
-        if isolated.is_symlink() or isolated.with_name(override.name).exists() or not (blank or text == reference.read_text()):
+        if isolated.is_symlink() or isolated.with_name(override.name).exists() or not (blank or text == reference.read_text(encoding="utf-8")):
             errors.append("review isolated codexa profile separately")
 
-    rules = active_rules(home / ".gemini/config/rules", "trigger", "always_on")
-    gemini = [read(home / GEMINI), *map(read, rules)]
+    gemini = [read(home / GEMINI), *rule_texts(home / ".gemini/config/rules", "trigger", "always_on")]
     count("Gemini and AGY", gemini)
     if any(len(text.encode()) >= 24000 for text in gemini):
         errors.append("Gemini policy reaches its 24,000-byte limit")
@@ -98,8 +108,7 @@ def audit(home, apply=False):
         errors.append("expected Pi link to shared policy")
     else:
         count("Pi", [shared])
-    if (home / ".cursor/rules").is_dir():
-        count("Cursor", map(read, active_rules(home / ".cursor/rules", "alwaysApply", True)))
+    count("Cursor", rule_texts(home / ".cursor/rules", "alwaysApply", True))
     hermes = home / ".hermes"
     if hermes.is_dir():
         files = [hermes / "SOUL.md", hermes / "AGENTS.md", hermes / "workspace/AGENTS.md", hermes / "workspace/USER.md"]
@@ -123,7 +132,7 @@ def audit(home, apply=False):
         for path, text in updates.items():
             with tempfile.TemporaryDirectory(dir=path.parent) as work:
                 staged = Path(work) / path.name
-                staged.write_text(text)
+                staged.write_bytes(text.encode())
                 shutil.copymode(path, staged)
                 # Global AGENTS.md:46, preserve edits made after the preflight.
                 if path.is_symlink() or path.read_bytes() != originals[path].encode():
@@ -138,13 +147,9 @@ def main():
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     report = audit(Path.home(), apply=not args.check)
-    if args.json:
-        print(json.dumps(report, indent=2))
-    else:
-        for name, lines in report["lines"].items():
-            print(f"{name}: {lines} lines")
-        for error in report["errors"]:
-            print(error, file=sys.stderr)
+    print(json.dumps(report, indent=2) if args.json else report["lines"])
+    if not args.json and report["errors"]:
+        print("\n".join(report["errors"]), file=sys.stderr)
     return int(bool(report["errors"]))
 
 
