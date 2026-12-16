@@ -861,6 +861,8 @@ async def run_thread():
         await asyncio.sleep(0.1)
         assert await items.locator('[data-guid^="g-old-"]').count() == 0, "late older response must be discarded after replacement"
 
+        await quote.click()
+        await page.get_by_test_id("thread-jump-latest").wait_for()
         stale_next_after = True
         await click_jump()
         await page.get_by_test_id("thread-jump-latest").wait_for(state="detached")
