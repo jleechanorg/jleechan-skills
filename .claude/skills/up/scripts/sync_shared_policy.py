@@ -78,8 +78,6 @@ def sync() -> None:
     if CODEX_PATH.resolve() in {CODEXA_PATH.resolve(), (HOME / "AGENTS.md").resolve()}:
         raise ValueError("cannot sync full policy into the isolated profile or home root")
     shared = SHARED_PATH.read_bytes().decode("utf-8")
-    if not shared.strip() or BEGIN_MARKER in shared or END_MARKER in shared:
-        raise ValueError("expected nonempty, unmarked shared source")
     staged = {}
     originals = {}
     for path in (CODEX_PATH, GEMINI_PATH):
@@ -87,8 +85,6 @@ def sync() -> None:
             raise ValueError(f"expected regular file: {path}")
         original = path.read_bytes().decode("utf-8")
         updated = project(original, shared)
-        if count_lines(updated) >= MAX_LINES or (path == GEMINI_PATH and len(updated.encode()) >= 24000):
-            raise ValueError(f"projection over budget: {path}")
         if updated != original:
             staged[path] = updated
             originals[path] = original
@@ -409,15 +405,15 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     # Hermes startup reads AGENTS, SOUL, and USER; detailed common rules stay on demand.
     soul = HERMES_DIR.parent / "SOUL.md"
-    hermes_inputs = [soul, HERMES_DIR / "SOUL.md", HERMES_DIR / "USER.md"]
-    hermes_inputs.extend(directory / name for directory in (HERMES_DIR.parent, HERMES_DIR)
-                         for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"))
     hermes_dirs = (HERMES_DIR.parent, HERMES_DIR)
+    guide_names = ("AGENTS.override.md", "AGENTS.md", "agents.md")
+    hermes_inputs = [soul, HERMES_DIR / "SOUL.md", HERMES_DIR / "USER.md"]
+    hermes_inputs.extend(directory / name for directory in hermes_dirs for name in guide_names)
     if directory_exists(HERMES_DIR.parent) and affected(hermes_inputs, hermes_dirs):
         paths = [soul]
         # Discovery uses the first nonempty guide per directory, even for linked copies.
-        for directory in (HERMES_DIR.parent, HERMES_DIR):
-            for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
+        for directory in hermes_dirs:
+            for name in guide_names:
                 guide = directory / name
                 if available(guide) and (required(guide, "Hermes") or "").strip():
                     paths.append(guide)
@@ -437,7 +433,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     opencode_paths = []
     # Unresolved instructions can reference any projection, even during preflight.
-    configured_inputs = []
     roots = (OPENCODE_DIR, HOME / ".opencode", MANAGED_OPENCODE)
     configs = [root / name for root in roots for name in ("opencode.json", "opencode.jsonc", "config.json")]
     if any(os.getenv(key) for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT")):
@@ -466,8 +461,6 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
                 errors.append("OpenCode instruction entry has an unsupported type")
                 continue
             candidate = HOME / item[2:] if item.startswith("~/") else Path(item)
-            if candidate.is_absolute():
-                configured_inputs.append(candidate)
             # Apply the same link policy to the Pi symlink sync is about to create.
             link = candidate.is_symlink() or (new_pi and candidate.resolve() == PI_PATH.resolve())
             if not candidate.is_absolute() or candidate.name != "AGENTS.md" or link:
@@ -486,7 +479,7 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     if available(local_agent):
         opencode_paths.append(local_agent)
     opencode_paths = list(dict.fromkeys(opencode_paths))
-    inputs = configs + configured_inputs + [local_agent]
+    inputs = configs + opencode_paths
     if not available(local_agent):
         inputs.append(CLAUDE_PATH)
     installed = any(map(exists, configs)) or available(local_agent) or any(map(directory_exists, roots[:2]))

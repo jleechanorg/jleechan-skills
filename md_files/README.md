@@ -138,40 +138,36 @@ if ! python3 - "$shared_tmp" "$claude_tmp" "$codex_tmp" "$gemini_tmp" "$CLAUDE_H
 from pathlib import Path
 import sys
 src, adapter, codex, gemini, claude_home, codex_home, gemini_home, codex_adapter, pi_home = map(Path, sys.argv[1:])
+import os, runpy
+os.environ.update(CLAUDE_CONFIG_DIR=str(claude_home), CODEX_HOME=str(codex_home),
+                  PI_CODING_AGENT_DIR=str(pi_home))
+policy = runpy.run_path(".claude/skills/up/scripts/sync_shared_policy.py")
 shared = src.read_text().rstrip()
 text = adapter.read_text()
 include = "@~/.claude/SHARED.md"
 if not shared or text.splitlines().count(include) != 1:
     raise SystemExit("empty policy or invalid Claude adapter")
 if claude_home != Path.home() / ".claude":
-    text = text.replace(include, "@" + str(claude_home / "SHARED.md").replace(" ", r"\ "))
+    text = text.replace(include, policy["CLAUDE_INCLUDE"])
     text = text.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
     shared = shared.replace("~/.claude/SHARED.md", str(claude_home / "SHARED.md"))
 adapter.write_text(text)
 src.write_text(shared + "\n")
-begin = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
-end = "<!-- END SHARED: ~/.claude/SHARED.md -->"
-for tmp, live in [(codex, codex_home / "AGENTS.md"), (gemini, gemini_home / "GEMINI.md")]:
+begin, end = policy["BEGIN_MARKER"], policy["END_MARKER"]
+for tmp, live in [(codex, policy["CODEX_PATH"]), (gemini, policy["GEMINI_PATH"])]:
     if live.is_symlink():
         raise SystemExit("reconcile a linked destination before installing")
     old = live.read_text() if live.is_file() else ""
-    block = f"{begin}\n{shared}\n{end}"
-    if begin in old or end in old:
-        if old.count(begin) != 1 or old.count(end) != 1 or old.index(begin) > old.index(end):
-            raise SystemExit("invalid policy markers")
-        block = old.split(begin)[0] + block + old.split(end)[1]
-    elif old.strip() and old.strip() != shared:
-        block += "\n\n" + old
-    elif tmp == codex:
-        block += "\n\n" + codex_adapter.read_text()
+    if begin not in old and end not in old:
+        suffix = old if old.strip() and old.strip() != shared else ""
+        if not suffix and tmp == codex:
+            suffix = codex_adapter.read_text()
+        old = f"{begin}\n{end}\n\n{suffix}"
+    block = policy["project"](old, shared)
     tmp.write_text(block.rstrip() + "\n")
 # Use the same proposed bytes and rule discovery as subsequent syncs.
-import os, runpy
-os.environ.update(CLAUDE_CONFIG_DIR=str(claude_home), CODEX_HOME=str(codex_home),
-                  PI_CODING_AGENT_DIR=str(pi_home))
-policy = runpy.run_path(".claude/skills/up/scripts/sync_shared_policy.py")
-staged = {claude_home / "SHARED.md": src.read_text(), claude_home / "CLAUDE.md": text,
-          codex_home / "AGENTS.md": codex.read_text(), gemini_home / "GEMINI.md": gemini.read_text()}
+staged = {policy["SHARED_PATH"]: src.read_text(), policy["CLAUDE_PATH"]: text,
+          policy["CODEX_PATH"]: codex.read_text(), policy["GEMINI_PATH"]: gemini.read_text()}
 report = policy["collect_report"](staged)
 if report["errors"]:
     raise SystemExit(" | ".join(report["errors"]))
