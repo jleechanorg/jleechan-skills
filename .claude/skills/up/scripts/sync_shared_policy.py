@@ -236,18 +236,25 @@ def has_pointer(text: str) -> bool:
     names = "|".join(map(re.escape, paths))
     pointer = re.compile(r"(?:^|[\s(])(?:" + names + r")\)?[.,;:]?(?=\s|$)")
     for token in inline_tokens(text):
+        # Match the visible run once. Formatting and comments cannot end a filename.
+        visible = []
         label = False
         for child in token.children:
             if child.type == "link_open":
                 if unquote(child.attrGet("href") or "") in paths:
                     return True
+                visible.append("X")  # Non-owner link, including its label.
                 label = True
             elif child.type == "link_close":
                 label = False
-            elif not label and child.type == "code_inline" and child.content in paths:
-                return True
-            elif not label and child.type == "text" and pointer.search(child.content):
-                return True
+            elif not label and child.type == "code_inline":
+                visible.append(child.content if child.content in paths else "X")
+            elif not label and child.type == "text":
+                visible.append(child.content)
+            elif child.type in ("softbreak", "hardbreak"):
+                visible.append(" ")
+        if pointer.search("".join(visible)):
+            return True
     return False
 
 
@@ -285,6 +292,10 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     if new_pi and shared:
         projections[PI_PATH.resolve()] = shared
     created = {parent for path in projections for parent in path.parents if not parent.is_dir()}
+
+    # Validate targets before overwriting guides (global AGENTS.md:46, md_files/README.md:136).
+    for path in created.intersection(projections):
+        errors.append(f"{_display_path(path)} is both a policy file and a runtime directory")
 
     def directory_exists(path):
         return path.is_dir() or path.resolve() in created

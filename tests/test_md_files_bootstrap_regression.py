@@ -886,6 +886,13 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
     def install(self, script=None):
         return _run(script or self.bootstrap, self.env, str(REPO_ROOT))
 
+    def test_bootstrap_rejects_file_as_runtime_directory_before_writes(self):
+        script = 'export PI_CODING_AGENT_DIR="$HOME/.gemini/GEMINI.md"\n' + self.bootstrap
+        result = self.install(script)
+        self.assertNotEqual(result.returncode, 0)
+        for path in (self.codex, self.claude, self.gemini):
+            self.assertFalse(path.exists(), path)
+
     def test_invalid_late_destination_preserves_existing_guide(self):
         self.codex.mkdir()
         guide = self.codex / "AGENTS.md"

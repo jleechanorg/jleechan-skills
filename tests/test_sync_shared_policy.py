@@ -409,6 +409,14 @@ class EffectivePolicyReportTests(unittest.TestCase):
         for path, content in original.items():
             self.assertEqual(path.read_bytes(), content)
 
+    def test_split_pointer_suffix_cannot_change_filename(self):
+        for path in ("~/.claude/SHARED.md<!-- -->.bak", "~/.claude/SHARED.md`.bak`",
+                     "`~/.claude/SHARED.md`.bak", "~/.claude/SHARED.md**.old**"):
+            with self.subTest(path=path):
+                self._write(".codex/AGENTS.override.md", "Read " + path)
+                with self.assertRaisesRegex(ValueError, "pointer"):
+                    POLICY.sync()
+
     def test_pointer_destinations(self):
         for value in ("Read [policy](~/.claude/SHARED.md)", "See ~/.claude/SHARED.md, then proceed.",
                       "Read `~/.claude/SHARED.md`.", "See (~/.claude/SHARED.md)."):
