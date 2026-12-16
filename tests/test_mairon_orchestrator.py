@@ -1195,6 +1195,101 @@ class AgentLoopTests(unittest.TestCase):
         service.tasks.submit(ID1, "linux", self.spec())
         self.assertTrue(self.finish(service, "succeeded")["result"]["passed"])
 
+    def test_malformed_persisted_fields_and_events_are_rejected_before_enqueue(self):
+        service = self.service()
+        record = {
+            "id": ID1,
+            "lane": "linux",
+            "spec": self.spec(),
+            "state": "interrupted",
+            "attempts": 0,
+            "max_attempts": 3,
+            "result": None,
+            "thread": None,
+            "events": [{"seq": 1, "ts": 1, "type": "accepted"}],
+        }
+        malformed_records = []
+        missing_result = dict(record)
+        missing_result.pop("result")
+        malformed_records.append(missing_result)
+        malformed_events = dict(record)
+        malformed_events["events"] = [{}]
+        malformed_records.append(malformed_events)
+        noncontiguous_events = dict(record)
+        noncontiguous_events["events"] = [
+            {"seq": 2, "ts": 1, "type": "accepted"}
+        ]
+        malformed_records.append(noncontiguous_events)
+
+        for malformed in malformed_records:
+            service.tasks._path(ID1).write_text(json.dumps(malformed))
+            with self.subTest(record=malformed):
+                with self.assertRaises(TaskRecordUnavailable):
+                    service.tasks.status(ID1)
+                with self.assertRaises(TaskRecordUnavailable):
+                    service.tasks.submit(ID1, "linux", self.spec())
+                self.assertEqual(service.tasks.queue.qsize(), 0)
+        self.assertEqual(self.turns, [])
+
+    def test_json_numeric_decode_errors_are_reported_as_unavailable_records(self):
+        service = self.service()
+        path = service.tasks._path(ID1)
+        path.write_text("{" + "\"id\": " + "9" * 5000 + "}")
+        with self.assertRaises(TaskRecordUnavailable):
+            service.tasks.status(ID1)
+        self.assertEqual(service.tasks.queue.qsize(), 0)
+
+    def test_recovery_marker_does_not_reopen_terminal_task(self):
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        succeeded = self.finish(service, "succeeded")
+        calls_before_recovery = list(self.turns)
+        service.tasks._remember_interrupted_id(ID1, "simulated transient startup read")
+
+        recovered = service.tasks.status(ID1)
+        self.assertEqual(recovered["state"], "succeeded")
+        self.assertEqual(recovered["result"], succeeded["result"])
+        self.assertEqual(recovered["next"], succeeded["next"])
+        self.assertEqual(service.tasks.submit(ID1, "linux", self.spec())["state"], "succeeded")
+        self.assertEqual(self.turns, calls_before_recovery)
+
+    def test_failed_interruption_save_does_not_fabricate_event_cursors(self):
+        self.die = True
+        service = self.service()
+        service.tasks.submit(ID1, "linux", self.spec())
+        service.tasks.worker.join(timeout=3)
+        self.assertFalse(service.tasks.worker.is_alive())
+        durable = service.tasks._load(ID1)
+        self.assertEqual(durable["state"], "running")
+        self.assertEqual(durable["attempts"], 1)
+        cursor = durable["events"][-1]["seq"]
+
+        save_record = service.tasks._save
+        failed_save = False
+
+        def fail_interruption_save_once(record):
+            nonlocal failed_save
+            if record["id"] == ID1 and not failed_save:
+                failed_save = True
+                raise OSError(errno.ENOSPC, "synthetic interruption save failure")
+            return save_record(record)
+
+        with patch.object(service.tasks, "_save", side_effect=fail_interruption_save_once):
+            with self.assertRaises(OSError):
+                service.tasks._event(
+                    durable, "interrupted", "interrupted", note="synthetic recovery"
+                )
+            service.tasks._remember_interrupted(durable, "synthetic recovery")
+            visible = service.tasks.status(ID1)
+
+        self.assertEqual(visible["state"], "interrupted")
+        self.assertEqual(visible["attempts"], 1)
+        self.assertEqual(visible["next"], cursor + 1)
+        self.assertEqual([event["seq"] for event in visible["events"]], list(range(1, cursor + 2)))
+        self.assertEqual(
+            sum(event["type"] == "interrupted" for event in visible["events"]), 1
+        )
+
     def test_record_read_failure_recovery_uses_latest_attempt_and_cursor(self):
         service = self.service()
         original_run = service.run

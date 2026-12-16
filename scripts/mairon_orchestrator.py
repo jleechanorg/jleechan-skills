@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import locale
 import json
+import math
 import logging
 import os
 import queue
@@ -1204,20 +1205,44 @@ class TaskRunner:
             raise TaskRecordUnavailable("task record is unreadable") from exc
         try:
             record = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise TaskRecordUnavailable("task record is malformed") from exc
         if (
             not isinstance(record, dict)
             or record.get("id") != identifier
             or not isinstance(record.get("lane"), str)
+            or not record["lane"].strip()
             or not isinstance(record.get("spec"), dict)
+            or not isinstance(record.get("spec", {}).get("acceptance"), str)
+            or not isinstance(record.get("spec", {}).get("verify"), str)
+            or isinstance(record.get("spec", {}).get("max_attempts"), bool)
+            or not isinstance(record.get("spec", {}).get("max_attempts"), int)
+            or not 1 <= record["spec"]["max_attempts"] <= MAX_TASK_ATTEMPTS
             or record.get("state") not in TASK_ID_STATES
             or isinstance(record.get("attempts"), bool)
             or not isinstance(record.get("attempts"), int)
             or record["attempts"] < 0
             or isinstance(record.get("max_attempts"), bool)
             or not isinstance(record.get("max_attempts"), int)
+            or record["max_attempts"] < 1
+            or record["attempts"] > record["max_attempts"]
+            or "result" not in record
+            or (record["result"] is not None and not isinstance(record["result"], dict))
+            or "thread" not in record
+            or (record.get("thread") is not None and not isinstance(record["thread"], str))
             or not isinstance(record.get("events"), list)
+            or any(
+                not isinstance(event, dict)
+                or isinstance(event.get("seq"), bool)
+                or not isinstance(event.get("seq"), int)
+                or event["seq"] != index
+                or isinstance(event.get("ts"), bool)
+                or not isinstance(event.get("ts"), (int, float))
+                or (isinstance(event["ts"], float) and not math.isfinite(event["ts"]))
+                or not isinstance(event.get("type"), str)
+                or not event["type"]
+                for index, event in enumerate(record["events"], start=1)
+            )
         ):
             raise TaskRecordUnavailable("task record is malformed")
         return record
@@ -1239,12 +1264,16 @@ class TaskRunner:
 
     def _event(self, record, kind, state=None, **fields):
         with self.lock:
+            updated = dict(record)
+            updated["events"] = list(record["events"])
             if state:
-                record["state"] = state
-            record["events"].append(
+                updated["state"] = state
+            updated["events"].append(
                 {"seq": len(record["events"]) + 1, "ts": self.owner.clock(), "type": kind, **fields}
             )
-            self._save(record)
+            self._save(updated)
+            record.clear()
+            record.update(updated)
 
     def view(self, record, since=0):
         events = [e for e in record["events"] if e["seq"] > since]
@@ -1357,38 +1386,41 @@ class TaskRunner:
         return self.view(record)
 
     def _remember_interrupted(self, record, note):
-        with self.lock:
-            pending = dict(record)
-            pending["events"] = list(record.get("events", []))
-            pending["state"] = "interrupted"
-            pending["result"] = None
-            pending["events"].append(
-                {
-                    "seq": len(pending["events"]) + 1,
-                    "ts": self.owner.clock(),
-                    "type": "interrupted",
-                    "note": note,
-                }
-            )
-            self.pending_recovery[pending["id"]] = pending
-            return pending
+        self._remember_interrupted_id(record["id"], note)
+        visible = dict(record)
+        visible["events"] = list(record["events"])
+        visible["state"] = "interrupted"
+        visible["result"] = None
+        return visible
 
     def _remember_interrupted_id(self, identifier, note):
         with self.lock:
-            marker = {"id": identifier, "recovery_note": note}
-            self.pending_recovery[identifier] = marker
-            return marker
+            self.pending_recovery[identifier] = note
+            return note
 
     def _persist_pending_recovery(self, identifier):
-        pending = self.pending_recovery.get(identifier)
-        if pending is None:
+        note = self.pending_recovery.get(identifier)
+        if note is None:
             return None
-        if "events" not in pending:
-            record = self._load(identifier)
-            if record is None:
-                self.pending_recovery.pop(identifier, None)
-                return None
-            pending = self._remember_interrupted(record, pending["recovery_note"])
+        record = self._load(identifier)
+        if record is None:
+            self.pending_recovery.pop(identifier, None)
+            return None
+        if record["state"] in ("succeeded", "failed", "unavailable"):
+            self.pending_recovery.pop(identifier, None)
+            return record
+        pending = dict(record)
+        pending["events"] = list(record["events"])
+        pending["state"] = "interrupted"
+        pending["result"] = None
+        pending["events"].append(
+            {
+                "seq": max((event["seq"] for event in pending["events"]), default=0) + 1,
+                "ts": self.owner.clock(),
+                "type": "interrupted",
+                "note": note,
+            }
+        )
         try:
             self._save(pending)
         except Exception as exc:
@@ -1396,7 +1428,10 @@ class TaskRunner:
                 "Task %s remains interrupted; could not persist recovery status (%s)",
                 identifier, type(exc).__name__,
             )
-            return pending
+            visible = dict(record)
+            visible["state"] = "interrupted"
+            visible["result"] = None
+            return visible
         self.pending_recovery.pop(identifier, None)
         return pending
 
