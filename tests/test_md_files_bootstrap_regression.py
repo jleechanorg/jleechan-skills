@@ -96,7 +96,8 @@ def _run(script_text: str, env: dict, cwd: str | None = None) -> subprocess.Comp
         os.chmod(path, 0o755)
         # Keep inherited runtime selectors outside the fixture out of the bootstrap.
         env = env.copy()
-        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"):
+        for key in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG",
+                    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "HERMES_HOME", "XDG_CONFIG_HOME"):
             env.pop(key, None)
         if "HOME" in env:
             for key in ("CODEX_HOME", "CLAUDE_HOME"):
@@ -941,7 +942,6 @@ class CurrentSharedPolicyBootstrapTests(unittest.TestCase):
         root = Path(self.home) / ".hermes"
         root.mkdir()
         (root / "SOUL.md").write_text("See ~/.claude/SHARED.md\n")
-        self.env.update(HERMES_HOME=str(root))
         result = self.install('export PI_CODING_AGENT_DIR="$HOME/.hermes/workspace"\n' + self.bootstrap)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("USER.md", result.stderr)

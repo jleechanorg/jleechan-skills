@@ -382,6 +382,23 @@ class EffectivePolicyReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.sync()
 
+    def test_multiline_span_cannot_shift_an_import(self):
+        adapter = "`example\n@~/.claude/SHARED.md\n`\n@other.md\n"
+        self._write(".claude/CLAUDE.md", adapter)
+        self._write(".claude/other.md", "x\n" * 201)
+        self._write(".claude/SHARED.md", "updated\n")
+        original = POLICY.CODEX_PATH.read_bytes()
+        with self.assertRaisesRegex(ValueError, "additional Claude import"):
+            POLICY.sync()
+        self.assertEqual(POLICY.CODEX_PATH.read_bytes(), original)
+        self.assertEqual(POLICY.active_imports(adapter), {3: "@other.md"})
+        self.assertEqual(POLICY.active_imports("`example\ntext`\n@~/.claude/SHARED.md"), {2: POLICY.CLAUDE_INCLUDE})
+
+    def test_outside_home_owner_requires_absolute_pointer(self):
+        with patch.object(POLICY, "HOME", self.home / "other"):
+            self.assertFalse(POLICY.has_pointer("[wrong](SHARED.md)"))
+            self.assertTrue(POLICY.has_pointer(f"[policy]({POLICY.SHARED_PATH})"))
+
     def test_import_before_separator_cannot_mask_an_extra_import(self):
         self._write(".claude/CLAUDE.md", "@~/.claude/SHARED.md\n---\nnotes:\n  - Read @extra.md\n---\n")
         self._write(".claude/extra.md", "extra\n" * 20)

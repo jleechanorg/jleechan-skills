@@ -186,7 +186,7 @@ def _always_on_markdown(paths, key: str, value: str, proposed) -> list[tuple[Pat
     return result
 
 
-def inline_tokens(text: str):
+def inline_tokens(text: str, parser=None):
     # Keep source indices for the single line replaced during Claude expansion.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     # A pair of Markdown horizontal rules is not necessarily frontmatter.
@@ -199,38 +199,43 @@ def inline_tokens(text: str):
             metadata = None
         if isinstance(metadata, dict):
             text = "\n" * front[0].count("\n") + text[front.end():]
-    for token in MarkdownIt("commonmark").parse(text):
+    for token in (parser or MarkdownIt("commonmark")).parse(text):
         if token.type != "inline" or not token.map:
             continue
         yield token
 
 
-def markdown_lines(text: str):
-    for token in inline_tokens(text):
-        index = token.map[0]
-        parts = []
-        for child in token.children:
-            if child.type in ("softbreak", "hardbreak"):
-                yield index, "".join(parts)
-                index += 1
-                parts = []
-            elif child.type == "text":
-                parts.append(child.content)
-            else:
-                parts.append(" ")
-        yield index, "".join(parts)
-
-
 def active_imports(text: str) -> dict[int, str]:
-    lines = text.splitlines()
-    return {i: lines[i].strip() for i, line in markdown_lines(text)
-            if re.search(r"(?<!\S)@\S", line)}
+    # Record source positions while parsing. Inline code can consume several
+    # physical lines without emitting any break tokens.
+    def mark_import(state, silent):
+        pos = state.pos
+        if (silent or state.src[pos] != "@" or pos + 1 >= state.posMax
+                or state.src[pos + 1].isspace() or (pos and not state.src[pos - 1].isspace())):
+            return False
+        marker = state.push("policy_import", "", 0)
+        marker.meta["line"] = state.src.count("\n", 0, pos)
+        state.pos += 1
+        return True
+
+    parser = MarkdownIt("commonmark")
+    parser.inline.ruler.before("text", "policy_import", mark_import)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    imports = {}
+    for token in inline_tokens(text, parser):
+        for child in token.children:
+            if child.type == "policy_import":
+                index = token.map[0] + child.meta["line"]
+                imports[index] = lines[index].strip()
+    return imports
 
 
 def has_pointer(text: str) -> bool:
     from urllib.parse import unquote
 
-    paths = {_display_path(SHARED_PATH), str(SHARED_PATH)}
+    paths = {str(SHARED_PATH)}
+    if SHARED_PATH.is_relative_to(HOME):
+        paths.add("~/" + SHARED_PATH.relative_to(HOME).as_posix())
     # Punctuation may terminate prose, but is literal in a link or code span.
     names = "|".join(map(re.escape, paths))
     pointer = re.compile(r"(?:^|[\s(])(?:" + names + r")\)?[.,;:]?(?=\s|$)")
