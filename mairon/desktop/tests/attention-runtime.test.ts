@@ -134,3 +134,14 @@ test("receipt turn aliases coalesce with the later physical thread GUID and its 
 
   assert.equal(runtime.apply({scope: "pair-a", replies: [{route: "instinct", turn, guid: physicalGuid, retracted: true}]}).unread, 0);
 });
+
+test("fresh replies count on Queue and clear only after Chat is active and visible", () => {
+  const runtime = new DesktopAttentionRuntime({storage: new MemoryStorage(), generation: fixtureGeneration, scope: "pair-a",
+    sendNative: () => {}, createID: () => fixtureID(300)});
+  runtime.apply({scope: "pair-a", replies: []});
+  const reply = {route: "instinct", guid: "50000000-0000-4000-8000-000000000001"};
+  assert.equal(runtime.apply({scope: "pair-a", replies: [reply]}).unread, 1);
+  assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: true, active: false}).unread, 1);
+  assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: false, active: true}).unread, 1);
+  assert.equal(runtime.markVisible({scope: "pair-a", replies: [reply], visible: true, active: true}).unread, 0);
+});

@@ -432,8 +432,14 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
   const attentionRepliesCallback = useRef(onAttentionReplies);
   const attentionRouteConsumed = useRef(onAttentionRouteConsumed);
   const attentionReadReceipts = useRef(new Set<string>());
-  const attentionActiveRef = useRef(active);
-  attentionActiveRef.current = active;
+  const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === "visible");
+  const attentionActiveRef = useRef(active && documentVisible);
+  attentionActiveRef.current = active && documentVisible;
+  useEffect(() => {
+    const syncVisibility = () => setDocumentVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
   useEffect(() => { attentionContextCallback.current = onAttentionContext; }, [onAttentionContext]);
   useEffect(() => { attentionRepliesCallback.current = onAttentionReplies; }, [onAttentionReplies]);
   useEffect(() => { attentionRouteConsumed.current = onAttentionRouteConsumed; }, [onAttentionRouteConsumed]);
@@ -641,8 +647,9 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
-    if (followingThreadRef.current) scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid, threadVerified]);
+    if (!active || !documentVisible || !followingThreadRef.current) return;
+    scrollRef.current?.scrollToEnd({ animated: false });
+  }, [active, documentVisible, selectedLane, lastReply, laneTurns.length, lastThreadGuid, threadVerified]);
   useEffect(() => {
     if (!threadMode) return;
     const node = scrollRef.current?.getNode();
@@ -1646,7 +1653,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
 
   useEffect(() => { attentionReadReceipts.current.clear(); }, [attentionScope]);
   useEffect(() => {
-    if (!active || !attentionAvailable || !attentionScope || document.visibilityState !== "visible" ||
+    if (!active || !documentVisible || !attentionAvailable || !attentionScope || document.visibilityState !== "visible" ||
         typeof IntersectionObserver === "undefined") return;
     const scrollRoot = scrollRef.current?.getNode() ?? null;
     const observer = new IntersectionObserver((entries) => {
@@ -1672,7 +1679,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
     }, {root: scrollRoot, threshold: [0.5]});
     document.querySelectorAll<HTMLElement>('[data-attention-receipt="true"]').forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [active, attentionAvailable, attentionRoutes, attentionScope, laneTurns.length, selectedLane]);
+  }, [active, documentVisible, attentionAvailable, attentionRoutes, attentionScope, laneTurns.length, selectedLane]);
 
   return (
     <View className="mairon-chat">
@@ -1876,7 +1883,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
                   onNavigate={enterThreadReading}
                   attentionRoute={validLaneRevision(revision) ? revision : undefined}
                   attentionScope={attentionScope}
-                  attentionActive={active && document.visibilityState === "visible" && threadVerified &&
+                  attentionActive={active && documentVisible && threadVerified &&
                     selectedLane === THREAD_LANE && !savedOpen && !threadStale && threadRecovery === "none"}
                   onVisibleReplies={markVisibleAttentionReplies}
                 />
