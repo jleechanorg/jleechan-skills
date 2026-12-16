@@ -48,6 +48,7 @@ export type ReplyQuote = ChatReplyTarget & {
 export type LaneDraft = {
   text: string;
   replyTo?: ReplyQuote | null;
+  sendingTurnId?: string;
 };
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";
@@ -58,33 +59,38 @@ export type ComposerState = {
   quotes: Record<string, ReplyQuote | null>;
 };
 
-export function loadComposer(): ComposerState {
+export function loadComposer(turns: Record<string, ChatTurn[]>): ComposerState {
   try {
     const value: unknown = JSON.parse(
       localStorage.getItem(COMPOSER_KEY) ?? "{}",
     );
     if (!value || typeof value !== "object") return { drafts: {}, quotes: {} };
     const candidate = value as Partial<ComposerState>;
-    return {
-      drafts:
-        candidate.drafts && typeof candidate.drafts === "object"
-          ? candidate.drafts
-          : {},
-      quotes:
-        candidate.quotes && typeof candidate.quotes === "object"
-          ? candidate.quotes
-          : {},
-    };
+    const drafts = candidate.drafts && typeof candidate.drafts === "object"
+      ? { ...candidate.drafts } : {};
+    const quotes = candidate.quotes && typeof candidate.quotes === "object"
+      ? { ...candidate.quotes } : {};
+    for (const [lane, draft] of Object.entries(drafts)) {
+      if (!draft?.sendingTurnId) continue;
+      // A same-lane durable turn owns this exact draft even if clearing the
+      // composer was interrupted. An unmatched marker never consumes a draft.
+      if (Array.isArray(turns[lane]) && turns[lane].some(turn => turn.id === draft.sendingTurnId)) {
+        delete drafts[lane];
+        delete quotes[lane];
+      }
+    }
+    return { drafts, quotes };
   } catch {
     return { drafts: {}, quotes: {} };
   }
 }
 
-export function saveComposer(value: ComposerState): void {
+export function saveComposer(value: ComposerState): boolean {
   try {
     localStorage.setItem(COMPOSER_KEY, JSON.stringify(value));
+    return true;
   } catch {
-    // Keep typing responsive if local storage is full or disabled.
+    return false;
   }
 }
 const STATES: Record<TurnState, number> = {
