@@ -944,7 +944,8 @@ private struct ConversationWorkspace: View {
     }
 
     private var buildInfo: some View {
-        NavigationStack {
+        let lastInstalled = InstallConfirmation.load().map { InstallConfirmation.localDisplay($0) }
+        return NavigationStack {
             Form {
                 Section("This app") {
                     buildInfoRow("Version", value: bundleValue("CFBundleShortVersionString"), id: "build-info-version")
@@ -952,9 +953,9 @@ private struct ConversationWorkspace: View {
                     buildInfoRow("Build date", value: "Not recorded", id: "build-info-build-date")
                 }
                 Section {
-                    buildInfoRow("Last installed", value: "Unavailable", id: "build-info-last-installed")
+                    buildInfoRow("Last installed", value: lastInstalled ?? "Unavailable", id: "build-info-last-installed")
                 } footer: {
-                    Text("The install date isn't available inside Mairon. It isn't the build date or the first time you opened the app.")
+                    Text("Shows when the direct installer confirmed success, in local time. It isn't an iOS timestamp or the build date.")
                 }
             }
             .navigationTitle("Build Info")
