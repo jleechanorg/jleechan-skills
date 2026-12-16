@@ -1646,6 +1646,13 @@ struct LaneThreads: View {
                 if turn.state != "replied" {
                     startPolling(id: item.id, laneID: item.laneID, client: client, origin: expectedOrigin)
                 }
+            } catch InstinctClientError.confirmedSendRefusal(let status) {
+                let note = status == 409
+                    ? "Nothing was sent. Review the destination before trying again."
+                    : (item.inReplyTo == nil
+                        ? "Nothing was sent. This assistant can’t accept that attachment."
+                        : "Nothing was sent. This recipient can’t accept that reply.")
+                markForegroundFailure(item, origin: expectedOrigin, note: note)
             } catch InstinctClientError.server(409) {
                 guard origin == expectedOrigin else { return }
                 update(item.id, laneID: item.laneID) {
