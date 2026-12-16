@@ -153,6 +153,8 @@ final class ConversationUITests: XCTestCase {
     private func attentionFixture(coldTap: Bool = false, denied: Bool = false,
                                   thread: String? = nil, delayed: Bool = false,
                                   immediatePresentation: Bool = false,
+                                  alertsEnabled: Bool = false,
+                                  freshDecision: Bool = false,
                                   laneReply: Bool = true, state: String = "empty",
                                   tapID: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
@@ -165,6 +167,8 @@ final class ConversationUITests: XCTestCase {
         app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = attentionFixtureSession
         if denied { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DENIED"] = "1" }
         if immediatePresentation { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_IMMEDIATE_PRESENT"] = "1" }
+        if alertsEnabled { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_ALERTS"] = "1" }
+        if freshDecision { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_DECISION"] = "1" }
         if let thread { app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = thread }
         if delayed { app.launchEnvironment["MAIRON_UI_FIXTURE_ATTENTION_DELAYED"] = "1" }
         if coldTap {
@@ -214,6 +218,19 @@ final class ConversationUITests: XCTestCase {
                                                   object: result)
         XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 8), .completed,
                        "the fake platform invokes the same foreground policy from inside schedule()")
+        XCTAssertEqual(app.alerts.count, 0, "the fixture must never call the OS notification center")
+    }
+
+    func testForegroundDecisionCallbackSeesCurrentTargetBeforeSchedule() {
+        let app = attentionFixture(immediatePresentation: true, alertsEnabled: true, freshDecision: true,
+                                   laneReply: false, state: "populated")
+        openTab(app, "Queue")
+        let result = app.staticTexts["attention-fixture-presentation-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 12))
+        let presented = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "presented"),
+                                                  object: result)
+        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 8), .completed,
+                       "the fake platform must see the exact current decision before scheduling")
         XCTAssertEqual(app.alerts.count, 0, "the fixture must never call the OS notification center")
     }
 

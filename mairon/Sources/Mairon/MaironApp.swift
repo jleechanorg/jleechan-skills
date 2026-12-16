@@ -319,6 +319,14 @@ private struct ConversationWorkspace: View {
                     .badge(attention.summary?.badge ?? 0)
                 NavigationStack {
                     List {
+                        #if MAIRON_UI_TEST_FIXTURES
+                        if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_IMMEDIATE_PRESENT"] == "1" {
+                            Section("Local notification presentation fixture · no OS calls") {
+                                Text(attention.fixturePresentationResult)
+                                    .accessibilityIdentifier("attention-fixture-presentation-result")
+                            }
+                        }
+                        #endif
                         Section {
                             HStack(spacing: 16) {
                                 metric(confirmedWorkCount(active.count), "Running", "waveform.path.ecg")
@@ -367,12 +375,6 @@ private struct ConversationWorkspace: View {
                                     LaneThreads.releaseAttentionFixtureReply()
                                 }
                                 .accessibilityIdentifier("attention-fixture-release")
-                            }
-                        }
-                        if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_IMMEDIATE_PRESENT"] == "1" {
-                            Section("Local notification presentation fixture · no OS calls") {
-                                Text(attention.fixturePresentationResult)
-                                    .accessibilityIdentifier("attention-fixture-presentation-result")
                             }
                         }
                         #endif
@@ -474,6 +476,11 @@ private struct ConversationWorkspace: View {
                     if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION"] == "1" {
                         let binding = UUID(uuidString: ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_BINDING"]
                                            ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+                        if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_ATTENTION_FRESH_DECISION"] == "1",
+                           let binding {
+                            await attention.activate(binding: binding)
+                            _ = await attention.reconcile(binding: binding, decisions: [])
+                        }
                         await updateAttentionDecisions(binding: binding)
                     }
                     startedWork = true
@@ -952,18 +959,34 @@ private struct ConversationWorkspace: View {
             AttentionTapDestination.queue(workflow: $0.workflow, repository: $0.repository,
                                           number: $0.number, head: $0.head)
         })
+        let snapshotIdentities = Set(current.map {
+            AttentionDecisionIdentity(workflow: $0.workflow, repository: $0.repository,
+                                      number: $0.number, head: $0.head)
+        })
         let candidates = current.map { card in
             let item = AttentionAlertItem.decision(.init(workflow: card.workflow, repository: card.repository,
                                                          number: card.number, head: card.head))
             return AttentionAlertCandidate(id: AttentionApplicationState.stableAlertID(binding: binding, item: item),
                                            route: "queue", item: item)
         }
+        await attention.updateDecisionTargets(targets, binding: binding)
+        guard await attention.isActive(binding: binding), reviewSnapshotState == .loaded,
+              reviewsFresh, currentDecisionIdentities == snapshotIdentities else { return }
         let persisted = await attention.reconcile(binding: binding, decisions: decisions, candidates: candidates)
         guard persisted else {
-            await attention.failDecisionTargets(binding: binding)
+            if await attention.isActive(binding: binding), reviewSnapshotState == .loaded,
+               reviewsFresh, currentDecisionIdentities == snapshotIdentities {
+                await attention.failDecisionTargets(binding: binding)
+            }
             return
         }
-        await attention.updateDecisionTargets(targets, binding: binding)
+    }
+
+    private var currentDecisionIdentities: Set<AttentionDecisionIdentity> {
+        Set(cards.filter { $0.needsDecision && $0.decisions && $0.decision == nil }.map {
+            AttentionDecisionIdentity(workflow: $0.workflow, repository: $0.repository,
+                                      number: $0.number, head: $0.head)
+        })
     }
 
     private func reviewDetail(_ card: LiveCard) -> some View {
