@@ -794,6 +794,9 @@ final class ConversationUITests: XCTestCase {
         }
         XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
                       "reached visible fixture stage, got \(step.label)")
+        XCTAssertTrue(app.staticTexts["thread-item-fx-relay-failed"].waitForExistence(timeout: 5)
+                      || app.descendants(matching: .any)["thread-item-fx-relay-failed"].waitForExistence(timeout: 2),
+                      "relay failed fixture row is visible")
         XCTAssertTrue(app.staticTexts["Not delivered"].waitForExistence(timeout: 5),
                       "a failed turn must say it was not delivered")
         step.tap()
@@ -828,6 +831,8 @@ final class ConversationUITests: XCTestCase {
         }
         XCTAssertTrue(step.label.hasPrefix("Fixture stage 2 · sends 1"),
                       "reached visible fixture stage, got \(step.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["thread-item-fx-relay-aged"].waitForExistence(timeout: 5),
+                      "relay aged fixture row is visible")
         let aged = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no reply yet"))
         XCTAssertTrue(aged.firstMatch.waitForExistence(timeout: 5),
                       "an old pending turn shows its age instead of implying delivery")

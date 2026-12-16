@@ -364,11 +364,25 @@ struct LaneThreads: View {
         case 1:
             applyThread(ThreadPage(items: [], nextAfter: "v3:1:0000000000000000", stale: true, epoch: "first"), kind: .newest)
         case 2:
-            let failedFixture = Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true
             let blank = ThreadItem(guid: canonical.guid, ts: 2, fromMe: true,
                                    text: mixed ? outgoingFixtureText : nil, origin: "mairon",
-                                   turn: ThreadTurnRef(id: raw, state: failedFixture ? "failed" : "pending"))
-            applyThread(ThreadPage(items: [blank], epoch: "first"), kind: .after)
+                                   turn: ThreadTurnRef(id: raw, state: "pending"))
+            var fixtureRows = [blank]
+            // Relay-row variants need their own turn id: a row whose turn matches
+            // the local composer row is deduped in favor of that local row.
+            if Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true {
+                fixtureRows.append(ThreadItem(guid: "fx-relay-failed", ts: 2, fromMe: true,
+                                              text: "Disposable relay failed fixture", origin: "mairon",
+                                              turn: ThreadTurnRef(id: UUID().uuidString, state: "failed")))
+            }
+            if Self.outgoingRegressionRun?.hasSuffix("-ledger-age-mixed") == true {
+                fixtureRows.append(ThreadItem(guid: "fx-relay-aged",
+                                              ts: Int(Date().timeIntervalSince1970 * 1000) - 7_200_000,
+                                              fromMe: true, text: "Disposable relay aged fixture",
+                                              origin: "mairon",
+                                              turn: ThreadTurnRef(id: UUID().uuidString, state: "pending")))
+            }
+            applyThread(ThreadPage(items: fixtureRows, epoch: "first"), kind: .after)
         case 3 where Self.outgoingRegressionRun?.contains("-ledger-") == true:
             let state = Self.outgoingRegressionRun?.hasSuffix("-ledger-uncertain-mixed") == true ? "uncertain"
                 : Self.outgoingRegressionRun?.hasSuffix("-ledger-failed-mixed") == true ? "failed" : "pending"
