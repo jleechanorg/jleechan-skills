@@ -338,10 +338,10 @@ export default function Chat({ icon }: { icon: string }) {
     loadTurns(),
   );
   const [drafts, setDrafts] = useState<Record<string, LaneDraft>>(
-    () => loadComposer().drafts,
+    () => loadComposer(turns).drafts,
   );
   const [quotes, setQuotes] = useState<Record<string, ReplyQuote | null>>(
-    () => loadComposer().quotes,
+    () => loadComposer(turns).quotes,
   );
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
@@ -350,6 +350,7 @@ export default function Chat({ icon }: { icon: string }) {
   const [loadingLanes, setLoadingLanes] = useState(true);
   const [laneError, setLaneError] = useState("");
   const [sendError, setSendError] = useState("");
+  const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
   const [threadSupported, setThreadSupported] = useState(true);
@@ -482,7 +483,7 @@ export default function Chat({ icon }: { icon: string }) {
     saveTurns(turns);
   }, [turns]);
   useEffect(() => {
-    saveComposer({ drafts, quotes });
+    setComposerSaveFailed(!saveComposer({ drafts, quotes }));
   }, [drafts, quotes]);
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
@@ -935,6 +936,16 @@ export default function Chat({ icon }: { icon: string }) {
       replyRevision: quote?.revision,
       replyText: quote?.text,
     };
+    // Mark the persisted draft before recording its turn or contacting the
+    // relay. On reload only the matching durable turn consumes this draft.
+    if (!saveComposer({
+      drafts: { ...drafts, [lane.id]: { ...drafts[lane.id], text, sendingTurnId: turn.id } },
+      quotes,
+    })) {
+      setComposerSaveFailed(true);
+      setSendError("Couldn’t save the draft. Nothing was sent.");
+      return;
+    }
     if (hasUpload) queuedFiles.current.set(turn.id, laneUploads.map((item) => item.file));
     const queued = {
       ...turnsRef.current,
@@ -1379,6 +1390,11 @@ export default function Chat({ icon }: { icon: string }) {
         </ScrollView>
       </View>
       <View className="chat-composer">
+        {composerSaveFailed && (
+          <Text className="chat-composer__notice" role="status">
+            Draft could not be saved on this device. Copy your text before reloading.
+          </Text>
+        )}
         {quote && (
           <View className="chat-quote">
             <View className="chat-quote__bar" />
