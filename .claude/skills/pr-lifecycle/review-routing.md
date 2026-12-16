@@ -100,7 +100,7 @@ The small deterministic row and qualifying one-vote UI rows use the direct stati
 
 Initial gate applicability follows the rules above. For a later delta, read the full change and identify which claims, contracts, assertions or drivers it can invalidate before choosing full re-review or focused reaffirmation. Use `../4layer/SKILL.md` (`/4layer`), `../testing-layers/SKILL.md` and the repository testing-layers overlay to select the lowest sufficient layer. Evidence classification (`/es`) does not by itself require a paid model call or browser run.
 
-**Name and fix the entire failure class in PR scope.** The driver owns this from the first confirmed defect, including during self-review. Before submitting or resubmitting, use the existing PR record to answer these questions.
+**Name and fix the entire failure class in PR scope.** The driver applies this procedure to every confirmed in-scope defect, including nonblocking defects and those found during self-review. Severity determines whether a finding holds merge. Before submitting or resubmitting, use the existing PR record to answer these questions.
 
 1. **What pattern failed?** Give it a specific name, state the rule that should hold and explain how it was violated. Group current and prior findings by that mechanism. Compare the intervening diff to distinguish a regression from a newly exposed defect.
 2. **Where else can it happen?** Derive scope from the PR goal, full diff and affected behavior. Trace every relevant caller and implementation, including unchanged dependencies on those paths, alternate inputs, early returns, errors and recovery. List the paths examined and why each is affected or unaffected. A search for identical text cannot establish coverage.
@@ -109,7 +109,7 @@ Initial gate applicability follows the rules above. For a later delta, read the 
 
 For example, name the class **incomplete cache invalidation** when changing the export language returns an old download. The rule is that every change to a rendering input invalidates that export. Identify all rendering inputs and cache readers, fix every affected key and verify fresh and cached downloads, including unchanged-input hits. Testing language and one extra field leaves any other inputs unaccounted for.
 
-For a proof-only gap, repair delivery or recapture the affected claim under the SHA-binding rules. Keep the reviewer independent and the prescribed prompt, severity rules, quorum and budgets unchanged. Nonblocking findings remain nonblocking. This procedure adds no artifact, approval or round cap for other drivers. Continue authorized repairs and checks when dispatch limits are exhausted.
+For a proof-only gap, repair delivery or recapture the affected claim under the SHA-binding rules. Keep the reviewer independent and the prescribed prompt, severity rules, quorum and budgets unchanged. This procedure adds no artifact, approval or round cap for other drivers. Continue authorized repairs and checks when dispatch limits are exhausted.
 
 | Actual change or claim | Proof and review depth |
 |---|---|
