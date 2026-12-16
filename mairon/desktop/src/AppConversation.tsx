@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {chat} from "./api";
 import {appRows, collectAppHistory, AppHistoryChanged} from "./appHistory";
-import type {AppEntry, AppSide} from "./appHistory";
+import type {AppEntry, AppHistorySnapshot, AppSide} from "./appHistory";
 
 type Reply = {id: string; side: AppSide};
 type ReplyMenu = Reply & {x: number; y: number; target: HTMLParagraphElement};
@@ -37,6 +37,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   const excerpt = reply?.side === "reply_id" ? target?.answer : target?.text;
   const activeRef = useRef(active && connected); activeRef.current = active && connected;
   const operation = useRef(false), alive = useRef(true), scanning = useRef<AbortController | null>(null);
+  const historySnapshot = useRef<AppHistorySnapshot | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const inMemorySubmission = useRef<{id: string; text: string} | null>(null);
   const generation = useRef(0);
@@ -55,11 +56,15 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const snapshot = await collectAppHistory(revision, (cursor) => chat({op: "app_history", ...scope,
-            ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current);
-          if (check() && fence === generation.current) { setEntries(snapshot); setPhase("ready"); }
+            ...(cursor ? {cursor} : {})}, controller.signal), () => check() && fence === generation.current,
+            historySnapshot.current);
+          if (check() && fence === generation.current) {
+            historySnapshot.current = snapshot; setEntries(snapshot.entries); setPhase("ready");
+          }
           return;
         } catch (error) {
           if (!check() || fence !== generation.current) return;
+          historySnapshot.current = null;
           setEntries([]);
           if (attempt === 0 && ((error as Failure).status === 409 || error instanceof AppHistoryChanged)) continue;
           setPhase("offline"); return;
@@ -92,11 +97,11 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
   }, [invalidate]);
   useEffect(() => {
     if (!active || !connected) {
-      invalidate(); setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
+      invalidate(); historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase(active ? "offline" : "loading"); return;
     }
     void refresh(); void reconcile();
     const resume = () => { if (!document.hidden) { void refresh(); void reconcile(); } };
-    const offline = () => { invalidate(); setEntries([]); setPhase("offline"); };
+    const offline = () => { invalidate(); historySnapshot.current = null; setEntries([]); setPhase("offline"); };
     window.addEventListener("online", resume); window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -178,7 +183,7 @@ export function AppConversation({revision, active, connected, refreshKey, reconn
     if (!connected || operation.current || !id || phase !== "ready") return;
     operation.current = true; setBusy(true); invalidate();
     const fence = generation.current;
-    setConfirm(null); setEntries([]); setPhase("loading");
+    historySnapshot.current = null; setConfirm(null); setEntries([]); setPhase("loading");
     if (reply?.id === id) { setReply(null); setBlocked(true); }
     try {
       const result = await chat<Receipt>({op:"app_remove", ...scope, id});

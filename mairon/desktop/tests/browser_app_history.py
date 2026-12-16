@@ -58,6 +58,10 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         contexts = [await browser.new_context(service_workers="block", viewport={"width": 860, "height": 850}),
                     await browser.new_context(service_workers="block", viewport={"width": 380, "height": 850})]
         first, second = [await context.new_page() for context in contexts]
+        history_reads = []
+        second.on("request", lambda request: history_reads.append(request.post_data_json.get("cursor"))
+                  if request.url.endswith("/v1/chat") and request.method == "POST" and
+                  (request.post_data_json or {}).get("op") == "app_history" else None)
         for page in (first, second):
             page.set_default_timeout(18000)
             await page.goto(url)
@@ -94,9 +98,20 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await send(first, "Synthetic child remains")
         db.msg("MAIRON " + parent_id + "\nSynthetic pasted header", me=True, chat=db.fixture_chat,
                guid="unrelated-pasted-guid")
+        ledger = Store(state).snapshot()
+        revision = ledger["instinct:" + parent_id]["reply_revision"]
+        for n in range(100):
+            ident = str(uuid.UUID(int=n + 1))
+            text = ("Bulk final entry: " if n == 99 else f"Bulk entry {n:03d}: ") + ("🦋" * 11000) + '\"'
+            ledger["instinct:" + ident] = {"id": ident, "lane": "instinct", "reply_revision": revision,
+                "app_history": True, "text": text, "state": "pending", "timeline": {"accepted": 2_000_000_000 + n}}
+        Store(state).write(ledger)
         await open_history(second)
         nested = second.get_by_test_id("app-history-turn").filter(has_text="Synthetic child remains")
         await nested.wait_for()
+        await second.get_by_test_id("app-history-turn").filter(has_text="Bulk final entry").wait_for()
+        initial_pages = len(history_reads)
+        assert initial_pages > 1, initial_pages
         assert await nested.get_attribute("data-depth") == "1"
         assert await nested.get_by_text("Reply to your message", exact=True).count() == 1
         assert len(runner.sent) == 2
@@ -107,6 +122,10 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await second.get_by_role("button", name="Reply to your message: Synthetic parent to remove", exact=True).click()
         await second.get_by_role("textbox", name="Write in Mairon").fill("Independent draft to keep")
         assert await second.locator(".app-history__target").get_by_text("Synthetic parent to remove", exact=True).count() == 1
+        reads_before_same = len(history_reads)
+        await refresh(second)
+        await asyncio.sleep(0.3)
+        assert len(history_reads) - reads_before_same == 1, history_reads[reads_before_same:]
         async def unavailable_lanes(route):
             args = route.request.post_data_json or {}
             if args.get("op") == "lanes":
@@ -114,6 +133,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
             else:
                 await route.continue_()
         await second.route("**/v1/chat", unavailable_lanes)
+        reads_before_loss = len(history_reads)
         assert await second.evaluate("navigator.onLine")
         await second.get_by_text("Needs a connection to show saved Mairon history.", exact=True).wait_for(timeout=25000)
         assert await second.get_by_test_id("app-history-turn").count() == 0
@@ -122,6 +142,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await second.unroute("**/v1/chat", unavailable_lanes)
         await nested.wait_for(timeout=26000)
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
+        assert len(history_reads) - reads_before_loss > 1, history_reads[reads_before_loss:]
 
         async def offline_lane(route):
             args = route.request.post_data_json or {}
@@ -135,6 +156,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
             else:
                 await route.continue_()
         await second.route("**/v1/chat", offline_lane)
+        reads_before_offline_lane = len(history_reads)
         await second.get_by_text("Needs a connection to show saved Mairon history.", exact=True).wait_for(timeout=25000)
         assert await second.get_by_test_id("app-history-turn").count() == 0
         assert await second.get_by_role("button", name="Send in Mairon").is_disabled()
@@ -142,8 +164,10 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         await second.unroute("**/v1/chat", offline_lane)
         await nested.wait_for(timeout=26000)
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
+        assert len(history_reads) - reads_before_offline_lane > 1, history_reads[reads_before_offline_lane:]
         print("Automatic poll: 503 relay loss and 200/offline lane both clear history, preserve draft and recover.", flush=True)
 
+        reads_before_change = len(history_reads)
         await first.get_by_role("button", name="Remove message: Synthetic parent to remove", exact=True).click()
         dialog = first.get_by_role("alertdialog", name="Remove from Mairon?")
         await dialog.get_by_role("button", name="Cancel", exact=True).click()
@@ -159,6 +183,7 @@ async def exercise(url, state, runner, evidence, db, host=None, port=None):
         assert await second.get_by_role("textbox", name="Write in Mairon").input_value() == "Independent draft to keep"
         assert await second.get_by_role("button", name="Send in Mairon").is_disabled()
         assert await second.get_by_text("Synthetic parent to remove", exact=False).count() == 0
+        assert len(history_reads) - reads_before_change > 1, history_reads[reads_before_change:]
         assert await nested.get_attribute("data-depth") == "1"
         if evidence: await second.screenshot(path=str(evidence / "saved-after.png"))
         if host: await observe_other_host(host, port, "after", evidence)

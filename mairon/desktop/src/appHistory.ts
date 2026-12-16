@@ -9,6 +9,7 @@ export type AppEntry = {
   answer?: string | null;
 };
 export type HistoryRow = {entry: AppEntry; depth: number; unavailableParent: boolean};
+export type AppHistorySnapshot = {revision: string; snapshot: string; entries: AppEntry[]};
 export class AppHistoryChanged extends Error {}
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const entryOrder = (a: AppEntry, b: AppEntry) => a.accepted_at - b.accepted_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -28,7 +29,8 @@ function parseEntry(raw: unknown): AppEntry {
 }
 
 export async function collectAppHistory(revision: string, fetchPage: (cursor?: string) => Promise<unknown>,
-                                        current: () => boolean): Promise<AppEntry[]> {
+                                        current: () => boolean,
+                                        previous?: AppHistorySnapshot | null): Promise<AppHistorySnapshot> {
   const entries: AppEntry[] = [], seen = new Set<string>(), cursors = new Set<string>();
   let cursor: string | undefined, snapshot: string | undefined;
   do {
@@ -42,19 +44,24 @@ export async function collectAppHistory(revision: string, fetchPage: (cursor?: s
         !(body.next === null || typeof body.next === "string" && body.next.length > 0 && body.next.length <= 256)) {
       throw new Error("Invalid saved conversation");
     }
-    snapshot = body.snapshot;
-    for (const rawEntry of body.entries) {
-      const entry = parseEntry(rawEntry);
+    const pageEntries = body.entries.map(parseEntry);
+    for (const entry of pageEntries) {
       if (seen.has(entry.id)) throw new Error("Duplicate saved message");
-      seen.add(entry.id); entries.push(entry);
+      seen.add(entry.id);
     }
+    if (cursor === undefined && previous?.revision === revision && previous.snapshot === body.snapshot) {
+      if (body.next !== null && !pageEntries.length) throw new Error("Invalid saved conversation cursor");
+      return previous;
+    }
+    snapshot = body.snapshot;
+    entries.push(...pageEntries);
     cursor = body.next ?? undefined;
     if (cursor) {
       if (cursors.has(cursor) || !body.entries.length) throw new Error("Invalid saved conversation cursor");
       cursors.add(cursor);
     }
   } while (cursor);
-  return entries;
+  return {revision, snapshot: snapshot!, entries};
 }
 
 export function appRows(entries: AppEntry[]): HistoryRow[] {
