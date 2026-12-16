@@ -400,6 +400,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
   const [appRefresh, setAppRefresh] = useState(0);
   const [relayReachable, setRelayReachable] = useState(false);
   const laneRead = useRef(0);
+  const threadSupportRetryPending = useRef(false);
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
@@ -1162,8 +1163,24 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
       unseenThreadItemsRef.current = 0;
       setUnseenThreadItems(0);
       setThreadAnnouncement("Showing the latest messages.");
-    } catch {
-      if (!request.signal.aborted && intent === threadIntentRef.current) setLatestError(true);
+    } catch (error) {
+      if (!request.signal.aborted && intent === threadIntentRef.current) {
+        const failure = error as { status?: number; body?: { error?: string } };
+        if (failure.status === 400 && failure.body?.error === "invalid operation") {
+          const hasVerifiedMatchingWindow = threadRef.current.scope === threadScope &&
+            typeof threadRef.current.after === "string" && threadRef.current.after.length > 0;
+          if (!hasVerifiedMatchingWindow) {
+            setThreadSupported(false);
+            setThreadVerified(false);
+            setThreadStale(false);
+            setLatestError(false);
+            setThreadRecoveryState("none");
+            recoveryEpochRef.current = null;
+            return;
+          }
+        }
+        setLatestError(true);
+      }
     } finally {
       if (jumpRequestRef.current === request) jumpRequestRef.current = null;
       if (jumpLockRef.current === lock) jumpLockRef.current = null;
@@ -1191,15 +1208,19 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
 
   const refreshLanes = useCallback(async (retryThreadSupport = false) => {
     const read = ++laneRead.current;
+    if (retryThreadSupport) threadSupportRetryPending.current = true;
     try {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      if (threadSupportRetryPending.current) {
+        threadSupportRetryPending.current = false;
+        setThreadSupported(true);
+      }
       lanesRef.current = result.lanes;
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
-      if (retryThreadSupport) setThreadSupported(true);
       if (!document.hidden) setAppRefresh((value) => value + 1);
     } catch {
       if (read !== laneRead.current) return;
@@ -1829,7 +1850,7 @@ export default function Chat({ icon, active = true, attentionRoute = "", onAtten
             <Text>{laneError}</Text>
             <Pressable
               className="chat-banner__action"
-              onPress={() => void refreshLanes()}
+              onPress={() => void refreshLanes(selectedLane === THREAD_LANE)}
             >
               <Text>Retry</Text>
             </Pressable>
