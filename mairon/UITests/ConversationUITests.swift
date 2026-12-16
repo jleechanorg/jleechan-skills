@@ -931,10 +931,13 @@ extension ConversationUITests {
 
     func testIPhoneKeyboardDismissesOnlyAfterSuccessfulChatSend() {
         for accepted in [true, false] {
-            let app = fixtureApp("populated", lanes: true, extraEnv: [
-                "MAIRON_UI_KEYBOARD_OUTCOME": accepted ? "accepted" : "not-sent",
-                "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString
-            ])
+            let app = XCUIApplication()
+            app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+            app.launchEnvironment["MAIRON_UI_KEYBOARD_OUTCOME"] = accepted ? "accepted" : "not-sent"
+            app.launchEnvironment["MAIRON_UI_FIXTURE_SESSION"] = UUID().uuidString
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
             openTab(app, "Chat")
             let input = app.descendants(matching: .any)["lane-composer"].firstMatch
             let message = accepted ? "Synthetic successful keyboard send" : "Synthetic unsent draft"
