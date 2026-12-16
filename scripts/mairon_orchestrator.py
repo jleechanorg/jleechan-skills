@@ -934,6 +934,9 @@ class TaskRunner:
         os.chmod(self.directory, 0o700)
         self.lock = threading.RLock()
         self.queue = queue.Queue()
+        self.queued = set()
+        self.active = set()
+        self.pending_recovery = {}
         for path in self.directory.glob("*.json"):
             record = self._load(path.stem)
             if record and record["state"] in ("accepted", "running"):
@@ -1000,13 +1003,34 @@ class TaskRunner:
             raise ValueError("task is invalid")
         identity = {"acceptance": acceptance, "verify": verify, "max_attempts": attempts}
         with self.lock:
+            pending = self._persist_pending_recovery(identifier)
+            if pending is not None and identifier in self.pending_recovery:
+                if pending["spec"] != identity:
+                    raise ValueError("id already belongs to a different task")
+                return self.view(pending)
             record = self._load(identifier)
             if record:
                 if record["spec"] != identity:
                     raise ValueError("id already belongs to a different task")
+                if identifier in self.queued or identifier in self.active:
+                    return self.view(record)
+                if record["state"] in ("accepted", "running"):
+                    try:
+                        self._event(
+                            record, "interrupted", "interrupted",
+                            note="task is no longer queued or active",
+                        )
+                    except Exception as exc:
+                        pending = self._remember_interrupted(
+                            record, "failure status could not be saved"
+                        )
+                        logging.getLogger(__name__).error(
+                            "Task %s remains interrupted; could not persist recovery status (%s)",
+                            identifier, type(exc).__name__,
+                        )
+                        return self.view(pending)
                 if record["state"] == "interrupted":
-                    task_lock = self._claim_task_lock(identifier)
-                    if task_lock is None:
+                    if not self._lock_available(identifier):
                         try:
                             self._event(
                                 record, "resume_deferred",
@@ -1021,63 +1045,136 @@ class TaskRunner:
                                     identifier, type(exc).__name__,
                                 )
                                 return self.view(durable)
-                            raise LaneUnavailable("task status is unavailable") from exc
-                    try:
-                        self._event(
-                            record, "resumed", "accepted", attempts_done=record["attempts"]
-                        )
-                        self.queue.put((identifier, task_lock))
-                    except Exception as exc:
-                        os.close(task_lock)
-                        raise LaneUnavailable("task could not be queued") from exc
+                            pending = self._remember_interrupted(
+                                record, "resume deferral could not be saved"
+                            )
+                            return self.view(pending)
+                    return self._enqueue_record(
+                        record, "resumed", attempts_done=record["attempts"]
+                    )
                 return self.view(record)
             if self.owner.ledger.unavailable(lane):
                 raise LaneUnavailable(
                     "configured Codex lane is unavailable; operator recheck required"
                 )
-            task_lock = self._claim_task_lock(identifier)
-            if task_lock is None:
+            if not self._lock_available(identifier):
                 raise LaneUnavailable("task lock is already held")
             record = {
                 "id": identifier, "lane": lane, "spec": identity, "state": "accepted",
                 "attempts": 0, "max_attempts": attempts, "result": None,
                 "thread": None, "events": [],
             }
-            try:
-                self._event(record, "accepted", verify=verify)
-                self.queue.put((identifier, task_lock))
-            except Exception as exc:
-                os.close(task_lock)
-                raise LaneUnavailable("task state could not be saved") from exc
-            return self.view(record)
+            return self._enqueue_record(record, "accepted", verify=verify)
+
+    def _enqueue_record(self, record, event, **fields):
+        identifier = record["id"]
+        try:
+            self.queue.put(identifier)
+        except Exception as exc:
+            raise LaneUnavailable("task queue is unavailable") from exc
+        self.queued.add(identifier)
+        try:
+            if event == "accepted":
+                self._event(record, event, verify=fields["verify"])
+            else:
+                self._event(record, event, "accepted", **fields)
+        except Exception as exc:
+            self.queued.discard(identifier)
+            durable = self._load(identifier)
+            if durable is not None and durable["state"] == "accepted":
+                self.queued.add(identifier)
+                return self.view(durable)
+            raise LaneUnavailable("task state could not be saved") from exc
+        return self.view(record)
+
+    def _remember_interrupted(self, record, note):
+        with self.lock:
+            pending = dict(record)
+            pending["events"] = list(record.get("events", []))
+            pending["state"] = "interrupted"
+            pending["result"] = None
+            pending["events"].append(
+                {
+                    "seq": len(pending["events"]) + 1,
+                    "ts": self.owner.clock(),
+                    "type": "interrupted",
+                    "note": note,
+                }
+            )
+            self.pending_recovery[pending["id"]] = pending
+            return pending
+
+    def _persist_pending_recovery(self, identifier):
+        pending = self.pending_recovery.get(identifier)
+        if pending is None:
+            return None
+        try:
+            self._save(pending)
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "Task %s remains interrupted; could not persist recovery status (%s)",
+                identifier, type(exc).__name__,
+            )
+            return pending
+        self.pending_recovery.pop(identifier, None)
+        return pending
 
     def status(self, identifier, since=0):
-        record = self._load(identifier)
-        return self.view(record, since) if record else None
+        with self.lock:
+            pending = self._persist_pending_recovery(identifier)
+            if identifier in self.pending_recovery:
+                return self.view(pending, since)
+            record = self._load(identifier)
+            return self.view(record, since) if record else None
 
     def _work(self):
         while True:
-            identifier, task_lock = self.queue.get()
+            identifier = self.queue.get()
+            with self.lock:
+                self.queued.discard(identifier)
+                started = self._load(identifier)
+                if not started or started["state"] != "accepted":
+                    continue
+                self.active.add(identifier)
             try:
-                self._run(identifier, task_lock)
+                self._run(identifier)
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
                 try:
                     record = self._load(identifier)
                     if record and record["state"] in ("accepted", "running"):
+                        failure_snapshot = dict(record)
+                        failure_snapshot["events"] = list(record.get("events", []))
                         record["result"] = {"passed": False, "error": type(exc).__name__}
-                        self._event(record, "failed", "failed", error=type(exc).__name__)
+                        try:
+                            self._event(record, "failed", "failed", error=type(exc).__name__)
+                        except Exception as persist_exc:  # noqa: BLE001
+                            durable = self._load(identifier) or failure_snapshot
+                            self._remember_interrupted(
+                                durable, "task failed but terminal status could not be saved"
+                            )
+                            logging.getLogger(__name__).error(
+                                "Task %s failed (%s); could not persist failure status (%s)",
+                                identifier, type(exc).__name__, type(persist_exc).__name__,
+                            )
                     elif record is None:
+                        self._remember_interrupted(
+                            started, "task failed and its status record is unavailable"
+                        )
                         logging.getLogger(__name__).error(
                             "Task %s failed (%s); task record is unavailable",
                             identifier, type(exc).__name__,
                         )
                 except Exception as persist_exc:  # noqa: BLE001 - preserve the worker
+                    self._remember_interrupted(
+                        started, "task failed but failure status could not be saved"
+                    )
                     logging.getLogger(__name__).error(
                         "Task %s failed (%s); could not persist failure status (%s)",
                         identifier, type(exc).__name__, type(persist_exc).__name__,
                     )
             finally:
-                os.close(task_lock)
+                with self.lock:
+                    self.active.discard(identifier)
 
     def _claim_task_lock(self, identifier):
         lock_path = self.directory / (identifier + ".lock")
@@ -1087,7 +1184,10 @@ class TaskRunner:
         except OSError as exc:
             raise LaneUnavailable("task lock is unavailable") from exc
         try:
-            info = os.fstat(fd)
+            try:
+                info = os.fstat(fd)
+            except OSError as exc:
+                raise LaneUnavailable("task lock is unavailable") from exc
             if (
                 not stat.S_ISREG(info.st_mode)
                 or info.st_uid != os.getuid()
@@ -1106,6 +1206,13 @@ class TaskRunner:
         except BaseException:
             os.close(fd)
             raise
+
+    def _lock_available(self, identifier):
+        fd = self._claim_task_lock(identifier)
+        if fd is None:
+            return False
+        os.close(fd)
+        return True
 
     def _git(self, *args, cwd, pass_fds=()):
         return subprocess.run(
@@ -1127,11 +1234,33 @@ class TaskRunner:
             return None
         return path
 
-    def _run(self, identifier, task_lock):
+    def _run(self, identifier):
         record = self._load(identifier)
         if not record or record["state"] != "accepted":
             return
-        self._run_locked(identifier, record, task_lock)
+        task_lock = self._claim_task_lock(identifier)
+        if task_lock is None:
+            try:
+                self._event(
+                    record, "resume_deferred", "interrupted",
+                    note="previous task process is still active",
+                )
+            except Exception as exc:
+                durable = self._load(identifier)
+                if durable is None:
+                    durable = record
+                self._remember_interrupted(
+                    durable, "resume deferral could not be saved"
+                )
+                logging.getLogger(__name__).error(
+                    "Task %s remains interrupted; could not persist resume status (%s)",
+                    identifier, type(exc).__name__,
+                )
+            return
+        try:
+            self._run_locked(identifier, record, task_lock)
+        finally:
+            os.close(task_lock)
 
     def _run_locked(self, identifier, record, task_lock):
         owner, spec = self.owner, record["spec"]

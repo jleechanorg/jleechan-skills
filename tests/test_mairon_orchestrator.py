@@ -974,6 +974,12 @@ class AgentLoopTests(unittest.TestCase):
             self.spawn_child = False
             restarted = self.service()
             self.assertEqual(restarted.tasks.status(ID1)["state"], "interrupted")
+            restarted.tasks.submit(ID1, "linux", self.spec())
+            deferred = restarted.tasks.status(ID1)
+            self.assertEqual(deferred["state"], "interrupted")
+            self.assertEqual(deferred["events"][-1]["type"], "resume_deferred")
+            deferred_cursor = deferred["next"]
+            self.assertEqual(restarted.tasks.queue.qsize(), 0)
 
             save_event = restarted.tasks._event
             failed_deferral_save = False
@@ -1001,7 +1007,8 @@ class AgentLoopTests(unittest.TestCase):
             self.assertTrue(failed_deferral_save, value)
             self.assertNotIn("failed", [event["type"] for event in value["events"]])
             self.assertNotIn("resumed", [event["type"] for event in value["events"]])
-            self.assertEqual(value["events"][-1]["type"], "interrupted")
+            self.assertEqual(value["events"][-1]["type"], "resume_deferred")
+            self.assertEqual(value["next"], deferred_cursor)
         finally:
             if self.child_process is not None:
                 self.child_stop.touch()
@@ -1050,8 +1057,85 @@ class AgentLoopTests(unittest.TestCase):
                             service.tasks.submit(identifier, "linux", self.spec())
 
                 self.assertIsNone(service.tasks.status(identifier))
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and service.tasks.queue.qsize():
+                    time.sleep(0.02)
                 self.assertEqual(service.tasks.queue.qsize(), 0)
         self.assertEqual(self.turns, [])
+
+    def test_enqueue_failure_does_not_accept_fresh_or_resumed_task(self):
+        fresh = self.service()
+        with patch.object(fresh.tasks.queue, "put", side_effect=MemoryError("synthetic queue full")):
+            with self.assertRaises(AdapterError):
+                fresh.tasks.submit(ID1, "linux", self.spec())
+        self.assertIsNone(fresh.tasks.status(ID1))
+        self.assertEqual(fresh.tasks.queue.qsize(), 0)
+
+        self.die = True
+        original = self.service()
+        original.tasks.submit(ID2, "linux", self.spec())
+        original.tasks.worker.join(timeout=3)
+        self.assertFalse(original.tasks.worker.is_alive())
+        self.die = False
+        restarted = self.service()
+        self.assertEqual(restarted.tasks.status(ID2)["state"], "interrupted")
+        with patch.object(restarted.tasks.queue, "put", side_effect=MemoryError("synthetic queue full")):
+            with self.assertRaises(AdapterError):
+                restarted.tasks.submit(ID2, "linux", self.spec())
+        value = restarted.tasks.status(ID2)
+        self.assertEqual(value["state"], "interrupted")
+        self.assertNotIn("resumed", [event["type"] for event in value["events"]])
+        self.assertEqual(restarted.tasks.queue.qsize(), 0)
+        self.assertEqual(self.turns, [])
+
+    def test_task_lock_fstat_error_is_reported_as_adapter_error(self):
+        service = self.service()
+        with patch.object(
+            orchestrator_module.os, "fstat", side_effect=OSError(errno.EIO, "synthetic fstat failure")
+        ):
+            with self.assertRaises(AdapterError):
+                service.tasks.submit(ID1, "linux", self.spec())
+        self.assertIsNone(service.tasks.status(ID1))
+        self.assertEqual(service.tasks.queue.qsize(), 0)
+
+    def test_unpersisted_failure_is_interrupted_until_explicit_resume(self):
+        service = self.service()
+        save_record = service.tasks._save
+        create_worktree = service.tasks._worktree
+        save_count = 0
+
+        def fail_work(record, pass_fds=()):
+            if record["id"] == ID1:
+                raise OSError(errno.ENOSPC, "synthetic task work failure")
+            return create_worktree(record, pass_fds)
+
+        def fail_terminal_save(record):
+            nonlocal save_count
+            if record["id"] == ID1:
+                save_count += 1
+                if save_count >= 3:
+                    raise OSError(errno.ENOSPC, "synthetic task state disk full")
+            return save_record(record)
+
+        with patch.object(
+            service.tasks, "_worktree", side_effect=fail_work
+        ), patch.object(service.tasks, "_save", side_effect=fail_terminal_save):
+            service.tasks.submit(ID1, "linux", self.spec())
+            value = self._wait_for_task_state(service, ID1)
+            self.assertEqual(value["state"], "interrupted")
+            self.assertEqual(service.tasks._load(ID1)["state"], "running")
+
+        self.assertEqual(value["state"], "interrupted")
+        self.assertIsNone(value["result"])
+        self.assertEqual(value["attempts"], 0)
+        self.assertEqual(self.turns, [])
+        self.assertEqual(service.tasks.queue.qsize(), 0)
+
+        durable = service.tasks.status(ID1)
+        self.assertEqual(durable["state"], "interrupted")
+        self.assertEqual(service.tasks._load(ID1)["state"], "interrupted")
+        service.tasks.submit(ID1, "linux", self.spec())
+        self.assertTrue(self.finish(service, "succeeded")["result"]["passed"])
 
     def test_failure_record_persistence_error_does_not_stop_next_task(self):
         service = self.service()
@@ -1078,7 +1162,7 @@ class AgentLoopTests(unittest.TestCase):
 
         self.assertEqual(later["state"], "succeeded")
         self.assertTrue(later["result"]["passed"])
-        self.assertEqual(failed["state"], "running")
+        self.assertEqual(failed["state"], "interrupted")
         self.assertIsNone(failed["result"])
         self.assertEqual(failed["attempts"], 0)
         self.assertTrue(self.turns)
