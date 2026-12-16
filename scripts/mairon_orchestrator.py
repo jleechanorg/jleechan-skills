@@ -1229,6 +1229,7 @@ class TaskRunner:
             or isinstance(record.get("max_attempts"), bool)
             or not isinstance(record.get("max_attempts"), int)
             or record["max_attempts"] < 1
+            or record["max_attempts"] != record["spec"]["max_attempts"]
             or record["attempts"] > record["max_attempts"]
             or "result" not in record
             or (record["result"] is not None and not isinstance(record["result"], dict))
@@ -1272,6 +1273,8 @@ class TaskRunner:
             updated["events"] = list(record["events"])
             if state:
                 updated["state"] = state
+                if state in ("accepted", "running", "interrupted"):
+                    updated["result"] = None
             updated["events"].append(
                 {"seq": len(record["events"]) + 1, "ts": self.owner.clock(), "type": kind, **fields}
             )
@@ -1285,6 +1288,12 @@ class TaskRunner:
             key: record[key]
             for key in ("id", "lane", "state", "attempts", "max_attempts", "result")
         }
+        if (
+            record["state"] != "succeeded"
+            and isinstance(record["result"], dict)
+            and record["result"].get("passed") is True
+        ):
+            value["result"] = None
         value["events"] = events
         value["next"] = events[-1]["seq"] if events else since
         return value
@@ -1332,6 +1341,16 @@ class TaskRunner:
                         )
                         return self.view(pending)
                 if record["state"] == "interrupted":
+                    if record["attempts"] >= record["max_attempts"]:
+                        if not record["events"] or record["events"][-1]["type"] != "resume_unavailable":
+                            try:
+                                self._event(
+                                    record, "resume_unavailable",
+                                    note="attempt limit reached; no attempts remain",
+                                )
+                            except OSError as exc:
+                                raise LaneUnavailable("task state could not be saved") from exc
+                        return self.view(record)
                     if not self._lock_available(identifier):
                         try:
                             self._event(

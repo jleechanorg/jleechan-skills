@@ -1220,6 +1220,11 @@ class AgentLoopTests(unittest.TestCase):
             {"seq": 2, "ts": 1, "type": "accepted"}
         ]
         malformed_records.append(noncontiguous_events)
+        inconsistent_attempt_limit = dict(record)
+        inconsistent_attempt_limit["spec"] = dict(record["spec"], max_attempts=2)
+        malformed_records.append(inconsistent_attempt_limit)
+        boolean_attempts = dict(record, attempts=True)
+        malformed_records.append(boolean_attempts)
 
         for malformed in malformed_records:
             service.tasks._path(ID1).write_text(json.dumps(malformed))
@@ -1229,6 +1234,87 @@ class AgentLoopTests(unittest.TestCase):
                 with self.assertRaises(TaskRecordUnavailable):
                     service.tasks.submit(ID1, "linux", self.spec())
                 self.assertEqual(service.tasks.queue.qsize(), 0)
+        self.assertEqual(self.turns, [])
+
+    def test_exhausted_interrupted_task_does_not_advertise_unexecutable_resume(self):
+        service = self.service()
+        record = {
+            "id": ID1,
+            "lane": "linux",
+            "spec": self.spec(attempts=1),
+            "state": "interrupted",
+            "attempts": 1,
+            "max_attempts": 1,
+            "result": None,
+            "thread": None,
+            "events": [
+                {"seq": 1, "ts": 1, "type": "accepted"},
+                {"seq": 2, "ts": 2, "type": "attempt_started"},
+                {"seq": 3, "ts": 3, "type": "interrupted"},
+            ],
+        }
+        service.tasks._save(record)
+
+        with patch.object(service.tasks, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(LaneUnavailable):
+                service.tasks.submit(ID1, "linux", self.spec(attempts=1))
+        self.assertEqual(service.tasks.status(ID1)["next"], 3)
+        first = service.tasks.submit(ID1, "linux", self.spec(attempts=1))
+        second = service.tasks.submit(ID1, "linux", self.spec(attempts=1))
+
+        self.assertEqual(first["state"], "interrupted")
+        self.assertEqual(first["attempts"], 1)
+        self.assertIsNone(first["result"])
+        self.assertEqual(first, second)
+        self.assertEqual(self.kinds(first)[-1], "resume_unavailable")
+        self.assertIn("no attempts remain", first["events"][-1]["note"])
+        self.assertEqual(service.tasks.queue.qsize(), 0)
+        self.assertEqual(self.turns, [])
+
+    def test_cold_recovery_clears_stale_success_result_from_running_record(self):
+        service = self.service()
+        record = {
+            "id": ID1,
+            "lane": "linux",
+            "spec": self.spec(),
+            "state": "running",
+            "attempts": 1,
+            "max_attempts": 3,
+            "result": {"passed": True, "commit": "stale"},
+            "thread": None,
+            "events": [
+                {"seq": 1, "ts": 1, "type": "accepted"},
+                {"seq": 2, "ts": 2, "type": "attempt_started"},
+                {"seq": 3, "ts": 3, "type": "verify_passed"},
+            ],
+        }
+        service.tasks._save(record)
+
+        recovered = self.service().tasks.status(ID1)
+
+        self.assertEqual(recovered["state"], "interrupted")
+        self.assertIsNone(recovered["result"])
+        self.assertEqual(self.turns, [])
+
+    def test_failed_record_does_not_project_a_stale_success_result(self):
+        service = self.service()
+        record = {
+            "id": ID1,
+            "lane": "linux",
+            "spec": self.spec(),
+            "state": "failed",
+            "attempts": 1,
+            "max_attempts": 3,
+            "result": {"passed": True, "commit": "stale"},
+            "thread": None,
+            "events": [{"seq": 1, "ts": 1, "type": "failed"}],
+        }
+        service.tasks._save(record)
+
+        recovered = service.tasks.status(ID1)
+
+        self.assertEqual(recovered["state"], "failed")
+        self.assertIsNone(recovered["result"])
         self.assertEqual(self.turns, [])
 
     def test_json_numeric_decode_errors_are_reported_as_unavailable_records(self):
