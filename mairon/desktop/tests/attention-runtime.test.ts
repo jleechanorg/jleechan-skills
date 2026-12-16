@@ -13,13 +13,15 @@ const oldReply = {route: "instinct", guid: "old-guid", historical: true};
 const reply = {route: "instinct", turn: "turn-1"};
 const withGUID = {route: "instinct", turn: "turn-1", guid: "reply-guid-1"};
 const emptyDecisionSnapshot = [];
+const fixtureGeneration = "10000000-0000-4000-8000-000000000001";
+const fixtureID = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 test("desktop attention keeps in-app state across reload and coalesces the receipt/thread alias", () => {
   const storage = new MemoryStorage();
   const events: unknown[] = [];
   let nextID = 0;
-  const options = {storage, generation: "fixture-generation", scope: "pair-a",
-    sendNative: (event: unknown) => events.push(event), createID: () => `opaque-${++nextID}`};
+  const options = {storage, generation: fixtureGeneration, scope: "pair-a",
+    sendNative: (event: unknown) => events.push(event), createID: () => fixtureID(++nextID)};
   const runtime = new DesktopAttentionRuntime(options);
   runtime.apply({scope: "pair-a", replies: [oldReply], decisionsSnapshot: emptyDecisionSnapshot});
   assert.equal(runtime.snapshot().unread, 0);
@@ -36,20 +38,20 @@ test("desktop attention keeps in-app state across reload and coalesces the recei
   assert.equal(restored.apply({scope: "pair-a", replies: [withGUID], decisionsSnapshot: emptyDecisionSnapshot}).unread, 1);
   assert.equal(afterReloadEvents.filter((event) => (event as {type?: string}).type === "alert").length, 0);
   const authorized = {scope: "pair-a", available: true, routes: ["instinct"], decisions: []};
-  assert.deepEqual(restored.resolveNotification("opaque-1", authorized), {page: "Chat", route: "instinct"});
-  assert.equal(restored.resolveNotification("opaque-1", {...authorized, available: false}), null);
+  assert.deepEqual(restored.resolveNotification(fixtureID(1), authorized), {page: "Chat", route: "instinct"});
+  assert.equal(restored.resolveNotification(fixtureID(1), {...authorized, available: false}), null);
 
   assert.equal(restored.markVisible({scope: "pair-a", replies: [withGUID], visible: false, active: true}).unread, 1);
   assert.equal(restored.markVisible({scope: "pair-a", replies: [withGUID], visible: true, active: false}).unread, 1);
   assert.equal(restored.markVisible({scope: "pair-a", replies: [withGUID], visible: true, active: true}).unread, 0);
-  assert.equal(restored.resolveNotification("opaque-1", authorized), null);
+  assert.equal(restored.resolveNotification(fixtureID(1), authorized), null);
 });
 
 test("desktop attention requests OS permission only after opt-in and keeps in-app badge when denied", () => {
   const storage = new MemoryStorage();
   const events: unknown[] = [];
-  const runtime = new DesktopAttentionRuntime({storage, generation: "fixture-generation", scope: "pair-a",
-    sendNative: (event: unknown) => events.push(event), createID: () => "opaque-alert"});
+  const runtime = new DesktopAttentionRuntime({storage, generation: fixtureGeneration, scope: "pair-a",
+    sendNative: (event: unknown) => events.push(event), createID: () => fixtureID(100)});
   assert.equal(events.some((event) => (event as {type?: string}).type === "permission_request"), false);
   runtime.setPreferences({systemAlerts: true, replyAlerts: true});
   assert.equal(events.filter((event) => (event as {type?: string}).type === "permission_request").length, 1);
@@ -57,7 +59,11 @@ test("desktop attention requests OS permission only after opt-in and keeps in-ap
   runtime.apply({scope: "pair-a", replies: [oldReply], decisionsSnapshot: emptyDecisionSnapshot});
   const state = runtime.apply({scope: "pair-a", replies: [{route: "instinct", guid: "new-guid"}]});
   assert.equal(state.unread, 1);
+  assert.equal(state.badge, 1);
   assert.equal(events.filter((event) => (event as {type?: string}).type === "alert").length, 0);
+  runtime.setPreferences({dockBadge: false});
+  assert.equal(runtime.snapshot().unread, 1);
+  assert.equal(runtime.snapshot().badge, 0);
   runtime.setPreferences({systemAlerts: false});
   runtime.setPreferences({systemAlerts: true});
   assert.equal(events.filter((event) => (event as {type?: string}).type === "permission_request").length, 1);
@@ -67,8 +73,8 @@ test("a removed decision notification cannot route to a different current decisi
   const storage = new MemoryStorage();
   const events: Array<{type?: string; id?: string; category?: string}> = [];
   let nextID = 0;
-  const runtime = new DesktopAttentionRuntime({storage, generation: "fixture-generation", scope: "pair-a",
-    sendNative: (event) => events.push(event), createID: () => `decision-${++nextID}`});
+  const runtime = new DesktopAttentionRuntime({storage, generation: fixtureGeneration, scope: "pair-a",
+    sendNative: (event) => events.push(event), createID: () => fixtureID(++nextID)});
   runtime.setPermission("authorized");
   runtime.setPreferences({systemAlerts: true, decisionAlerts: true});
   const decision = (number: number, head: string) => ({workflow: "review", repository: "example/repo",
@@ -88,4 +94,22 @@ test("a removed decision notification cannot route to a different current decisi
   runtime.setScope("pair-b");
   assert.equal(runtime.snapshot().decisions, 0);
   assert.equal(runtime.resolveNotification(decisionB, {...current, scope: "pair-a"}), null);
+});
+
+test("separate reply alerts on one route share the native coalescing key", () => {
+  const storage = new MemoryStorage();
+  const events: Array<{type?: string; id?: string; coalesceID?: string; category?: string}> = [];
+  let nextID = 0;
+  const runtime = new DesktopAttentionRuntime({storage, generation: fixtureGeneration, scope: "pair-a",
+    sendNative: (event) => events.push(event), createID: () => fixtureID(++nextID)});
+  runtime.apply({scope: "pair-a", replies: [oldReply]});
+  runtime.setPermission("authorized");
+  runtime.setPreferences({systemAlerts: true, replyAlerts: true});
+  runtime.apply({scope: "pair-a", replies: [
+    {route: "instinct", guid: "reply-a"}, {route: "instinct", guid: "reply-b"},
+  ]});
+  const alerts = events.filter((event) => event.type === "alert" && event.category === "reply");
+  assert.equal(alerts.length, 2);
+  assert.notEqual(alerts[0].id, alerts[1].id);
+  assert.equal(alerts[0].coalesceID, alerts[1].coalesceID);
 });

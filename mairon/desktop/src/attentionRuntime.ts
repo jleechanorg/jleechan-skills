@@ -21,9 +21,13 @@ export type AttentionSnapshot = {
 export type NativeAttentionEvent =
   | { version: 1; generation: string; scope: string; type: "state"; unread: number; decisions: number; badge: number; dockBadge: boolean; replyAlerts: boolean; decisionAlerts: boolean; systemAlerts: boolean }
   | { version: 1; generation: string; scope: string; type: "alert"; id: string; coalesceID: string; category: "reply" | "decision" }
+  | { version: 1; generation: string; scope: string; type: "test_alert"; id: string; coalesceID: string }
   | { version: 1; generation: string; scope: string; type: "cancel"; coalesceID: string }
   | { version: 1; generation: string; scope: string; type: "permission_request" }
-  | { version: 1; generation: string; scope: string; type: "clear" };
+  | { version: 1; generation: string; scope: string; type: "open_settings" }
+  | { version: 1; generation: string; scope: string; type: "clear" }
+  | { version: 1; generation: string; scope: string; type: "ready" }
+  | { version: 1; generation: string; scope: string; type: "read" };
 
 type StoragePort = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Category = "reply" | "decision";
@@ -34,6 +38,12 @@ export type AttentionAuthorization = {
   routes: readonly string[];
   decisions: readonly string[];
 };
+export type AttentionContext = AttentionAuthorization;
+export type ChatAttentionContext = Omit<AttentionContext, "decisions">;
+export type AttentionUpdate = {scope: string; stale?: boolean; suppressAlerts?: boolean; replies?: Reply[]};
+
+export const attentionDecisionKey = (decision: Decision) =>
+  JSON.stringify([decision.workflow, decision.repository, String(decision.number), decision.head]);
 type AttentionIndex = {
   version: 1;
   scope: string;
@@ -86,19 +96,31 @@ export class DesktopAttentionRuntime {
     createID?: () => string;
   }) {
     this.options = options;
-    this.scope = options.scope;
     this.preferences = readPreferences(options.storage);
+    this.scope = options.scope || this.readSavedScope();
+    if (this.scope) this.restoreIndex(this.scope);
+  }
+
+  private readSavedScope(): string {
     try {
-      const saved: unknown = JSON.parse(options.storage.getItem(INDEX_KEY) ?? "null");
-      if (isRecord(saved) && saved.version === 1 && saved.scope === this.scope && isRecord(saved.state)) {
+      const value: unknown = JSON.parse(this.options.storage.getItem(INDEX_KEY) ?? "null");
+      return isRecord(value) && value.version === 1 && typeof value.scope === "string"
+        ? value.scope : "";
+    } catch { return ""; }
+  }
+
+  private restoreIndex(scope: string): void {
+    try {
+      const saved: unknown = JSON.parse(this.options.storage.getItem(INDEX_KEY) ?? "null");
+      if (isRecord(saved) && saved.version === 1 && saved.scope === scope && isRecord(saved.state)) {
         this.attention = new Attention(saved.state as ConstructorParameters<typeof Attention>[0]);
         if (isRecord(saved.notificationTargets)) this.notificationTargets = this.validTargets(saved.notificationTargets);
         if (isRecord(saved.coalesceIDs)) this.coalesceIDs = this.validCoalesceIDs(saved.coalesceIDs);
-      } else if (isRecord(saved) && typeof saved.scope === "string" && saved.scope !== this.scope) {
-        if (saved.scope) options.sendNative({version: 1, generation: options.generation, scope: saved.scope, type: "clear"});
+      } else if (isRecord(saved) && typeof saved.scope === "string" && saved.scope !== scope) {
+        if (saved.scope) this.options.sendNative({version: 1, generation: this.options.generation, scope: saved.scope, type: "clear"});
       }
     } catch {
-      options.storage.removeItem(INDEX_KEY);
+      this.options.storage.removeItem(INDEX_KEY);
     }
   }
 
@@ -126,12 +148,13 @@ export class DesktopAttentionRuntime {
     this.attention = new Attention();
     this.notificationTargets = {};
     this.coalesceIDs = {};
-    this.persist();
+    if (scope) this.restoreIndex(scope);
+    else this.options.storage.removeItem(INDEX_KEY);
     this.publish();
     return this.snapshot();
   }
 
-  apply(input: {scope: string; stale?: boolean; replies?: Reply[]; decisionsSnapshot?: Decision[]}): AttentionSnapshot {
+  apply(input: {scope: string; stale?: boolean; suppressAlerts?: boolean; replies?: Reply[]; decisionsSnapshot?: Decision[]}): AttentionSnapshot {
     if (input.stale && input.scope !== this.scope) return this.snapshot();
     if (!input.stale && input.scope !== this.scope) {
       if (this.scope) this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope, type: "clear"});
@@ -144,7 +167,7 @@ export class DesktopAttentionRuntime {
     const result = this.attention.apply(input);
     this.pruneTargets();
     this.persist();
-    if (!input.stale && result.alerts > 0 && this.permission === "authorized" && this.preferences.systemAlerts) {
+    if (!input.stale && !input.suppressAlerts && result.alerts > 0 && this.permission === "authorized" && this.preferences.systemAlerts) {
       for (const target of this.newAlertTargets(before, this.attention.state)) {
         if (target.category === "reply" && !this.preferences.replyAlerts) continue;
         if (target.category === "decision" && !this.preferences.decisionAlerts) continue;
@@ -186,6 +209,16 @@ export class DesktopAttentionRuntime {
     return this.snapshot();
   }
 
+  testNotification(): void {
+    if (!this.scope || !this.preferences.systemAlerts || this.permission !== "authorized") return;
+    this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope,
+      type: "test_alert", id: this.newID(), coalesceID: this.newID()});
+  }
+
+  openSystemSettings(): void {
+    if (this.scope) this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope, type: "open_settings"});
+  }
+
   setPreferences(changes: Partial<AttentionPreferences>): AttentionSnapshot {
     const requestPermission = !this.preferences.systemAlerts && changes.systemAlerts === true &&
       this.permission === "notDetermined";
@@ -200,7 +233,7 @@ export class DesktopAttentionRuntime {
   }
 
   clearBinding(): void {
-    this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope, type: "clear"});
+    if (this.scope) this.options.sendNative({version: 1, generation: this.options.generation, scope: this.scope, type: "clear"});
     this.options.storage.removeItem(INDEX_KEY);
     this.attention = new Attention();
     this.notificationTargets = {};
@@ -246,14 +279,19 @@ export class DesktopAttentionRuntime {
   private validTargets(value: Record<string, unknown>): Record<string, NotificationTarget> {
     const result: Record<string, NotificationTarget> = {};
     for (const [id, raw] of Object.entries(value)) {
-      if (!isRecord(raw) || raw.scope !== this.scope || typeof raw.key !== "string" || typeof raw.route !== "string" ||
+      if (!/^[0-9a-f-]{36}$/i.test(id) || !isRecord(raw) || raw.scope !== this.scope ||
+          typeof raw.key !== "string" || raw.key.length > 2048 || typeof raw.route !== "string" || raw.route.length > 1024 ||
           (raw.category !== "reply" && raw.category !== "decision")) continue;
       result[id] = {scope: raw.scope, category: raw.category, key: raw.key, route: raw.route};
     }
     return result;
   }
   private validCoalesceIDs(value: Record<string, unknown>): Record<string, string> {
-    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const result: Record<string, string> = {};
+    for (const [key, id] of Object.entries(value)) {
+      if (key.length <= 1100 && typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)) result[key] = id;
+    }
+    return result;
   }
   private pruneTargets(): void {
     const canceled = new Set<string>();

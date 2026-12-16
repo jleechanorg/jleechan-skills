@@ -1,9 +1,11 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useRef } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
 import { reactionChips } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
+import type { Reply as AttentionReply } from "./attention";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -114,12 +116,67 @@ export function ThreadMessages({
   retractedGUIDs,
   lane,
   laneName,
+  attentionRoute,
+  attentionScope,
+  attentionActive = false,
+  onVisibleReplies,
 }: {
   items: ThreadItem[];
   retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
+  attentionRoute?: string;
+  attentionScope?: string;
+  attentionActive?: boolean;
+  onVisibleReplies?: (scope: string, replies: AttentionReply[]) => void;
 }) {
+  const replyByGUID = useRef(new Map(items.map((item) => [item.guid, item])));
+  const callback = useRef(onVisibleReplies);
+  const attentionContext = useRef({route: attentionRoute, scope: attentionScope, active: attentionActive});
+  callback.current = onVisibleReplies;
+  attentionContext.current = {route: attentionRoute, scope: attentionScope, active: attentionActive};
+  replyByGUID.current = new Map(items.map((item) => [item.guid, item]));
+  useEffect(() => {
+    if (!attentionActive || !attentionRoute || !attentionScope || !callback.current ||
+        document.visibilityState !== "visible" || typeof IntersectionObserver === "undefined") return;
+    const reported = new Set<string>();
+    const first = document.querySelector<HTMLElement>('[data-testid="thread-item"][data-guid]');
+    const root = first?.closest<HTMLElement>(".chat-thread__scroll") ?? null;
+    const observer = new IntersectionObserver((entries) => {
+      const current = attentionContext.current;
+      if (!current.active || current.route !== attentionRoute || current.scope !== attentionScope ||
+          document.visibilityState !== "visible") return;
+      const replies: AttentionReply[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !entry.target.isConnected) continue;
+        const node = entry.target as HTMLElement;
+        const rect = node.getBoundingClientRect();
+        const bounds = root?.getBoundingClientRect() ?? {
+          left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight,
+        };
+        const width = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left));
+        const height = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
+        if (!rect.width || !rect.height || width * height / (rect.width * rect.height) < 0.5) continue;
+        const guid = node.dataset.guid;
+        if (!guid || reported.has(guid)) continue;
+        const item = replyByGUID.current.get(guid);
+        if (!item || item.from_me || item.retracted) continue;
+        reported.add(guid);
+        replies.push({
+          route: current.route!,
+          guid,
+          ...(item.turn?.answers ? {turn: item.turn.answers} : {}),
+          retracted: false,
+          read: true,
+        });
+      }
+      if (replies.length && current.scope) callback.current?.(current.scope, replies);
+    }, {root, threshold: [0.5]});
+    document.querySelectorAll<HTMLElement>('[data-testid="thread-item"][data-guid]')
+      .forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [attentionActive, attentionRoute, attentionScope, items]);
+
   const jump = (guid: string) =>
     document
       .querySelector('[data-guid="' + CSS.escape(guid) + '"]')
