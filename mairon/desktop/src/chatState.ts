@@ -221,6 +221,8 @@ export type ThreadPage = {
   prev_before: string | null;
   has_earlier: boolean;
   has_more: boolean;
+  stale: boolean;
+  reset: boolean;
   epoch: string;
   server_time: number;
 };
@@ -337,6 +339,9 @@ export function parseThreadPage(raw: unknown, mode: ThreadMode = "newest"): Thre
   const items = value.items.map(parseItem);
   if (new Set(items.map((entry) => entry.guid)).size !== items.length) fail();
   if (typeof value.has_earlier !== "boolean" || typeof value.has_more !== "boolean") fail();
+  if ((value.stale !== undefined && typeof value.stale !== "boolean")
+      || (value.reset !== undefined && typeof value.reset !== "boolean")) fail();
+  if (value.reset === true && mode === "before") fail();
   const nextAfter = mode === "before" && value.next_after === null
     ? null
     : token(value.next_after, CURSOR_LIMIT);
@@ -349,6 +354,8 @@ export function parseThreadPage(raw: unknown, mode: ThreadMode = "newest"): Thre
     prev_before: prevBefore,
     has_earlier: value.has_earlier,
     has_more: value.has_more,
+    stale: value.stale === true,
+    reset: value.reset === true,
     epoch: token(value.epoch, CURSOR_LIMIT),
     server_time: typeof value.server_time === "number" ? value.server_time : 0,
   };
@@ -379,7 +386,7 @@ export function mergeThread(
   state: ThreadState,
   page: ThreadPage,
   mode: ThreadMode,
-  options: { replace?: boolean } = {},
+  options: { replace?: boolean; stale?: boolean } = {},
 ): ThreadState {
   if (state.epoch !== null && state.epoch !== page.epoch) {
     // The chat changed under the cache. A partial page cannot rebuild it, so reload the newest page.
@@ -402,7 +409,7 @@ export function mergeThread(
   const next: ThreadState = {
     ...state, epoch: page.epoch,
     items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
-    syncedAt: mode === "before" ? state.syncedAt : page.server_time || Date.now(),
+    syncedAt: mode === "before" || options.stale ? state.syncedAt : page.server_time || Date.now(),
   };
   if (mode === "after") next.after = page.next_after;
   if (mode === "before" || (mode === "newest" && (options.replace || state.before === null))) {

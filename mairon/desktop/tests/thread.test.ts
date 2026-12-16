@@ -182,6 +182,35 @@ test("backward and forward pages advance independent edges and only forward read
   assert.equal(threadList(state).length, initial.items.length + 2);
 });
 
+test("reset pages replace a same-epoch window and stale pages preserve last complete freshness", () => {
+  const initial = parseThreadPage({ ...golden, server_time: 10 });
+  let state = mergeThread(emptyThread(), initial, "newest");
+  state = { ...state, items: { ...state.items, "g:disconnected-cache": item(88, { guid: "disconnected-cache" }) } };
+  const reset = parseThreadPage({
+    ...golden,
+    items: [item(89, { guid: "reset-head" })],
+    next_after: "after-reset",
+    prev_before: "before-reset",
+    has_earlier: true,
+    reset: true,
+    server_time: 20,
+  }, "after");
+  assert.equal(reset.reset, true);
+  assert.equal(reset.stale, false);
+  state = mergeThread(state, reset, "newest", { replace: true });
+  assert.deepEqual(guids(threadList(state)), ["reset-head"]);
+  assert.equal(state.after, "after-reset");
+  assert.equal(state.before, "before-reset");
+  const syncedAt = state.syncedAt;
+  const stale = parseThreadPage({ ...golden, items: [item(90, { guid: "partial" })], next_after: "partial-cursor", stale: true, server_time: 30 }, "after");
+  state = mergeThread(state, stale, "after", { stale: stale.stale });
+  assert.deepEqual(new Set(guids(threadList(state))), new Set(["partial", "reset-head"]));
+  assert.equal(state.after, "partial-cursor");
+  assert.equal(state.syncedAt, syncedAt);
+  assert.throws(() => parseThreadPage({ ...golden, reset: "yes" }));
+  assert.throws(() => parseThreadPage({ ...golden, reset: true }, "before"));
+});
+
 test("a placeholder turn is replaced in place by the real row, keyed by turn id", () => {
   const turn = golden.items.at(-1);
   let state = mergeThread(emptyThread(), parseThreadPage({ ...golden, items: [turn] }), "newest");

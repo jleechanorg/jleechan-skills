@@ -32,6 +32,7 @@ import {
   LaneDraft,
   ReplyQuote,
   ThreadMode,
+  ThreadItem,
   ThreadState,
   clearThread,
   emptyThread,
@@ -81,6 +82,10 @@ type AttachmentInput = { kind: string; name: string; data: string };
 type DeliveryError = Error & { notSent?: boolean };
 type Upload = { file: File; preview?: string };
 type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
+
+function threadItemKey(item: ThreadItem): string {
+  return item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid;
+}
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
 const ATTACHMENT_COUNT_LIMIT = 10;
@@ -437,7 +442,18 @@ export default function Chat({ icon }: { icon: string }) {
     threadIntentRef.current += 1;
     jumpRequestRef.current?.abort();
     jumpRequestRef.current = null;
+    setLoadingLatest(false);
   }, []);
+  const invalidateThreadReads = useCallback(() => {
+    threadGenerationRef.current += 1;
+    invalidateJump();
+    forwardRequestRef.current?.abort();
+    forwardRequestRef.current = null;
+    jumpLockRef.current?.finish();
+    jumpLockRef.current = null;
+    pendingAnchorRef.current = null;
+    setLoadingEarlier(false);
+  }, [invalidateJump]);
   const enterThreadReading = useCallback(() => {
     invalidateJump();
     if (!followingThreadRef.current) return;
@@ -603,19 +619,30 @@ export default function Chat({ icon }: { icon: string }) {
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode, replace = false) => {
     const parsed = parseThreadPage(page, mode);
-    const priorGUIDs = new Set(Object.values(threadRef.current.items).map((item) => item.guid));
-    const arrivals = mode === "after"
-      ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid)).length
+    const priorItems = Object.values(threadRef.current.items);
+    const priorGUIDs = new Set(priorItems.map((item) => item.guid));
+    const priorKeys = new Set(priorItems.map(threadItemKey));
+    const arrivals = mode === "after" && !parsed.reset
+      ? parsed.items.filter((item) => !item.retracted && !priorGUIDs.has(item.guid) && !priorKeys.has(threadItemKey(item))).length
       : 0;
     const previousEpoch = threadRef.current.epoch;
-    const next = { ...mergeThread(threadRef.current, parsed, mode, { replace }), scope: threadScope };
-    if (replace) threadGenerationRef.current += 1;
-    if (previousEpoch !== null && previousEpoch !== parsed.epoch && mode !== "newest") {
+    const appliedMode: ThreadMode = parsed.reset ? "newest" : mode;
+    const replaceWindow = replace || parsed.reset || appliedMode === "newest";
+    const next = { ...mergeThread(threadRef.current, parsed, appliedMode, { replace: replaceWindow, stale: parsed.stale }), scope: threadScope };
+    if (replaceWindow) {
       threadGenerationRef.current += 1;
+      setLoadingEarlier(false);
+      pendingAnchorRef.current = null;
+    }
+    if (previousEpoch !== null && previousEpoch !== parsed.epoch && appliedMode !== "newest") {
+      threadGenerationRef.current += 1;
+      setLoadingEarlier(false);
+      pendingAnchorRef.current = null;
       setThreadVerified(false);
-    } else if (mode !== "before") {
+    } else if (appliedMode !== "before") {
       setThreadVerified(true);
     }
+    if (appliedMode !== "before") setThreadStale(parsed.stale);
     threadRef.current = next;
     setThread(next);
     saveThread(next);
@@ -624,7 +651,7 @@ export default function Chat({ icon }: { icon: string }) {
       unseenThreadItemsRef.current += arrivals;
       setUnseenThreadItems(unseenThreadItemsRef.current);
     }
-    return { next, page: parsed, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
+    return { next, page: parsed, mode: appliedMode, epochChanged: previousEpoch !== null && previousEpoch !== parsed.epoch };
   }, [threadScope]);
 
   useLayoutEffect(() => {
@@ -679,11 +706,17 @@ export default function Chat({ icon }: { icon: string }) {
             throw new Error("Thread cursor did not advance");
           }
           const applied = applyThread(page, mode, mode === "newest");
-          if (applied.epochChanged && mode !== "newest") {
+          if (applied.epochChanged && mode !== "newest" && !applied.page.reset) {
             draining = true;
             continue;
           }
-          draining = mode === "after" && applied.page.has_more;
+          if (applied.page.stale) {
+            draining = false;
+            await pause(delay, signal);
+            delay = Math.min(POLL_MAX, delay * 2);
+            continue;
+          }
+          draining = applied.mode === "after" && applied.page.has_more;
           lastSync = Date.now();
           delay = POLL_ERROR_MIN;
           setThreadStale(false);
@@ -714,11 +747,6 @@ export default function Chat({ icon }: { icon: string }) {
     const cursor = threadRef.current.before;
     if (!cursor || loadingEarlier) return;
     enterThreadReading();
-    const node = scrollRef.current?.getNode();
-    if (node) {
-      const anchors = captureThreadAnchors(node);
-      if (anchors.length) pendingAnchorRef.current = anchors;
-    }
     const generation = threadGenerationRef.current;
     setLoadingEarlier(true);
     setEarlierError(false);
@@ -727,6 +755,8 @@ export default function Chat({ icon }: { icon: string }) {
       if (generation !== threadGenerationRef.current || threadRef.current.before !== cursor) return;
       const parsed = parseThreadPage(response, "before");
       if (parsed.has_earlier && parsed.prev_before === cursor) throw new Error("Earlier cursor did not advance");
+      const node = scrollRef.current?.getNode();
+      if (node) pendingAnchorRef.current = captureThreadAnchors(node);
       const { page } = applyThread(response, "before");
       if (!page.has_earlier) requestAnimationFrame(() => scrollRef.current?.getNode()?.focus({ preventScroll: true }));
     } catch {
@@ -746,6 +776,8 @@ export default function Chat({ icon }: { icon: string }) {
     const lock = { promise, finish };
     jumpLockRef.current = lock;
     threadGenerationRef.current += 1;
+    setLoadingEarlier(false);
+    pendingAnchorRef.current = null;
     forwardRequestRef.current?.abort();
     const request = new AbortController();
     jumpRequestRef.current = request;
@@ -1283,6 +1315,7 @@ export default function Chat({ icon }: { icon: string }) {
               (selectedLane === item.id ? "chat-lane--selected" : "")
             }
             onPress={() => {
+              if (selectedLane === THREAD_LANE && item.id !== THREAD_LANE) invalidateThreadReads();
               setSelectedLane(item.id);
               setSendError("");
               setAttachmentNotice("");
@@ -1330,8 +1363,8 @@ export default function Chat({ icon }: { icon: string }) {
         )}
       </View>
       {selectedLane === "instinct" && savedLane && <div className="app-history__switch" aria-label="Conversation view">
-        <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
-        <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
+        <button type="button" aria-pressed={!savedSelected} onClick={() => { if (savedSelected) invalidateThreadReads(); setSavedSelected(false); }}>Messages</button>
+        <button type="button" aria-pressed={savedSelected} onClick={() => { if (!savedSelected) invalidateThreadReads(); setSavedSelected(true); }}>Mairon</button>
       </div>}
       {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
       {!savedOpen && <><View className="chat-thread">
@@ -1350,10 +1383,13 @@ export default function Chat({ icon }: { icon: string }) {
         {threadMode && threadStale && (
           <View className="chat-banner chat-banner--notice" role="status">
             <Text>
-              {thread.syncedAt
-                ? "Showing the saved conversation as of " + formatTime(thread.syncedAt) + "."
+              {threadVerified && thread.syncedAt
+                ? "The conversation could not be fully synchronized. Last complete check at " + formatTime(thread.syncedAt) + "."
                 : "The conversation could not be loaded."}
             </Text>
+            <Pressable className="chat-banner__action" onPress={() => setThreadRetry((attempt) => attempt + 1)}>
+              <Text>Retry sync</Text>
+            </Pressable>
           </View>
         )}
         {threadMode && threadAnnouncement && (
