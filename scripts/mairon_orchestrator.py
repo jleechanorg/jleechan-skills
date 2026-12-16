@@ -9,6 +9,7 @@ import binascii
 import fcntl
 import hashlib
 import hmac
+import locale
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -55,6 +57,218 @@ _RESET_TIME = re.compile(
 MAX_TASK_ATTEMPTS = 5
 TASK_ID_STATES = ("accepted", "running", "succeeded", "failed", "interrupted", "unavailable")
 OUTPUT_TAIL = 4000
+
+
+class _TaskCommandResult:
+    def __init__(self, completed, descendants_active=False, timed_out=False):
+        self.completed = completed
+        self.descendants_active = descendants_active
+        self.timed_out = timed_out
+
+
+def _task_process_group_exists(process_group):
+    try:
+        os.killpg(process_group, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _read_task_command_config(config_fd):
+    chunks = []
+    while True:
+        chunk = os.read(config_fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks).decode("utf-8"))
+
+
+def _task_process_supervisor(config_fd, task_lock_fd):
+    """Run one task command; retain the task lock until its process group ends."""
+    process_group = None
+    try:
+        config = _read_task_command_config(config_fd)
+        os.close(config_fd)
+        command = config["command"]
+        capture_output = bool(config.get("capture_output"))
+        stdout_file = tempfile.TemporaryFile() if capture_output else None
+        stderr_file = tempfile.TemporaryFile() if capture_output else None
+        try:
+            child = subprocess.Popen(
+                command,
+                cwd=config["cwd"],
+                stdin=subprocess.PIPE if config.get("input") is not None else None,
+                stdout=stdout_file if capture_output else subprocess.DEVNULL,
+                stderr=stderr_file if capture_output else subprocess.DEVNULL,
+                pass_fds=tuple(config.get("pass_fds", ())),
+                start_new_session=True,
+            )
+            process_group = child.pid
+            timed_out = False
+            try:
+                input_value = config.get("input")
+                if input_value is None:
+                    child.wait(timeout=config.get("timeout"))
+                else:
+                    encoding = config.get("encoding") or locale.getpreferredencoding(False)
+                    encoded_input = input_value.encode(encoding) if isinstance(input_value, str) else input_value
+                    child.communicate(input=encoded_input, timeout=config.get("timeout"))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                child.kill()
+                child.wait()
+
+            def capture(stream):
+                if stream is None:
+                    return None
+                stream.flush()
+                size = os.fstat(stream.fileno()).st_size
+                stream.seek(0)
+                return stream.read(size)
+
+            stdout = capture(stdout_file)
+            stderr = capture(stderr_file)
+            result = {
+                "returncode": child.returncode,
+                "stdout": base64.b64encode(stdout or b"").decode("ascii") if stdout is not None else None,
+                "stderr": base64.b64encode(stderr or b"").decode("ascii") if stderr is not None else None,
+                "capture_output": capture_output,
+                "timed_out": timed_out,
+                "descendants_active": _task_process_group_exists(process_group),
+            }
+        except OSError as exc:
+            result = {
+                "error": {"type": type(exc).__name__, "errno": exc.errno, "message": str(exc)},
+                "descendants_active": process_group is not None and _task_process_group_exists(process_group),
+            }
+        finally:
+            if stdout_file is not None:
+                stdout_file.close()
+            if stderr_file is not None:
+                stderr_file.close()
+    except Exception as exc:  # a launcher failure must return to the existing task error path
+        result = {
+            "error": {"type": type(exc).__name__, "errno": getattr(exc, "errno", None), "message": str(exc)},
+            "descendants_active": process_group is not None and _task_process_group_exists(process_group),
+        }
+
+    try:
+        sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+
+    # The process group is ours: never kill it. A detached setsid descendant is
+    # outside this monitor's claim; ordinary child/grandchild processes stay here.
+    if process_group is not None:
+        while _task_process_group_exists(process_group):
+            time.sleep(0.025)
+
+
+def _decode_task_capture(value, *, text, encoding, errors):
+    if value is None or not text:
+        return value
+    decoded = value.decode(encoding or locale.getpreferredencoding(False), errors or "strict")
+    return decoded.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _run_task_subprocess(run, command, task_lock_fd, **kwargs):
+    """Supervise only default subprocess.run calls; injected test runners stay direct."""
+    if run is not subprocess.run:
+        return _TaskCommandResult(run(command, **kwargs))
+
+    config = {
+        "command": command,
+        "cwd": os.fspath(kwargs.get("cwd")) if kwargs.get("cwd") is not None else None,
+        "input": kwargs.get("input"),
+        "capture_output": kwargs.get("capture_output", False),
+        "text": kwargs.get("text", kwargs.get("universal_newlines", False)),
+        "encoding": kwargs.get("encoding"),
+        "errors": kwargs.get("errors"),
+        "timeout": kwargs.get("timeout"),
+        "pass_fds": tuple(kwargs.get("pass_fds", (task_lock_fd,))),
+    }
+    config_read, config_write = os.pipe()
+    root = str(Path(__file__).resolve().parent.parent)
+    supervisor_code = (
+        "import sys;sys.path.insert(0," + repr(root) + ");"
+        "from scripts.mairon_orchestrator import _task_process_supervisor;"
+        "_task_process_supervisor(int(sys.argv[1]),int(sys.argv[2]))"
+    )
+    inherited = tuple(dict.fromkeys((task_lock_fd, config_read)))
+    try:
+        supervisor = subprocess.Popen(
+            [sys.executable, "-c", supervisor_code, str(config_read), str(task_lock_fd)],
+            stdin=None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            pass_fds=inherited,
+            start_new_session=True,
+        )
+    except BaseException:
+        os.close(config_read)
+        os.close(config_write)
+        raise
+    os.close(config_read)
+    write_error = None
+    try:
+        payload = json.dumps(config, ensure_ascii=False).encode("utf-8")
+        view = memoryview(payload)
+        while view:
+            written = os.write(config_write, view)
+            view = view[written:]
+    except OSError as exc:
+        write_error = exc
+    finally:
+        os.close(config_write)
+
+    line = supervisor.stdout.readline() if supervisor.stdout is not None else ""
+    if supervisor.stdout is not None:
+        supervisor.stdout.close()
+    threading.Thread(target=supervisor.wait, daemon=True, name="mairon-task-process-monitor").start()
+    if not line:
+        if write_error is not None:
+            raise write_error
+        raise subprocess.SubprocessError("task process supervisor exited without a result")
+    message = json.loads(line)
+    descendants_active = message.get("descendants_active", False)
+    timed_out = message.get("timed_out", False)
+    if "error" in message:
+        if descendants_active:
+            return _TaskCommandResult(None, descendants_active=True, timed_out=timed_out)
+        error = message["error"]
+        if error.get("errno") is not None:
+            raise OSError(error["errno"], error.get("message", "task subprocess failed"))
+        raise subprocess.SubprocessError(error.get("message", "task subprocess failed"))
+    if timed_out and descendants_active:
+        return _TaskCommandResult(None, descendants_active=True, timed_out=True)
+    if timed_out:
+        raise subprocess.TimeoutExpired(
+            command, config["timeout"],
+            output=base64.b64decode(message["stdout"]) if message["stdout"] is not None else None,
+            stderr=base64.b64decode(message["stderr"]) if message["stderr"] is not None else None,
+        )
+    stdout = base64.b64decode(message["stdout"]) if message["stdout"] is not None else None
+    stderr = base64.b64decode(message["stderr"]) if message["stderr"] is not None else None
+    text = config["text"]
+    try:
+        stdout = _decode_task_capture(stdout, text=text, encoding=config["encoding"], errors=config["errors"])
+        stderr = _decode_task_capture(stderr, text=text, encoding=config["encoding"], errors=config["errors"])
+    except UnicodeError:
+        if descendants_active:
+            return _TaskCommandResult(None, descendants_active=True)
+        raise
+    completed = subprocess.CompletedProcess(
+        command,
+        message["returncode"],
+        stdout,
+        stderr,
+    )
+    return _TaskCommandResult(completed, descendants_active=descendants_active, timed_out=timed_out)
 
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = 45 * 1024 * 1024
@@ -1163,11 +1377,19 @@ class TaskRunner:
                 prompt += f"The last verify run failed with:\n{last_output}\n"
             output = owner.ledger.directory / (identifier + ".task-reply")
             try:
-                result = owner.run(
+                engine_result = _run_task_subprocess(
+                    owner.run,
                     owner._command(output, record["thread"], prompt), cwd=tree, input=prompt,
                     capture_output=True, text=True, timeout=None, check=False,
-                    pass_fds=inherited_lock,
+                    task_lock_fd=task_lock, pass_fds=inherited_lock,
                 )
+                if engine_result.descendants_active:
+                    self._event(
+                        record, "interrupted", "interrupted", phase="engine",
+                        note="engine process group still active; explicit resume required",
+                    )
+                    return
+                result = engine_result.completed
                 reply, thread, limit = owner._interpret(result, output)
             except (OSError, subprocess.SubprocessError, UnicodeError):
                 result, reply, thread, limit = None, "", None, None
@@ -1187,10 +1409,18 @@ class TaskRunner:
             )
             self._event(record, "verify_started", attempt=number)
             try:
-                check = self.verify_run(
+                verify_result = _run_task_subprocess(
+                    self.verify_run,
                     command, cwd=tree, capture_output=True, text=True,
-                    timeout=600, check=False, pass_fds=inherited_lock,
+                    timeout=600, check=False, task_lock_fd=task_lock, pass_fds=inherited_lock,
                 )
+                if verify_result.descendants_active:
+                    self._event(
+                        record, "interrupted", "interrupted", phase="verify",
+                        note="verify process group still active; explicit resume required",
+                    )
+                    return
+                check = verify_result.completed
                 passed, code = check.returncode == 0, check.returncode
                 last_output = ((check.stdout or "") + (check.stderr or ""))[-OUTPUT_TAIL:]
             except (OSError, subprocess.SubprocessError) as exc:
