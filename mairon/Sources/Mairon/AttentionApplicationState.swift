@@ -199,6 +199,9 @@ final class AttentionApplicationState: ObservableObject {
 
     func setAlertsOptedIn(_ enabled: Bool) async {
         guard let binding, let coordinator else { return }
+        var requested = consent
+        requested.alertsOptedIn = enabled
+        consent = requested
         await coordinator.setAlertsOptedIn(enabled)
         guard self.binding == binding else { return }
         consent = consentStore.load(binding: binding)
@@ -207,6 +210,9 @@ final class AttentionApplicationState: ObservableObject {
 
     func setBadgeOptedIn(_ enabled: Bool) async {
         guard let binding, let coordinator else { return }
+        var requested = consent
+        requested.badgeOptedIn = enabled
+        consent = requested
         await coordinator.setBadgeOptedIn(enabled)
         guard self.binding == binding else { return }
         consent = consentStore.load(binding: binding)
@@ -214,6 +220,9 @@ final class AttentionApplicationState: ObservableObject {
 
     func setReplyAlertsOptedIn(_ enabled: Bool) async {
         guard let binding, let coordinator else { return }
+        var requested = consent
+        requested.replyAlertsOptedIn = enabled
+        consent = requested
         await coordinator.setReplyAlertsOptedIn(enabled)
         guard self.binding == binding else { return }
         consent = consentStore.load(binding: binding)
@@ -221,6 +230,9 @@ final class AttentionApplicationState: ObservableObject {
 
     func setDecisionAlertsOptedIn(_ enabled: Bool) async {
         guard let binding, let coordinator else { return }
+        var requested = consent
+        requested.decisionAlertsOptedIn = enabled
+        consent = requested
         await coordinator.setDecisionAlertsOptedIn(enabled)
         guard self.binding == binding else { return }
         consent = consentStore.load(binding: binding)

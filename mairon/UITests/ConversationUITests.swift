@@ -208,12 +208,32 @@ final class ConversationUITests: XCTestCase {
 
         let alerts = app.switches["attention-alerts-opt-in"]
         XCTAssertTrue(alerts.waitForExistence(timeout: 5))
-        alerts.tap()
+        XCTAssertTrue(alerts.isEnabled, "the paired fixture binding must enable the opt-in")
+        let switchControl = alerts.switches.firstMatch
+        XCTAssertTrue(switchControl.waitForExistence(timeout: 5))
+        XCTAssertTrue(switchControl.isHittable, "tap the rendered switch control, not its containing row")
+        XCTAssertEqual(switchControl.value as? String, "0")
+        switchControl.tap()
+        let optedIn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"),
+                                                object: switchControl)
+        XCTAssertEqual(XCTWaiter.wait(for: [optedIn], timeout: 5), .completed,
+                       "the Settings toggle must persist the user's choice before permission status is read")
+        XCTAssertTrue(app.staticTexts["attention-permission-status"].waitForExistence(timeout: 5),
+                      "the denied authorization state should be visible before Settings is reopened")
+        app.buttons["Done"].tap()
+        app.buttons["connection-settings"].tap()
+        let reopenedAlerts = app.switches["attention-alerts-opt-in"]
+        XCTAssertTrue(reopenedAlerts.waitForExistence(timeout: 5))
+        XCTAssertEqual(reopenedAlerts.switches.firstMatch.value as? String, "1",
+                       "the opted-in state must survive dismissing and reopening Settings")
         XCTAssertTrue(app.staticTexts["attention-permission-status"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.links["attention-system-settings"].exists)
+        let systemSettings = app.descendants(matching: .any)["attention-system-settings"]
+        let settingsLinkExists = systemSettings.waitForExistence(timeout: 5)
+        snap("attention-denied-settings")
+        XCTAssertTrue(settingsLinkExists, "the native Settings recovery link should be present without opening it")
+        XCTAssertTrue(systemSettings.isHittable)
         XCTAssertEqual(chatTab.value as? String, "1 unread", "denied OS permission must preserve in-app unread state")
         XCTAssertEqual(app.alerts.count, 0, "the injected denied adapter cannot open a system prompt")
-        snap("attention-denied-settings")
     }
 
     private func snap(_ name: String) {
