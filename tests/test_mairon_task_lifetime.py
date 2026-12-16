@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+from scripts import mairon_orchestrator
 from scripts.mairon_orchestrator import (
     Orchestrator, TaskRunner, _TaskCommandResult, _TaskExecutionAmbiguous,
     _run_task_subprocess,
@@ -527,6 +528,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
             "timeout": None, "pass_fds": [],
         }).encode())
         os.close(config_write)
+        task_lock_fd = os.open(self.root / "supervisor-child.lock", os.O_CREAT | os.O_RDWR, 0o600)
 
         class FakeStdin:
             closed = False
@@ -562,13 +564,15 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         try:
             with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", return_value=child), \
                  mock.patch("scripts.mairon_orchestrator._task_process_group_exists", return_value=False), \
+                 mock.patch("scripts.mairon_orchestrator._task_session_has_other_processes_safely", return_value=False), \
                  mock.patch("scripts.mairon_orchestrator.sys.stdout", output):
-                _task_process_supervisor(config_read, -1)
+                _task_process_supervisor(config_read, task_lock_fd)
         finally:
             try:
                 os.close(config_read)
             except OSError:
                 pass
+            os.close(task_lock_fd)
 
         result = json.loads(output.getvalue())
         self.assertTrue(result["launched"])
@@ -618,6 +622,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
             "timeout": None, "pass_fds": [],
         }).encode())
         os.close(config_write)
+        task_lock_fd = os.open(self.root / "delivery-supervisor.lock", os.O_CREAT | os.O_RDWR, 0o600)
 
         class FakeChild:
             pid = 54321
@@ -649,10 +654,11 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
         try:
             with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", return_value=FakeChild()), \
                  mock.patch("scripts.mairon_orchestrator._task_process_group_exists", group_exists), \
+                 mock.patch("scripts.mairon_orchestrator._task_session_has_other_processes_safely", return_value=False), \
                  mock.patch("scripts.mairon_orchestrator.time.sleep"), \
                  mock.patch("scripts.mairon_orchestrator.sys.stdout", writer):
                 with self.assertRaises(OSError):
-                    _task_process_supervisor(config_read, -1)
+                    _task_process_supervisor(config_read, task_lock_fd)
                 readable, _, _ = select.select([pipe_read], [], [], 0.2)
                 eof_before_restore = bool(readable and os.read(pipe_read, 1) == b"")
         finally:
@@ -662,6 +668,7 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
                 os.close(config_read)
             except OSError:
                 pass
+            os.close(task_lock_fd)
 
         try:
             self.assertTrue(writer.closed, "failed delivery must close the pipe so its reader sees EOF")
@@ -727,6 +734,199 @@ while not pathlib.Path(listener_exit).exists(): time.sleep(.01)
                             os.close(fd)
                         except OSError:
                             pass
+
+    def test_process_group_zero_child_stays_owned_in_supervisor_session(self):
+        start = self.root / "same-session-started"
+        finished = self.root / "same-session-finished"
+        stop = self.root / "same-session-stop"
+        child_pid = self.root / "same-session-pid"
+        launcher_child_pid = self.root / "same-session-launcher-child-pid"
+        child_code = (
+            "import os,pathlib,sys,time\n"
+            "start,finished,stop,pid=map(pathlib.Path,sys.argv[1:])\n"
+            "start.write_text('started')\n"
+            "pid.write_text(str(os.getpid()))\n"
+            "while not stop.exists(): time.sleep(.01)\n"
+            "finished.write_text('finished')\n"
+        )
+        launcher = self.root / "same-session-launcher"
+        launcher.write_text(
+            "#!/usr/bin/env python3\n"
+            "import pathlib,subprocess,sys\n"
+            f"child=subprocess.Popen([sys.executable,'-c',{child_code!r},{str(start)!r},{str(finished)!r},{str(stop)!r},{str(child_pid)!r}],process_group=0,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+            f"pathlib.Path({str(launcher_child_pid)!r}).write_text(str(child.pid))\n"
+        )
+        launcher.chmod(0o700)
+        lock_dir = self.root / "same-session-locks"
+        lock_dir.mkdir(mode=0o700)
+        runner = object.__new__(TaskRunner)
+        runner.directory = lock_dir
+        lock_fd = os.open(lock_dir / (TASK_ID + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            result = _run_task_subprocess(
+                subprocess.run, [str(launcher)], lock_fd, cwd=self.root,
+                capture_output=False, text=False, timeout=None, check=False,
+                pass_fds=(lock_fd,),
+            )
+            self.assertEqual(result.completed.returncode, 0)
+            self.assertTrue(result.descendants_active, "new process group in the same session escaped monitoring")
+            self.assertTrue(launcher_child_pid.exists(), result)
+            self.wait_for_path(start)
+            os.close(lock_fd)
+            lock_fd = None
+            self.assertIsNone(runner._claim_task_lock(TASK_ID), "live same-session child must retain task ownership")
+            stop.touch()
+            self.wait_for_path(finished)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                resumed_fd = runner._claim_task_lock(TASK_ID)
+                if resumed_fd is not None:
+                    os.close(resumed_fd)
+                    return
+                time.sleep(0.05)
+            self.fail("task lock remained held after the same-session child exited")
+        finally:
+            stop.touch(exist_ok=True)
+            if lock_fd is not None:
+                os.close(lock_fd)
+            if child_pid.exists() and not finished.exists():
+                try:
+                    os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_supervisor_crash_lease_defers_recovery_for_same_session_child(self):
+        child_start = self.root / "crash-child-started"
+        child_finished = self.root / "crash-child-finished"
+        child_stop = self.root / "crash-child-stop"
+        child_pid = self.root / "crash-child-pid"
+        launcher_stop = self.root / "crash-launcher-stop"
+        launcher_exited = self.root / "crash-launcher-exited"
+        child_code = (
+            "import os,pathlib,sys,time\n"
+            "start,finished,stop,pid=map(pathlib.Path,sys.argv[1:])\n"
+            "start.write_text('started')\n"
+            "pid.write_text(str(os.getpid()))\n"
+            "while not stop.exists(): time.sleep(.01)\n"
+            "finished.write_text('finished')\n"
+        )
+        launcher = self.root / "crash-session-launcher"
+        launcher.write_text(
+            "#!/usr/bin/env python3\n"
+            "import pathlib,subprocess,sys,time\n"
+            f"subprocess.Popen([sys.executable,'-c',{child_code!r},{str(child_start)!r},{str(child_finished)!r},{str(child_stop)!r},{str(child_pid)!r}],process_group=0,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+            f"while not pathlib.Path({str(launcher_stop)!r}).exists(): time.sleep(.01)\n"
+            f"pathlib.Path({str(launcher_exited)!r}).write_text('exited')\n"
+        )
+        launcher.chmod(0o700)
+        lock_dir = self.root / "crash-session-locks"
+        lock_dir.mkdir(mode=0o700)
+        runner = object.__new__(TaskRunner)
+        runner.directory = lock_dir
+        lock_fd = os.open(lock_dir / (TASK_ID + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        real_popen = subprocess.Popen
+        supervisors = []
+        outcome = []
+
+        def capture_supervisor(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            if len(args[0]) > 2 and "_task_process_supervisor" in args[0][2]:
+                supervisors.append(process)
+            return process
+
+        def invoke():
+            try:
+                outcome.append(_run_task_subprocess(
+                    subprocess.run, [str(launcher)], lock_fd, cwd=self.root,
+                    capture_output=False, text=False, timeout=None, check=False,
+                    pass_fds=(lock_fd,),
+                ))
+            except BaseException as exc:
+                outcome.append(exc)
+
+        thread = threading.Thread(target=invoke)
+        try:
+            with mock.patch("scripts.mairon_orchestrator.subprocess.Popen", side_effect=capture_supervisor):
+                thread.start()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not child_start.exists() and not outcome:
+                    time.sleep(0.01)
+                if not child_start.exists():
+                    supervisor_status = supervisors[0].poll() if supervisors else None
+                    self.fail(
+                        f"same-session child did not start; outcome={outcome}; supervisor={supervisor_status}; "
+                        f"launcher-exited={launcher_exited.exists()}; child-pid={child_pid.exists()}; script={launcher.read_text()}"
+                    )
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and not supervisors:
+                    time.sleep(0.01)
+                self.assertTrue(supervisors, "supervisor process was not captured")
+                os.kill(supervisors[0].pid, signal.SIGKILL)
+                thread.join(timeout=4)
+                self.assertFalse(thread.is_alive(), "listener did not receive supervisor EOF")
+            self.assertEqual(len(outcome), 1)
+            self.assertIsInstance(outcome[0], _TaskExecutionAmbiguous)
+            launcher_stop.touch()
+            self.wait_for_path(launcher_exited)
+            os.close(lock_fd)
+            lock_fd = None
+            self.assertIsNone(
+                runner._claim_task_lock(TASK_ID),
+                "recovery must defer while a new-group child remains in the recorded session",
+            )
+            child_stop.touch()
+            self.wait_for_path(child_finished)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                resumed_fd = runner._claim_task_lock(TASK_ID)
+                if resumed_fd is not None:
+                    os.close(resumed_fd)
+                    return
+                time.sleep(0.05)
+            self.fail("recovery stayed deferred after the session became empty")
+        finally:
+            launcher_stop.touch(exist_ok=True)
+            child_stop.touch(exist_ok=True)
+            if lock_fd is not None:
+                os.close(lock_fd)
+            if supervisors and supervisors[0].poll() is None:
+                supervisors[0].kill()
+                supervisors[0].wait(timeout=3)
+            if thread.is_alive():
+                thread.join(timeout=3)
+            if child_pid.exists() and not child_finished.exists():
+                try:
+                    os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_task_session_scan_excludes_self_and_pid_reuse(self):
+        current_pid = os.getpid()
+        session_id = os.getsid(0)
+        with mock.patch("scripts.mairon_orchestrator._task_process_ids", return_value=[current_pid]), \
+             mock.patch("scripts.mairon_orchestrator.os.getsid", return_value=session_id):
+            self.assertFalse(mairon_orchestrator._task_session_has_other_processes(session_id, current_pid))
+
+        lock_dir = self.root / "reused-session-locks"
+        lock_dir.mkdir(mode=0o700)
+        runner = object.__new__(TaskRunner)
+        runner.directory = lock_dir
+        lock_path = lock_dir / (TASK_ID + ".lock")
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.pwrite(lock_fd, f"{current_pid}:old-start-token\n".encode(), 0)
+        os.close(lock_fd)
+        claimed = None
+        try:
+            with mock.patch("scripts.mairon_orchestrator._task_process_start_token", return_value="new-start-token"), \
+                 mock.patch("scripts.mairon_orchestrator._task_session_has_other_processes_safely", side_effect=AssertionError("reused session must not be treated as task-owned")):
+                claimed = runner._claim_task_lock(TASK_ID)
+            self.assertIsNotNone(claimed)
+            self.assertEqual(os.pread(claimed, 128, 0), b"")
+        finally:
+            if claimed is not None:
+                os.close(claimed)
 
     def resumed_engine(self, command, **kwargs):
         self.engine_calls.append(list(command))
