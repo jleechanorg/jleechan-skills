@@ -203,6 +203,7 @@ final class AttentionApplicationState: ObservableObject {
             if let result = await fixturePlatform?.lastPresentationAllowed() {
                 fixturePresentationResult = result ? "presented" : "suppressed"
             }
+            await resolvePendingNotificationIfReady()
             return true
         } catch {
             if binding == expectedBinding { status = "Unread status is unavailable on this device." }
