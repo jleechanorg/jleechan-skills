@@ -394,9 +394,17 @@ class TestE2ESmoke:
         )
         chrome.chmod(0o755)
 
+        # The headless fallback allocates its profile through the configured
+        # scratch resolver. Keep both dependencies inside the test's own HOME.
+        resolver = tmp_path / ".claude/skills/scratch-space/scripts/scratch-dir.sh"
+        resolver.parent.mkdir(parents=True)
+        (tmp_path / "scratch").mkdir()
+        resolver.write_text('#!/bin/sh\nprintf "%s\\n" "$HOME/scratch"\n')
+        resolver.chmod(0o755)
         script = Path(__file__).with_name("e2e_smoke.sh")
         env = os.environ.copy()
         env["HOME"] = str(tmp_path)
+        env.pop("CLAUDE_HOME", None)
         env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
         result = subprocess.run(
             ["bash", str(script)], capture_output=True, text=True, env=env

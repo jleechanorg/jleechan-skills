@@ -15,6 +15,8 @@ description: Browser-based multi-model advice and review using ChatGPT, Gemini, 
 
 ## Real-Browser Transport Contract: Runtime-Specific
 
+**One-off Gemini media feedback.** When the user explicitly requests a Gemini upload or critique alone, use only that provider and the authorized files. Start a fresh chat by default. If the user supplies an exact Gemini conversation for this task, open it in a new task-owned tab and verify the origin and thread before attaching and sending. Never save that destination as a default. Preserve any existing draft. Follow the [media upload checks](references/browser-transports.md#gemini-media) below. Report this as one provider's feedback. It cannot satisfy a multi-provider review or replace a required code packet.
+
 **Runtime boundary:** Follow the [portable browser and sharing boundary](../../../portable/skills/web-advice/SKILL.md) in hosted/cloud runtimes. The host-specific routes and helper commands below apply only where the current runtime supports them and the task authorizes them; they grant no access. In a supported cloud browser, record the actual browser tool and observed per-seat state rather than requiring an unavailable local helper. Never classify a supported browser as unavailable solely because Aside or a local helper is absent. Preserve the authentication, packet, response, and two-provider quorum gates.
 
 > [!IMPORTANT]
@@ -221,7 +223,7 @@ If the user can't log in to one model, run /web-advice with the others as long a
 
 ### Step 2b — Create a clean chat and prove packet attachment (MANDATORY)
 
-Create a new or temporary chat for each seat. Inspect the composer before the
+Create a new or temporary chat for each independent seat. Inspect the composer before the
 chooser opens: a stale draft or unrelated attachment invalidates the attempt.
 For `aside repl`, keep one interactive REPL process alive through staging,
 attachment verification, and submission. Start `aside repl` once, then run
@@ -342,15 +344,23 @@ const uploadFiles = [
   path.join(pwd, 'pr<N>', 'after_mobile_390.png'),
 ];
 
-const fileInput = await modelPage.locator('input[type="file"], #upload-files').first();
+// Set this after inspecting the current composer and the accepted file types.
+const inputSelector = 'REPLACE_WITH_INSPECTED_COMPOSER_FILE_INPUT_SELECTOR';
+if (inputSelector.startsWith('REPLACE_')) throw new Error('Inspect upload inputs or use the file chooser');
+const fileInput = modelPage.locator(inputSelector);
+if (await fileInput.count() !== 1 || !(await fileInput.isEnabled()) ||
+    (uploadFiles.length > 1 && await fileInput.getAttribute('multiple') === null))
+  throw new Error('No unique compatible file input. Use the provider upload menu and verify the chooser.');
 await fileInput.setInputFiles(uploadFiles);
 const expectedNames = uploadFiles.map((f) => path.basename(f));
 const uploadDeadline = Date.now() + 120000;
 let attachmentProof = false;
 while (Date.now() < uploadDeadline) {
-  const chipTexts = await modelPage.locator(attachmentChipSelector).allTextContents();
+  const chips = modelPage.locator(attachmentChipSelector);
+  const chipTexts = await chips.allInnerTexts();
   const renderedNames = new Set(chipTexts.flatMap((text) => text.split(/\r?\n/).map((line) => line.trim())));
-  if (expectedNames.every((name) => renderedNames.has(name)) &&
+  if (chipTexts.length === expectedNames.length &&
+      expectedNames.every((name) => renderedNames.has(name)) &&
       !chipTexts.some((text) => /Uploading|Processing|Failed|Error/i.test(text))) {
     attachmentProof = true;
     break;
@@ -428,6 +438,8 @@ console.log('sent to Perplexity');
 - Perplexity defaults to "Search" mode (web-grounded); for code-only review, switch to "Reasoning" mode via the model selector button before submitting
 
 ### Step 4 — Capture responses
+
+Confirm that a new user turn contains the full submitted request and the composer cleared. A Send click may only open a dialog. Resolve consent with the user and check for automatic submission before retrying. Read only the completed reply to the new turn, never a previous verdict from the chat history.
 
 ```javascript
 // For each model, after the response finishes (look for the "regenerate" / "thumbs up" footer)
