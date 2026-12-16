@@ -369,7 +369,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
         return text
 
     generated = projection(CODEX_PATH, "Codex")
-    override = required(CODEX_OVERRIDE_PATH, "Main Codex") if available(CODEX_OVERRIDE_PATH) else None
+    override_present = exists(CODEX_OVERRIDE_PATH) or CODEX_OVERRIDE_PATH.is_symlink()
+    override = required(CODEX_OVERRIDE_PATH, "Main Codex") if override_present else None
     active = bool(override and override.strip())
     codex = override if active else generated
     if codex is not None:
@@ -409,7 +410,8 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
 
     if new_pi and path_key(PI_PATH) in {path_key(HOME / "AGENTS.md"), path_key(CODEXA_PATH)}:
         errors.append("Pi guide would replace the home or isolated policy")
-    if new_pi or (PI_PATH.is_symlink() and path_key(PI_PATH) == path_key(SHARED_PATH)):
+    if new_pi or (PI_PATH.is_symlink() and PI_PATH.is_file()
+                  and path_key(PI_PATH) == path_key(SHARED_PATH)):
         if shared is not None:
             surfaces.append(_surface("Pi", [(SHARED_PATH, shared)]))
     else:
@@ -532,10 +534,17 @@ def collect_report(staged: dict[Path, str] | None = None) -> dict:
     if staged is not None:
         return {"errors": errors}
 
-    common_codex = None
-    if codex is not None:
-        runtime_section = "## Codex-only runtime configuration and delegation"
-        common_codex = re.split("^" + re.escape(runtime_section) + "$", codex, maxsplit=1, flags=re.M)[0] if active else shared
+    common_codex = shared
+    if active:
+        # Only a top-level section separates shared policy from the host adapter.
+        common_codex = override.replace("\r\n", "\n").replace("\r", "\n")
+        lines = common_codex.split("\n")
+        for token in MarkdownIt("commonmark").parse(common_codex):
+            if token.type == "heading_open" and token.level == 0 and token.tag == "h2":
+                index = token.map[0]
+                if lines[index] == "## Codex-only runtime configuration and delegation":
+                    common_codex = "".join(line + "\n" for line in lines[:index])
+                    break
     return {
         "schema": 1,
         "shared_policy": {"lines": count_lines(shared) if shared is not None else None,

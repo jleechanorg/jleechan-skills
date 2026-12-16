@@ -86,6 +86,37 @@ class EffectivePolicyReportTests(unittest.TestCase):
         self.assertEqual(surfaces["OpenCode"]["effective_lines"], 1)
         self.assertNotIn(str(self.home), str(report))
 
+    def test_broken_pi_link_cannot_pass_by_normalization(self):
+        broken = self.home / "broken.md"
+        broken.symlink_to(self.shared_dir / "missing/../SHARED.md")
+        self.assertFalse(broken.is_file())
+        with patch.object(POLICY, "PI_PATH", broken):
+            self.assertFalse(POLICY.collect_report()["ok"])
+            with self.assertRaisesRegex(ValueError, "Pi"):
+                POLICY.sync()
+
+    def test_illustrated_heading_does_not_hide_peer_drift(self):
+        heading = "## Codex-only runtime configuration and delegation"
+        example = f"~/.claude/SHARED.md\n```md\n{heading}\n```\n"
+
+        def report(common, local):
+            POLICY.CODEX_OVERRIDE_PATH.write_text(f"{example}{common}\n{heading}\n{local}\n")
+            result = POLICY.collect_report()
+            self.assertTrue(result["ok"], result["errors"])
+            return result
+
+        first = report("common A", "Mac")
+        self.assertEqual(POLICY.compare_reports(first, report("common A", "Linux")), [])
+        self.assertIn("host drift: Main Codex common policy prefix differs",
+                      POLICY.compare_reports(first, report("common B", "Linux")))
+
+    def test_unreadable_override_cannot_select_generated_fallback(self):
+        dangling = self.home / "dangling.md"
+        dangling.symlink_to(self.home / "absent")
+        for path in (dangling, self.shared_dir):
+            with self.subTest(path=path), patch.object(POLICY, "CODEX_OVERRIDE_PATH", path):
+                self.assertFalse(POLICY.collect_report()["ok"])
+
     def test_peer_comparison_ignores_host_adapter_bytes_but_checks_canonical_hashes(self):
         local = POLICY.collect_report()
         peer = POLICY.collect_report()
