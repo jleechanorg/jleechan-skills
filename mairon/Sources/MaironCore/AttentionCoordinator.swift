@@ -365,6 +365,11 @@ public actor AttentionCoordinator {
                 guard binding == expectedBinding, generation == expectedGeneration else {
                     throw Error.bindingChanged
                 }
+                guard await refreshAuthorization(for: expectedBinding, generation: expectedGeneration),
+                      binding == expectedBinding, generation == expectedGeneration else {
+                    throw Error.bindingChanged
+                }
+                guard canSchedule(candidate.item) else { continue }
                 await platform.schedule(AttentionLocalAlert(opaqueID: candidate.id))
                 guard binding == expectedBinding, generation == expectedGeneration else { throw Error.bindingChanged }
             }
@@ -406,7 +411,7 @@ public actor AttentionCoordinator {
                                  decisions: [Attention.Decision]?,
                                  eligible: Bool,
                                  rendered: Set<AttentionReplyIdentity>) -> [AttentionAlertCandidate] {
-        guard eligible, consent.alertsOptedIn, authorization.allowsAlert(optedIn: true) else { return [] }
+        guard eligible else { return [] }
         struct Key: Hashable {
             let route: String
             let item: AttentionAlertItem
@@ -414,13 +419,7 @@ public actor AttentionCoordinator {
         var seen = Set<Key>()
         var fresh: [AttentionAlertCandidate] = []
         for candidate in candidates {
-            switch candidate.item {
-            case .reply(_) where !consent.replyAlertsOptedIn,
-                 .decision(_) where !consent.decisionAlertsOptedIn:
-                continue
-            default:
-                break
-            }
+            guard canSchedule(candidate.item) else { continue }
             var probe = prior
             var dedupeItem = candidate.item
             switch candidate.item {
@@ -446,6 +445,14 @@ public actor AttentionCoordinator {
             }
         }
         return fresh
+    }
+
+    private func canSchedule(_ item: AttentionAlertItem) -> Bool {
+        guard consent.alertsOptedIn, authorization.allowsAlert(optedIn: true) else { return false }
+        return switch item {
+        case .reply: consent.replyAlertsOptedIn
+        case .decision: consent.decisionAlertsOptedIn
+        }
     }
 
     private func destination(for item: AttentionAlertItem) -> AttentionTapDestination {
