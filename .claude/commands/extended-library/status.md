@@ -48,7 +48,7 @@ Shows a complete overview of the PR associated with the current branch including
 - What needs to be fixed for mergeability
 - Prioritized list of blockers
 - Quick fix suggestions
-- Integration with /fixpr command
+- Integration with PR feedback triage
 
 ## GitHub API Integration
 
@@ -75,6 +75,6 @@ The command uses multiple GitHub API endpoints for authoritative data:
 ## Integration Points
 
 Works naturally with:
-- `/fixpr` - Automated fix application  
+- `/copilot` - PR feedback triage and blocker resolution
 - `/copilot` - PR workflow orchestration
 - Testing commands - Verify status accuracy

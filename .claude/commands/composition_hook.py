@@ -31,7 +31,7 @@ def get_available_commands():
     return {
         "protocol_commands": [
             "/test", "/testui", "/deploy", "/coverage", "/arch", 
-            "/execute", "/plan", "/learn", "/replicate", "/pr"
+            "/learn", "/replicate", "/pr"
         ],
         "natural_modifiers": [
             "/debug", "/paranoid", "/minimal", "/complete", "/think", 

@@ -153,10 +153,6 @@ mark it read without that authorization.
 
 **NEVER output**: "I've read 10 messages" without detailing the disposition of each message.
 
-## 📖 Related Skills
-
-See `.claude/skills/mcp-agent-mail/SKILL.md` for detailed MCP Agent Mail server setup and usage instructions.
-
 ## Historical Example (not an execution template)
 
 The following legacy transcript illustrates prior behavior. Do not copy its
@@ -221,7 +217,7 @@ Performance: 1 tool call, ~3s
 
 ## ⚙️ Configuration
 
-**MCP Agent Mail Setup**: See `.claude/skills/mcp-agent-mail/SKILL.md` for:
+**MCP Agent Mail Setup**: Consult the installed server's documentation for the following steps.
 - Server configuration
 - Agent registration
 - Project initialization

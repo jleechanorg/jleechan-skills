@@ -14,7 +14,7 @@ Alias to invoke the babysit orchestration and monitoring loop.
 
 Execute these steps in order:
 
-Read `.claude/skills/pr-babysit/SKILL.md` for the full protocol, `/green` + draft-phase criteria, and anti-patterns.
+Use the repository’s PR lifecycle for draft criteria and `/green` for readiness checks.
 
 **Testing Gap Integration**: If at any point the target tests fail to produce compliant `/es` evidence bundles, immediately load and execute `.claude/commands/testing-gap-close.md` to identify and resolve the failure.
 

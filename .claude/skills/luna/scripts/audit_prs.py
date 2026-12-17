@@ -462,10 +462,10 @@ def main():
         print()
 
     if conflicting:
-        print(f"⚠️  2. CONFLICTING / DIRTY ({len(conflicting)}) — Needs Rebase (Dispatch: /fixpr)")
+        print(f"⚠️  2. CONFLICTING / DIRTY ({len(conflicting)}) — Needs Rebase")
         for p in conflicting:
             print(f"  • PR #{p['number']} ({p['age_hours']:.1f}h stale): {p['title'][:70]}")
-            print(f"    Branch: {p['branch']} | Action: git rebase origin/main && /fixpr")
+            print(f"    Branch: {p['branch']} | Action: review conflicts, then rebase onto origin/main")
             if p.get("review_summary"):
                 print(f"    Review:\n{p['review_summary']}")
         print()

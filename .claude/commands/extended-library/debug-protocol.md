@@ -318,7 +318,7 @@ For routine, quick issues, debug directly (reproduce, read the failing code path
 ## Integration with Other Commands
 
 **Enhanced Command Composition**:
-- `/debug-protocol /execute` - Apply protocol during implementation with comprehensive logging
+- `/debug-protocol` - Apply the protocol during implementation with comprehensive logging
 - `/debug-protocol` on a failing test - Use protocol for test debugging with systematic validation
 - `/debug-protocol /arch` - Apply forensic methodology to architectural debugging
 - `/debug-protocol /thinku` - Enhanced analytical depth with protocol structure
@@ -468,8 +468,8 @@ Use `/memory` command for all debugging pattern discovery and learning:
 ### With Implementation
 
 ```
-/debug-protocol /execute "Fix memory leak in background task processing"
-/debugp /execute "Fix memory leak in background task processing"  # alias
+/debug-protocol "Fix memory leak in background task processing"
+/debugp "Fix memory leak in background task processing"  # alias
 ```
 
 ### Research-Enhanced Debugging with Walkthrough

@@ -150,7 +150,7 @@ execution_mode: immediate
 2. **PR Review Processing**: **Command**: `/copilot` - Complete PR comment processing
 3. **Test Suite Management**: run the repository's focused test command and fix failing tests
 4. **Complex Multi-Step**: **Command**: `/orch` - Delegate to orchestration agents
-5. **Planning & Analysis**: **Command**: `/execute` - Break down complex goals
+5. **Planning & Analysis**: Break down complex goals into verifiable steps
 
 ### Phase 11: Execution Benefits
 
@@ -413,7 +413,7 @@ Result: Builds feature incrementally with validation at each step
 
 ### Primary Command Arsenal
 
-- **`/execute`**: Planning, analysis, validation, and coordination
+- Task planning: planning, analysis, validation, and coordination
 - **`cerebras_direct.sh`**: High-speed code/script/document generation via the direct Cerebras API script (`cerebras/cerebras_direct.sh` in the commands directory) - NOT Gemini MCP
 - **`/copilot`**: Complete PR review and comment processing
 - **Focused test runs**: Test execution and failure resolution
@@ -428,7 +428,7 @@ Goal Type → Command Selection:
 - PR processing → /copilot
 - Test management → focused test run
 - Multi-step automation → /orch
-- Planning/validation → /execute
+- Planning/validation → state the requested outcome and acceptance criteria
 ```
 
 ### Invocation Pattern
@@ -448,7 +448,7 @@ Goal Type → Command Selection:
 
 #### Iteration 1:
 
-**Command**: `/execute` - Analyze goal and create plan
+Analyze the goal and create a plan
 - Parse goal: Need 2 test files + successful test execution
 - Success criteria: Files exist, contain valid tests, all tests pass
 - Plan: Generate test files → Run tests → Fix any failures
@@ -483,7 +483,7 @@ Goal Type → Command Selection:
 #### Convergence Report:
 
 - **Total iterations**: 2/10 (within default limit)
-- **Commands used**: /execute (2x), cerebras_direct.sh (3x), pytest (2x)
+- **Tools used**: task planning (2x), cerebras_direct.sh (3x), pytest (2x)
 - **Time**: 3 minutes
 - **Success criteria**: All met ✅
 - **Files created**: test_math.py, test_utils.py, math.py

@@ -73,7 +73,6 @@ If `/commentcheck` finds issues:
 
 ## Universal Composition Integration
 
-**Enhanced with /execute**: `/commentcheck` benefits from universal composition when called through `/execute`, which automatically provides intelligent optimization for large-scale comment verification while preserving systematic coverage analysis.
 
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
@@ -407,7 +406,7 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 ## Command Flow Integration
 
 ```
-/commentfetch → /fixpr → /pushl → /commentreply → /commentcheck → /pushl (final)
+/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck → /pushl (final)
                                                         ↓
                                                [100% coverage verified]
 ```

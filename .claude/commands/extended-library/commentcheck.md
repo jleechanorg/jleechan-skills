@@ -68,7 +68,7 @@ Automated reviewer comments are advisory. Report human feedback according to the
 
 ## Universal Composition Integration
 
-**Enhanced with /execute**: `/commentcheck` benefits from universal composition when called through `/execute`, which automatically provides intelligent optimization for large-scale comment verification while preserving systematic coverage analysis.
+`/commentcheck` can be requested alongside other work. Keep comment IDs and attributable responses as the basis for coverage.
 
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
@@ -363,7 +363,7 @@ current PR lifecycle owner.
 ## Command Flow Integration
 
 ```
-/commentfetch → /fixpr → /commentreply → /commentcheck (advisory) → /pushl (per canonical lifecycle)
+/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck (advisory) → /pushl (per canonical lifecycle)
                                                         ↓
                                                [comment coverage reported]
 ```

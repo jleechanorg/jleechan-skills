@@ -43,7 +43,7 @@ PR="<PR_NUMBER>"
 
 for iteration in 1..N:
   1. Run /copilot <PR_NUMBER>   # fetch + triage all comments, fix blocking issues
-  2. Run /fixpr <PR_NUMBER>     # fix any remaining inline PR blockers
+  2. Run /copilot <PR_NUMBER>   # triage PR feedback and address remaining blockers
   3. Run /er                    # check evidence bundle (skip if none present)
   4. If changes made → commit + push with /pushl
   5. Wait for CI to settle (gh run watch or poll statusCheckRollup)

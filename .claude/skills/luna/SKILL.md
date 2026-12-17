@@ -36,7 +36,7 @@ script exits non-zero naming `GITHUB_REPOSITORY`.
 
 This immediately parses all open non-draft PRs older than 8 hours, evaluates their CI status via GitHub check rollups and mergeability in parallel, and categorizes them into:
 1. **CI Failed**: Dispatches `codexl` for test failure diagnosis.
-2. **Conflicting / Dirty**: Flags for rebase onto `origin/main` via `/fixpr`.
+2. **Conflicting / Dirty**: Flags for rebase onto `origin/main` after reviewing the conflicts.
 3. **Clean & Green**: Lists PRs awaiting final evidence signoff or operator `MERGE APPROVED`.
 
 To review a specific PR immediately with ultra-fast triage:

@@ -36,7 +36,7 @@ Follow `testing_ui/CLAUDE.md`:
 
 - **Testing methodology**: Claude vision analysis, accessibility trees, visual regression
 - **Validation protocols**: Screenshot validation, progressive baselines
-- **Execution workflow**: plan the checks, then `/execute` with comprehensive testing
+- **Execution workflow**: plan the checks, then run comprehensive testing
 - **Documentation**: Structured PR comments with visual evidence
 
 Deterministic unit tests with mocks remain useful outside `testing_ui/`, but do

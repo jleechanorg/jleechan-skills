@@ -5,7 +5,7 @@ description: Create or revise an executable engineering plan by writing one full
 
 # Plan micro
 
-Turn the current goal into a dependency-ordered bead plan and a durable `${ROADMAP_DIR:-$HOME/roadmap}/` handoff (skip the handoff and say so when that directory is absent). Plan only; do not implement the code. Use `/e` for execution only when authorized. Ironclad rules referenced below live in [ironclad](../ironclad/SKILL.md); this skill adds plan-micro obligations and does not restate them.
+Turn the current goal into a dependency-ordered bead plan and a durable `${ROADMAP_DIR:-$HOME/roadmap}/` handoff (skip the handoff and say so when that directory is absent). Plan only; do not implement the code. Proceed to execution only when authorized. Ironclad rules referenced below live in [ironclad](../ironclad/SKILL.md); this skill adds plan-micro obligations and does not restate them.
 
 ## Timeline, parallel lanes, and milestones (mandatory)
 

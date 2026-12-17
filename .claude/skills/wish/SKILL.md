@@ -102,7 +102,7 @@ output instead.
 - Tier S: a short task list in the spec; implement with TDD directly.
 - Tier M: a short tech design section (approach, alternatives rejected, risks),
   then a `superpowers-writing-plans` plan.
-- Tier L: [`/design-doc`](../design-doc/SKILL.md) or [`/engplan`](../engplan/SKILL.md)
+- Tier L: [`/design-doc`](../design-doc/SKILL.md)
   for the tech design, then `/plan-micro` for beads. Draw the schedule with
   `/timeline` and run independent lanes in parallel up to the `/parallel`
   ceiling; use `/swarm` when a lane set needs adversarial verification.

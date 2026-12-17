@@ -11,22 +11,16 @@ Use this protocol to reproduce a blocker with the lowest sufficient evidence.
 It owns `/4layer` and `four-layer`; command files dispatch to this protocol but
 are not dependencies. Claude, Codex, and cloud sessions use the same workflow.
 
-Before executing, read these mandatory companions completely, resolving them
-relative to this skill (or by their exact registered names on catalog-only
-runtimes):
-
-- `../pr-blocker-min-repro/SKILL.md`
-- `../integration-verification/SKILL.md`
-
-If either companion is missing, report the dependency and do not claim the
-workflow is complete.
+Before executing, read [integration-verification](../integration-verification/SKILL.md)
+completely. On catalog-only runtimes, resolve it by its exact registered name.
+If it is missing, report the dependency and do not claim the workflow is complete.
 
 ## Runner discovery
 
 Read the target repository's instructions and use its documented runner and
 paths before executing. Do not assume a runner, fixture, credential, or
 supported execution tool exists. Show the exact command and working directory;
-examples in the companions are illustrative and do not authorize provider calls
+examples in the companion are illustrative and do not authorize provider calls
 or shared-state changes.
 
 If a required runner, fixture, credential, or tool is unavailable, report

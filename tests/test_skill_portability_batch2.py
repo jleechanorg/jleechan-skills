@@ -16,7 +16,6 @@ if str(REPO_ROOT) not in sys.path:
 
 BATCH2 = (
     "evidence-coverage",
-    "fetch-x-tweet",
     "field-ownership-contracts",
     "game-evidence-reviewer",
     "harness-guardrails",

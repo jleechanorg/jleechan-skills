@@ -21,7 +21,7 @@ description: /commentfetch Command
 
 **Usage**: `/commentfetch <PR_NUMBER>` or `/commentfetch [natural language instruction]`
 
-**Purpose**: Fetch ALL comments from a GitHub PR including inline code reviews, general comments, review comments, and Copilot suggestions. Also fetches GitHub CI status using /fixpr methodology. Always fetches fresh data from GitHub API - no caching.
+**Purpose**: Fetch ALL comments from a GitHub PR including inline code reviews, general comments, review comments, and Copilot suggestions. It also fetches authoritative GitHub CI status. Always fetches fresh data from GitHub API - no caching.
 
 ## 🤖 ENHANCED: Intelligent Natural Language Processing
 
@@ -62,7 +62,7 @@ get_comprehensive_comment_count() {
 
 ## Description
 
-Pure Python implementation that collects ALL comments from all GitHub PR sources AND GitHub CI status. Marks comments starting with '[AI responder]' as our responses. Implements /fixpr CI status methodology with defensive programming patterns. Always fetches fresh data on each execution and saves to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for downstream processing by `/commentreply`.
+Pure Python implementation that collects ALL comments from all GitHub PR sources AND GitHub CI status. Marks comments starting with '[AI responder]' as our responses. Reads CI status from GitHub with defensive programming patterns. Always fetches fresh data on each execution and saves to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for downstream processing by `/commentreply`.
 
 ## Output Format
 
@@ -266,11 +266,11 @@ fi
 
 ## Integration
 
-This command is typically the first step in the `/copilot` workflow, providing fresh comment data AND CI status to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for other commands like `/fixpr` and `/commentreply`. Uses /fixpr methodology for authoritative GitHub CI status with defensive programming patterns. Always fetches current data and overwrites the comments file.
+This command is typically the first step in the `/copilot` workflow, providing fresh comment data AND CI status to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
 
 ## CI Status Integration
 
-**Enhanced with /fixpr methodology**:
+**CI status handling**:
 - Uses `gh pr view --json statusCheckRollup,mergeable,mergeStateStatus` for authoritative GitHub CI data
 - Implements defensive programming patterns (statusCheckRollup is a LIST, safe access)
 - Provides overall state assessment (FAILING/PASSING/PENDING/ERROR)

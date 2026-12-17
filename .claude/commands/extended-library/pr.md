@@ -22,7 +22,7 @@ destructive-action, credential or publication gate.
 ## Retired behaviour — do not reinstate
 
 `/pr` previously declared a mandatory five-phase pipeline: Think → Execute →
-Push → Copilot → Review, composing a thinking step, `/execute`, a push step,
+Push → Copilot → Review, composing a thinking step, implementation and tests, a push step,
 `/copilot` and `/review` and stating that a push plus automatic Copilot feedback handling
 was required before the task counted as done.
 

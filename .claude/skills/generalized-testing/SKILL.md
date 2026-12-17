@@ -244,5 +244,5 @@ def test_decision_points_agree():
 ## Integration with Other Skills
 
 - Use test-driven development for test-first implementation
-- Use `/review-enhanced` to validate test coverage
+- Ask for an independent review of test coverage.
 - Apply clean code architecture to ensure testable design

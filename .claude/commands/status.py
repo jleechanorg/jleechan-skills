@@ -254,7 +254,7 @@ def format_merge_status(merge_info):
     # Conflict details
     if mergeable_state == 'CONFLICTING':
         output.append("")
-        output.append("⚠️ **Merge conflicts detected** - use `/fixpr` to resolve")
+        output.append("⚠️ **Merge conflicts detected**")
     elif mergeable_state == 'BLOCKED':
         output.append("")
         output.append("🚫 **Merge blocked** - check required status checks and reviews")
@@ -339,7 +339,7 @@ def generate_action_items(merge_info, checks, reviews):
     # Check for merge conflicts
     merge_state = merge_info.get('mergeStateStatus', merge_info.get('mergeableState'))
     if merge_state == 'CONFLICTING':
-        action_items.append("⚔️ **Resolve merge conflicts** - run `/fixpr` for assistance")
+        action_items.append("⚔️ **Resolve merge conflicts**")
     
     # Check for requested changes
     changes_requested = any(
@@ -427,7 +427,7 @@ def main():
         print(f"  • {item}")
     
     print("")
-    print("💡 **Next Steps**: Use `/fixpr` to automatically resolve issues")
+    print("💡 **Next Steps**: Review the reported issues and resolve blockers")
     
     return 0
 

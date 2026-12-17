@@ -159,7 +159,7 @@ class SharedSkillsTests(unittest.TestCase):
 
         def redirect_completed_link(dest, target, target_is_directory=False):
             original_link(dest, target, target_is_directory=target_is_directory)
-            if dest == home/'.agents/skills/pr-blocker-min-repro':
+            if dest == home/'.agents/skills/four-layer':
                 earlier = home/'.codex/skills/4layer'
                 earlier.unlink()
                 original_link(earlier, home/'.agents/skills/4layer', target_is_directory=True)
@@ -189,7 +189,7 @@ class SharedSkillsTests(unittest.TestCase):
 
         def change_reviewed_source(dest, target, target_is_directory=False):
             original_link(dest, target, target_is_directory=target_is_directory)
-            if dest == home/'.agents/skills/pr-blocker-min-repro':
+            if dest == home/'.agents/skills/four-layer':
                 (repository/'.claude/skills/4layer/SKILL.md').write_text('repository drift')
 
         with patch.object(shared, 'REPO', repository):

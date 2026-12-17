@@ -17,12 +17,10 @@ SKILLS_ROOT = REPO_ROOT / ".claude" / "skills"
 
 BATCH4 = (
     "slack-identity",
-    "slash-command-translation",
     "soak",
     "test-classification",
     "testing-gap-close",
     "vibe-code-2d-game",
-    "worktree-protection",
 )
 
 
