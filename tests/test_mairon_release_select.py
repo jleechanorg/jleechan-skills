@@ -30,3 +30,17 @@ class Debounce(TestCase):
         self.assertEqual(decide('ios',NEW,('repair',None),active=(OLD,'unknown'),deployment_enabled=True), ('hold',NEW))
         self.assertEqual(decide('mac',NEW,('forged',NEW),deployment_enabled=True), ('hold',NEW))
         self.assertEqual(decide('mac','wrong',('repair',None),deployment_enabled=True), ('hold','wrong'))
+
+    def test_malformed_json_fields_hold_instead_of_throwing(self):
+        for value in ([], {}, 1, True, None):
+            with self.subTest(field='target', value=value):
+                self.assertEqual(decide(value, NEW, ('repair', None)), ('hold', NEW))
+            with self.subTest(field='active state', value=value):
+                self.assertEqual(decide('ios', NEW, ('push', NEW), active=(OLD, value),
+                                        deployment_enabled=True), ('hold', NEW))
+            with self.subTest(field='event', value=value):
+                self.assertEqual(decide('ios', NEW, (value, NEW)), ('hold', NEW))
+            if value is not None:
+                with self.subTest(field='repair SHA', value=value):
+                    self.assertEqual(decide('ios', NEW, ('repair', value),
+                                            deployment_enabled=True), ('hold', NEW))

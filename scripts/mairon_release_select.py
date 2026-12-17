@@ -16,12 +16,14 @@ def _sha(value):
 
 
 def decide(target, latest, pulse, *, active=None, delivered=None, deployment_enabled=False):
-    if target not in _TARGETS or not _sha(latest):
+    if not isinstance(target, str) or target not in _TARGETS or not _sha(latest):
         return ('hold', latest)
     if not isinstance(pulse, tuple) or len(pulse) != 2:
         return ('hold', latest)
     event, event_sha = pulse
-    if event not in ('push', 'repair') or (event == 'push' and not _sha(event_sha)):
+    if not isinstance(event, str) or event not in ('push', 'repair'):
+        return ('hold', latest)
+    if (event == 'push' or event_sha is not None) and not _sha(event_sha):
         return ('hold', latest)
     if delivered is not None and not _sha(delivered):
         return ('hold', latest)
@@ -29,6 +31,8 @@ def decide(target, latest, pulse, *, active=None, delivered=None, deployment_ena
         if not isinstance(active, tuple) or len(active) != 2 or not _sha(active[0]):
             return ('hold', latest)
         in_flight, state = active
+        if not isinstance(state, str):
+            return ('hold', latest)
         if state in _RECONCILE:
             # Never cancel or re-upload when external effects might have happened.
             return ('reconcile', in_flight)
