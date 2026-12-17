@@ -943,6 +943,7 @@ def create_handler(
                 return self.respond_json(404, {"error": "not found"})
             is_chat = self.path == "/v1/chat"
             limit = MAX_CHAT_REQUEST if is_chat else MAX_WORK_REQUEST
+            forwarded = False
             try:
                 body = self.read_json_body(limit)
                 if is_chat:
@@ -977,6 +978,9 @@ def create_handler(
                     )
                 )
                 try:
+                    # From here on the relay may have acted on the request, so a
+                    # parse failure is the upstream's, never a "not sent" 400.
+                    forwarded = True
                     connection.request(
                         "POST",
                         endpoint_path,
@@ -1037,6 +1041,10 @@ def create_handler(
                 json.JSONDecodeError,
                 UnicodeError,
             ):
+                if forwarded:
+                    return self.respond_json(
+                        502, {"error": "upstream response refused"}
+                    )
                 return self.respond_json(400, {"error": "invalid request"})
             except (OSError, http.client.HTTPException, ssl.SSLError):
                 return self.respond_json(502, {"error": "upstream unavailable"})
