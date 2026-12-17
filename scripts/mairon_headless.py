@@ -36,6 +36,7 @@ from typing import NamedTuple
 
 LANES = ("mac", "linux")
 REQUEST_TIMEOUT = 5
+HEALTH_PROBE_TIMEOUT = 3
 START_TIMEOUT = 15
 POLL_TIMEOUT = 10
 STOP_TIMEOUT = 5
@@ -207,6 +208,32 @@ def health(lane, origin, bearer_file):
     if outcome.result == "ok":
         receipt["health"] = outcome.health
     return receipt
+
+
+def route_prober(route, timeout=HEALTH_PROBE_TIMEOUT):
+    """Typed health for a fallback Route. Unapproved origins or bearers fail closed."""
+    try:
+        origin = approved_origin(route.origin)
+        bearer = read_bearer(route.bearer_ref)
+    except UsageError:
+        return HealthOutcome(route.lane, route.origin, "refused", None, "unapproved", None)
+    return probe(route.lane, origin, bearer, timeout=timeout)
+
+
+LOOPBACK_ORIGIN = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")
+
+
+def loopback_transport(route, body, timeout=REQUEST_TIMEOUT):
+    """Fixture-only send/status transport for the fallback dispatcher.
+
+    Refuses any origin other than an explicit 127.0.0.1 port, so it can never
+    reach a live host. Returns (status, decoded JSON or None).
+    """
+    if not LOOPBACK_ORIGIN.fullmatch(route.origin):
+        raise UsageError("fixture transport is loopback only")
+    if body.get("op") not in ("send", "status"):
+        raise UsageError("fixture transport carries send and status only")
+    return post(_opener(), route.origin, read_bearer(route.bearer_ref), body, timeout)
 
 
 # Fixture mode -------------------------------------------------------------

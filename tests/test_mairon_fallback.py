@@ -7,11 +7,22 @@ recording stub engine. Nothing reaches a live host, provider or ledger.
 """
 
 import collections
+import io
+import json
+import os
+import secrets
+import stat
+import subprocess
+import tempfile
 import threading
+import time
 import unittest
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from scripts import mairon_headless as headless
+from scripts.mairon_orchestrator import Orchestrator, create_handler
 
 try:
     from scripts import mairon_fallback as fb
@@ -285,6 +296,400 @@ class FallbackPolicyTests(PolicyFixture, unittest.TestCase):
             imports = [line for line in stream if line.startswith(("import ", "from "))]
         for name in ("socket", "urllib", "http", "ssl", "requests", "subprocess"):
             self.assertFalse([line for line in imports if name in line], name)
+
+
+
+# Two in-process loopback fixture lanes ---------------------------------------
+
+
+class Crash(BaseException):
+    """Simulated caller crash; not an Exception, so nothing may swallow it."""
+
+
+class FixtureLane:
+    """A real orchestrator handler for one lane on an OS-picked loopback port.
+
+    The engine is a recording stub. `drop` makes the next send lose its reply:
+    "after" processes the send and closes without answering; "before" closes
+    without processing it.
+    """
+
+    def __init__(self, test, lane, root):
+        self.lane = lane
+        self.root = root / lane
+        (self.root / "repo").mkdir(parents=True)
+        self.token = secrets.token_urlsafe(32)
+        self.bearer = self.root / "bearer"
+        self.bearer.write_text(self.token + "\n")
+        self.bearer.chmod(0o600)
+        engine = self.root / "engine"
+        engine.write_text("#!/bin/sh\nexit 97\n")
+        engine.chmod(0o700)
+        self.turns = []
+        self.unexpected = []
+        self.hits = []
+        self.drop = None
+        self.server = None
+        self.orchestrator = Orchestrator(self.bearer, lane, self.root / "repo", engine, self.stub)
+        self.port = None
+        self.start()
+        test.addCleanup(self.stop)
+
+    @property
+    def origin(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def route(self, **kwargs):
+        kwargs.setdefault("capabilities", frozenset({"repo"}))
+        return fb.Route(self.lane, self.origin, str(self.bearer), **kwargs)
+
+    def stub(self, command, **kwargs):
+        args = list(command[1:])
+        if args[:2] == ["login", "status"] or args[:2] == ["exec", "--help"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if args[:1] == ["exec"] and "-o" in args:
+            prompt = kwargs.get("input") or ""
+            self.turns.append(prompt)
+            Path(args[args.index("-o") + 1]).write_text("synthetic reply: " + prompt)
+            frame = json.dumps({"type": "thread.started", "thread_id": str(uuid.uuid4())})
+            return subprocess.CompletedProcess(command, 0, frame + "\n", "")
+        self.unexpected.append(args)
+        raise OSError("stub refuses an unexpected command")
+
+    def start(self, port=0):
+        fixture = self
+        base = create_handler(self.orchestrator)
+
+        class Handler(base):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                raw = self.rfile.read(length)
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    body = {}
+                body = body if isinstance(body, dict) else {}
+                self.op = body.get("op")
+                fixture.hits.append((self.path, self.op, body.get("id")))
+                if self.op == "send" and fixture.drop == "before":
+                    fixture.drop = None
+                    self.close_connection = True
+                    return None
+                self.rfile = io.BytesIO(raw)
+                return super().do_POST()
+
+            def respond(self, status, value):
+                if self.op == "send" and fixture.drop == "after":
+                    fixture.drop = None
+                    self.close_connection = True
+                    return None
+                return super().respond(status, value)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        server, self.server = self.server, None
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+            self.thread.join(5)
+
+    def restart(self):
+        self.start(self.port)
+
+    def sends(self, identifier=None):
+        return [h for h in self.hits if h[1] == "send" and identifier in (None, h[2])]
+
+    def touched(self, identifier):
+        return [h for h in self.hits if h[2] == identifier]
+
+
+class Clock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class TwoLaneFixture(PolicyFixture):
+    def setUp(self):
+        require("Route", "Work", "Dispatcher", "BindingStore")
+        self.tmp = tempfile.TemporaryDirectory(prefix="mairon-fallback-test-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.mac = FixtureLane(self, "mac", self.root)
+        self.linux = FixtureLane(self, "linux", self.root)
+        self.store_dir = self.root / "caller"
+        self.clock = Clock()
+        self.addCleanup(self.assert_fixture_only)
+
+    def assert_fixture_only(self):
+        for lane in (self.mac, self.linux):
+            self.assertEqual(lane.unexpected, [])
+            self.assertEqual({path for path, _op, _id in lane.hits} - {"/v1/chat"}, set())
+            self.assertRegex(lane.origin, r"^http://127\.0\.0\.1:\d+$")
+
+    def caller(self, transport=None):
+        """A fresh caller process: new in-memory state, same durable store."""
+        routes = {"mac": self.mac.route(), "linux": self.linux.route()}
+        return fb.Dispatcher(
+            routes, fb.BindingStore(self.store_dir), transport or headless.loopback_transport,
+            headless.route_prober, self.clock,
+        )
+
+    def probe(self, caller, *lanes, gap=1):
+        for lane in lanes:
+            caller.probe(lane)
+            self.clock.advance(gap)
+
+    def mac_down(self, caller):
+        self.mac.stop()
+        self.probe(caller, "mac", "mac", "linux")
+
+    def portable(self, target="either"):
+        return fb.Work(str(uuid.uuid4()), target=target, capabilities=frozenset({"repo"}))
+
+    def reconcile_until(self, caller, identifier, state="replied", seconds=10):
+        deadline = time.monotonic() + seconds
+        while True:
+            receipt = caller.reconcile(identifier)
+            if receipt.get("remote_state") == state or time.monotonic() > deadline:
+                return receipt
+            time.sleep(0.05)
+
+
+class DispatchBindingTests(TwoLaneFixture, unittest.TestCase):
+    def test_dropped_mac_reply_never_reaches_linux_before_or_after_restart(self):
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")
+        work, text = self.portable(), "synthetic portable check one"
+        self.mac.drop = "after"
+        receipt = caller.dispatch(work, text)
+        self.assertEqual((receipt["lane"], receipt["state"]), ("mac", "uncertain"))
+        self.assertTrue(receipt["sent"])
+
+        self.mac_down(caller)
+        again = caller.dispatch(work, text)
+        self.assertEqual((again["lane"], again["state"], again["sent"]), ("mac", "uncertain", False))
+
+        caller = self.caller()  # caller restart
+        self.probe(caller, "mac", "mac", "linux")
+        again = caller.dispatch(work, text)
+        self.assertEqual((again["lane"], again["sent"]), ("mac", False))
+        self.assertIn("bound_to_first_lane", again["reason"])
+        # Linux is selectable for fresh work, so zero sends is the binding.
+        other = caller.dispatch(self.portable(), "synthetic portable check two")
+        self.assertEqual((other["lane"], other["fallback"]), ("linux", True))
+        self.assertEqual(self.linux.touched(work.request_id), [])
+        self.assertFalse([t for t in self.linux.turns if text in t])
+
+        self.mac.restart()
+        self.probe(caller, "mac")
+        result = self.reconcile_until(caller, work.request_id)
+        self.assertEqual((result["lane"], result["remote_state"]), ("mac", "replied"))
+        self.assertEqual(len(self.mac.sends(work.request_id)), 1)
+        self.assertEqual(len([t for t in self.mac.turns if text in t]), 1)
+        self.assertEqual(self.linux.touched(work.request_id), [])
+
+    def test_crash_after_claim_before_socket_write_sends_nothing_after_restart(self):
+        def crashing(route, body, **kwargs):
+            if body.get("op") == "send":
+                raise Crash()
+            return headless.loopback_transport(route, body, **kwargs)
+
+        caller = self.caller(crashing)
+        self.probe(caller, "mac", "linux")
+        work = self.portable()
+        with self.assertRaises(Crash):
+            caller.dispatch(work, "synthetic crash check")
+        binding = fb.BindingStore(self.store_dir).get(work.request_id)
+        self.assertEqual((binding.lane, binding.state), ("mac", "dispatch_started"))
+        self.assertEqual(self.mac.sends() + self.linux.sends(), [])
+
+        caller = self.caller()
+        self.mac_down(caller)
+        again = caller.dispatch(work, "synthetic crash check")
+        self.assertEqual((again["lane"], again["sent"]), ("mac", False))
+        self.mac.restart()
+        result = caller.reconcile(work.request_id)
+        self.assertEqual((result["lane"], result["state"], result["http_status"]), ("mac", "uncertain", 404))
+        self.assertIn("owner_decision_required", result["reason"])
+        self.assertEqual(self.mac.sends() + self.linux.sends(), [])
+        self.assertEqual([h[1] for h in self.mac.touched(work.request_id)], ["status"])
+        self.assertEqual(self.linux.touched(work.request_id), [])
+
+    def test_same_uuid_concurrent_claims_have_exactly_one_winner(self):
+        work, text = self.portable(), "synthetic concurrent check"
+        callers = [self.caller() for _ in range(8)]
+        for caller in callers:
+            self.probe(caller, "mac", "linux", gap=0)
+        barrier = threading.Barrier(len(callers))
+        receipts = []
+
+        def run(caller):
+            barrier.wait()
+            receipts.append(caller.dispatch(work, text))
+
+        threads = [threading.Thread(target=run, args=(c,)) for c in callers]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(len(receipts), len(callers))
+        self.assertEqual(sum(r["sent"] for r in receipts), 1)
+        self.assertEqual({r["lane"] for r in receipts}, {"mac"})
+        self.assertEqual(len(self.mac.sends(work.request_id)), 1)
+        self.assertEqual(self.linux.touched(work.request_id), [])
+
+        store = fb.BindingStore(self.store_dir)
+        identifier = str(uuid.uuid4())
+        results = []
+        barrier = threading.Barrier(2)
+
+        def claim(lane, origin):
+            barrier.wait()
+            results.append(store.claim(identifier, lane, origin, "test", False, 1.0))
+
+        threads = [
+            threading.Thread(target=claim, args=("mac", self.mac.origin)),
+            threading.Thread(target=claim, args=("linux", self.linux.origin)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(sorted(created for _b, created in results), [False, True])
+        self.assertEqual(len({b.lane for b, _c in results}), 1)
+
+    def test_remote_404_after_uncertain_send_does_not_permit_another_host(self):
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")
+        work = self.portable()
+        self.mac.drop = "before"
+        receipt = caller.dispatch(work, "synthetic lost send")
+        self.assertEqual((receipt["lane"], receipt["state"]), ("mac", "uncertain"))
+        result = caller.reconcile(work.request_id)
+        self.assertEqual((result["state"], result["http_status"]), ("uncertain", 404))
+        self.assertIn("owner_decision_required", result["reason"])
+        caller = self.caller()
+        self.mac_down(caller)
+        again = caller.dispatch(work, "synthetic lost send")
+        self.assertEqual((again["lane"], again["sent"]), ("mac", False))
+        self.assertEqual(self.linux.touched(work.request_id), [])
+        self.assertEqual(self.mac.turns, [])
+
+    def test_busy_lane_after_selection_is_reported_and_never_redispatched(self):
+        self.mac.orchestrator.ledger.mark_unavailable("mac", "synthetic quota")
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")  # health is process proof only
+        work = self.portable()
+        receipt = caller.dispatch(work, "synthetic busy check")
+        self.assertEqual((receipt["lane"], receipt["http_status"]), ("mac", 503))
+        self.assertEqual(receipt["state"], "uncertain")
+        caller = self.caller()
+        self.mac_down(caller)
+        again = caller.dispatch(work, "synthetic busy check")
+        self.assertEqual((again["lane"], again["sent"]), ("mac", False))
+        self.assertEqual(self.linux.touched(work.request_id), [])
+        self.assertEqual(len(self.mac.sends(work.request_id)), 1)
+
+    def test_explicit_mac_request_when_unavailable_is_neither_claimed_nor_sent(self):
+        caller = self.caller()
+        self.mac_down(caller)
+        work = self.portable(target="mac")
+        receipt = caller.dispatch(work, "synthetic mac-only check")
+        self.assertIsNone(receipt["lane"])
+        self.assertFalse(receipt["sent"])
+        self.assertIn("mac_unreachable", receipt["reason"])
+        self.assertIsNone(fb.BindingStore(self.store_dir).get(work.request_id))
+        self.assertEqual(self.linux.sends(), [])
+        # Before any claim a retry may re-evaluate health.
+        self.mac.restart()
+        self.probe(caller, "mac")
+        receipt = caller.dispatch(work, "synthetic mac-only check")
+        self.assertEqual((receipt["lane"], receipt["sent"], receipt["state"]), ("mac", True, "accepted"))
+        self.assertEqual(self.linux.sends(), [])
+
+    def test_linux_acceptance_with_dropped_response_stays_on_linux_after_mac_recovers(self):
+        caller = self.caller()
+        self.probe(caller, "linux")
+        self.mac_down(caller)
+        work, text = self.portable(), "synthetic linux fallback check"
+        self.linux.drop = "after"
+        receipt = caller.dispatch(work, text)
+        self.assertEqual((receipt["lane"], receipt["state"], receipt["fallback"]), ("linux", "uncertain", True))
+        self.assertIn("linux_fallback", receipt["reason"])
+        self.mac.restart()
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")
+        again = caller.dispatch(work, text)
+        self.assertEqual((again["lane"], again["sent"]), ("linux", False))
+        result = self.reconcile_until(caller, work.request_id)
+        self.assertEqual((result["lane"], result["remote_state"]), ("linux", "replied"))
+        self.assertEqual(self.mac.touched(work.request_id), [])
+        self.assertEqual(len(self.linux.sends(work.request_id)), 1)
+
+    def test_routing_receipts_hold_no_body_reply_or_bearer(self):
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")
+        text = "synthetic private body " + secrets.token_hex(8)
+        work = self.portable()
+        caller.dispatch(work, text)
+        result = self.reconcile_until(caller, work.request_id)
+        self.assertEqual(result["remote_state"], "replied")
+        files = [p for p in self.store_dir.iterdir() if p.is_file()]
+        self.assertTrue(files)
+        for path in files:
+            content = path.read_text()
+            for secret in (text, self.mac.token, self.linux.token, "synthetic reply"):
+                self.assertNotIn(secret, content)
+                self.assertNotIn(secret, json.dumps(result))
+        record = json.loads((self.store_dir / f"{work.request_id}.json").read_text())
+        self.assertLessEqual(set(record), set(fb.BINDING_FIELDS))
+
+    def test_store_is_owner_only_and_refuses_shared_permissions(self):
+        store = fb.BindingStore(self.store_dir)
+        binding, created = store.claim(str(uuid.uuid4()), "mac", self.mac.origin, "test", False, 1.0)
+        self.assertTrue(created)
+        self.assertEqual(stat.S_IMODE(self.store_dir.stat().st_mode), 0o700)
+        path = self.store_dir / f"{binding.request_id}.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        os.chmod(self.store_dir, 0o750)
+        with self.assertRaises(fb.StoreError):
+            fb.BindingStore(self.store_dir)
+        os.chmod(self.store_dir, 0o700)
+        with self.assertRaises(ValueError):
+            store.claim("../escape", "mac", self.mac.origin, "test", False, 1.0)
+
+    def test_live_routes_are_advisory_only_and_never_sent_to(self):
+        calls = []
+
+        def recording(route, body, **kwargs):
+            calls.append(body)
+            raise AssertionError("no transport call is allowed")
+
+        live = fb.Route("mac", "https://mac-mini.tail1234.ts.net", str(self.mac.bearer),
+                        capabilities=frozenset({"repo"}))
+        routes = {"mac": live, "linux": self.linux.route()}
+        outcome = headless.HealthOutcome("mac", live.origin, "ok", 200, None, health("mac"))
+        caller = fb.Dispatcher(routes, fb.BindingStore(self.store_dir), recording,
+                               lambda route: outcome, self.clock)
+        caller.probe("mac")
+        work = self.portable()
+        receipt = caller.dispatch(work, "synthetic advisory check")
+        self.assertEqual((receipt["lane"], receipt["sent"]), ("mac", False))
+        self.assertIn("advisory", receipt["reason"])
+        self.assertEqual(calls, [])
+        self.assertIsNone(fb.BindingStore(self.store_dir).get(work.request_id))
+        with self.assertRaises(headless.UsageError):
+            headless.loopback_transport(live, {"op": "status", "lane": "mac", "id": work.request_id})
 
 
 if __name__ == "__main__":

@@ -17,24 +17,46 @@ Rules:
   work is independent of Mac health.
 - A request that is already bound keeps its first lane whatever the health.
 - `health` is process and routing proof, not engine, login or quota proof.
+
+Binding (`BindingStore`, `Dispatcher`): before the first send the caller
+atomically persists the request UUID, chosen lane and origin and a
+dispatch-started marker in its own owner-only store. From then on the request
+is sent at most once, only to that lane, and later read only with `status`
+on that exact route. A lost reply, crash, busy answer or later 404 leaves it
+uncertain on its first lane; it never moves to the other host. Resolving it
+is an owner decision. The store keeps routing metadata only: no message
+body, reply or bearer. There is no cross-host shared ledger.
+
+Only loopback fixture origins are ever sent to. For a live route the
+selection is advisory: nothing is claimed or sent. The dispatcher has no
+network code of its own; the transport and prober are injected.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import json
+import os
+import re
+import secrets
+import stat
+import threading
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 
 try:
-    from .mairon_headless import HEALTH_KEYS, UsageError, approved_origin
+    from .mairon_headless import HEALTH_KEYS, HEALTH_PROBE_TIMEOUT, UsageError, approved_origin
 except ImportError:
-    from mairon_headless import HEALTH_KEYS, UsageError, approved_origin
+    from mairon_headless import HEALTH_KEYS, HEALTH_PROBE_TIMEOUT, UsageError, approved_origin
 
 MAC, LINUX = "mac", "linux"
 PORTABLE = "either"
 SUPPORTED_PROTOCOLS = frozenset({1})
 FRESH_SECONDS = 30
 ATTEMPT_GAP_SECONDS = 10
-PROBE_TIMEOUT = 3
+PROBE_TIMEOUT = HEALTH_PROBE_TIMEOUT
 AVAILABILITY_ERRORS = frozenset({"timeout", "dns", "connect"})
 AVAILABILITY_STATUSES = frozenset({502, 503, 504})
 
@@ -236,3 +258,254 @@ def choose(work, routes, checks, now, bound=None):
     if not linux_ready:
         return decide(None, linux_why)
     return decide(LINUX, "linux_fallback:mac_unreachable", fallback=True)
+
+
+# Binding a request to one host before the first send ------------------------
+
+FIXTURE_ORIGIN = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")
+# Answers the orchestrator gives before it records a turn.
+DEFINITE_REFUSALS = frozenset({400, 401, 403, 409, 422})
+REMOTE_STATE = re.compile(r"[a-z_]{1,32}")
+HISTORY = 8
+BINDING_FIELDS = (
+    "request_id", "lane", "origin", "state", "reason", "fallback",
+    "claimed_at", "updated_at", "http_status", "remote_state",
+)
+
+
+class StoreError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Binding:
+    """Routing metadata for one request. No body, reply or credential."""
+
+    request_id: str
+    lane: str
+    origin: str
+    state: str
+    reason: str
+    fallback: bool
+    claimed_at: float
+    updated_at: float
+    http_status: int | None = None
+    remote_state: str | None = None
+
+
+def _canonical(identifier):
+    if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
+        raise ValueError("request id must be a canonical UUID")
+    return identifier
+
+
+class BindingStore:
+    """The caller's own owner-only request store, one JSON file per request UUID.
+
+    `claim` is an atomic exclusive create (write, fsync, then hard-link into
+    place), so exactly one claim per UUID wins, across threads and processes.
+    """
+
+    def __init__(self, directory):
+        directory = Path(directory)
+        if directory.is_symlink():
+            raise StoreError("request store is unsafe")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = directory.stat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise StoreError("request store must be owner-only")
+        self.directory = directory
+
+    def _path(self, identifier):
+        return self.directory / f"{_canonical(identifier)}.json"
+
+    def _write_temporary(self, record):
+        temporary = self.directory / f".{record['request_id']}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(record, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return temporary
+
+    def _sync_directory(self):
+        descriptor = os.open(self.directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    @contextlib.contextmanager
+    def _locked(self):
+        descriptor = os.open(self.directory / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+    def get(self, identifier):
+        path = self._path(identifier)
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        return Binding(**{key: record.get(key) for key in BINDING_FIELDS})
+
+    def claim(self, identifier, lane, origin, reason, fallback, at):
+        """Persist the dispatch-started claim. Returns (binding, created)."""
+        binding = Binding(_canonical(identifier), lane, origin, "dispatch_started", reason,
+                          bool(fallback), at, at)
+        temporary = self._write_temporary(asdict(binding))
+        try:
+            os.link(temporary, self._path(identifier))
+        except FileExistsError:
+            return self.get(identifier), False
+        finally:
+            os.unlink(temporary)
+        self._sync_directory()
+        return binding, True
+
+    def update(self, identifier, at, **changes):
+        unknown = set(changes) - {"state", "reason", "http_status", "remote_state"}
+        if unknown:
+            raise ValueError("lane, origin and claim are immutable")
+        with self._locked():
+            binding = self.get(identifier)
+            if binding is None:
+                raise StoreError("request has no claim")
+            binding = replace(binding, updated_at=at, **changes)
+            os.replace(self._write_temporary(asdict(binding)), self._path(identifier))
+            self._sync_directory()
+        return binding
+
+
+class Dispatcher:
+    """One caller's dispatch owner: probe, choose, claim, send once, reconcile.
+
+    `transport(route, body)` returns (HTTP status, decoded JSON) or raises
+    OSError; `prober(route)` returns a typed health outcome. Both are injected.
+    """
+
+    def __init__(self, routes, store, transport, prober, clock):
+        self.routes = dict(routes)
+        self.store = store
+        self.transport = transport
+        self.prober = prober
+        self.clock = clock
+        self.checks = {lane: [] for lane in self.routes}
+        self._lock = threading.Lock()
+
+    def probe(self, lane):
+        route = self.routes[lane]
+        outcome = self.prober(route)
+        with self._lock:
+            check = assess(route, outcome, self.clock())
+            history = self.checks.setdefault(lane, [])
+            history.append(check)
+            del history[:-HISTORY]
+        return check
+
+    def decide(self, work):
+        with self._lock:
+            checks = {lane: list(history) for lane, history in self.checks.items()}
+        return choose(work, self.routes, checks, self.clock(), bound=self.store.get(work.request_id))
+
+    @staticmethod
+    def _receipt(binding, reason=None, sent=False):
+        return {
+            "request_id": binding.request_id, "lane": binding.lane, "origin": binding.origin,
+            "reason": reason or binding.reason, "fallback": binding.fallback,
+            "state": binding.state, "remote_state": binding.remote_state,
+            "http_status": binding.http_status, "sent": sent,
+        }
+
+    @staticmethod
+    def _not_dispatched(decision, reason=None):
+        return {
+            **decision.receipt(), "reason": reason or decision.reason, "state": "not_dispatched",
+            "remote_state": None, "http_status": None, "sent": False,
+        }
+
+    def dispatch(self, work, text):
+        """Send `work` at most once, to one lane. Returns a routing receipt."""
+        decision = self.decide(work)
+        if decision.reason == "bound_to_first_lane":
+            return self._receipt(self.store.get(work.request_id), decision.reason)
+        if decision.lane is None:
+            return self._not_dispatched(decision)
+        route = self.routes[decision.lane]
+        if not FIXTURE_ORIGIN.fullmatch(route.origin):
+            return self._not_dispatched(
+                decision, decision.reason + ";advisory_only:live_dispatch_disabled"
+            )
+        binding, created = self.store.claim(
+            decision.request_id, decision.lane, route.origin, decision.reason,
+            decision.fallback, self.clock(),
+        )
+        if not created:
+            return self._receipt(binding, "bound_to_first_lane")
+        body = {"op": "send", "lane": binding.lane, "id": binding.request_id, "text": text}
+        try:
+            status, value = self.transport(route, body)
+        except OSError:
+            binding = self.store.update(
+                binding.request_id, self.clock(), state="uncertain",
+                reason=binding.reason + ";no_response",
+            )
+            return self._receipt(binding, sent=True)
+        remote = None
+        if (
+            status == 200 and isinstance(value, dict)
+            and value.get("id") == binding.request_id and value.get("lane") == binding.lane
+        ):
+            state = "accepted"
+            remote = value.get("state")
+        elif status in DEFINITE_REFUSALS:
+            state = "not_accepted"
+        else:
+            state = "uncertain"
+        if not (isinstance(remote, str) and REMOTE_STATE.fullmatch(remote)):
+            remote = None
+        binding = self.store.update(
+            binding.request_id, self.clock(), state=state, http_status=status, remote_state=remote,
+        )
+        return self._receipt(binding, sent=True)
+
+    def reconcile(self, request_id):
+        """Read a bound request with `status` on its first lane only. Never sends."""
+        binding = self.store.get(request_id)
+        if binding is None:
+            return {"request_id": request_id, "lane": None, "state": "unknown",
+                    "reason": "no_binding", "sent": False}
+        route = self.routes.get(binding.lane)
+        if route is None or route.origin != binding.origin:
+            return self._receipt(binding, "route_changed:owner_decision_required")
+        if not FIXTURE_ORIGIN.fullmatch(route.origin):
+            return self._receipt(binding, "advisory_only:live_dispatch_disabled")
+        body = {"op": "status", "lane": binding.lane, "id": binding.request_id}
+        try:
+            status, value = self.transport(route, body)
+        except OSError:
+            return self._receipt(binding, "first_lane_unreachable")
+        now = self.clock()
+        if (
+            status == 200 and isinstance(value, dict)
+            and value.get("id") == binding.request_id and value.get("lane") == binding.lane
+        ):
+            remote = value.get("state")
+            remote = remote if isinstance(remote, str) and REMOTE_STATE.fullmatch(remote) else None
+            binding = self.store.update(
+                binding.request_id, now, state="accepted", http_status=status,
+                remote_state=remote, reason="confirmed_on_first_lane",
+            )
+        elif status == 404 and binding.state != "accepted":
+            binding = self.store.update(
+                binding.request_id, now, state="uncertain", http_status=status,
+                reason="remote_not_found:owner_decision_required",
+            )
+        else:
+            binding = self.store.update(
+                binding.request_id, now, http_status=status, reason="status_unconfirmed",
+            )
+        return self._receipt(binding)
