@@ -129,12 +129,13 @@ and [registry specification](registry/SPEC.md).
 
 `scripts/mairon_orchestrator.py` is the loopback `/v1/chat` listener each
 host already runs (one per host and lane). `scripts/mairon_headless.py`
-checks it without the app. It has two commands only.
+checks it without the app. It has three commands only.
 
 ```sh
 python3 scripts/mairon_headless.py fixture-smoke --lane mac   # or --lane linux
 python3 scripts/mairon_headless.py health --lane mac \
   --origin https://<machine>.<tailnet>.ts.net --bearer-file <owner-only file>
+python3 scripts/mairon_headless.py fallback-smoke   # see Linux fallback below
 ```
 
 `fixture-smoke` needs no credentials or network. It makes a private
@@ -155,13 +156,13 @@ query or user info is refused before any connection. TLS verification
 stays on, proxies are not used, redirects are not followed and a refusal
 is never retried. The bearer file must be owner-only.
 
-Both commands print one JSON receipt and never print the bearer. Exit 0
+Each command prints one JSON receipt and never prints the bearer. Exit 0
 means `result` is `ok`. `fixture-smoke` reports the checkout's `HEAD`
 revision (uncommitted changes are not reflected), lane, each step's
 status, the correlation id and `stub_turn_calls`, which must be 1.
 `health` reports `ok`, `wrong_destination` (409 or another lane),
-`unauthorized`, `not_ready` (503), `redirect_refused`, `offline` or
-`uncertain`. The server returns `lane`, `protocol`, `mode` (`service` or
+`unauthorized`, `not_ready` (503), `redirect_refused`, `tls_refused`,
+`offline` or `uncertain`. The server returns `lane`, `protocol`, `mode` (`service` or
 `fixture`) and `revision`. The revision comes from `--install-manifest`
 (a JSON file with a full `revision`) and is otherwise `unknown`.
 
@@ -178,6 +179,67 @@ daemon on the same ledger, or one whose port is busy, exits non-zero and
 leaves the ledger unchanged. `--clear-unavailable` takes the same lock and
 fails while the service is running. Stop the service with its manager
 first.
+
+### Linux fallback for new work
+
+`scripts/mairon_fallback.py` is the caller-side policy for sending new
+work to Linux when the Mac route is unreachable. It is built on the
+local-backend implementation head
+`cbc396b8adf46a5061c99c364b9ca6c690b10abe` (authenticated `health`,
+per-ledger lock, pre-worker bind and the fixture driver above). It is
+failover of new work, not high availability: nothing in flight moves.
+
+```sh
+python3 scripts/mairon_headless.py fallback-smoke
+```
+
+- **Eligible work.** Only work explicitly marked portable (`either`) can
+  use Linux, and only if Linux declares every required capability and,
+  for work pinned to a revision, reports that exact revision. Explicit
+  Mac work, and work whose scope is unknown, stays on Mac. An explicit
+  Linux request does not depend on Mac health.
+- **When it switches.** Two Mac availability failures (timeout, DNS,
+  connect, 502/503/504) at most 10 seconds apart, the latest at most 30
+  seconds old, plus a Linux `health` result no older than 30 seconds. One
+  failure leaves Mac degraded and nothing is sent. Probes use a 3-second
+  timeout, no proxy and no redirects. `health` proves the process and
+  route, not engine login or quota.
+- **Scope errors fail closed.** A 401/403, TLS failure, redirect, wrong
+  lane, mode or origin, unsupported protocol, malformed health, an
+  unapproved or unconfigured Mac route, or Mac and Linux sharing an origin
+  or credential reference: nothing is chosen, even if Linux is healthy.
+- **Route reason.** Every decision names the actual lane and why:
+  `mac_preferred`, `linux_fallback:mac_unreachable`,
+  `linux_fallback:mac_recovering`, `mac_recovered`, `explicit_mac`,
+  `explicit_linux`, `bound_to_first_lane`, or, when nothing is sent, the
+  blocking status such as `mac_degraded` or `mac_rejected:auth_401`.
+- **One lane per request.** Before the first send the caller atomically
+  records the request UUID, lane, origin and a dispatch-started marker in
+  its own owner-only store. Routing records hold no message body, reply
+  or bearer. There is no shared ledger between hosts.
+- **Uncertainty.** A lost reply, a crash after the claim, a busy answer or
+  a later `404` leaves the request `uncertain` on its first lane. It is
+  never re-sent and never moves to the other host, including after a
+  restart. Resolve it on the original lane: read `status` there with the
+  same UUID once that lane is reachable. If that lane says `404`, the
+  owner decides whether to start new work with a new UUID.
+- **Failback.** While in fallback, portable work goes back to Mac only
+  after an unbroken run of Mac health successes whose first and latest
+  are at least 15 seconds apart, the latest at most 30 seconds old. Any
+  failure resets the run. The fallback flag survives a caller restart.
+  Work already on Linux keeps being read on Linux. Nothing is replayed,
+  and there is no extra poller.
+
+Today only loopback fixture origins are sent to. For a live route the
+choice is advisory: nothing is claimed or sent. `fallback-smoke` starts a
+Mac and a Linux fixture child with disjoint generated bearers, ledgers and
+OS-picked `127.0.0.1` ports. It runs healthy Mac dispatch, a wrong-credential
+Mac probe that blocks fallback, a dropped Mac reply, two-failure fallback,
+held Mac-only work, a caller restart, a Mac restart on the same ledger and
+port, and failback. Its policy clock is simulated; every request is real
+loopback HTTP. The receipt lists probes with their elapsed time, each
+decision and reason, reconciles, restarts, stub turn and send counts, and
+`cross_route_sends`, which must be 0. It prints no bearer or message text.
 
 ## Run the Rust workers
 

@@ -21,6 +21,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import sys
+
 from scripts import mairon_headless as headless
 from scripts.mairon_orchestrator import Orchestrator, create_handler
 
@@ -199,6 +201,26 @@ class FallbackPolicyTests(PolicyFixture, unittest.TestCase):
         self.assertEqual(outcome.error, "connect")
         route = fb.Route("mac", f"http://127.0.0.1:{port}", "fixture/mac-bearer")
         self.assertEqual(fb.assess(route, outcome, 100).kind, "unavailable")
+
+    def test_malformed_http_answer_is_rejected_not_availability(self):
+        import socketserver
+
+        class Garbage(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.recv(65536)
+                self.request.sendall(b"NOT-HTTP garbage\r\n\r\n")
+
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Garbage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        outcome = headless.probe("mac", origin, "x" * 43, timeout=3)
+        self.assertEqual(outcome.error, "protocol")
+        route = fb.Route("mac", origin, "fixture/mac-bearer")
+        self.assertEqual(fb.assess(route, outcome, 100).kind, "rejected")
 
     def test_unconfigured_or_unverified_mac_is_not_failover_eligibility(self):
         linux = [self.check(self.r, "linux", 105)]
@@ -690,6 +712,175 @@ class DispatchBindingTests(TwoLaneFixture, unittest.TestCase):
         self.assertIsNone(fb.BindingStore(self.store_dir).get(work.request_id))
         with self.assertRaises(headless.UsageError):
             headless.loopback_transport(live, {"op": "status", "lane": "mac", "id": work.request_id})
+
+
+
+class FailbackTests(TwoLaneFixture, unittest.TestCase):
+    def setUp(self):
+        require("Failback")
+        super().setUp()
+        self.r = self.routes()
+
+    def failback_choose(self, mac, linux, now, failback):
+        for check in mac:
+            failback.observe(check)
+        return fb.choose(self.work(), self.r, {"mac": mac, "linux": linux}, now, failback=failback)
+
+    def test_mac_is_preferred_again_only_after_two_successes_fifteen_seconds_apart(self):
+        failback = fb.Failback(active=True)
+        linux = lambda at: [self.check(self.r, "linux", at)]
+        mac = [self.check(self.r, "mac", 100)]
+        decision = self.failback_choose(mac, linux(100), 101, failback)
+        self.assertEqual((decision.lane, decision.reason), ("linux", "linux_fallback:mac_recovering"))
+        mac.append(self.check(self.r, "mac", 110))
+        failback.observe(mac[-1])
+        decision = fb.choose(self.work(), self.r, {"mac": mac, "linux": linux(110)}, 111, failback=failback)
+        self.assertEqual(decision.lane, "linux")
+        mac.append(self.check(self.r, "mac", 115))
+        failback.observe(mac[-1])
+        decision = fb.choose(self.work(), self.r, {"mac": mac, "linux": linux(115)}, 116, failback=failback)
+        self.assertEqual((decision.lane, decision.reason, decision.fallback), ("mac", "mac_recovered", False))
+
+    def test_any_failure_resets_the_success_streak(self):
+        failback = fb.Failback(active=True)
+        sequence = [(100, {}), (108, {"error": "connect"}), (116, {}), (125, {})]
+        mac = []
+        for at, kwargs in sequence:
+            mac.append(self.check(self.r, "mac", at, **kwargs))
+            failback.observe(mac[-1])
+        linux = [self.check(self.r, "linux", 125)]
+        self.assertFalse(failback.recovered(126))
+        self.assertEqual(fb.choose(self.work(), self.r, {"mac": mac, "linux": linux}, 126, failback=failback).lane, "linux")
+        mac.append(self.check(self.r, "mac", 131))
+        failback.observe(mac[-1])
+        self.assertTrue(failback.recovered(132))
+        self.assertEqual(fb.choose(self.work(), self.r, {"mac": mac, "linux": linux}, 132, failback=failback).lane, "mac")
+        failback.observe(self.check(self.r, "mac", 133, status=503, body=None))
+        self.assertFalse(failback.recovered(134))
+
+    def test_expired_recovery_probe_does_not_fail_back(self):
+        failback = fb.Failback(active=True)
+        mac = [self.check(self.r, "mac", 100), self.check(self.r, "mac", 116)]
+        for check in mac:
+            failback.observe(check)
+        self.assertTrue(failback.recovered(140))
+        self.assertFalse(failback.recovered(147))
+        decision = fb.choose(self.work(), self.r, {"mac": mac, "linux": [self.check(self.r, "linux", 146)]}, 147,
+                             failback=failback)
+        self.assertNotEqual(decision.lane, "mac")
+
+    def test_unsafe_probe_result_gets_no_new_dispatch_during_failback(self):
+        failback = fb.Failback(active=True)
+        mac = [self.check(self.r, "mac", 100, status=401, body=None)]
+        failback.observe(mac[-1])
+        decision = fb.choose(self.work(), self.r, {"mac": mac, "linux": [self.check(self.r, "linux", 100)]}, 101,
+                             failback=failback)
+        self.assertIsNone(decision.lane)
+        self.assertIn("mac_rejected", decision.reason)
+        mac = [self.check(self.r, "mac", 100)]
+        bad_linux = [self.check(self.r, "linux", 100, body=health("mac"))]
+        decision = fb.choose(self.work(), self.r, {"mac": mac, "linux": bad_linux}, 101, failback=fb.Failback(active=True))
+        self.assertIsNone(decision.lane)
+        self.assertIn("linux_rejected", decision.reason)
+
+    def test_failback_sends_new_work_to_mac_while_linux_work_stays_on_linux(self):
+        caller = self.caller()
+        before = set(threading.enumerate())
+        self.probe(caller, "linux")
+        self.mac_down(caller)
+        first = self.portable()
+        receipt = caller.dispatch(first, "synthetic failback one")
+        self.assertEqual((receipt["lane"], receipt["reason"]), ("linux", "linux_fallback:mac_unreachable"))
+
+        self.mac.restart()
+        self.probe(caller, "mac", "linux")
+        second = self.portable()
+        receipt = caller.dispatch(second, "synthetic failback two")
+        self.assertEqual((receipt["lane"], receipt["reason"]), ("linux", "linux_fallback:mac_recovering"))
+
+        self.clock.advance(15)
+        self.probe(caller, "mac", "linux")
+        third = self.portable()
+        receipt = caller.dispatch(third, "synthetic failback three")
+        self.assertEqual((receipt["lane"], receipt["reason"]), ("mac", "mac_recovered"))
+        fourth = self.portable()
+        receipt = caller.dispatch(fourth, "synthetic failback four")
+        self.assertEqual((receipt["lane"], receipt["reason"]), ("mac", "mac_preferred"))
+
+        for work in (first, second):
+            result = self.reconcile_until(caller, work.request_id)
+            self.assertEqual((result["lane"], result["remote_state"]), ("linux", "replied"))
+            self.assertEqual(self.mac.touched(work.request_id), [])
+        for work in (third, fourth):
+            self.assertEqual(self.linux.touched(work.request_id), [])
+        self.assertEqual({h[2] for h in self.linux.sends()}, {first.request_id, second.request_id})
+        self.assertEqual({h[2] for h in self.mac.sends()}, {third.request_id, fourth.request_id})
+        self.assertEqual(len(self.linux.sends()) + len(self.mac.sends()), 4)
+        # No second poller: the caller starts no thread, and each status read is one request.
+        started = [t for t in threading.enumerate() if t not in before]
+        self.assertEqual(
+            [t for t in started
+             if getattr(getattr(t, "_target", None), "__module__", "").endswith("mairon_fallback")],
+            [],
+        )
+        statuses = [h for h in self.linux.hits if h[1] == "status" and h[2] == first.request_id]
+        caller.reconcile(first.request_id)
+        self.assertEqual(len([h for h in self.linux.hits if h[1] == "status" and h[2] == first.request_id]),
+                         len(statuses) + 1)
+
+    def test_failback_state_survives_a_caller_restart(self):
+        caller = self.caller()
+        self.probe(caller, "linux")
+        self.mac_down(caller)
+        self.assertEqual(caller.dispatch(self.portable(), "synthetic restart one")["lane"], "linux")
+        self.mac.restart()
+        caller = self.caller()
+        self.probe(caller, "mac", "linux")
+        receipt = caller.dispatch(self.portable(), "synthetic restart two")
+        self.assertEqual((receipt["lane"], receipt["reason"]), ("linux", "linux_fallback:mac_recovering"))
+        self.assertEqual(self.mac.sends(), [])
+
+    def test_chat_client_never_uses_the_work_queue(self):
+        for module in (fb, headless):
+            with open(module.__file__, encoding="utf-8") as stream:
+                self.assertNotIn("/v1/work", stream.read())
+
+    def test_dual_listener_fixture_smoke(self):
+        script = Path(headless.__file__)
+        result = subprocess.run(
+            [sys.executable, str(script), "fallback-smoke"],
+            env={"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.root)},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual((receipt["command"], receipt["result"]), ("fallback-smoke", "ok"))
+        self.assertEqual(receipt["policy_clock"], "simulated")
+        decisions = [(d["step"], d["lane"], d["reason"], d["sent"]) for d in receipt["dispatches"]]
+        self.assertEqual(decisions, [
+            ("healthy_portable", "mac", "mac_preferred", True),
+            ("mac_auth_rejected", None, "mac_rejected:auth_401", False),
+            ("mac_reply_dropped", "mac", "mac_preferred;no_response", True),
+            ("fallback_portable", "linux", "linux_fallback:mac_unreachable", True),
+            ("pinned_mac_held", None, "mac_unreachable", False),
+            ("uncertain_stays_on_mac", "mac", "bound_to_first_lane", False),
+            ("after_caller_restart", "mac", "bound_to_first_lane", False),
+            ("mac_recovering", "linux", "linux_fallback:mac_recovering", True),
+            ("mac_recovered", "mac", "mac_recovered", True),
+        ])
+        self.assertEqual(receipt["stub_turn_calls"], {"mac": 3, "linux": 2})
+        self.assertEqual(receipt["cross_route_sends"], 0)
+        self.assertEqual(receipt["restarts"], {"caller": 1, "mac": 1})
+        reconciled = {r["step"]: (r["lane"], r["remote_state"]) for r in receipt["reconciles"]}
+        self.assertEqual(reconciled["dropped_reply_on_mac"], ("mac", "replied"))
+        self.assertEqual(reconciled["linux_work_after_failback"], ("linux", "replied"))
+        for pid in receipt["children"]:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+        self.assertNotIn("Bearer", result.stdout + result.stderr)
+        self.assertNotIn("synthetic", result.stdout)
+        for probe in receipt["probes"]:
+            self.assertLessEqual(probe["elapsed_ms"], 3500)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,11 @@ Rules:
 - Explicit Mac, unknown and device-bound work stays on Mac. Explicit Linux
   work is independent of Mac health.
 - A request that is already bound keeps its first lane whatever the health.
+- Failback (`Failback`): once in fallback, Mac is preferred again for new
+  portable work only after an unbroken run of compatible Mac health successes
+  whose first and latest are at least 15 seconds apart, the latest at most
+  30 seconds old. Any Mac failure resets the run. Until then portable work
+  stays on Linux. Bound requests never move, and nothing is replayed.
 - `health` is process and routing proof, not engine, login or quota proof.
 
 Binding (`BindingStore`, `Dispatcher`): before the first send the caller
@@ -56,6 +61,7 @@ PORTABLE = "either"
 SUPPORTED_PROTOCOLS = frozenset({1})
 FRESH_SECONDS = 30
 ATTEMPT_GAP_SECONDS = 10
+RECOVERY_GAP_SECONDS = 15
 PROBE_TIMEOUT = HEALTH_PROBE_TIMEOUT
 AVAILABILITY_ERRORS = frozenset({"timeout", "dns", "connect"})
 AVAILABILITY_STATUSES = frozenset({502, 503, 504})
@@ -218,12 +224,45 @@ def _misconfigured(routes):
     return None
 
 
-def choose(work, routes, checks, now, bound=None):
+class Failback:
+    """Caller-local failback hysteresis, fed by the caller's own Mac probes."""
+
+    def __init__(self, active=False):
+        self.active = bool(active)
+        self._first = self._latest = None
+
+    def enter(self):
+        self.active = True
+        self._first = self._latest = None
+
+    def leave(self):
+        self.active = False
+        self._first = self._latest = None
+
+    def observe(self, check):
+        if check.lane != MAC:
+            return
+        if check.kind == REACHABLE and (self._latest is None or check.at >= self._latest):
+            self._first = check.at if self._first is None else self._first
+            self._latest = check.at
+        else:
+            self._first = self._latest = None
+
+    def recovered(self, now):
+        return (
+            self._first is not None
+            and self._latest - self._first >= RECOVERY_GAP_SECONDS
+            and 0 <= now - self._latest <= FRESH_SECONDS
+        )
+
+
+def choose(work, routes, checks, now, bound=None, failback=None):
     """Choose one lane for `work` before its first dispatch.
 
     `checks` maps lane to its classified health history, oldest first. `bound`
     is an existing binding (anything with `lane` and `origin`); when present the
-    request keeps that lane and nothing is re-evaluated.
+    request keeps that lane and nothing is re-evaluated. `failback` is the
+    caller's `Failback` state, if it keeps one.
     """
     identifier = str(uuid.UUID(work.request_id))
     if identifier != work.request_id:
@@ -250,14 +289,17 @@ def choose(work, routes, checks, now, bound=None):
     mac_status = lane_status(checks.get(MAC, []), now)
     if MAC not in routes or mac_status == "rejected":
         return decide(None, mac_why)
-    if mac_ready:
-        return decide(MAC, "mac_preferred")
-    if mac_status != "unreachable":
+    in_fallback = failback is not None and failback.active
+    recovering = in_fallback and not failback.recovered(now)
+    if mac_ready and not recovering:
+        return decide(MAC, "mac_recovered" if in_fallback else "mac_preferred")
+    if mac_status != "unreachable" and not recovering:
         return decide(None, mac_why)
     linux_ready, linux_why = _ready(LINUX, work, routes, checks, now)
     if not linux_ready:
         return decide(None, linux_why)
-    return decide(LINUX, "linux_fallback:mac_unreachable", fallback=True)
+    why = "mac_unreachable" if mac_status == "unreachable" else "mac_recovering"
+    return decide(LINUX, f"linux_fallback:{why}", fallback=True)
 
 
 # Binding a request to one host before the first send ------------------------
@@ -344,6 +386,19 @@ class BindingStore:
         finally:
             os.close(descriptor)
 
+    def failback_active(self):
+        try:
+            value = json.loads((self.directory / "routing.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        return value.get("failback_active") is True
+
+    def set_failback(self, active):
+        with self._locked():
+            record = {"request_id": "routing", "failback_active": bool(active)}
+            os.replace(self._write_temporary(record), self.directory / "routing.json")
+            self._sync_directory()
+
     def get(self, identifier):
         path = self._path(identifier)
         try:
@@ -394,6 +449,7 @@ class Dispatcher:
         self.prober = prober
         self.clock = clock
         self.checks = {lane: [] for lane in self.routes}
+        self.failback = Failback(active=store.failback_active())
         self._lock = threading.Lock()
 
     def probe(self, lane):
@@ -404,12 +460,16 @@ class Dispatcher:
             history = self.checks.setdefault(lane, [])
             history.append(check)
             del history[:-HISTORY]
+            self.failback.observe(check)
         return check
 
     def decide(self, work):
         with self._lock:
             checks = {lane: list(history) for lane, history in self.checks.items()}
-        return choose(work, self.routes, checks, self.clock(), bound=self.store.get(work.request_id))
+        return choose(
+            work, self.routes, checks, self.clock(),
+            bound=self.store.get(work.request_id), failback=self.failback,
+        )
 
     @staticmethod
     def _receipt(binding, reason=None, sent=False):
@@ -445,6 +505,13 @@ class Dispatcher:
         )
         if not created:
             return self._receipt(binding, "bound_to_first_lane")
+        with self._lock:
+            if decision.fallback and not self.failback.active:
+                self.failback.enter()
+                self.store.set_failback(True)
+            elif decision.reason == "mac_recovered" and self.failback.active:
+                self.failback.leave()
+                self.store.set_failback(False)
         body = {"op": "send", "lane": binding.lane, "id": binding.request_id, "text": text}
         try:
             status, value = self.transport(route, body)
