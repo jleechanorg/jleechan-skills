@@ -533,6 +533,29 @@ def _validate_chat(body: dict) -> tuple[str, int]:
     if op == "ping":
         if set(body) - {"op", "lane"}:
             raise ValueError
+    elif op in ("app_send", "app_history", "app_remove"):
+        base = {"op", "lane", "revision"}
+        required = {"app_send": {"id", "text"}, "app_history": set(), "app_remove": {"id"}}[op]
+        optional = {"app_send": {"reply_to"}, "app_history": {"cursor"}, "app_remove": set()}[op]
+        if (not (base | required) <= set(body) or set(body) - base - required - optional
+                or body["lane"] != "instinct" or not _token(body["revision"], 256)):
+            raise ValueError
+        if "id" in required and (not isinstance(body["id"], str)
+                                 or str(uuid.UUID(body["id"])) != body["id"]):
+            raise ValueError
+        if "cursor" in body and not _token(body["cursor"], 256):
+            raise ValueError
+        if op == "app_send":
+            text = body["text"]
+            if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+                raise ValueError
+            text.encode("utf-8")
+            if "reply_to" in body:
+                target = body["reply_to"]
+                if (not isinstance(target, dict) or set(target) != {"lane", "kind", "id"}
+                        or target["lane"] != "instinct" or target["kind"] not in ("message_id", "reply_id")
+                        or not _token(target["id"], 512)):
+                    raise ValueError
     elif op == "thread":
         if set(body) - {"op", "lane", "after", "before", "limit", "wait_ms"}:
             raise ValueError
@@ -564,7 +587,7 @@ def _validate_chat(body: dict) -> tuple[str, int]:
         elif op == "media":
             allowed.add("attachment")
         if op == "status":
-            allowed.add("wait_ms")
+            allowed.update(("wait_ms", "revision"))
         if set(body) - allowed or not {"op", "id"}.issubset(body):
             raise ValueError
         if not isinstance(body["id"], str) or str(uuid.UUID(body["id"])) != body["id"]:
@@ -622,6 +645,8 @@ def _validate_chat(body: dict) -> tuple[str, int]:
                     raise ValueError
                 if attachment["kind"] == "video" and not mime.startswith("video/"):
                     raise ValueError
+        if op == "status" and "revision" in body and (lane != "instinct" or not _token(body["revision"], 256)):
+            raise ValueError
         if op == "status" and "wait_ms" in body:
             wait_ms = body["wait_ms"]
             if (

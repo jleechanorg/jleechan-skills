@@ -3,6 +3,68 @@ import XCTest
 @testable import MaironCore
 
 final class InstinctChatTests: XCTestCase {
+    func testFreshAppLinkPageExposesMetadataWithoutPersistingOrBindingRows() throws {
+        let parent = "11111111-1111-4111-8111-111111111111"
+        let child = "22222222-2222-4222-8222-222222222222"
+        let body = Data("""
+        {"epoch":"test","items":[{"guid":"external","ts":1000,"text":"Same words"}],
+         "app_reply_links":{"revision":"paired","edges":[{"child_id":"\(child)","parent_id":"\(parent)","parent_kind":"message_id"}]}}
+        """.utf8)
+        let first = try InstinctChatClient.decodeThread(body)
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: "paired").map(\.parentID), [parent])
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: nil), [])
+        XCTAssertEqual(first.appReplyLinks?.visibleEdges(for: "different"), [])
+        XCTAssertNil(first.items.first?.turn)
+        XCTAssertNil(first.items.first?.replyTo)
+        var store = ThreadStore()
+        store.apply(first, kind: .newest)
+        let persisted = try JSONEncoder().encode(store.persisted())
+        let raw = try XCTUnwrap(String(data: persisted, encoding: .utf8))
+        XCTAssertFalse(raw.contains(parent))
+        XCTAssertFalse(raw.contains(child))
+        XCTAssertEqual(try InstinctChatClient.decodeThread(body).appReplyLinks, first.appReplyLinks)
+    }
+
+    func testReplyLinkSessionDropsDelayedCompletionAcrossSameOriginRebindResetAndReopen() throws {
+        let body = Data("""
+        {"epoch":"test","items":[],"app_reply_links":{"revision":"relay-revision","edges":[
+         {"child_id":"22222222-2222-4222-8222-222222222222","parent_id":"11111111-1111-4111-8111-111111111111","parent_kind":"message_id"}]}}
+        """.utf8)
+        let page = try InstinctChatClient.decodeThread(body)
+        var session = AppReplyLinkSession()
+        session.bind("same-origin-generation-one")
+        let oldRequest = session.generation
+        session.accept(page, requestedAt: oldRequest, currentPairing: "same-origin-generation-one")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-one", revision: "relay-revision").count, 1)
+        // An old response lands after local unpair, then another after a same-origin re-pair.
+        session.accept(page, requestedAt: oldRequest, currentPairing: nil)
+        XCTAssertTrue(session.visibleEdges(pairing: nil, revision: "relay-revision").isEmpty)
+        session.bind("same-origin-generation-two")
+        let newRequest = session.generation
+        session.accept(page, requestedAt: oldRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+        let reset = ThreadPage(items: [], reset: true, epoch: "test", appReplyLinks: page.appReplyLinks)
+        session.accept(reset, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: newRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        let freshRequest = session.generation
+        session.accept(page, requestedAt: freshRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+        session.accept(ThreadPage(items: [], epoch: "test"), requestedAt: freshRequest,
+                       currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        session.accept(page, requestedAt: freshRequest, currentPairing: "same-origin-generation-two")
+        XCTAssertTrue(session.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        var reopened = AppReplyLinkSession()
+        reopened.bind("same-origin-generation-two")
+        XCTAssertTrue(reopened.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").isEmpty)
+        reopened.accept(page, requestedAt: reopened.generation, currentPairing: "same-origin-generation-two")
+        XCTAssertEqual(reopened.visibleEdges(pairing: "same-origin-generation-two", revision: "relay-revision").count, 1)
+    }
+
     func testGreetingAndPollingNeverSubmitWork() throws {
         let id = UUID()
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
@@ -149,6 +211,39 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try client.request(id: id, text: "photo", attachment: ChatUpload(name: "large.bin", kind: "file", data: Data(repeating: 0, count: InstinctChatClient.maxMediaBytes + 1))))
     }
 
+    func testNegotiatedAttachmentCapsAndOrderedTwentyItemRequest() throws {
+        func cap(_ kind: String, _ max: Int? = nil, _ multiple: Bool = true) -> Int {
+            ChatLane(id: "fixture", name: "Fixture", kind: kind, online: true,
+                     attachments: true, multipleAttachments: multiple, maxAttachments: max).attachmentLimit
+        }
+        XCTAssertEqual(cap("https", 20), 20)
+        XCTAssertEqual(cap("https"), 10)
+        XCTAssertEqual(cap("https", 21), 1)
+        XCTAssertEqual(cap("https", 20, false), 1)
+        XCTAssertEqual(cap("imessage", 20), 1)
+        XCTAssertEqual(cap("dot", 20), 10)
+        let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
+        let images = (0..<21).map { ChatUpload(name: "frame-\($0).png", kind: "image", data: Data([$0 == 0 ? 0 : 1])) }
+        let firstTwenty = Array(images.prefix(20))
+        let request = try client.request(id: UUID(), text: "fixture", lane: "fixture", attachments: firstTwenty)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual((body["attachments"] as? [[String: String]])?.compactMap { $0["name"] }, firstTwenty.map(\.name))
+        XCTAssertThrowsError(try client.request(id: UUID(), text: "fixture", lane: "fixture", attachments: images))
+    }
+
+    func testNearLimitBatchFitsTheRelayWireEnvelope() throws {
+        let client = InstinctChatClient(endpoint: URL(string: "https://relay.invalid")!)
+        let maxBytes = 32 * 1024 * 1024
+        let relayWireCeiling = 4 * ((maxBytes + 2) / 3) + 65_536
+        let part = ChatUpload(name: "slashes.png", kind: "image",
+                              data: Data(repeating: 0xff, count: maxBytes / 2))
+        let request = try client.request(id: UUID(), text: "Compare these", lane: "fixture", attachments: [part, part])
+        let encodedSize = try XCTUnwrap(request.httpBody).count
+        XCTAssertLessThanOrEqual(encodedSize, relayWireCeiling, "The full decoded budget must fit the relay envelope even for slash-heavy Base64")
+        let tooMuch = ChatUpload(name: "excess.png", kind: "image", data: Data([1]))
+        XCTAssertThrowsError(try client.request(id: UUID(), text: "Compare these", lane: "fixture", attachments: [part, part, tooMuch]))
+    }
+
     func testMixedMultiUploadEncodingAndLimits() throws {
         let client = InstinctChatClient(endpoint: URL(string: "https://mac.test:10000")!)
         let id = UUID()
@@ -213,7 +308,7 @@ final class InstinctChatTests: XCTestCase {
         )
         XCTAssertEqual((tenBody["attachments"] as? [[String: String]])?.count, 10)
         XCTAssertThrowsError(
-            try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 11))
+            try client.request(id: id, text: "batch", attachments: Array(repeating: uploads[0], count: 21))
         )
         XCTAssertThrowsError(try client.request(id: id, text: "", attachments: []))
         XCTAssertThrowsError(try client.request(id: id, text: nil, attachments: uploads))
@@ -322,5 +417,108 @@ private actor SleepLog {
     func record(_ delay: Double) throws {
         delays.append(delay)
         if delays.count > 20 { throw CancellationError() }
+    }
+}
+
+extension InstinctChatTests {
+    func testSavedHistoryDecodesRemovedRowsWithoutRetainingBodies() throws {
+        let raw = Data(#"{"revision":"paired","snapshot":"s1","entries":[{"id":"00000000-0000-0000-0000-000000000001","accepted_at":5,"parent_id":null,"parent_kind":null,"state":"removed","text":"stale body"}],"next":null}"#.utf8)
+        let page = try JSONDecoder().decode(SavedHistoryPage.self, from: raw)
+        var assembly = SavedHistoryAssembly(revision: "paired")
+        XCTAssertNil(try assembly.add(page))
+        XCTAssertEqual(assembly.complete?.count, 1)
+        XCTAssertNil(assembly.complete?.first?.text)
+        XCTAssertThrowsError(try assembly.add(page))
+    }
+
+    func testSavedHistoryRejectsInvalidatedChunksAndSortsExactAnswerGroups() throws {
+        let id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let child = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let one = SavedHistoryEntry(id: id, acceptedAt: 10, text: "same")
+        let two = SavedHistoryEntry(id: child, acceptedAt: 5, parentID: id, parentKind: .answer, text: "same")
+        let first = SavedHistoryPage(revision: "paired", snapshot: "s1", entries: [two], next: "cursor")
+        let different = SavedHistoryPage(revision: "paired", snapshot: "s2", entries: [one], next: nil)
+        var assembly = SavedHistoryAssembly(revision: "paired")
+        XCTAssertEqual(try assembly.add(first), "cursor")
+        XCTAssertNil(assembly.complete)
+        XCTAssertThrowsError(try assembly.add(different))
+        XCTAssertNil(assembly.complete)
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).map(\.entry.id), [id, child])
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).map(\.depth), [0, 1])
+        XCTAssertEqual(SavedHistoryAssembly.rows([two, one]).last?.entry.parentKind, .answer)
+    }
+}
+
+extension InstinctChatTests {
+    /// Opt-in integration; only the disposable relay created by the edge harness is used.
+    func testSyntheticLoopbackLargeSavedHistoryAndFinalRemoval() async throws {
+        guard let rawPort = ProcessInfo.processInfo.environment["MAIRON_APP_HISTORY_FIXTURE_PORT"],
+              let port = UInt16(rawPort), port > 1024,
+              let endpoint = URL(string: "http://127.0.0.1:\(port)/v1/chat")
+        else { throw XCTSkip("Requires the private synthetic app-history relay harness") }
+        struct Wire {
+            let endpoint: URL
+            func post(_ body: [String: String]) async throws -> (Data, Int) {
+                var request = URLRequest(url: endpoint, timeoutInterval: 20)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue("Bearer test-token-that-is-at-least-thirty-two-characters", forHTTPHeaderField: "Authorization")
+                request.httpBody = try JSONEncoder().encode(body)
+                let (data, result) = try await URLSession.shared.data(for: request)
+                guard let response = result as? HTTPURLResponse, response.url == endpoint else { throw URLError(.badServerResponse) }
+                return (data, response.statusCode)
+            }
+        }
+        let wire = Wire(endpoint: endpoint)
+        let (lanesData, lanesStatus) = try await wire.post(["op": "lanes"])
+        XCTAssertEqual(lanesStatus, 200)
+        let lane = try XCTUnwrap(try InstinctChatClient.decodeLanes(lanesData).first(where: { $0.id == "instinct" }))
+        let revision = try XCTUnwrap(lane.revision)
+        let base = ["lane": "instinct", "revision": revision, "op": "app_history"]
+        func recover() async throws -> ([SavedHistoryEntry], Int, Int, String?) {
+            var assembly = SavedHistoryAssembly(revision: revision), cursor: String?, first: String?
+            var total = 0, pages = 0
+            repeat {
+                var request = base
+                if let cursor { request["cursor"] = cursor }
+                let (data, status) = try await wire.post(request)
+                XCTAssertEqual(status, 200)
+                XCTAssertLessThanOrEqual(data.count, 1536 * 1024)
+                let page = try JSONDecoder().decode(SavedHistoryPage.self, from: data)
+                cursor = try assembly.add(page)
+                if pages == 0 { first = cursor }
+                pages += 1; total += data.count
+            } while cursor != nil
+            return (try XCTUnwrap(assembly.complete), total, pages, first)
+        }
+        let (before, bytes, pages, first) = try await recover()
+        XCTAssertGreaterThan(bytes, 4 * 1024 * 1024)
+        XCTAssertGreaterThan(pages, 2)
+        let final = try XCTUnwrap(before.last)
+        XCTAssertTrue(final.text?.hasPrefix("Must not appear after cancellation") == true)
+        var remove = base
+        remove["op"] = "app_remove"; remove["id"] = final.id.uuidString.lowercased()
+        let (removal, removedStatus) = try await wire.post(remove)
+        XCTAssertEqual(removedStatus, 200)
+        XCTAssertEqual(try JSONDecoder().decode(SavedHistoryReceipt.self, from: removal).state, "removed")
+        var stale = base; stale["cursor"] = try XCTUnwrap(first)
+        let (_, staleStatus) = try await wire.post(stale)
+        XCTAssertEqual(staleStatus, 409)
+        let (after, _, _, _) = try await recover()
+        XCTAssertEqual(before.count, after.count)
+        XCTAssertEqual(after.last?.id, final.id)
+        XCTAssertEqual(after.last?.state, .removed)
+        XCTAssertNil(after.last?.text)
+        XCTAssertNil(after.last?.answer)
+        XCTAssertEqual(after.dropLast(), before.dropLast())
+        print("Swift synthetic actual relay: \(pages) chunks, \(bytes) encoded bytes, final marker after removal, stale cursor rejected.")
+    }
+
+    func testForegroundSendKeyboardPolicyRequiresAcknowledgementAndCurrentComposer() {
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .accepted, ownsComposer: true), .dismiss)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: true), .restore)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .uncertain, ownsComposer: true), .unchanged)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .accepted, ownsComposer: false), .unchanged)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: false), .unchanged)
     }
 }

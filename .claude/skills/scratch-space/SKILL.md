@@ -19,21 +19,29 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
 
 1. **Repo-Scoped Build, Test & Evidence Directories (Managed Lease + Admission)**
    ```bash
-   # Allocate a managed build or evidence directory. If no Scratch volume is configured,
-   # stop and report it: /tmp workspaces are prohibited (see the section below), so the
-   # helper must not be used as a /tmp fallback.
-   OUT_DIR="$(diskm scratch-new <repo-path> <purpose> --kind build)"
-   EVIDENCE_DIR="$(diskm scratch-new <repo-path> <purpose> --kind evidence)"
-   # ...produce output in "$OUT_DIR"...
-   diskm scratch-finish "$OUT_DIR" completed   # or: abandoned
+   # Run in a supervising Bash shell on the producing host, inside its checkout.
+   repo="$(git rev-parse --show-toplevel)" || exit 1
+   root="$(diskm volume path scratch)" || exit 1
+   out="$(diskm scratch-new "$repo" trial --kind build --owner-pid "$$")" || exit 1
+   # Placement check requested 2026-12-15 by the workflow owner. It grants no permission to use hosts or delete data.
+   [ -n "$root" ] && [ -d "$out" ] && [[ "$out" == "$root"/runs/* ]] || exit 1
+   # Replace this sample producer with the foreground job that writes to "$out".
+   if git rev-parse --verify HEAD > "$out/revision"; then
+     diskm scratch-finish "$out" completed || exit 1
+   else
+     status=$?
+     diskm scratch-finish "$out" abandoned || echo "Could not finish lease: $out" >&2
+     exit "$status"
+   fi
    ```
-   - Any process of the same user may run `scratch-finish`; it does not have to be the allocating shell.
-   - A build run that is never finished becomes removable once its recorded owner has exited and its files have been untouched for the default content floor (`CONTENT_FLOOR_HOURS` in diskm's `rust/src/time_windows.rs`). Open files, live working directories, repositories and PR-evidence holds still protect it. Evidence runs are never removed this way.
+   - Allocate and verify a separate run on **each host that writes output**, including SSH targets. A local lease covers only its own host. Keep source in its assigned checkout and use the returned directory for disposable output. Use `--kind evidence` for evidence. Keep the supervising shell alive until the producer exits. Any process of the same user on that host may then finish the lease.
+   - If Scratch is full, preview eligible cleanup there, reclaim only verified, authorized paths and retry. Alternatively, for portable work, measure an authorized peer and allocate there before moving the work. If no suitable host can allocate, report the failure and stop that step. Never substitute an arbitrary home directory, `/tmp` or a global `TMPDIR` change.
+   - Idle build and evidence runs can expire after the content floor. Live or unknown owners, open files, working directories and evidence holds protect them. Publish evidence that must survive cleanup to durable storage.
    - Pass `--owner-pid <PID>` (a process of the same user) to bind the run to a long-lived producer; the run is then kept while that process lives.
-   - Put run output here, not under `scratch-dir`: files outside a leased run are never removed automatically.
+   - `scratch-dir` provides no lease. A shared directory may expire as a whole, and one fresh sibling can keep older output around. Give independent runs separate leases.
    - `diskm scratch-new` enforces volume health, admission control, default content-floor recency, and active-lease protection.
 
-2. **Ad-Hoc Helper Files, PR Bodies, Frame Dumps, Server Logs & Ephemeral Scripts**
+2. **Short-lived helper files, PR bodies and logs**
    ```bash
    # Resolve the host's active Scratch root (or create/return a subdirectory inside it)
    SCRATCH_ROOT="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)"
@@ -43,7 +51,7 @@ All temporary, disposable build, test scratch, and evidence paths resolve dynami
      ```bash
      BODY_FILE="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh gh)/pr_body_$$.md"
      ```
-   - Example (ephemeral `mktemp` directory for video frames, clones, or probes):
+   - Use this temporary directory only for small helper files. Use the managed run above for frame dumps, disposable clones and independent probes.
      ```bash
      SCRATCH_TMP="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh tmp)" || {
        echo "Scratch resolver unavailable; refusing allocation" >&2

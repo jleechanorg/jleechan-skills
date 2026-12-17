@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the shared 2 complex + 2 short admission guard."""
+"""Tests for the six-slot per-Dot admission guard."""
 
 import json
 import subprocess
@@ -36,30 +36,33 @@ class GuardTest(unittest.TestCase):
             done = subprocess.run(argv, capture_output=True, text=True)
             return done.returncode, done.stdout.strip(), done.stderr.strip()
 
-    def test_third_complex_rejected(self):
-        state = {"active": [entry("a", "complex"), entry("b", "complex")]}
-        code, out, _ = self.run_guard(state, "complex", "e")
-        self.assertEqual(code, 3, out)
-        self.assertTrue(out.startswith("REJECT complex:e"), out)
-        self.assertIn("active=2 cap=2", out)
-
-    def test_third_short_rejected(self):
-        state = {"active": [entry("a", "complex"), entry("d", "short"), entry("e", "short")]}
-        code, out, _ = self.run_guard(state, "short", "g")
-        self.assertEqual(code, 3, out)
-        self.assertIn("active=2 cap=2", out)
-
-    def test_second_complex_admitted(self):
-        state = {"active": [entry("a", "complex")]}
-        code, out, _ = self.run_guard(state, "complex", "b")
+    def test_sixth_complex_can_fill_the_shared_budget(self):
+        state = {"active": [entry(str(i), "complex") for i in range(5)]}
+        code, out, _ = self.run_guard(state, "complex", "sixth")
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("BELOW_CAP complex:b"), out)
+        self.assertIn("active=5 cap=6", out)
 
-    def test_second_short_admitted_with_full_complex_lane(self):
-        state = {"active": [entry("a", "complex"), entry("b", "complex"), entry("d", "short")]}
-        code, out, _ = self.run_guard(state, "short", "e")
+    def test_sixth_short_can_fill_the_shared_budget(self):
+        state = {"active": [entry(str(i), "short") for i in range(5)]}
+        code, out, _ = self.run_guard(state, "short", "sixth")
         self.assertEqual(code, 0, out)
-        self.assertIn("active=1 cap=2", out)
+        self.assertIn("active=5 cap=6", out)
+
+    def test_seventh_is_refused_for_both_classes_and_mixes(self):
+        for complex_count in range(7):
+            rows = [entry(str(i), "complex" if i < complex_count else "short") for i in range(6)]
+            for candidate_class in ("complex", "short"):
+                with self.subTest(complex_count=complex_count, candidate_class=candidate_class):
+                    code, out, _ = self.run_guard({"active": rows}, candidate_class, "seventh")
+                    self.assertEqual(code, 3, out)
+                    self.assertIn("active=6 cap=6", out)
+
+    def test_fifth_is_admitted_in_a_mixed_budget(self):
+        state = {"active": [entry("a", "complex"), entry("b", "complex"),
+                            entry("c", "complex"), entry("d", "short")]}
+        code, out, _ = self.run_guard(state, "short", "fifth")
+        self.assertEqual(code, 0, out)
+        self.assertIn("active=4 cap=6", out)
 
     def test_fake_evidence_does_not_consume_capacity(self):
         state = {"active": [
@@ -79,7 +82,8 @@ class GuardTest(unittest.TestCase):
              "resumption_trigger": "peer unblocks", "evidence": FAKE},
         ]}
         code, out, _ = self.run_guard(state, "complex", "e")
-        self.assertEqual(code, 3, out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("active=2 cap=6", out)
 
     def test_counts_only_mode(self):
         state = {"active": [entry("a", "complex"), entry("d", "short")]}
@@ -126,7 +130,7 @@ class GuardTest(unittest.TestCase):
                 ]}
                 code, out, _ = self.run_guard(state, "complex", "new")
                 self.assertEqual(code, 0, out)
-                self.assertIn("active=1 cap=2", out)
+                self.assertIn("active=1 cap=6", out)
 
     def test_executing_states_count_only_with_evidence(self):
         for state_name in ("active", "running", "executing"):
@@ -134,7 +138,7 @@ class GuardTest(unittest.TestCase):
                 state = {"active": [entry("running", "complex", state=state_name)]}
                 code, out, _ = self.run_guard(state, "complex", "new")
                 self.assertEqual(code, 0, out)
-                self.assertIn("active=1 cap=2", out)
+                self.assertIn("active=1 cap=6", out)
 
     def test_nonstring_state_is_input_error(self):
         for state_value in (None, [], {}):

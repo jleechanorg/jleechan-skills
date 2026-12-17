@@ -370,6 +370,20 @@ public struct KeychainCredentialStore: CredentialStore {
         return "\(scheme)://\(host):\(port)"
     }
 
+    func existsWithoutReadingValue() -> Bool {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        #else
+        return false
+        #endif
+    }
+
     public func read() throws -> String? {
         #if canImport(Security)
         let query: [String: Any] = [

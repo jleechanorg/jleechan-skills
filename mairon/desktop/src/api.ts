@@ -87,7 +87,7 @@ async function post(
   const req = body as Request;
   const notSent =
     (response.status === 503 || response.status === 409) &&
-    req.op === "send" &&
+    (req.op === "send" || req.op === "app_send") &&
     info.not_sent === true &&
     !!req.id &&
     !!req.lane &&

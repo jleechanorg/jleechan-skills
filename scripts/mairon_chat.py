@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import itertools
 import json
+import math
 import mimetypes
 import os
 import re
@@ -44,7 +46,7 @@ try:
         private_file,
         supports_attachments,
         supports_attachment_kinds,
-        supports_multiple_attachments,
+        attachment_limit,
         upload_signature,
     )
 except ImportError:
@@ -63,7 +65,7 @@ except ImportError:
         private_file,
         supports_attachments,
         supports_attachment_kinds,
-        supports_multiple_attachments,
+        attachment_limit,
         upload_signature,
     )
 
@@ -355,6 +357,8 @@ class Store:
         # Merge just this turn; another recipient may have progressed during I/O.
         with self.lock:
             current = self.read()
+            if current.get(key, {}).get("state") == "removed":
+                return  # A stale result must not replace a durable removal marker.
             if key in snapshot:
                 current[key] = snapshot[key]
             else:
@@ -608,6 +612,63 @@ class Imessage:
             return {}
         return found
 
+    def outgoing_errors(self, database, guids):
+        """Read-only delivery-error lookup for rows this Mac dispatched."""
+        found = {}
+        if not guids:
+            return found
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                for guid in guids:
+                    rows = db.execute(
+                        "SELECT m.error FROM message m"
+                        " WHERE m.guid = ? AND m.is_from_me = 1 LIMIT 1",
+                        (guid,),
+                    ).fetchall()
+                    if rows:
+                        found[guid] = rows[0][0] or 0
+        except sqlite3.Error:
+            return {}
+        return found
+
+    def indexed_thread_replies(self, database, guid_map):
+        """Exact native reply edges only: inbound rows Messages marked as replies
+        to one of our dispatched GUIDs via thread_originator_guid (the same raw
+        equality the thread reader uses). Tapbacks, edits and retractions never
+        match; zero, multiple or blank edges stay unresolved."""
+        found = {}
+        if not self.peer or not guid_map:
+            return found
+        try:
+            with closing(
+                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+            ) as db:
+                for guid, identifier in guid_map.items():
+                    rows = db.execute(
+                        """SELECT m.text, m.attributedBody FROM message m
+                           JOIN chat_message_join j ON j.message_id = m.rowid
+                           JOIN chat c ON c.rowid = j.chat_id
+                           JOIN handle h ON h.rowid = m.handle_id
+                           WHERE c.chat_identifier = ? AND h.id = ?
+                             AND m.is_from_me = 0 AND m.service = 'iMessage'
+                             AND m.thread_originator_guid = ?
+                             AND COALESCE(m.date_retracted, 0) = 0
+                             AND COALESCE(m.associated_message_type, 0) NOT BETWEEN 2000 AND 3999
+                           ORDER BY m.date ASC, m.rowid ASC LIMIT 2""",
+                        (self.peer, self.peer, guid),
+                    ).fetchall()
+                    if len(rows) != 1:
+                        continue
+                    text, body = rows[0]
+                    text = text or decode_attributed_body(body)
+                    if isinstance(text, str) and text.strip():
+                        found[identifier] = {"reply": text.strip(), "media": []}
+        except sqlite3.Error:
+            return {}
+        return found
+
     def replies(self, identifiers, full=False):
         if self.run is subprocess.run and not full:
             indexed = self.indexed_replies(
@@ -706,7 +767,101 @@ def stamp(item, stage):
     item.setdefault("timeline", {}).setdefault(stage, round(time.time(), 3))
 
 
-def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
+def accept_reply(item, result):
+    if not result or item["state"] not in ("pending", "uncertain"):
+        return False
+    if item.get("app_history"):
+        try:
+            if len(result["reply"].encode("utf-8")) > 64 * 1024:
+                return False
+        except UnicodeEncodeError:
+            return False
+        stamp(item, "accepted")  # A verified peer answer can resolve uncertainty.
+    item.update(result, state="replied")
+    stamp(item, "replied")
+    return True
+
+
+# Match the bytes emitted by Handler.respond (including JSON escaping).
+APP_HISTORY_BUDGET = 1536 * 1024
+
+
+def app_history_member(item, revision):
+    return (isinstance(item, dict) and item.get("app_history") is True
+            and item.get("lane") == "instinct" and item.get("reply_revision") == revision)
+
+
+def app_history_entry(item):
+    removed = item.get("state") == "removed"
+    accepted = item.get("timeline", {}).get("accepted")
+    if type(accepted) not in (int, float) or not math.isfinite(accepted):
+        if removed:
+            raise BridgeError("saved history is unavailable")
+        return None
+    if not removed and item.get("state") not in ("pending", "replied"):
+        return None
+    target = item.get("reply_to") or {}
+    kind = target.get("kind")
+    parent = target.get("id")
+    entry = {"id": item["id"], "accepted_at": accepted,
+             "parent_id": parent.removesuffix(":reply") if kind == "reply_id" and parent else parent,
+             "parent_kind": kind, "state": "removed" if removed else "accepted"}
+    if not removed:
+        body = item.get("text")
+        answer = item.get("reply") if item.get("state") == "replied" else None
+        if (not isinstance(body, str) or not body.strip() or len(body) > 12000
+                or (answer is not None and (not isinstance(answer, str)
+                                            or len(answer.encode("utf-8")) > 64 * 1024))):
+            raise BridgeError("saved history is unavailable")
+        entry.update(text=body, answer=answer)
+    return entry
+
+
+def app_history_page(ledger, revision, cursor, secret):
+    entries = []
+    for key, item in ledger.items():
+        if app_history_member(item, revision) and key == "instinct:" + item.get("id", ""):
+            entry = app_history_entry(item)
+            if entry is not None:
+                entries.append(entry)
+    entries.sort(key=lambda row: (row["accepted_at"], row["id"]))
+    serialized = [json.dumps(row, sort_keys=True).encode() for row in entries]
+    digest = hashlib.sha256(revision.encode())
+    for row in serialized:
+        if len(row) + 1024 > APP_HISTORY_BUDGET:
+            raise BridgeError("saved history is unavailable")
+        digest.update(row)
+        digest.update(b"\x00")
+    snapshot = digest.hexdigest()
+
+    def token(sha, offset):
+        payload = f"{revision}:{sha}:{offset}"
+        return f"{sha}.{offset}.{hmac.digest(secret, payload.encode(), 'sha256').hex()}"
+
+    start = 0
+    if cursor is not None:
+        if not isinstance(cursor, str):
+            raise ValueError
+        parsed = re.fullmatch(r"([0-9a-f]{64})\.([0-9]{1,12})\.([0-9a-f]{64})", cursor)
+        if not parsed:
+            raise ValueError
+        sha, offset, _ = parsed.groups()
+        start = int(offset)
+        if (not hmac.compare_digest(cursor, token(sha, start)) or sha != snapshot
+                or not 0 < start < len(entries)):
+            return 409, {"error": "Saved history changed"}
+    count, used = start, 1024
+    while count < len(entries) and used + len(serialized[count]) + 2 <= APP_HISTORY_BUDGET:
+        used += len(serialized[count]) + 2
+        count += 1
+    result = {"revision": revision, "snapshot": snapshot, "entries": entries[start:count],
+              "next": token(snapshot, count) if count < len(entries) else None}
+    if len(json.dumps(result).encode()) > APP_HISTORY_BUDGET:
+        raise BridgeError("saved history is unavailable")
+    return 200, result
+
+
+def reconcile_replies(store, imsg, *, indexed_only=False, full=False, database=None):
     """Read only peer receipts. This path has no send or worker operation."""
     pending = {
         turn["id"]
@@ -722,15 +877,76 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False):
         if full
         else imsg.replies(pending)
     )
+    if imsg.run is subprocess.run:
+        guid_map = {}
+        for key, turn in store.snapshot().items():
+            if key != "instinct:" + str(turn.get("id")):
+                continue
+            if turn.get("state") not in ("pending", "uncertain"):
+                continue
+            if turn["id"] not in pending or turn["id"] in matches:
+                continue
+            guid = turn.get("message_guid")
+            if isinstance(guid, str) and guid:
+                guid_map[guid] = turn["id"]
+        if guid_map:
+            edged = imsg.indexed_thread_replies(
+                database or Path.home() / "Library/Messages/chat.db", guid_map
+            )
+            for identifier, reply in edged.items():
+                matches.setdefault(identifier, reply)
     count = 0
     for identifier, reply in matches.items():
         key = "instinct:" + identifier
         with store.turn_lock(key):
             ledger = store.snapshot()
             item = ledger.get(key)
+            if item and accept_reply(item, reply):
+                store.commit(key, ledger)
+                count += 1
+    return count
+
+
+# A dispatched turn this old whose Messages row reports a send error can never
+# gain a reply; mark it failed once instead of leaving it pending forever.
+FAILURE_GRACE_SECONDS = 300
+
+
+def reconcile_failures(store, imsg, *, now=None, database=None):
+    """Mark stale dispatched turns whose Messages row reports a send error.
+
+    Read-only against Messages; never resends and never touches replied turns.
+    """
+    now = time.time() if now is None else now
+    database = database or Path.home() / "Library/Messages/chat.db"
+    if imsg.run is not subprocess.run:
+        return 0
+    stale = {}
+    for key, turn in store.snapshot().items():
+        if not isinstance(turn, dict) or key != "instinct:" + str(turn.get("id")):
+            continue
+        if turn.get("state") not in ("pending", "uncertain"):
+            continue
+        guid = turn.get("message_guid")
+        dispatched = (turn.get("timeline") or {}).get("dispatch")
+        if not isinstance(guid, str) or not guid:
+            continue
+        if type(dispatched) not in (int, float) or now - dispatched < FAILURE_GRACE_SECONDS:
+            continue
+        stale[key] = guid
+    if not stale:
+        return 0
+    errors = imsg.outgoing_errors(database, set(stale.values()))
+    count = 0
+    for key, guid in stale.items():
+        if not errors.get(guid):
+            continue
+        with store.turn_lock(key):
+            ledger = store.snapshot()
+            item = ledger.get(key)
             if item and item["state"] in ("pending", "uncertain"):
-                item.update(reply, state="replied")
-                stamp(item, "replied")
+                item["state"] = "failed"
+                stamp(item, "failed")
                 store.commit(key, ledger)
                 count += 1
     return count
@@ -741,6 +957,7 @@ def poll_tick(store, imsg):
     count = 0
     if imsg.run is subprocess.run:
         count = reconcile_replies(store, imsg, indexed_only=True)
+        reconcile_failures(store, imsg)
     try:
         return count + reconcile_replies(store, imsg, full=True)
     except (BridgeError, OSError):
@@ -812,7 +1029,14 @@ def create_handler(
                 ):
                     return 200, hit[2]
                 generation = current[0]
-                response, updates = reader.page(store.snapshot(), after, before, limit)
+                snapshot = store.snapshot()
+                legacy = {key: value for key, value in snapshot.items()
+                          if not (isinstance(value, dict) and value.get("app_history"))}
+                response, updates = reader.page(legacy, after, before, limit)
+                if before is None and not response["stale"] and not response["reset"]:
+                    links = logical_reply_snapshot(legacy, destinations.lane("instinct"))
+                    if links["edges"]:
+                        response["app_reply_links"] = links
                 for turn_key, fields in updates.items():
                     with store.turn_lock(turn_key):
                         ledger = store.snapshot()
@@ -861,8 +1085,9 @@ def create_handler(
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
-        multiple_attachments = False
-        threaded_replies = False
+        max_attachments = 1 if attachments else 0
+        # iMessage lane: in-app reply association by message ID (flat delivery, never native threads).
+        threaded_replies = lane["kind"] == "imessage"
         busy = False
         attachment_kinds = ["image", "video", "file"] if attachments else []
         try:
@@ -874,7 +1099,7 @@ def create_handler(
                 if not isinstance(capabilities, dict):
                     raise BridgeError("Destination capability response is invalid")
                 attachments = supports_attachments(capabilities)
-                multiple_attachments = supports_multiple_attachments(capabilities)
+                max_attachments = attachment_limit(capabilities, https=lane["kind"] == "https")
                 threaded_replies = capabilities.get("threaded_replies") is True
                 kinds = capabilities.get("attachment_kinds", [])
                 attachment_kinds = (
@@ -899,21 +1124,136 @@ def create_handler(
             "busy": busy,
             "revision": lane_revision(lane),
             "attachments": attachments,
-            "multiple_attachments": multiple_attachments,
+            "multiple_attachments": max_attachments > 1,
+            "max_attachments": max_attachments,
             "attachment_kinds": attachment_kinds,
             "threaded_replies": threaded_replies,
+            **({"app_history": True} if lane_id == "instinct" else {}),
             **destinations.account_label(lane),
         }
 
-    def public_turn(item):
-        return {
+    def turn_ids(item, lane):
+        if lane["kind"] != "imessage" or item.get("lane_config", {}).get("kind") != "imessage":
+            return item
+        # Derive only for app turns accepted on this exact destination. Legacy and
+        # uncertain records have no app-owned parent identity, regardless of history.
+        if (item.get("reply_revision") != lane_revision(lane)
+                or item.get("state") not in ("pending", "replied")
+                or "accepted" not in item.get("timeline", {})):
+            return {key: value for key, value in item.items() if key not in ("message_id", "reply_id")}
+        result = {**item, "message_id": item["id"]}
+        if item.get("state") == "replied" and item.get("reply"):
+            result["reply_id"] = f"{item['id']}:reply"
+        else:
+            result.pop("reply_id", None)
+        return result
+
+    def logical_reply_snapshot(ledger, lane):
+        """Accepted app relationships, never physical identity or transcript contents."""
+        revision = lane_revision(lane)
+        accepted = {}
+        for key, turn in ledger.items():
+            if not isinstance(turn, dict) or turn.get("lane") != "instinct":
+                continue
+            ident = turn.get("id")
+            if not isinstance(ident, str) or key != "instinct:" + ident:
+                continue
+            if (turn.get("lane_config") != {"kind": "imessage", "endpoint": None}
+                    or turn.get("reply_revision") != revision):
+                continue
+            issued = turn_ids(turn, lane)
+            if issued.get("message_id") == ident:
+                accepted[ident] = issued
+        edges = []
+        for child, turn in accepted.items():
+            target = turn.get("reply_to")
+            if not isinstance(target, dict) or target.get("lane") != "instinct":
+                continue
+            kind, target_id = target.get("kind"), target.get("id")
+            if kind not in ("message_id", "reply_id") or not isinstance(target_id, str):
+                continue
+            parent_id = target_id.removesuffix(":reply") if kind == "reply_id" else target_id
+            parent = accepted.get(parent_id)
+            if parent_id == child or parent is None or parent.get(kind) != target_id:
+                continue
+            started = parent["timeline"]["accepted"]
+            followed = turn["timeline"]["accepted"]
+            if type(started) not in (int, float) or type(followed) not in (int, float) or started > followed:
+                continue
+            edges.append((followed, child, parent_id, kind))
+        edges.sort(reverse=True)
+        return {"revision": revision, "edges": [
+            {"child_id": child, "parent_id": parent, "parent_kind": kind}
+            for _, child, parent, kind in edges[:50]
+        ]}
+
+    def public_turn(item, lane):
+        item = turn_ids(item, lane)
+        result = {
             key: value
             for key, value in item.items()
             if key
             not in (
-                "lane_config", "upload", "reply_to", "timeline", "message_guid", "reply_guid"
+                "lane_config", "upload", "reply_to", "reply_revision", "timeline", "message_guid", "reply_guid", "app_history"
             )
         }
+        sent = (item.get("timeline") or {}).get("accepted")
+        if type(sent) not in (int, float) or not math.isfinite(sent):
+            sent = (item.get("timeline") or {}).get("dispatch")
+        if type(sent) in (int, float) and math.isfinite(sent):
+            result["sent_at"] = sent
+        return result
+
+    def app_parent_matches(ledger, child, target, lane):
+        if target is None:
+            return True
+        kind, supplied = target["kind"], target["id"]
+        ident = supplied.removesuffix(":reply") if kind == "reply_id" else supplied
+        parent = ledger.get("instinct:" + ident)
+        return (ident != child and isinstance(parent, dict) and parent.get("id") == ident
+                and parent.get("app_history") is True and turn_ids(parent, lane).get(kind) == supplied)
+
+    def send_receipt(item, lane, app_send):
+        if app_send:
+            result = {"id": item["id"], "lane": "instinct", "revision": item["reply_revision"],
+                      "state": item["state"]}
+            issued = turn_ids(item, lane)
+            result.update({key: issued[key] for key in ("message_id", "reply_id") if key in issued})
+            return result
+        return public_turn(item, lane)
+
+    def app_read_or_remove(body):
+        remove = body["op"] == "app_remove"
+        allowed = {"op", "lane", "revision", "id" if remove else "cursor"}
+        if (set(body) - allowed or body.get("lane") != "instinct"
+                or not isinstance(body.get("revision"), str)
+                or (not remove and "cursor" in body and not isinstance(body["cursor"], str))):
+            raise ValueError
+        lane = destinations.lane("instinct")
+        revision = lane_revision(lane)
+        if body["revision"] != revision:
+            return 409, {"error": "Destination changed"}
+        if not remove:
+            # Projection is built from one atomic read. A later chunk checks a fresh digest.
+            return app_history_page(store.snapshot(), revision, body.get("cursor"), bearer.encode())
+        if not isinstance(body.get("id"), str):
+            raise ValueError
+        ident = str(uuid.UUID(body["id"]))
+        key = "instinct:" + ident
+        with store.turn_lock(key), store.lock:
+            ledger = store.read()
+            item = ledger.get(key)
+            if (not app_history_member(item, revision) or item.get("id") != ident
+                    or app_history_entry(item) is None):
+                return 404, {"error": "Saved message not found"}
+            if item["state"] != "removed":
+                marker = {name: item[name] for name in ("id", "lane", "reply_revision", "app_history")}
+                marker.update(state="removed", timeline={"accepted": item["timeline"]["accepted"]})
+                if item.get("reply_to"):
+                    marker["reply_to"] = item["reply_to"]
+                ledger[key] = marker
+                store.commit(key, ledger)
+        return 200, {"revision": revision, "id": ident, "state": "removed"}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaironChat/1"
@@ -945,6 +1285,8 @@ def create_handler(
             if not auth.isascii() or not hmac.compare_digest(auth, "Bearer " + bearer):
                 return self.respond(401, {"error": "unauthorized"})
             send_may_be_accepted = False
+            body = None
+            identifier = None
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 2 or length > MAX_ENCODED_BYTES + 65536:
@@ -953,6 +1295,19 @@ def create_handler(
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                app_send = op == "app_send"
+                if app_send:
+                    if (set(body) - {"op", "lane", "revision", "id", "text", "reply_to"}
+                            or body.get("lane") != "instinct" or not isinstance(body.get("revision"), str)
+                            or not isinstance(body.get("text"), str)):
+                        raise ValueError
+                    body["text"].encode("utf-8")
+                    op = "send"
+                if op in ("app_history", "app_remove"):
+                    try:
+                        return self.respond(*app_read_or_remove(body))
+                    except (BridgeError, UnicodeError, KeyError, TypeError, AttributeError):
+                        return self.respond(503, {"error": "Saved history is unavailable"})
                 if op in ("reviews", "decide"):
                     try:
                         from .mairon_reviews import handle
@@ -1022,7 +1377,7 @@ def create_handler(
                         raise ValueError
                     with store.turn_lock(lane_id + ":" + identifier):
                         turn = store.snapshot().get(lane_id + ":" + identifier)
-                        if not turn or turn.get("state") != "replied":
+                        if not turn or turn.get("state") != "replied" or turn.get("app_history"):
                             return self.respond(404, {"error": "attachment not found"})
                         if not any(
                             isinstance(media, dict) and media.get("id") == attachment_id
@@ -1116,12 +1471,21 @@ def create_handler(
                 with store.turn_lock(turn_key):
                     ledger = store.snapshot()
                     item = ledger.get(turn_key)
+                    if item and item.get("app_history") and op == "status":
+                        lane = destinations.lane(lane_id)
+                        revision = lane_revision(lane)
+                        if body.get("revision") != revision or item.get("reply_revision") != revision:
+                            return self.respond(409, {"error": "Destination changed"})
+                        if item.get("state") == "removed":
+                            return self.respond(200, send_receipt(item, lane, True))
                     if (
                         op == "send"
                         and item
                         and (
-                            item.get("upload") != signature
-                            or item["text"] != body.get("text", "")
+                            bool(item.get("app_history")) != app_send
+                            or (app_send and item.get("reply_revision") != body["revision"])
+                            or item.get("upload") != signature
+                            or item.get("text") != body.get("text", "")
                             or item.get("reply_to") != reply_to
                         )
                     ):
@@ -1134,25 +1498,23 @@ def create_handler(
                     lane = destinations.lane(lane_id)
                     # The installed imsg send interface has one --file and no parent GUID.
                     # Refuse the whole turn before staging files or invoking Messages.
-                    if lane["kind"] == "imessage" and (reply_to is not None or len(uploads) > 1):
-                        reason = (
-                            "The current Mac sender cannot send native threaded replies."
-                            if reply_to is not None else
-                            "The current Mac sender accepts only one attachment per message."
-                        )
+                    # reply_to on the iMessage lane is an in-app association by relay message ID only.
+                    # The text still goes out as a flat iMessage; no native thread is claimed or created.
+                    if lane["kind"] == "imessage" and len(uploads) > 1:
                         return self.respond(
-                            422, {"error": reason, "not_sent": True,
-                                  "id": identifier, "lane": lane_id},
+                            422, {"error": "The current Mac sender accepts only one attachment per message.",
+                                  "not_sent": True, "id": identifier, "lane": lane_id},
                         )
-                    if reply_to is not None:
+                    if reply_to is not None and not app_send:
                         originals = [
                             turn for key, turn in ledger.items()
                             if key.startswith(lane_id + ":")
                             and isinstance(turn, dict)
-                            and turn.get(reply_to["kind"]) == reply_to["id"]
+                            and turn_ids(turn, lane).get(reply_to["kind"]) == reply_to["id"]
                         ]
                         if (
                             len(originals) != 1
+                            or (lane["kind"] == "imessage" and originals[0].get("id") == identifier)
                             or originals[0].get("lane_config") != {
                                 "kind": lane["kind"],
                                 "endpoint": lane.get("endpoint"),
@@ -1174,12 +1536,13 @@ def create_handler(
                         "endpoint": lane.get("endpoint"),
                     }:
                         raise BridgeError("destination changed; refusing to reroute")
-                    if (
-                        item
-                        and item.get("state") == "replied"
-                        and op in ("send", "status")
-                    ):
-                        return self.respond(200, public_turn(item))
+                    if app_send and not app_parent_matches(ledger, identifier, reply_to, lane):
+                        refusal = {"error": "Reply target unavailable"}
+                        if not item:
+                            refusal.update(not_sent=True, id=identifier, lane=lane_id)
+                        return self.respond(409, refusal)
+                    if item and item.get("state") == "replied" and op in ("send", "status"):
+                        return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                     if lane["kind"] in ("https", "dot"):
                         _, remote = external_lane(lane_id)
                         if op == "send":
@@ -1231,10 +1594,13 @@ def create_handler(
                                             {"error": "Destination does not support these attachment types",
                                              "not_sent": True, "id": identifier, "lane": lane_id},
                                         )
-                                    if len(uploads) > 1 and not supports_multiple_attachments(caps):
+                                    # Owner request: up to 20 on a capable route;
+                                    # reject over the freshly advertised cap before dispatch.
+                                    limit = attachment_limit(caps, https=lane["kind"] == "https")
+                                    if uploads and len(uploads) > limit:
                                         return self.respond(
                                             422,
-                                            {"error": "Destination does not support multiple attachments in one message",
+                                            {"error": f"Destination accepts at most {limit} attachments in one message",
                                              "not_sent": True, "id": identifier, "lane": lane_id},
                                         )
                                     if reply_to is not None and caps.get("threaded_replies") is not True:
@@ -1387,7 +1753,7 @@ def create_handler(
                                 raise BridgeError(
                                     "message ID already belongs to different text"
                                 )
-                            return self.respond(200, public_turn(item))
+                            return self.respond(200, send_receipt(item, lane, app_send))
                         chat = imsg.chat_id()
                         # Persist before sending. A crash or delivery error remains uncertain,
                         # and repeated requests never send the same message twice.
@@ -1399,11 +1765,23 @@ def create_handler(
                             "state": "uncertain",
                             "media": [],
                             "lane_config": {"kind": lane["kind"], "endpoint": None},
+                            "reply_revision": lane_revision(lane),
                         }
                         item["upload"] = signature
-                        item["reply_to"] = None
-                        ledger[turn_key] = item
-                        store.commit(turn_key, ledger)
+                        item["reply_to"] = reply_to
+                        if app_send:
+                            item["app_history"] = True
+                            with store.lock:
+                                ledger = store.read()
+                                if not app_parent_matches(ledger, identifier, reply_to, lane):
+                                    return self.respond(409, {"error": "Reply target unavailable", "not_sent": True,
+                                                      "id": identifier, "lane": "instinct"})
+                                ledger[turn_key] = item
+                                store.commit(turn_key, ledger)
+                            send_may_be_accepted = True
+                        else:
+                            ledger[turn_key] = item
+                            store.commit(turn_key, ledger)
                         available = ", ".join(
                             f"{entry['id']} ({entry['name']})"
                             for entry in destinations.load().values()
@@ -1436,7 +1814,7 @@ def create_handler(
                         finally:
                             # The send was dispatched: poll on the fast ladder.
                             schedule.kick()
-                        return self.respond(200, public_turn(item))
+                        return self.respond(200, send_receipt(item, lane, app_send))
                     if op == "status":
                         if not item:
                             return self.respond(404, {"error": "message not found"})
@@ -1445,17 +1823,11 @@ def create_handler(
                                 answer = imsg.matched_message(identifier)
                             except BridgeError:
                                 answer = None
-                            if answer:
-                                item["reply"], item["media"], item["state"] = (
-                                    answer["reply"],
-                                    answer["media"],
-                                    "replied",
-                                )
-                                stamp(item, "replied")
-                            item["lane"] = lane_id
-                            ledger[turn_key] = item
-                            store.commit(turn_key, ledger)
-                        return self.respond(200, public_turn(item))
+                            if accept_reply(item, answer):
+                                item["lane"] = lane_id
+                                ledger[turn_key] = item
+                                store.commit(turn_key, ledger)
+                        return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "invalid request"})
@@ -1470,7 +1842,7 @@ def create_handler(
                             "lane": body.get("lane", "instinct"),
                         },
                     )
-                if isinstance(body, dict) and body.get("op") == "send":
+                if isinstance(body, dict) and body.get("op") in ("send", "app_send"):
                     return self.respond(
                         503,
                         {

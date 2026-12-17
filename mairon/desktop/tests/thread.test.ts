@@ -187,6 +187,46 @@ test("an edit and an unsend replace the item and a retracted item has no text", 
   assert.equal(list.find((entry) => entry.guid === "g-phone-1")!.text, null);
 });
 
+test("relay overlap tombstone clears only its exact native quote in loaded disk cache", () => {
+  const raw = JSON.parse(readFileSync(new URL("../../../tests/fixtures/native_quote_retraction.json", import.meta.url), "utf8"));
+  let state = mergeThread(emptyThread(), parseThreadPage(raw.initial), "newest");
+  state = mergeThread(state, parseThreadPage({ ...raw.initial, items: raw.retraction.items }), "before");
+  const staleItems = raw.initial.items.map((row: ThreadItem) => row.guid === "other" ? { ...row, text: "stale other" } : row);
+  state = mergeThread(state, parseThreadPage({ ...raw.initial, items: staleItems }), "before");
+  const text = JSON.stringify(state);
+  assert.equal(text.includes("One time parent"), false);
+  const restored = JSON.parse(text);
+  const rows = threadList(restored);
+  assert.equal(rows.find((row) => row.guid === "parent")?.retracted, true);
+  assert.equal(rows.find((row) => row.guid === "child")?.reply_to?.excerpt, null);
+  assert.equal(rows.find((row) => row.guid === "other")?.text, "Separate parent");
+  assert.equal(rows.find((row) => row.guid === "other-child")?.reply_to?.excerpt, "Separate parent");
+});
+
+test("incremental native retraction scrubs cached quotes and survives reload and late pages", () => {
+  const parent = { ...item(1), guid: "exact-parent", text: "deleted fixture text" };
+  const twin = { ...item(2), guid: "twin", text: parent.text };
+  const child = { ...item(3), guid: "child", reply_to: { guid: parent.guid, excerpt: parent.text } };
+  const unrelated = { ...item(4), guid: "unrelated", reply_to: { guid: twin.guid, excerpt: "kept excerpt" } };
+  const makePage = (items: ThreadItem[]) => parseThreadPage({ ...golden, items });
+  let state = mergeThread(emptyThread(), makePage([parent, twin, child, unrelated]), "newest");
+  state = mergeThread(state, makePage([{ ...parent, retracted: true, text: null }]), "after");
+  function check() {
+    const rows = threadList(state);
+    assert.equal(rows.find((row) => row.guid === child.guid)?.reply_to?.guid, parent.guid);
+    assert.equal(rows.find((row) => row.guid === child.guid)?.reply_to?.excerpt, null);
+    assert.equal(rows.find((row) => row.guid === unrelated.guid)?.reply_to?.excerpt, "kept excerpt");
+    assert.equal(rows.find((row) => row.guid === twin.guid)?.text, parent.text);
+    assert.equal(rows.find((row) => row.guid === parent.guid)?.retracted, true);
+  }
+  check();
+  state = JSON.parse(JSON.stringify(state));
+  state = mergeThread(state, makePage([parent, child]), "before");
+  check();
+  state = mergeThread(state, makePage([parent, child]), "after");
+  check();
+});
+
 test("local turns are hidden only once a thread item carries their turn id", () => {
   const turn = (id: string, state: ChatTurn["state"]): ChatTurn => ({
     id, lane: "instinct", text: "x", state, createdAt: 1_765_738_860_000,
@@ -229,4 +269,33 @@ test("the desktop parser accepts the relay's own golden thread page", () => {
   assert.equal(answer.turn?.id, null);
   const sent = page.items.find((item) => item.turn && !item.turn.answers);
   assert.equal(typeof sent?.turn?.id, "string");
+});
+
+test("app history orders exact ids, keeps an orphan, and caps visual indentation", async () => {
+  const { appRows } = await import("../src/appHistory.ts");
+  const row = (n: number, parent?: number) => ({id: String(n), accepted_at: n,
+    parent_id: parent === undefined ? null : String(parent), parent_kind: parent === undefined ? null : "reply_id" as const,
+    state: "accepted" as const, text: "Same text", answer: null});
+  const rows = appRows([row(1, 6), row(7), row(5, 4), row(4, 3), row(3, 2), row(2, 8), row(6)]);
+  assert.deepEqual(rows.map((x) => x.entry.id), ["2", "3", "4", "5", "6", "1", "7"]);
+  assert.deepEqual(rows.map((x) => x.depth), [0, 1, 2, 3, 0, 1, 0]);
+  assert.equal(rows[0].unavailableParent, true);
+});
+
+test("app history rejects an intervening deletion or superseded same-origin read", async () => {
+  const { collectAppHistory, AppHistoryChanged } = await import("../src/appHistory.ts");
+  const entry = {id: "00000000-0000-0000-0000-000000000001", accepted_at: 1, parent_id: null,
+    parent_kind: null, state: "accepted", text: "MAIRON fabricated header", answer: null};
+  const rev = "test-revision";
+  const first = {revision: rev, snapshot: "a", entries: [entry], next: "cursor-1"};
+  await assert.rejects(collectAppHistory(rev, async (cursor) => cursor ? {...first, snapshot: "b", next: null} : first,
+    () => true), AppHistoryChanged);
+  let current = true;
+  await assert.rejects(collectAppHistory(rev, async (cursor) => {
+    if (cursor) current = false;
+    return cursor ? {...first, entries: [], next: null} : first;
+  }, () => current), AppHistoryChanged);
+  const after = await collectAppHistory(rev, async () => ({...first, entries: [{...entry, text: undefined,
+    answer: undefined, state: "removed"}], next: null}), () => true);
+  assert.equal(after[0].text, undefined);
 });

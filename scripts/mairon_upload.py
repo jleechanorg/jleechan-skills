@@ -14,7 +14,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
-MAX_ATTACHMENTS = 10
+# Owner request: support up to 20 attachments; this is the per-message ceiling.
+MAX_ATTACHMENTS = 20
+LEGACY_MULTI_ATTACHMENT_LIMIT = 10
 MAX_ENCODED_BYTES = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
 _FILENAME = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,255}$")
 _KINDS = {"image", "video", "file"}
@@ -77,7 +79,7 @@ def decode_attachment(value: object) -> Upload:
 def decode_attachments(values: object) -> list[Upload]:
     """Validate one logical message's ordered attachment list and aggregate size."""
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_ATTACHMENTS:
-        raise UploadError("attachments must contain between 1 and 10 items")
+        raise UploadError(f"attachments must contain between 1 and {MAX_ATTACHMENTS} items")
     uploads = [decode_attachment(value) for value in values]
     if sum(len(upload.data) for upload in uploads) > MAX_ATTACHMENT_BYTES:
         raise UploadError("combined attachment data exceeds 32 MiB")
@@ -135,6 +137,19 @@ def supports_multiple_attachments(ping_response: object) -> bool:
         and ping_response.get("attachments") is True
         and ping_response.get("multiple_attachments") is True
     )
+
+
+# Owner request: up to 20 attachments on a capable route; decode the
+# advertised HTTPS cap and retain legacy limits otherwise.
+def attachment_limit(ping_response: object, *, https: bool) -> int:
+    if not isinstance(ping_response, dict) or not supports_attachments(ping_response):
+        return 0
+    if not supports_multiple_attachments(ping_response):
+        return 1
+    if not https or "max_attachments" not in ping_response:
+        return LEGACY_MULTI_ATTACHMENT_LIMIT
+    limit = ping_response["max_attachments"]
+    return limit if type(limit) is int and 1 <= limit <= MAX_ATTACHMENTS else 1
 
 
 def supports_attachment_kinds(ping_response: object, uploads: list[Upload]) -> bool:
