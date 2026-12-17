@@ -437,6 +437,20 @@
 .chat-delivery-note--error {
   color: #a35d4e;
 }
+.chat-delivery-note--recovery {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.chat-recovery__notice {
+  color: #a35d4e;
+  flex-basis: 100%;
+  text-align: right;
+}
+.chat-delivery-note button:disabled {
+  color: #a99c88;
+  cursor: default;
+  text-decoration: none;
+}
 .chat-media {
   display: flex;
   flex-direction: column;

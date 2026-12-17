@@ -49,6 +49,13 @@ import {
   uncoveredTurns,
   withoutTurn,
 } from "./chatState";
+import {
+  REATTACH_ERROR,
+  needsRecovery as turnNeedsRecovery,
+  relinkProblem,
+  requiredFileCount,
+  retryBlock,
+} from "./attachmentRecovery";
 import "./chat.css";
 import {AppConversation} from "./AppConversation";
 
@@ -456,6 +463,9 @@ export default function Chat({ icon }: { icon: string }) {
   const canSend =
     canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
   const queuedFiles = useRef(new Map<string, File[]>());
+  // Turns whose files were chosen again after their bytes were lost.
+  const [reattached, setReattached] = useState<Record<string, true>>({});
+  const [recoveryNotices, setRecoveryNotices] = useState<Record<string, string>>({});
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
   const mediaRetry = (key: string) => {
@@ -838,6 +848,70 @@ export default function Chat({ icon }: { icon: string }) {
     outgoingImages.current.delete(turn.id);
     commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
+  const localFileCount = (turn: ChatTurn) =>
+    queuedFiles.current.get(turn.id)?.length ?? 0;
+  // A queued turn, or one the local guard stopped, that needs (or just got)
+  // replacement files. Relay-side outcomes are never offered a retry here.
+  const needsRecovery = (turn: ChatTurn) =>
+    turnNeedsRecovery(
+      turn,
+      localFileCount(turn),
+      reattached[turn.id] === true,
+      dispatching.current.has(turn.id),
+    );
+  const reattachFiles = (turn: ChatTurn, files: File[]) => {
+    // Bind to the turn's own lane and ID, whatever lane is selected now.
+    const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
+    if (!current || dispatching.current.has(turn.id) || !files.length) return;
+    const destination = lanes.find((item) => item.id === current.lane);
+    const problem = relinkProblem(
+      current,
+      destination,
+      files,
+      attachmentLimit(destination),
+      ATTACHMENT_LIMIT,
+      (file) => attachmentKind(file as File),
+    );
+    if (problem) {
+      setRecoveryNotices((all) => ({ ...all, [current.id]: problem }));
+      return;
+    }
+    queuedFiles.current.set(current.id, files);
+    outgoingImages.current.get(current.id)?.forEach(releasePreview);
+    const previews = files.map((file) => {
+      if (!file.type.startsWith("image/")) return undefined;
+      const url = URL.createObjectURL(file);
+      objectUrlsRef.current.add(url);
+      return url;
+    });
+    if (previews.some(Boolean)) outgoingImages.current.set(current.id, previews);
+    else outgoingImages.current.delete(current.id);
+    setRecoveryNotices((all) => ({ ...all, [current.id]: "" }));
+    setReattached((all) => ({ ...all, [current.id]: true }));
+    // Text, lane, revision and reply target stay exactly as queued. Nothing is sent.
+    updateTurn(current.lane, current.id, {
+      attachmentName: files[0].name,
+      attachmentNames: files.map((file) => file.name),
+    });
+  };
+  const removeStranded = (turn: ChatTurn) => {
+    cancelQueued(turn);
+    setReattached(({ [turn.id]: _, ...rest }) => rest);
+    setRecoveryNotices(({ [turn.id]: _, ...rest }) => rest);
+  };
+  const retryStranded = (turn: ChatTurn) => {
+    const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
+    if (!current) return;
+    const destination = lanes.find((item) => item.id === current.lane);
+    const blocked = retryBlock(current, destination, localFileCount(current));
+    if (blocked) {
+      setRecoveryNotices((all) => ({ ...all, [current.id]: blocked }));
+      return;
+    }
+    setReattached(({ [current.id]: _, ...rest }) => rest);
+    setRecoveryNotices(({ [current.id]: _, ...rest }) => rest);
+    void dispatch(current);
+  };
   const dispatch = async (turn: ChatTurn) => {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
@@ -861,7 +935,7 @@ export default function Chat({ icon }: { icon: string }) {
     if (requiredFiles && files.length !== requiredFiles) {
       updateTurn(laneId, id, {
         state: "not_sent",
-        error: "Reattach every file before sending.",
+        error: REATTACH_ERROR,
       });
       return;
     }
@@ -1059,6 +1133,50 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
 
+  const renderRecovery = (turn: ChatTurn) => {
+    const destination = lanes.find((item) => item.id === turn.lane);
+    const count = requiredFileCount(turn);
+    const present = localFileCount(turn) === count;
+    const blocked = retryBlock(turn, destination, localFileCount(turn));
+    const changed = !destination || destination.revision !== turn.revision;
+    const status = !present
+      ? (count === 1 ? "The attached file is" : "The attached files are") +
+        " no longer on this computer. Reattach to send this message."
+      : changed
+        ? "The destination changed after this message was queued. Nothing will be sent to it."
+        : blocked
+          ? "Files reattached. " + blocked
+          : "Files reattached. Nothing is sent until you retry.";
+    const notice = recoveryNotices[turn.id];
+    return (
+      <div className="chat-delivery-note chat-delivery-note--recovery" data-testid="attachment-recovery">
+        <span className="chat-recovery__status">{status}</span>
+        {notice && <span className="chat-recovery__notice" role="status">{notice}</span>}
+        <button
+          type="button"
+          onClick={(event) =>
+            (event.currentTarget.nextElementSibling as HTMLInputElement | null)?.click()}
+        >
+          Reattach
+        </button>
+        <input
+          className="chat-file-input"
+          type="file"
+          multiple={count > 1}
+          aria-label="Choose replacement files for this message"
+          onChange={(event) => {
+            reattachFiles(turn, Array.from(event.currentTarget.files ?? []));
+            event.currentTarget.value = "";
+          }}
+        />
+        <button type="button" disabled={!!blocked} onClick={() => retryStranded(turn)}>
+          Retry
+        </button>
+        <button type="button" onClick={() => removeStranded(turn)}>Remove</button>
+      </div>
+    );
+  };
+
   const renderLocalTurn = (turn: ChatTurn) => (
     <View key={turn.lane + ":" + turn.id} className="chat-exchange">
       <View className="chat-message chat-message--outgoing">
@@ -1232,7 +1350,8 @@ export default function Chat({ icon }: { icon: string }) {
           </View>
         </View>
       )}
-      {turn.state === "queued" && (
+      {needsRecovery(turn) && renderRecovery(turn)}
+      {turn.state === "queued" && !needsRecovery(turn) && (
         <div className="chat-delivery-note">
           <span>
             {lane?.online
@@ -1256,7 +1375,7 @@ export default function Chat({ icon }: { icon: string }) {
           </Text>
         </View>
       )}
-      {turn.state === "not_sent" && (
+      {turn.state === "not_sent" && !needsRecovery(turn) && (
         <View className="chat-delivery-note chat-delivery-note--error">
           <ShieldAlert size={14} />
           <Text>{turn.error || "This message was not sent."}</Text>
