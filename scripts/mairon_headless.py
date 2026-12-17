@@ -8,19 +8,27 @@ fixture-smoke  Start an owned orchestrator child on an OS-picked loopback port,
                the turn back. No live engine, provider or network.
 health         One authenticated `health` request to an approved origin. It
                sends nothing else, follows no redirect and never retries.
+fallback-smoke Start a Mac and a Linux fixture child (disjoint bearers, ledgers
+               and OS-picked loopback ports) and drive the caller-side Linux
+               fallback policy through them: Mac-preferred dispatch, fail-closed
+               auth, a dropped Mac reply, two-failure fallback for portable work
+               only, caller and Mac restarts and failback hysteresis. The policy
+               clock is simulated; every request is real loopback HTTP.
 
-Both print a redacted JSON receipt on stdout. The bearer is never printed.
+Each prints a redacted JSON receipt on stdout. The bearer is never printed.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import secrets
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -31,9 +39,11 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 LANES = ("mac", "linux")
 REQUEST_TIMEOUT = 5
+HEALTH_PROBE_TIMEOUT = 3
 START_TIMEOUT = 15
 POLL_TIMEOUT = 10
 STOP_TIMEOUT = 5
@@ -110,7 +120,7 @@ def _opener():
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
-def post(opener, origin, bearer, body):
+def post(opener, origin, bearer, body, timeout=REQUEST_TIMEOUT):
     """One request. Returns (status, decoded JSON or None)."""
     request = urllib.request.Request(
         origin + "/v1/chat",
@@ -119,7 +129,7 @@ def post(opener, origin, bearer, body):
         method="POST",
     )
     try:
-        with opener.open(request, timeout=REQUEST_TIMEOUT) as response:
+        with opener.open(request, timeout=timeout) as response:
             status, raw = response.status, response.read(65536)
     except urllib.error.HTTPError as error:
         with error:
@@ -130,17 +140,52 @@ def post(opener, origin, bearer, body):
         return status, None
 
 
-def health(lane, origin, bearer_file):
-    origin = approved_origin(origin)
-    bearer = read_bearer(bearer_file)
-    receipt = {"command": "health", "lane": lane, "origin": origin, "http_status": None}
+class HealthOutcome(NamedTuple):
+    """Typed result of one authenticated health request (no bearer, no body).
+
+    `result` is the receipt classification below. `error` names a transport
+    failure with no usable HTTP response: timeout, dns, connect, tls or
+    protocol (a malformed answer).
+    """
+
+    lane: str
+    origin: str
+    result: str
+    http_status: int | None
+    error: str | None
+    health: dict | None
+
+
+def _transport_error(exc):
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, (TimeoutError, socket.timeout)) or isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(reason, (ssl.SSLError, ssl.CertificateError)):
+        return "tls"
+    if isinstance(reason, socket.gaierror):
+        return "dns"
+    return "connect"
+
+
+def probe(lane, origin, bearer, *, opener=None, timeout=REQUEST_TIMEOUT):
+    """One health request to an already validated origin. Never retried."""
     try:
-        status, value = post(_opener(), origin, bearer, {"op": "health", "lane": lane})
-    except (TimeoutError, socket.timeout):
-        return {**receipt, "result": "uncertain"}
-    except (urllib.error.URLError, ConnectionError, OSError):
-        return {**receipt, "result": "offline"}
-    receipt["http_status"] = status
+        status, value = post(
+            opener or _opener(), origin, bearer, {"op": "health", "lane": lane}, timeout
+        )
+    except http.client.HTTPException:
+        return HealthOutcome(lane, origin, "uncertain", None, "protocol", None)
+    except (urllib.error.URLError, OSError) as exc:
+        error = _transport_error(exc)
+        # Receipt results as before: a read timeout is uncertain, anything else
+        # without a response is offline, except a TLS failure, which is refused.
+        if error == "tls":
+            result = "tls_refused"
+        elif isinstance(exc, (TimeoutError, socket.timeout)):
+            result = "uncertain"
+        else:
+            result = "offline"
+        return HealthOutcome(lane, origin, result, None, error, None)
     if 300 <= status < 400:
         result = "redirect_refused"
     elif status == 401:
@@ -157,8 +202,52 @@ def health(lane, origin, bearer_file):
         result = "uncertain"
     else:
         result = "ok"
-        receipt["health"] = value
-    return {**receipt, "result": result}
+    return HealthOutcome(
+        lane, origin, result, status, None, value if isinstance(value, dict) else None
+    )
+
+
+def health(lane, origin, bearer_file):
+    origin = approved_origin(origin)
+    bearer = read_bearer(bearer_file)
+    outcome = probe(lane, origin, bearer)
+    receipt = {
+        "command": "health", "lane": lane, "origin": origin,
+        "http_status": outcome.http_status, "result": outcome.result,
+    }
+    if outcome.result == "ok":
+        receipt["health"] = outcome.health
+    return receipt
+
+
+def route_prober(route, timeout=HEALTH_PROBE_TIMEOUT):
+    """Typed health for a fallback Route. Unapproved origins or bearers fail closed."""
+    try:
+        origin = approved_origin(route.origin)
+        bearer = read_bearer(route.bearer_ref)
+    except UsageError:
+        return HealthOutcome(route.lane, route.origin, "refused", None, "unapproved", None)
+    return probe(route.lane, origin, bearer, timeout=timeout)
+
+
+LOOPBACK_ORIGIN = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")
+
+
+def loopback_transport(route, body, timeout=REQUEST_TIMEOUT):
+    """Fixture-only send/status transport for the fallback dispatcher.
+
+    Refuses any origin other than an explicit 127.0.0.1 port, so it can never
+    reach a live host. Returns (status, decoded JSON or None).
+    """
+    if not LOOPBACK_ORIGIN.fullmatch(route.origin):
+        raise UsageError("fixture transport is loopback only")
+    if body.get("op") not in ("send", "status"):
+        raise UsageError("fixture transport carries send and status only")
+    try:
+        return post(_opener(), route.origin, read_bearer(route.bearer_ref), body, timeout)
+    except http.client.HTTPException as exc:
+        # A malformed answer after a send is as uncertain as no answer.
+        raise ConnectionError("malformed HTTP answer") from exc
 
 
 # Fixture mode -------------------------------------------------------------
@@ -209,7 +298,7 @@ def _loopback_only():
     socket.getaddrinfo = getaddrinfo
 
 
-def fixture_serve(lane, root, revision):
+def fixture_serve(lane, root, revision, port=0):
     """Child process: own the disposable ledger and serve the real handler."""
     _loopback_only()
     try:
@@ -253,7 +342,7 @@ def fixture_serve(lane, root, revision):
     signal.signal(signal.SIGTERM, stop)
     serve(
         root / "bearer",
-        0,
+        port,
         lambda: Orchestrator(
             root / "bearer", lane, root / "checkout", root / "stub-engine", stub,
             mode="fixture", revision=revision,
@@ -289,7 +378,7 @@ class FixtureSession:
         self.opener = _opener()
         self.steps = []
 
-    def start(self):
+    def start(self, port=0):
         port_file = self.root / "port"
         try:
             port_file.unlink()
@@ -298,7 +387,8 @@ class FixtureSession:
         with open(self.root / "child.log", "ab") as log:
             self.child = subprocess.Popen(
                 [sys.executable, "-E", "-s", str(Path(__file__).resolve()), "_fixture-serve",
-                 "--lane", self.lane, "--root", str(self.root), "--revision", self.revision],
+                 "--lane", self.lane, "--root", str(self.root), "--revision", self.revision,
+                 "--port", str(port)],
                 env={"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.root)},
                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             )
@@ -404,11 +494,241 @@ class FixtureSession:
         }
 
 
+class SimulatedClock:
+    """Policy time for the fallback smoke; advanced explicitly, never slept."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class FallbackSmoke:
+    """Two owned fixture children and one caller using mairon_fallback."""
+
+    def __init__(self):
+        try:
+            from . import mairon_fallback as fallback
+        except ImportError:
+            import mairon_fallback as fallback
+        self.fb = fallback
+        self.clock = SimulatedClock()
+        self.sessions = {}
+        self.caller_dir = tempfile.TemporaryDirectory(prefix="mairon-fallback-caller-")
+        self.root = Path(self.caller_dir.name)
+        os.chmod(self.root, 0o700)
+        self.requests = []
+        self.drop_next_reply = False
+        self.probes, self.dispatches, self.reconciles = [], [], []
+        self.restarts = {"caller": 0, "mac": 0}
+        self.routes = {}
+
+    # Caller-side plumbing: every request is recorded, none leaves loopback.
+
+    def transport(self, route, body, timeout=REQUEST_TIMEOUT):
+        self.requests.append((route.lane, body.get("op"), body.get("id")))
+        status, value = loopback_transport(route, body, timeout)
+        if body.get("op") == "send" and self.drop_next_reply:
+            self.drop_next_reply = False
+            raise ConnectionResetError("fixture dropped the reply in transit")
+        return status, value
+
+    def prober(self, route):
+        started = time.monotonic()
+        outcome = route_prober(route)
+        self.elapsed_ms = round((time.monotonic() - started) * 1000)
+        return outcome
+
+    def route(self, lane, bearer=None):
+        session = self.sessions[lane]
+        return self.fb.Route(
+            lane, session.origin, str(bearer or session.root / "bearer"), mode="fixture",
+            capabilities=frozenset({"fixture"}),
+        )
+
+    def caller(self, routes=None, store="requests"):
+        return self.fb.Dispatcher(
+            routes or self.routes, self.fb.BindingStore(self.root / store), self.transport,
+            self.prober, self.clock,
+        )
+
+    def work(self, target="either"):
+        return self.fb.Work(str(uuid.uuid4()), target=target, capabilities=frozenset({"fixture"}))
+
+    def probe(self, caller, lane, gap=1.0, label=None):
+        check = caller.probe(lane)
+        self.probes.append({
+            "t": self.clock(), "route": label or lane, "kind": check.kind,
+            "reason": check.reason, "elapsed_ms": self.elapsed_ms,
+        })
+        self.clock.advance(gap)
+        return check
+
+    def dispatch(self, caller, step, work, text, lane, reason, sent):
+        receipt = caller.dispatch(work, text)
+        self.dispatches.append({
+            "step": step, "t": self.clock(), "request_id": work.request_id,
+            **{k: receipt[k] for k in ("lane", "reason", "fallback", "state", "sent")},
+        })
+        if (receipt["lane"], receipt["reason"], receipt["sent"]) != (lane, reason, sent):
+            raise FixtureFailure(step)
+        return receipt
+
+    def reconcile(self, caller, step, work, lane):
+        deadline = time.monotonic() + POLL_TIMEOUT
+        while True:
+            receipt = caller.reconcile(work.request_id)
+            if receipt.get("remote_state") == "replied" or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        self.reconciles.append({
+            "step": step, "request_id": work.request_id,
+            **{k: receipt.get(k) for k in ("lane", "state", "remote_state")},
+        })
+        if (receipt.get("lane"), receipt.get("remote_state")) != (lane, "replied"):
+            raise FixtureFailure(step)
+
+    def settle(self, lane, identifier):
+        """Harness check, not caller traffic: wait until the fixture finished a turn."""
+        session = self.sessions[lane]
+        body = {"op": "status", "lane": lane, "id": identifier}
+        deadline = time.monotonic() + POLL_TIMEOUT
+        while time.monotonic() < deadline:
+            status, value = post(session.opener, session.origin, session.bearer, body)
+            if status == 200 and isinstance(value, dict) and value.get("state") != "pending":
+                return
+            time.sleep(0.05)
+        raise FixtureFailure(f"{lane}_settle")
+
+    def run(self):
+        for lane in LANES:
+            self.sessions[lane] = FixtureSession(lane)
+            self.sessions[lane].start()
+        self.routes = {lane: self.route(lane) for lane in LANES}
+        caller = self.caller()
+
+        # Both healthy: portable work goes to Mac.
+        self.probe(caller, "mac")
+        self.probe(caller, "linux")
+        healthy = self.work()
+        self.dispatch(caller, "healthy_portable", healthy, "fixture check a", "mac", "mac_preferred", True)
+        self.reconcile(caller, "healthy_on_mac", healthy, "mac")
+
+        # A Mac auth rejection fails closed even though Linux is healthy.
+        wrong = self.root / "wrong-bearer"
+        wrong.write_text(secrets.token_urlsafe(32) + "\n", encoding="utf-8")
+        wrong.chmod(0o600)
+        checker = self.caller({"mac": self.route("mac", wrong), "linux": self.routes["linux"]}, "auth-check")
+        self.probe(checker, "mac", label="mac_wrong_credential")
+        self.probe(checker, "linux")
+        self.dispatch(checker, "mac_auth_rejected", self.work(), "fixture check b", None,
+                      "mac_rejected:auth_401", False)
+
+        # Mac accepts a send whose reply is lost: it stays uncertain on Mac.
+        dropped = self.work()
+        self.drop_next_reply = True
+        receipt = self.dispatch(caller, "mac_reply_dropped", dropped, "fixture check c", "mac",
+                                "mac_preferred;no_response", True)
+        if receipt["state"] != "uncertain":
+            raise FixtureFailure("mac_reply_dropped")
+        self.settle("mac", dropped.request_id)
+
+        # The Mac route becomes unreachable: two bounded failures, fresh Linux.
+        mac_port = int(self.sessions["mac"].origin.rsplit(":", 1)[1])
+        self.sessions["mac"].stop()
+        self.probe(caller, "mac", gap=5.0)
+        self.probe(caller, "mac")
+        self.probe(caller, "linux")
+        moved = self.work()
+        self.dispatch(caller, "fallback_portable", moved, "fixture check d", "linux",
+                      "linux_fallback:mac_unreachable", True)
+        self.dispatch(caller, "pinned_mac_held", self.work("mac"), "fixture check e", None,
+                      "mac_unreachable", False)
+        self.dispatch(caller, "uncertain_stays_on_mac", dropped, "fixture check c", "mac",
+                      "bound_to_first_lane", False)
+
+        # Caller restart: same durable store, no in-memory health.
+        caller = self.caller()
+        self.restarts["caller"] += 1
+        self.probe(caller, "linux")
+        self.dispatch(caller, "after_caller_restart", dropped, "fixture check c", "mac",
+                      "bound_to_first_lane", False)
+
+        # Mac returns on the same ledger and port: hysteresis before failback.
+        self.sessions["mac"].start(mac_port)
+        self.restarts["mac"] += 1
+        self.probe(caller, "mac")
+        self.probe(caller, "linux")
+        recovering = self.work()
+        self.dispatch(caller, "mac_recovering", recovering, "fixture check f", "linux",
+                      "linux_fallback:mac_recovering", True)
+        self.clock.advance(15.0)
+        self.probe(caller, "mac")
+        self.probe(caller, "linux")
+        recovered = self.work()
+        self.dispatch(caller, "mac_recovered", recovered, "fixture check g", "mac",
+                      "mac_recovered", True)
+        self.reconcile(caller, "dropped_reply_on_mac", dropped, "mac")
+        self.reconcile(caller, "linux_work_after_failback", moved, "linux")
+        self.reconcile(caller, "new_work_on_mac", recovered, "mac")
+        self.settle("linux", recovering.request_id)
+        for session in self.sessions.values():
+            session.stop()
+
+        lanes_by_id = {}
+        for lane, op, identifier in self.requests:
+            if op == "send":
+                lanes_by_id.setdefault(identifier, []).append(lane)
+        bound = {d["request_id"]: d["lane"] for d in self.dispatches if d["sent"]}
+        cross_sends = sum(1 for lanes in lanes_by_id.values() if len(set(lanes)) > 1)
+        resends = sum(1 for lanes in lanes_by_id.values() if len(lanes) > 1)
+        cross_status = sum(
+            1 for lane, op, identifier in self.requests
+            if op == "status" and bound.get(identifier) not in (None, lane)
+        )
+        turns = {lane: session.stub_turn_calls() for lane, session in self.sessions.items()}
+        sends = {lane: sum(1 for l, op, _i in self.requests if l == lane and op == "send") for lane in LANES}
+        if (cross_sends, resends, cross_status) != (0, 0, 0) or turns != {"mac": 3, "linux": 2}:
+            raise FixtureFailure("counts")
+        return {
+            "stub_turn_calls": turns, "send_requests": sends, "cross_route_sends": cross_sends,
+            "repeated_sends": resends, "cross_route_status_reads": cross_status,
+        }
+
+    def receipt(self):
+        receipt = {
+            "command": "fallback-smoke", "revision": source_revision(), "policy_clock": "simulated",
+            "probes": self.probes, "dispatches": self.dispatches, "reconciles": self.reconciles,
+            "restarts": self.restarts,
+        }
+        try:
+            counts = self.run()
+        except FixtureFailure as failure:
+            return {**receipt, "result": "failed", "failed_step": str(failure),
+                    "children": self._children()}
+        finally:
+            for session in self.sessions.values():
+                session.stop()
+                session.temporary.cleanup()
+            self.caller_dir.cleanup()
+        return {**receipt, **counts, "result": "ok", "children": self._children()}
+
+    def _children(self):
+        return [pid for session in self.sessions.values() for pid in session.children]
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(prog="mairon_headless", description=__doc__.splitlines()[0])
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{fixture-smoke,health}")
+    commands = parser.add_subparsers(
+        dest="command", required=True, metavar="{fixture-smoke,health,fallback-smoke}"
+    )
     smoke = commands.add_parser("fixture-smoke", help="owned loopback fixture run")
     smoke.add_argument("--lane", required=True, choices=LANES)
+    commands.add_parser("fallback-smoke", help="owned dual-listener fallback fixture run")
     live = commands.add_parser("health", help="one authenticated health request")
     live.add_argument("--lane", required=True, choices=LANES)
     live.add_argument("--origin", required=True, help="approved origin, no path")
@@ -417,16 +737,19 @@ def parse(argv):
     child.add_argument("--lane", required=True, choices=LANES)
     child.add_argument("--root", required=True, type=Path)
     child.add_argument("--revision", required=True)
+    child.add_argument("--port", type=int, default=0)
     return parser, parser.parse_args(argv)
 
 
 def main(argv=None):
     parser, args = parse(argv)
     if args.command == "_fixture-serve":
-        fixture_serve(args.lane, args.root, args.revision)
+        fixture_serve(args.lane, args.root, args.revision, args.port)
         return 0
     if args.command == "fixture-smoke":
         receipt = FixtureSession(args.lane).receipt()
+    elif args.command == "fallback-smoke":
+        receipt = FallbackSmoke().receipt()
     else:
         try:
             receipt = health(args.lane, args.origin, args.bearer_file)
