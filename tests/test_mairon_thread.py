@@ -600,6 +600,29 @@ class TrackTests(Fixture):
         answer = self.answer(self.thread())
         self.assertEqual((answer["text"], answer["track"]), ("the answer", "bd-x1"))
 
+    def test_replacement_reply_uses_its_own_track_not_the_old_guids_track(self):
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid="old-guid-missing", track="bd-stale")
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | replacement body\nTrack: bd-current")
+        self.serve()
+        answer = self.answer(self.thread())
+        self.assertEqual((answer["guid"], answer["text"], answer["track"]),
+                         (chosen, "replacement body", "bd-current"))
+
+    def test_replacement_reply_without_trailer_does_not_inherit_track(self):
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid="old-guid-missing", track="bd-stale")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | replacement without a trailer")
+        self.serve()
+        self.assertNotIn("track", self.answer(self.thread()))
+
+    def test_same_guid_may_keep_its_existing_track_without_a_trailer(self):
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | exact matching reply")
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid=chosen, track="bd-same")
+        self.serve()
+        self.assertEqual(self.answer(self.thread())["track"], "bd-same")
+
 
 class GoldenTests(Fixture):
     def test_golden_page_is_the_contract_for_clients(self):
