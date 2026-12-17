@@ -336,7 +336,7 @@ function parseItem(raw: unknown): ThreadItem {
 
 /** Caption for an Instinct answer that names its tracking record; "" otherwise. */
 export function trackLabel(item: ThreadItem): string {
-  if (item.retracted || !item.turn?.answers || !item.track || item.track === "none") return "";
+  if (item.from_me || item.retracted || !item.turn?.answers || !item.track || item.track === "none") return "";
   return "Tracked " + item.track;
 }
 

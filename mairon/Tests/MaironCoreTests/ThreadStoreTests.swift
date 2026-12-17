@@ -15,6 +15,18 @@ final class ThreadStoreTests: XCTestCase {
                    stale: stale, reset: reset, epoch: epoch)
     }
 
+    func testTrackCaptionRequiresNonemptyIncomingAnswer() {
+        let incoming = ThreadItem(guid: "incoming", ts: 100, fromMe: false, text: "answer",
+                                  turn: ThreadTurnRef(answers: "parent"), track: "bd-fixture")
+        let outgoing = ThreadItem(guid: "outgoing", ts: 101, fromMe: true, text: "not an answer",
+                                  turn: ThreadTurnRef(answers: "parent"), track: "bd-fixture")
+        let unbound = ThreadItem(guid: "empty", ts: 102, fromMe: false, text: "no confirmed turn",
+                                 turn: ThreadTurnRef(answers: ""), track: "bd-fixture")
+        XCTAssertEqual(incoming.trackCaption, "Tracked bd-fixture")
+        XCTAssertNil(outgoing.trackCaption)
+        XCTAssertNil(unbound.trackCaption)
+    }
+
     func testRealRelayRetractionWinsOnOlderOverlapAndClearsPersistedExcerpt() throws {
         struct Fixture: Decodable { let initial: ThreadPage; let retraction: ThreadPage }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

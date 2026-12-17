@@ -187,8 +187,8 @@ export function ThreadMessages({
                 ))}
               </div>
             )}
-            <div className="chat-message__meta">
-              <span>{formatStamp(item.ts)}</span>
+            <div className="chat-message__meta chat-message__meta--thread">
+              <span className="chat-message__stamp">{formatStamp(item.ts)}</span>
               {item.edited && !item.retracted && <span>Edited</span>}
               {trackLabel(item) && (
                 <span className="chat-track" data-testid="thread-track">

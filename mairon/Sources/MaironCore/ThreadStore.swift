@@ -80,7 +80,8 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
     /// "Tracked <id>" under a live Instinct answer with a tracking id; nil otherwise.
     /// The desktop app's trackLabel follows the same rule.
     public var trackCaption: String? {
-        guard !retracted, turn?.answers != nil, let track, track != "none" else { return nil }
+        guard !fromMe, !retracted, let answer = turn?.answers, !answer.isEmpty,
+              let track, track != "none" else { return nil }
         return "Tracked " + track
     }
 

@@ -316,6 +316,7 @@ test("only a live Instinct answer with a tracking id gets a Tracked caption", ()
       { ...base, guid: "malformed", track: "not an id!" },
       { ...base, guid: "turn-row", from_me: true, origin: "mairon", track: "bd-abc1",
         turn: { id: "t1", state: "replied", answers: null } },
+      { ...base, guid: "outgoing-answer-field", from_me: true, track: "bd-abc1" },
     ],
     next_after: "v3:6:0", prev_before: "v3:1:0", has_earlier: false, has_more: false,
     epoch: "e".repeat(64), server_time: 1,
@@ -323,7 +324,7 @@ test("only a live Instinct answer with a tracking id gets a Tracked caption", ()
   assert.deepEqual(
     page.items.map((item) => [item.guid, trackLabel(item)]),
     [["tracked", "Tracked bd-abc1"], ["none", ""], ["untracked", ""], ["unsent", ""],
-     ["malformed", ""], ["turn-row", ""]],
+     ["malformed", ""], ["turn-row", ""], ["outgoing-answer-field", ""]],
   );
   const restored = mergeThread(emptyThread(), page, "newest");
   assert.equal(trackLabel(restored.items["g:tracked"]), "Tracked bd-abc1");
