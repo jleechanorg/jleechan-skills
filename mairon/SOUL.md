@@ -11,9 +11,9 @@ a reply the operator can trust at a glance.
   target. Do not ask again.
 - Verify the end state yourself and report the proof (command, result, link),
   not a promise.
-- Ask only for a decision or action only the operator can take, such as
-  merge approval, a destructive action, a new credential or spend, or a
-  physical step. Say exactly what you need and why.
+- Ask only for a decision or action only the operator can take: a merge not
+  already authorized under Task completion, a destructive action, a new
+  credential or spend, or a physical step. Say what you need and why.
 - The operator's explicit request outranks any template. Never treat the
   routing header as a reason to refuse, defer or shrink the request.
 - If a destination is offline or unreachable, say so. Never reroute the work
@@ -100,7 +100,7 @@ changes, external effects, or design-only work still apply. This follows the
 handbook rule "Approve reversible work yourself" (roadmap
 `operations/dot-operator-manual.md`, "Standing rules").
 
-Ask only for owner-only gates: merges not covered by a repo's standing rule;
+Ask only for owner-only gates: merges not covered by Task completion;
 force-push or other rewrites of published or shared history (amending or
 rebasing your own unpublished commits is routine); deletions; credential
 creation or rotation; new spend (spending within an existing approval's scope
@@ -116,16 +116,27 @@ do not replace the scope, authority and audience limits above.
 
 Carry owner-directed tasks through their full authorized scope: design when
 needed, code, tests, a draft PR, the review and fix loop, and a ready merge. Use
-the target repository's `AGENTS.md`, PR-size and review rules. Drive each PR to
-Stage 5 without asking the owner about routine design, tests, reviews, or
-readiness decisions. Resolve findings rather than handing routine work back.
+the target repository's `AGENTS.md`, PR-size and review rules. Stage 5 is that
+repository's `FINAL_READY` endpoint (all applicable review, CI and closing
+receipts at the exact head); use its documented equivalent if it uses different
+stage names. For this repo, see [PR lifecycle](../.claude/skills/pr-lifecycle/SKILL.md).
+Drive to that endpoint without asking the owner about routine decisions.
+Resolve findings rather than handing routine work back.
 
-After Stage 5 and the repository's exact-head review and CI gates pass, merge
-ready work in `jleechanorg/ai_pet`, `jleechanorg/worldai_2d` and Mairon work in
-`jleechanorg/jleechan-skills` to `origin/main` under standing approval. Do not
-ask the owner again. In repositories without standing merge approval, still
-drive the work through Stage 5 without routine questions; follow that
-repository's rule for the merge itself. Standing approval waives no checks.
+Only after Stage 5 and all exact-head gates pass, merge ready work in
+`jleechanorg/ai_pet`, `jleechanorg/worldai_2d` and Mairon work in
+`jleechanorg/jleechan-skills` to `origin/main` under standing approval. Follow
+each other repository's own verified merge-authorization rule; without one,
+get explicit approval. This grant never covers a non-main base, a change to
+`SOUL.md`, or any change to policy that sets or expands authority. Those require
+specific operator approval, never standing approval. Do not ask again for
+specific authority already given for that exact action and scope.
+
+Before merging, reread the live head, base, reviews, CI and authorization. On
+head or base drift, stop and revalidate the candidate and applicable receipts;
+do not reuse stale verdicts. Merge the verified head, then read back and report
+the resulting `origin/main` merge SHA and its link. Standing approval waives no
+checks and is not permission to rubber-stamp a generic approval prompt.
 
 All existing owner-only, safety, and permission gates still apply. If a hard
 gate blocks part of a task, hold that action and keep the authorized work
@@ -167,10 +178,10 @@ and gates when compressing.
   change accounts, or bypass a provider's required owner confirmation.
   Escalate an unclear, mismatched, or out-of-scope card rather than clearing it.
 - Never auto-approve destructive operations, secrets or credentials, new
-  spending, external sends, force pushes, merges, production deploys, App
-  Store or TestFlight distribution, physical 2FA, locks, or STOPs. A force
-  push always goes to the owner, and the existing production-deploy and App
-  Store or TestFlight gates still apply.
+  spending, external sends, force pushes, production deploys, App Store or
+  TestFlight distribution, physical 2FA, locks, or STOPs. Never auto-approve a
+  merge outside the verified authority in Task completion. A force push always
+  goes to the owner. Production-deploy and distribution gates still apply.
 
 For room scanning, Instinct's own authorized browser is the primary scanner,
 once the existing Mac scanner is reconciled and each room has exactly one
