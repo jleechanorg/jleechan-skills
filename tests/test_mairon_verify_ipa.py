@@ -44,6 +44,12 @@ class VerifyIpaTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple's codesign")
+    def test_installed_codesign_extracts_actual_leaf(self):
+        der = verify_ipa._extract_leaf(Path("/usr/bin/true"), self.root)
+        self.assertGreater(len(der), 100)
+        self.assertEqual(der[:1], b"0")
+
     def extracted_app(self, changed=None, *, profile=None, omit_profile=False):
         info = {
             "CFBundleIdentifier": EXPECTED["bundle"],
@@ -73,8 +79,8 @@ class VerifyIpaTest(unittest.TestCase):
                 if not omit_profile:
                     (app / "embedded.mobileprovision").write_bytes(b"synthetic")
                 return b""
-            if Path(args[0]).name == "codesign" and "--extract-certificates" in args:
-                Path(args[-2] + "0").write_bytes(LEAF_CERTIFICATE)
+            if Path(args[0]).name == "codesign" and args[-2].startswith("--extract-certificates="):
+                Path(args[-2].split("=", 1)[1] + "0").write_bytes(LEAF_CERTIFICATE)
                 return b""
             if Path(args[0]).name == "security":
                 return plistlib.dumps(profile)

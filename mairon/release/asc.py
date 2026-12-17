@@ -153,7 +153,15 @@ def linked_build(receipt):
     attrs = row["attributes"]
     require(attrs["platform"] == "IOS" and attrs["cfBundleVersion"] == receipt["build_number"]
             and attrs["cfBundleShortVersionString"] == receipt["version"], "Wrong Apple upload")
-    link = row["relationships"]["build"]["data"]
+    state = attrs["state"]["state"]
+    if state == "FAILED":
+        record(processing="UPLOAD_FAILED")
+        raise ValueError("Apple upload failed")
+    if state in ("PROCESSING", "AWAITING_UPLOAD"):
+        record(processing="UPLOAD_" + state)
+        return None
+    require(state == "COMPLETE", "Unexpected Apple upload state")
+    link = row.get("relationships", {}).get("build", {}).get("data")
     if link is None:
         return None
     require(link["type"] == "builds" and link["id"], "Wrong Apple build relationship")

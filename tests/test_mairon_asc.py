@@ -122,7 +122,7 @@ class ReleaseTest(unittest.TestCase):
     @staticmethod
     def uploads():
         return [{"id": DELIVERY, "type": "buildUploads",
-                 "attributes": {"platform": "IOS", "cfBundleVersion": "43",
+                 "attributes": {"platform": "IOS", "state": {"state": "COMPLETE"}, "cfBundleVersion": "43",
                                 "cfBundleShortVersionString": "1.0"},
                  "relationships": {"build": {"data": {"type": "builds", "id": "100"}}}}]
 
@@ -156,3 +156,14 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 asc.reconcile(1)
             self.assertEqual(json.loads(self.manifest.read_text())["processing"], "INVALID")
+
+    def test_failed_delivery_cannot_certify_even_a_valid_build(self):
+        self.reserve()
+        asc.record(upload_attempted=True, upload_exit=0, delivery_id=DELIVERY, upload_response_sha256="b" * 64)
+        rows = self.uploads()
+        rows[0]["attributes"]["state"]["state"] = "FAILED"
+        with patch.object(asc, "pages", return_value=rows), patch.object(asc, "builds") as query:
+            with self.assertRaisesRegex(ValueError, "Apple upload failed"):
+                asc.reconcile(1)
+            query.assert_not_called()
+        self.assertEqual(json.loads(self.manifest.read_text())["processing"], "UPLOAD_FAILED")

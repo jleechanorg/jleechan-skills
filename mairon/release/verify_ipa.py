@@ -57,6 +57,15 @@ def _signed_entitlements(app: Path) -> dict:
     return _plist(raw, "signed entitlement")
 
 
+def _extract_leaf(app: Path, directory: Path) -> bytes:
+    prefix = directory / "signed-leaf-certificate-"
+    _run(["/usr/bin/codesign", "-d", f"--extract-certificates={prefix}", str(app)])
+    try:
+        return Path(f"{prefix}0").read_bytes()
+    except OSError as exc:
+        raise VerificationError("signed leaf certificate could not be extracted") from exc
+
+
 def verify(ipa: Path, expected: dict[str, str], temporary_root: Path) -> dict:
     if not ipa.is_file() or ipa.is_symlink():
         raise VerificationError("IPA path must be a regular file")
@@ -140,15 +149,7 @@ def verify(ipa: Path, expected: dict[str, str], temporary_root: Path) -> dict:
             not isinstance(certificate, bytes) for certificate in certificates
         ):
             raise VerificationError("distribution certificate list is missing")
-        certificate_prefix = Path(td) / "signed-leaf-certificate-"
-        _run([
-            "/usr/bin/codesign", "-d", "--extract-certificates",
-            str(certificate_prefix), str(app),
-        ])
-        try:
-            leaf_certificate = Path(f"{certificate_prefix}0").read_bytes()
-        except OSError as exc:
-            raise VerificationError("signed leaf certificate could not be extracted") from exc
+        leaf_certificate = _extract_leaf(app, Path(td))
         if leaf_certificate not in certificates:
             raise VerificationError("signed certificate is not in the distribution profile")
         expiration = profile.get("ExpirationDate")
