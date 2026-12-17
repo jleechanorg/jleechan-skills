@@ -161,6 +161,7 @@ private struct LaneMessage: Codable, Identifiable {
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var systemOpenURL
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var fixtureOpenReceipt: String?
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
@@ -573,18 +574,6 @@ struct LaneThreads: View {
                         .accessibilityIdentifier("lane-choose-recipient")
                 }
             }
-            .confirmationDialog("Lanes · Choose a recipient", isPresented: $chooseLane, titleVisibility: .visible) {
-                ForEach(lanes) { lane in
-                    Button {
-                        selectLane(lane.id)
-                    } label: {
-                        Text([lane.name, lane.accountLabel, lane.online ? "online" : "offline"]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .lineLimit(1).truncationMode(.tail)
-                    }
-                }
-                Button("Refresh destinations") { Task { await refreshLanes() } }
-            }
             .task {
                 await refreshLanes()
                 await reconnectWhileQueued()
@@ -941,7 +930,116 @@ struct LaneThreads: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("lane-recipient-header")
+        .confirmationDialog("Lanes · Choose a recipient", isPresented: recipientConfirmationPresented, titleVisibility: .visible) {
+            ForEach(lanes) { lane in
+                Button {
+                    selectLane(lane.id)
+                } label: {
+                    Text(laneLabel(lane))
+                        .lineLimit(1).truncationMode(.tail)
+                }
+            }
+            Button("Refresh destinations") { Task { await refreshLanes() } }
+        }
+        #if os(iOS)
+        .popover(isPresented: recipientPopoverPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            recipientPopoverContent
+        }
+        #endif
     }
+
+    private var usesPopoverRecipientPicker: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .regular
+        #else
+        return false
+        #endif
+    }
+
+    private var recipientConfirmationPresented: Binding<Bool> {
+        Binding(
+            get: { chooseLane && !usesPopoverRecipientPicker },
+            set: { chooseLane = $0 }
+        )
+    }
+
+    private var recipientPopoverPresented: Binding<Bool> {
+        Binding(
+            get: { chooseLane && usesPopoverRecipientPicker },
+            set: { chooseLane = $0 }
+        )
+    }
+
+    private func laneLabel(_ lane: ChatLane) -> String {
+        [lane.name, lane.accountLabel, lane.online ? "online" : "offline"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    #if os(iOS)
+    private var recipientPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Lanes · Choose a recipient")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 8)
+            Divider()
+            ForEach(lanes) { lane in
+                Button {
+                    chooseLane = false
+                    selectLane(lane.id)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(laneLabel(lane))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        if lane.id == selectedLaneID {
+                            Image(systemName: "checkmark")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider()
+            }
+            Button {
+                chooseLane = false
+                Task { await refreshLanes() }
+            } label: {
+                HStack {
+                    Text("Refresh destinations")
+                        .foregroundStyle(Color.accentColor)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Divider()
+            Button("Cancel", role: .cancel) {
+                chooseLane = false
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+        }
+        .frame(minWidth: 280, idealWidth: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.regularMaterial)
+    }
+    #endif
 
     private var transcript: some View {
         ScrollViewReader { proxy in
