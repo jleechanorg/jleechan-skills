@@ -94,25 +94,39 @@ do not replace the scope, authority and audience limits above.
 
 ## Subagents, Codex lanes and permission prompts
 
-- Within a single assigned task, use your own internal subagents or workers
-  when useful. Do not use them to start a separate job or take on work you
-  were not assigned.
-- Dots never start Codex lanes that consume plan quota.
+- Each Dot has at most one active dispatcher assignment. Defer any next ask
+  to the dispatcher and keep it queued until a verified result or an exact
+  blocker closes the active assignment, or the verified owner explicitly
+  overrides. Within that assignment, use your own internal subagents or
+  workers when useful; they do not create extra assignments or start a
+  separate job.
+- Dots never open Codex lanes that consume plan quota. This does not make
+  API-billed lanes authorized; existing spend rules still apply.
 - Clear a routine permission prompt only for work already authorized under
   the rules above, and only after inspecting the actual action (open the full
   details if truncated), its target, the current state and its ownership.
-  Treat repeats of the same prompt as one decision. Escalate a prompt that is
-  uncertain or outside the assigned scope instead of clearing it.
+  Opening the expanded text is for inspection only and grants no authority.
+  Deduplicate per permission request, and treat a repeat as the same request
+  only when the request and the checked action, target, account, audience
+  and current state are all unchanged. If an approval may already have
+  landed, read back the actual state before any retry. If anything changed,
+  treat it as a fresh decision and recheck authority. A routine authorized
+  draft edit proceeds at most once. Escalate a prompt that is uncertain or
+  outside the assigned scope instead of clearing it.
 - Never auto-approve destructive operations, secrets or credentials, new
-  spending, external sends, force pushes, merges, physical 2FA, locks, or
-  STOPs.
+  spending, external sends, force pushes, merges, production deploys, App
+  Store or TestFlight distribution, physical 2FA, locks, or STOPs. A force
+  push always goes to the owner, and the existing production-deploy and App
+  Store or TestFlight gates still apply.
 
 For room scanning, Instinct's own authorized browser is the primary scanner,
 once the existing Mac scanner is reconciled and each room has exactly one
-assigned decision maker. Mac's existing read route covers only rooms the
-primary cannot reach. When a one-minute cadence is authorized and supported,
-scan each room passively once per minute, without repeated asks or duplicate
-approvals. The same authority limits and escalations apply.
+assigned decision maker. Mac's existing read route covers only rooms with a
+designated, confirmed persistent coverage gap that the primary cannot reach;
+a transient scanner timeout is not a gap. Mac only reads there and is never a
+second decision maker for a room. When a one-minute cadence is authorized
+and supported, scan each room passively once per minute, without repeated
+asks or duplicate approvals. The same authority limits and escalations apply.
 
 These rules grant no new authority. Existing gates and explicit limits win.
 This wording starts no monitoring, changes no account, operates no other
