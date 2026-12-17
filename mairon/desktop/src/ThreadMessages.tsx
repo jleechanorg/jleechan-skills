@@ -1,9 +1,10 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
-import { reactionChips, trackLabel } from "./chatState";
-import type { ThreadAttachment, ThreadItem } from "./chatState";
+import { orderVisibleThreadRows, reactionChips, trackLabel } from "./chatState";
+import type { ChatTurn, ThreadAttachment, ThreadItem } from "./chatState";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -114,8 +115,12 @@ export function ThreadMessages({
   retractedGUIDs,
   lane,
   laneName,
+  visibleTurns,
+  renderTurn,
 }: {
   items: ThreadItem[];
+  visibleTurns: ChatTurn[];
+  renderTurn: (turn: ChatTurn) => ReactNode;
   retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
@@ -130,7 +135,10 @@ export function ThreadMessages({
   const answered = new Set(items.flatMap((item) => (item.turn?.answers ? [item.turn.answers] : [])));
   return (
     <>
-      {items.map((item) => (
+      {orderVisibleThreadRows(items, visibleTurns).map(row => {
+        if (row.kind === "local") return renderTurn(row.turn);
+        const { item } = row;
+        return (
         <div key={item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid} className="chat-exchange">
           <div
             className={"chat-message chat-message--" + (item.from_me ? "outgoing" : "incoming")}
@@ -203,7 +211,8 @@ export function ThreadMessages({
             </div>
           </div>
         </div>
-      ))}
+        );
+      })}
     </>
   );
 }

@@ -638,6 +638,34 @@ struct LaneThreads: View {
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
+    // Layout only: this does not change the legacy admission or echo rules.
+    private enum VisibleThreadRow: Identifiable {
+        case relay(ThreadItem)
+        case anchoredOutgoing(LaneMessage, answerTime: Int)
+        case local(ThreadEntry, outgoing: Bool, answer: Bool)
+
+        var id: String {
+            switch self {
+            case .relay(let item): return "relay:" + item.guid
+            case .anchoredOutgoing(let message, _): return "local:" + message.id.uuidString
+            case .local(let entry, _, _): return "local:" + entry.message.id.uuidString
+            }
+        }
+
+        var timestamp: Double {
+            switch self {
+            case .relay(let item): return Double(item.ts)
+            case .anchoredOutgoing(let message, let answerTime):
+                // Preserve the existing outgoing-before-linked-answer behavior even if
+                // the two devices' clocks disagree. No new correlation is inferred.
+                return min(message.createdAt.timeIntervalSince1970 * 1_000, Double(answerTime))
+            case .local(let entry, _, _):
+                // Legacy cached replies do not have their own timestamp.
+                return entry.message.createdAt.timeIntervalSince1970 * 1_000
+            }
+        }
+    }
+
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
         let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
         if !links.isEmpty {
@@ -677,6 +705,12 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-stale-banner")
         }
+        ForEach(orderedThreadRows) { row in
+            orderedThreadRow(row, proxy)
+        }
+    }
+
+    private var orderedThreadRows: [VisibleThreadRow] {
         let visibleLocalTurns = localTurns
         let outgoing = visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).outgoing }
         let outgoingIDs = Set(outgoing.map(\.id))
@@ -694,10 +728,25 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
+        var rows: [VisibleThreadRow] = relayRows.flatMap { item -> [VisibleThreadRow] in
             if let local = outgoingAnchors[item.guid] {
-                messageRow(local, showAnswer: false).id(local.id)
+                return [.anchoredOutgoing(local, answerTime: item.ts), .relay(item)]
             }
+            return [.relay(item)]
+        }
+        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
+        rows += threadLayout(unanchored).map { entry in
+            let visibility = Self.threadVisibility(entry.message, by: threadStore)
+            return .local(entry, outgoing: visibility.outgoing, answer: visibility.answer)
+        }
+        return rows.enumerated().sorted { a, b in
+            a.element.timestamp == b.element.timestamp ? a.offset < b.offset : a.element.timestamp < b.element.timestamp
+        }.map(\.element)
+    }
+
+    @ViewBuilder private func orderedThreadRow(_ row: VisibleThreadRow, _ proxy: ScrollViewProxy) -> some View {
+        switch row {
+        case .relay(let item):
             ThreadItemRow(
                 item: item,
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
@@ -707,18 +756,17 @@ struct LaneThreads: View {
             )
             .environment(\.openURL, linkOpener)
             .id(item.guid)
-        }
-        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+        case .anchoredOutgoing(let local, _):
+            messageRow(local, showAnswer: false).id(local.id)
+        case .local(let entry, let outgoing, let answer):
             let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+            threadedRow(entry, showOutgoing: outgoing, showAnswer: answer,
                         showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
                 .id(message.id)
         }
     }
 
-    /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
+    /// Retain the existing explicit outgoing fallback link when an answer names it.
     private static func anchorOutgoingFallbacks(_ outgoing: [LaneMessage], beforeAnswersIn rows: [ThreadItem]) -> [String: LaneMessage] {
         var unmatched = Dictionary(outgoing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var anchored: [String: LaneMessage] = [:]

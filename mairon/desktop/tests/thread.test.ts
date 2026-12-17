@@ -7,6 +7,7 @@ import {
   parseThreadPage,
   reactionChips,
   threadList,
+  orderVisibleThreadRows,
   trackLabel,
   uncoveredTurns,
 } from "../src/chatState.ts";
@@ -328,4 +329,17 @@ test("only a live Instinct answer with a tracking id gets a Tracked caption", ()
   );
   const restored = mergeThread(emptyThread(), page, "newest");
   assert.equal(trackLabel(restored.items["g:tracked"]), "Tracked bd-abc1");
+});
+
+
+test("visible relay and unresolved local rows are chronologically interleaved without dropping either", () => {
+  const item = (guid: string, ts: number) => ({ guid, ts } as Parameters<typeof orderVisibleThreadRows>[0][number]);
+  const turn = (id: string, createdAt: number) => ({ id, createdAt } as Parameters<typeof orderVisibleThreadRows>[1][number]);
+  const relay = [item("older", 10), item("tied", 20), item("later", 40)];
+  const local = [turn("first", 15), turn("also-tied", 20), turn("last", 80)];
+  const rows = orderVisibleThreadRows(relay, local);
+  assert.deepEqual(rows.map(row => row.kind === "relay" ? row.item.guid : row.turn.id),
+    ["older", "first", "tied", "also-tied", "later", "last"]);
+  assert.equal(rows[1].kind === "local" && rows[1].turn, local[0]);
+  assert.equal(rows[4].kind === "relay" && rows[4].item, relay[2]);
 });
