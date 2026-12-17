@@ -1935,7 +1935,7 @@ private struct BrowserShortcutsSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Add shortcut") {
                         guard let shortcut = WebChatShortcut(name: name, address: address),
-                              shortcuts.count < 20, !shortcuts.contains(where: { $0.url == shortcut.url }) else { return }
+                              !shortcuts.contains(where: { $0.url == shortcut.url }) else { return }
                         save(shortcuts + [shortcut])
                         name = ""
                         address = ""
@@ -1956,7 +1956,7 @@ private struct BrowserShortcutsSheet: View {
 
     private var canAdd: Bool {
         guard let shortcut = WebChatShortcut(name: name, address: address) else { return false }
-        return shortcuts.count < 20 && !shortcuts.contains { $0.url == shortcut.url }
+        return !shortcuts.contains { $0.url == shortcut.url }
     }
 
     private func save(_ shortcuts: [WebChatShortcut]) {

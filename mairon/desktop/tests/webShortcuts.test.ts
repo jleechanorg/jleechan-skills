@@ -39,3 +39,13 @@ test("saved records are revalidated and duplicates filtered at read time", () =>
   storage.setItem(webShortcutStorageKey, "bad json");
   assert.deepEqual(loadWebShortcuts(storage), []);
 });
+
+test("loading saved shortcuts does not drop entries beyond the first twenty", () => {
+  const storage = store();
+  const saved = Array.from({ length: 21 }, (_, index) => ({
+    name: `Fixture ${index + 1}`,
+    href: `https://example.invalid/bot/${index + 1}`,
+  }));
+  saveWebShortcuts(storage, saved);
+  assert.deepEqual(loadWebShortcuts(storage), saved);
+});

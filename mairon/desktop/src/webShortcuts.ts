@@ -1,5 +1,4 @@
 export const webShortcutStorageKey = "mairon.browser-shortcuts.v1";
-export const webShortcutLimit = 20;
 export type WebShortcut = { name: string; href: string };
 type ShortcutStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -25,7 +24,7 @@ export function loadWebShortcuts(storage: ShortcutStorage): WebShortcut[] {
     const data: unknown = JSON.parse(storage.getItem(webShortcutStorageKey) ?? "[]");
     if (!Array.isArray(data)) return [];
     const shortcuts = new Map<string, WebShortcut>();
-    for (const item of data.slice(0, webShortcutLimit)) {
+    for (const item of data) {
       if (typeof item?.name !== "string" || typeof item?.href !== "string") continue;
       const shortcut = webShortcut(item.name, item.href);
       if (shortcut && !shortcuts.has(shortcut.href)) shortcuts.set(shortcut.href, shortcut);

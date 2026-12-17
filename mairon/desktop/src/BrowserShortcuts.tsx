@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { loadWebShortcuts, saveWebShortcuts, webShortcut, webShortcutLimit } from "./webShortcuts";
+import { loadWebShortcuts, saveWebShortcuts, webShortcut } from "./webShortcuts";
 import type { WebShortcut } from "./webShortcuts";
 
 export function BrowserShortcuts() {
@@ -12,8 +12,7 @@ export function BrowserShortcuts() {
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
   const candidate = webShortcut(name, address);
-  const canAdd = candidate && shortcuts.length < webShortcutLimit &&
-    !shortcuts.some(({ href }) => candidate.href === href);
+  const canAdd = candidate && !shortcuts.some(({ href }) => candidate.href === href);
 
   function save(next: WebShortcut[]) {
     try {

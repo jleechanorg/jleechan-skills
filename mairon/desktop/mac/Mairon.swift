@@ -49,16 +49,29 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private let chatLinkFixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_MAC_CHAT_LINKS"] == "1"
 
     private func openChatLink(_ url: URL) {
-        if chatLinkFixture {
-            guard url.absoluteString == "https://example.invalid/reply" else { return }
-            window.title = "Fixture opened https://example.invalid/reply"
-            return
+        guard window.attachedSheet == nil else { return }
+        let notice = LinkHandoff.perform(url) { url in
+            if chatLinkFixture {
+                switch url.absoluteString {
+                case "https://example.invalid/reply":
+                    let accepted = NSWorkspace.shared.open(url)
+                    print("Synthetic HTTPS system handoff accepted=\(accepted)")
+                    return accepted
+                case "https://example.invalid/decline":
+                    return false
+                default:
+                    return false
+                }
+            }
+            return NSWorkspace.shared.open(url)
         }
-        if let notice = LinkHandoff.perform(url, using: { NSWorkspace.shared.open($0) }) {
-            NSSound.beep()
-            window.title = "Mairon: " + notice
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.window.title = "Mairon" }
-        }
+        guard let notice else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn't open this link"
+        alert.informativeText = notice
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window)
     }
 
     static func main() {
@@ -76,6 +89,7 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             webView.loadHTMLString("""
                 <!DOCTYPE html><html><body>
                 <p><a href="https://example.invalid/reply" target="_blank" rel="noopener noreferrer">Open synthetic HTTPS link</a></p>
+                <p><a href="https://example.invalid/decline" target="_blank" rel="noopener noreferrer">Simulate a declined handoff</a></p>
                 <p><a href="file:///tmp/demo">Unsupported destination</a></p>
                 </body></html>
                 """, baseURL: nil)
