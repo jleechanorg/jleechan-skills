@@ -906,3 +906,34 @@
 .app-history form { display: grid; gap: .35rem; }
 .app-history textarea { width: 100%; min-height: 3rem; box-sizing: border-box; }
 .app-history__confirm { border: 1px solid #91aaa3; padding: .6rem; border-radius: .45rem; }
+
+.chat-composer--dropping { outline: 2px dashed var(--chat-teal); outline-offset: -6px; }
+.chat-composer__drop-hint { color: var(--chat-teal); font-weight: 650; margin: 0 auto 8px; }
+.chat-photo {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  cursor: zoom-in;
+  display: block;
+  max-width: 100%;
+  padding: 0;
+}
+.chat-photo img {
+  border-radius: inherit;
+  display: block;
+  max-height: 180px;
+  max-width: min(260px, 100%);
+  object-fit: contain;
+}
+.chat-photo-dialog {
+  background: #fff;
+  border: 1px solid var(--chat-line);
+  border-radius: 12px;
+  max-height: 92vh;
+  max-width: min(960px, 94vw);
+  padding: 12px;
+}
+.chat-photo-dialog::backdrop { background: #142421cc; }
+.chat-photo-dialog form { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.chat-photo-dialog img { display: block; max-height: 76vh; max-width: 100%; object-fit: contain; }

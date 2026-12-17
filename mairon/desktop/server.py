@@ -37,6 +37,7 @@ CMUX_WORKSPACES_PATH = Path.home() / ".local/share/mairon/cmux/workspaces.json"
 MAX_CHAT_REQUEST = 46 * 1024 * 1024
 MAX_WORK_REQUEST = 64 * 1024
 MAX_MEDIA_UPLOAD = 32 * 1024 * 1024
+MAX_ATTACHMENTS = 20
 MAX_JSON_RESPONSE = 4 * 1024 * 1024
 MAX_MEDIA_RESPONSE = MAX_MEDIA_UPLOAD
 MAX_STATIC_ASSET = 32 * 1024 * 1024
@@ -610,7 +611,7 @@ def _validate_chat(body: dict) -> tuple[str, int]:
                     raise ValueError
             if "attachments" in body:
                 uploads = body["attachments"]
-                if "attachment" in body or not isinstance(uploads, list) or not 1 <= len(uploads) <= 10:
+                if "attachment" in body or not isinstance(uploads, list) or not 1 <= len(uploads) <= MAX_ATTACHMENTS:
                     raise ValueError
             else:
                 uploads = [body["attachment"]] if "attachment" in body else []

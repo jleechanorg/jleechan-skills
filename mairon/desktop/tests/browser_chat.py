@@ -105,7 +105,7 @@ async def run():
                     json={
                         "lanes": [
                             {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
-                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "max_attachments": 20, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
                             {"id": "single", "name": "Single image", "kind": "https", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image"], "threaded_replies": False},
                             {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False, "multiple_attachments": False, "attachment_kinds": [], "threaded_replies": False},
                         ]
@@ -480,6 +480,28 @@ async def run():
         ]
         assert [item["kind"] for item in mixed["attachments"]] == ["image", "video"]
 
+        # Dragging outside the picker follows the same negotiated batch limits.
+        transfer = await page.evaluate_handle("""() => {
+            const files = new DataTransfer();
+            for (let i = 0; i < 20; i++) files.items.add(new File(["test"], `file-${i}.txt`, {type:"text/plain"}));
+            return files;
+        }""")
+        composer = page.locator(".chat-composer")
+        await composer.dispatch_event("dragenter", {"dataTransfer": transfer})
+        await page.get_by_test_id("chat-drop-hint").wait_for()
+        await composer.dispatch_event("drop", {"dataTransfer": transfer})
+        assert await page.locator(".chat-upload").count() == 20
+        await page.locator("input[type=file]").set_input_files(photo_file)
+        await page.get_by_text("A message can contain at most 20 attachments.", exact=True).wait_for()
+        assert await page.locator(".chat-upload").count() == 20
+        await page.get_by_role("button", name="Clear unsent draft").click()
+        outbound = page.get_by_role("button", name="Preview portrait.png", exact=True)
+        await outbound.click()
+        dialog = page.get_by_role("dialog", name="Image preview")
+        await dialog.get_by_role("img", name="portrait.png").wait_for()
+        await page.keyboard.press("Escape")
+        assert not await dialog.is_visible()
+
         # A single-file lane advertises its restriction and never accepts a batch.
         await page.get_by_role("tab", name=re.compile("^Single image")).click()
         assert "One attachment per message" in await page.get_by_test_id("chat-attachment-capability").inner_text()
@@ -534,7 +556,7 @@ async def run():
 
 LANES = [
     {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
-    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "max_attachments": 20, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
 ]
 GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
 EPOCH = GOLDEN["epoch"]
@@ -711,7 +733,7 @@ async def run_thread():
             [thread_item("g-ext-2", base_ts + 400_000, "Typed on my laptop", attachments=[{"id": "att-2", "kind": "image", "name": "photo.png", "mime": "image/png", "size": len(IMAGE)}])],
             "v3:42:0a1b", more=True))
         await page.get_by_text("Typed on my laptop", exact=True).wait_for()
-        await page.locator('[data-guid="g-ext-2"] img').wait_for()
+        await page.get_by_role("button", name="Preview photo.png").wait_for()
         assert media_requests and media_requests[-1]["guid"] == "g-ext-2" and media_requests[-1]["attachment"] == "att-2"
 
         # has_more makes the client ask again at once from the advanced cursor; the second page
