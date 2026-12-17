@@ -7,7 +7,7 @@ not supply it. Without an adapter the existing transcript remains unchanged.
 """
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import hmac
 import json
@@ -22,6 +22,7 @@ import uuid
 
 CONTRACT = "scope-receipts-v1"
 MAX_SCOPE_ASSOCIATIONS = 2048
+AGENT_REQUEST_ROLE = "agent_request"
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _OPAQUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}\Z")
 
@@ -51,6 +52,9 @@ class ProviderAssociation:
     guid: str
     event: str
     ledger_digest: str | None = None
+    # Only the provider's independently authenticated event may set this.
+    # Text, sender, direction, and request JSON are not role evidence.
+    request_role: str | None = None
 
 
 
@@ -209,7 +213,17 @@ class TranscriptProof:
                     or len(snapshot.associations) > MAX_SCOPE_ASSOCIATIONS
                     or self.scope(key, peer, epoch) != scope):
                 return None
-            claims = {a for a in snapshot.associations if _valid_claim(a, scope)}
+            observations = {replace(a, request_role=(AGENT_REQUEST_ROLE
+                            if type(a.request_role) is str and a.request_role == AGENT_REQUEST_ROLE else None))
+                            for a in snapshot.associations if _valid_claim(a, scope)}
+            # Role evidence expires with this observation. Do not change the
+            # persisted association or its receipt when only the role changes.
+            claims = {replace(a, request_role=None) for a in observations}
+            by_target = {}
+            by_guid = {}
+            for a in observations:
+                by_target.setdefault((a.direction, a.logical_id), []).append(a)
+                by_guid[a.guid] = by_guid.get(a.guid, 0) + 1
             # All same-scope claims participate in ambiguity checks, even if a
             # row is outside the requested window or native ingestion is late.
             verified_rows = lookup({a.guid for a in claims})
@@ -232,9 +246,17 @@ class TranscriptProof:
                 "reactions": [] if retracted else row["reactions"], "edited": row["edited"],
                 "truncated": row["truncated"], "retracted": retracted,
             })
-        for direction, logical, guid, _, expected, seal in found:
-            links.append({"direction": direction, "logical_id": logical, "canonical_guid": guid, "receipt": seal})
+        for direction, logical, guid, event, expected, seal in found:
+            link = {"direction": direction, "logical_id": logical, "canonical_guid": guid, "receipt": seal}
             row = rows[guid]
+            candidates = by_target.get((direction, logical), ())
+            if not row["retracted"] and len(candidates) == 1 and by_guid.get(guid) == 1:
+                observation = candidates[0]
+                if (observation.guid, observation.event, observation.ledger_digest, observation.request_role) == (
+                        guid, event, expected, AGENT_REQUEST_ROLE):
+                    link["request_role"] = {"role": AGENT_REQUEST_ROLE, "receipt": self._seal(key, scope, (
+                        "request-role", direction, logical, guid, event, seal, AGENT_REQUEST_ROLE))}
+            links.append(link)
             turn = ledger.get("instinct:" + logical)
             if (direction == "out" and not row["retracted"] and expected and isinstance(turn, dict)
                     and turn.get("id") == logical and turn.get("lane") == "instinct"
