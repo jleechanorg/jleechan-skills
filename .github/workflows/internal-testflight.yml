@@ -18,6 +18,10 @@ on:
         description: Release only. Operator verified cloud distribution signing access for this team and key
         type: boolean
         default: false
+      debounced_tip_only:
+        description: Reject a superseded main tip before reservation; does not authorize a release
+        type: boolean
+        default: false
       original_run:
         description: Reconcile only. GitHub run ID of the original internal release
         type: string
@@ -62,7 +66,7 @@ jobs:
           echo "BUILD_NUMBER=$(git rev-list --first-parent --count "$SOURCE_SHA")" >> "$GITHUB_ENV"
           work="$(mktemp -d "$RUNNER_TEMP/mairon.XXXXXXXX")"
           mkdir "$work/receipts"
-          cp mairon/release/{asc,verify_ipa}.py "$work/"
+          cp mairon/release/{asc,verify_ipa}.py scripts/mairon_release_select.py "$work/"
           {
             echo "WORK=$work"
             echo "RECEIPTS=$work/receipts"
@@ -180,6 +184,22 @@ jobs:
           test "${#packages[@]}" = 1
           mv "${packages[0]}" "$WORK/Mairon.ipa"
           python3 "$WORK/verify_ipa.py" "$WORK/Mairon.ipa" "$RECEIPTS/verified.json"
+
+      - name: Reserve verified bytes under the existing serialized uploader
+        if: inputs.operation == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEBOUNCED_TIP_ONLY: ${{ inputs.debounced_tip_only }}
+          APPLE_TEAM_ID: ${{ secrets.INTERNAL_TESTFLIGHT_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$DEBOUNCED_TIP_ONLY" = true ]; then
+            latest="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)"
+            python3 "$WORK/mairon_release_select.py" "$SOURCE_SHA" "$latest"
+          fi
           python3 "$WORK/asc.py" reserve
 
       - name: Persist the upload reservation before submission
