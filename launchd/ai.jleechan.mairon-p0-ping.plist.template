@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.jleechan.mairon-p0-ping</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@HOME@/.local/bin/mairon-p0-ping.sh</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>1200</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>StandardOutPath</key>
+  <string>@HOME@/Library/Logs/mairon-p0-ping.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/Library/Logs/mairon-p0-ping.error.log</string>
+  <key>WorkingDirectory</key>
+  <string>@HOME@</string>
+</dict>
+</plist>
