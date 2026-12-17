@@ -5,7 +5,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from scripts.mairon_chat import create_handler
 
@@ -100,7 +99,7 @@ class EnqueueTests(unittest.TestCase):
         from scripts.mairon_desktop_outbox import DesktopOutbox
         code, ack = post(self.handler, self.body)
         self.assertEqual((code, ack), (202, {"id": ID, "revision": self.rev,
-            "lane": "instinct", "state": "queued", "reason": None}))
+            "lane": "instinct", "state": "queued", "reason": None, "retry": "status_only"}))
         store = DesktopOutbox(self.root / "desktop-outbox")
         self.assertEqual(store.status(ID, self.rev)["state"], "queued")
         self.assertEqual(post(self.handler, self.body), (code, ack))
@@ -119,3 +118,29 @@ class EnqueueTests(unittest.TestCase):
         self.assertEqual(post(self.handler, self.body)[1]["error"], "legacy_turn_exists")
         self.assertEqual(len(self.messages.attempts), 1)
         self.assertFalse((self.root / "desktop-outbox").exists())
+
+    def test_status_reads_only_and_held_draft_rules(self):
+        from types import SimpleNamespace
+        from scripts.mairon_outbox_receipt import may_release_held_draft
+
+        status_body = {k: self.body[k] for k in ("lane", "id", "revision")}
+        status_body["op"] = "app_outbox_status"
+        off = create_handler(self.root, TOKEN, PEER, runner=self.messages)
+        self.assertEqual(post(off, status_body), (404, {"error": "outbox_disabled"}))
+        miss = post(self.handler, status_body)
+        self.assertEqual((miss[0], miss[1]["state"]), (404, "unknown"))
+        self.assertFalse((self.root / "desktop-outbox").exists())
+        code, receipt = post(self.handler, self.body)
+        self.assertEqual(post(self.handler, status_body), (200, receipt))
+        expected = SimpleNamespace(generation=3, identifier=ID, revision=self.rev)
+        def clears(op, code, body, generation=3):
+            return may_release_held_draft(operation=op, http_status=code, receipt=body,
+                                          expected=expected, held_generation=generation)
+        self.assertTrue(clears("app_outbox_enqueue", code, receipt))
+        self.assertFalse(clears("app_outbox_enqueue", code, receipt, generation=4))
+        self.assertFalse(clears("app_outbox_status", 200, receipt))
+        for change in ({"id": ID[:-1] + "2"}, {"revision": "f" * 64}, {"lane": "wrong"},
+                       {"state": "needs_attention"}, {"state": "unknown"}, {"state": "uncertain"}):
+            self.assertFalse(clears("app_outbox_enqueue", 202, {**receipt, **change}))
+        self.assertFalse(clears("app_outbox_enqueue", 503, receipt))
+        self.assertEqual(self.messages.attempts, [])

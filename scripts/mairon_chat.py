@@ -1146,25 +1146,34 @@ def create_handler(
         if not outbox_enabled:
             return 404, {"error": "outbox_disabled"}
         try:
-            from .mairon_desktop_outbox import OutboxConflict, Turn, request_key
+            from .mairon_desktop_outbox import OutboxConflict, Turn, read_receipt, request_key
         except ImportError:
-            from mairon_desktop_outbox import OutboxConflict, Turn, request_key
-        identifier, revision = request_key(body, enqueue=True)
+            from mairon_desktop_outbox import OutboxConflict, Turn, read_receipt, request_key
+        enqueue = body["op"] == "app_outbox_enqueue"
+        identifier, revision = request_key(body, enqueue=enqueue)
         bound = {"lane": "instinct", "id": identifier, "revision": revision}
         current_revision = lane_revision(destinations.lane("instinct"))
         if not hmac.compare_digest(revision, current_revision):
-            return 409, {**bound, "error": "destination_changed"}
+            return 409, {**bound, "error": "destination_changed", "retry": "status_only"}
         key = "instinct:" + identifier
         with store.turn_lock(key):
             try:
-                if key in store.snapshot():
-                    return 409, {**bound, "error": "legacy_turn_exists"}
-                result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
+                if enqueue:
+                    if key in store.snapshot():
+                        return 409, {**bound, "error": "legacy_turn_exists"}
+                    result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
+                else:
+                    result = read_receipt(state / "desktop-outbox", identifier, revision)
+                    if result is None:
+                        return 404, {**bound, "state": "unknown", "retry": "status_only"}
             except OutboxConflict:
                 return 409, {**bound, "error": "id_conflict"}
             except (OSError, sqlite3.Error, BridgeError):
                 return 503, {**bound, "state": "uncertain", "retry": "status_only"}
-            return 202, {**bound, "state": result["state"], "reason": result["reason"]}
+            return (202 if enqueue else 200), {
+                **bound, "state": result["state"], "reason": result["reason"],
+                "retry": "status_only",
+            }
 
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
@@ -1379,7 +1388,7 @@ def create_handler(
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
-                if op == "app_outbox_enqueue":
+                if op in ("app_outbox_enqueue", "app_outbox_status"):
                     return self.respond(*outbox_response(body))
                 app_send = op == "app_send"
                 if (op in ("send", "app_send") and body.get("lane", "instinct") == "instinct"

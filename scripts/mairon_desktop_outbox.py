@@ -52,6 +52,21 @@ def request_key(body, *, enqueue):
     return identifier, revision
 
 
+def read_receipt(root, identifier, revision):
+    """Status never creates a queue or touches the legacy ledger."""
+    if not valid_key(identifier, revision):
+        raise ValueError("Invalid desktop outbox key")
+    path = root / "outbox.sqlite3"
+    try:
+        os.close(private_fd(path, os.O_RDONLY))
+    except FileNotFoundError:
+        return None
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("SELECT * FROM turn WHERE id=? AND revision=?", (identifier, revision)).fetchone()
+        return DesktopOutbox._public(row) if row else None
+
+
 def validate_text(text):
     if not isinstance(text, str) or not text.strip() or len(text) > 12_000:
         raise ValueError("Invalid desktop text turn")
