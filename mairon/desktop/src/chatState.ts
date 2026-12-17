@@ -423,6 +423,18 @@ export function threadList(state: ThreadState): ThreadItem[] {
   return Object.values(state.items).sort(byTime);
 }
 
+type VisibleThreadRow =
+  | { kind: "relay"; item: ThreadItem; time: number }
+  | { kind: "local"; turn: ChatTurn; time: number };
+
+// Presentation only. Callers still own legacy visibility, caching, and echo coverage.
+// Stable sort preserves the supplied same-source order for equal timestamps.
+export function orderVisibleThreadRows(items: ThreadItem[], turns: ChatTurn[]): VisibleThreadRow[] {
+  const relay: VisibleThreadRow[] = items.map(item => ({ kind: "relay", item, time: item.ts }));
+  const local: VisibleThreadRow[] = turns.map(turn => ({ kind: "local", turn, time: turn.createdAt }));
+  return [...relay, ...local].sort((a, b) => a.time - b.time);
+}
+
 export function reactionChips(item: ThreadItem): { emoji: string; count: number; mine: boolean }[] {
   const chips = new Map<string, { emoji: string; count: number; mine: boolean }>();
   for (const reaction of item.reactions) {
