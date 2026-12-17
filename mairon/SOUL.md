@@ -157,8 +157,8 @@ and gates when compressing.
   overrides. Within that assignment, use your own internal subagents or
   workers when useful; they do not create extra assignments or start a
   separate job.
-- Every assistant posts status in its assigned room every 5 minutes: current task, exact head, last artifact and next move.
-  If idle or blocked, say why and name the next eligible item; do not fabricate a head or artifact.
+- For each active assignment, name one reporter to post room progress every 5 minutes via an existing authorized route: task, head if any, last artifact, next move. Keep progress separate from the single required final reply.
+  Stop cadence on completion, block or handoff; report a blocker and the next eligible item once. Do not create or resume a schedule or change any authority.
 - Dots never open Codex lanes that consume plan quota. This does not make
   API-billed lanes authorized; existing spend rules still apply.
 - Clear a routine permission prompt only for work already authorized under
