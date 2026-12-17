@@ -206,6 +206,8 @@ struct LaneThreads: View {
     @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
+    @State private var foregroundThreadGeneration = UUID()
+    @State private var earlierThreadRequest: UUID?
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
@@ -850,23 +852,30 @@ struct LaneThreads: View {
         }
     }
 
+    private func isCurrentForegroundThread(generation: UUID, key: String) -> Bool {
+        !Task.isCancelled && foregroundThreadGeneration == generation && threadSyncKey == key
+            && showsThread && selectedLane != nil && scenePhase == .active
+    }
+
     /// Foreground only: one request in flight, long-polling for rows after the stored cursor.
     private func syncThread() async {
-        guard showsThread, selectedLane != nil, scenePhase == .active, !origin.isEmpty,
+        guard !Task.isCancelled else { return }
+        let generation = UUID()
+        foregroundThreadGeneration = generation
+        earlierThreadRequest = nil
+        threadLoadingEarlier = false
+        let expectedKey = threadSyncKey
+        guard isCurrentForegroundThread(generation: generation, key: expectedKey), !origin.isEmpty,
               let fetch = threadFetcher() else { return }
-        let expectedOrigin = origin
-        let expectedPairing = client?.currentReplyPairing
         restoreThread()
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
-              client?.currentReplyPairing == expectedPairing {
+        while isCurrentForegroundThread(generation: generation, key: expectedKey) {
             let request = threadStore.nextRequest()
             replyLinkSession.bind(client?.currentReplyPairing)
             let linkGeneration = replyLinkSession.generation
             do {
                 let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 if request.kind != .before {
                     replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 }
@@ -874,8 +883,7 @@ struct LaneThreads: View {
                 threadSyncFailing = false
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 var next = threadStore
                 next.invalidateCursors()
@@ -883,8 +891,7 @@ struct LaneThreads: View {
                 UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                 backoff.failed()
             } catch {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 threadSyncFailing = true
                 backoff.failed()
@@ -893,19 +900,35 @@ struct LaneThreads: View {
         }
     }
 
+    private func ownsEarlierThreadRequest(_ requestID: UUID, generation: UUID, key: String) -> Bool {
+        earlierThreadRequest == requestID && isCurrentForegroundThread(generation: generation, key: key)
+    }
+
     private func loadEarlier() {
-        guard !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
+        let generation = foregroundThreadGeneration
+        let expectedKey = threadSyncKey
+        guard isCurrentForegroundThread(generation: generation, key: expectedKey),
+              !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
+        let requestID = UUID()
+        earlierThreadRequest = requestID
         threadLoadingEarlier = true
         threadNotice = nil
-        let expectedOrigin = origin
         Task {
-            defer { threadLoadingEarlier = false }
+            defer {
+                // Clearing a spinner is scoped too. A superseded request must
+                // not clear the currently active request's loading state.
+                if ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) {
+                    earlierThreadRequest = nil
+                    threadLoadingEarlier = false
+                }
+            }
             do {
+                guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) else { return }
                 let page = try await fetch(request)
-                guard origin == expectedOrigin else { return }
+                guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) else { return }
                 applyThread(page, kind: .before)
             } catch {
-                guard origin == expectedOrigin else { return }
+                guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
         }

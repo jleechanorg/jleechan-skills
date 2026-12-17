@@ -210,6 +210,56 @@ public struct AppReplyLinkSession: Sendable {
     }
 }
 
+/// The authenticated account and conversation a thread request was issued for. Opaque here:
+/// the foreground owner builds it, and a negotiated producer proof must echo it exactly.
+public struct ThreadScope: Sendable, Equatable, Hashable {
+    public let account: String
+    public let conversation: String
+
+    public init(account: String, conversation: String) {
+        self.account = account
+        self.conversation = conversation
+    }
+}
+
+/// One pending placeholder as the producer issued it. The incarnation distinguishes a
+/// reissued placeholder from the one it replaced, so a late withdrawal cannot remove it.
+public struct PlaceholderIncarnation: Sendable, Equatable, Hashable {
+    public let guid: String
+    public let incarnation: String
+
+    public init(guid: String, incarnation: String) {
+        self.guid = guid
+        self.incarnation = incarnation
+    }
+}
+
+/// A negotiated producer's explicit statement about pending placeholders on one page.
+/// Not decoded yet: the wire field and its negotiation belong to the relay owner, so every
+/// page decoded today carries nil, which retains placeholders exactly as before.
+public struct PlaceholderProof: Sendable, Equatable {
+    public let scope: ThreadScope
+    public let epoch: String
+    /// Placeholders on this page and the incarnation each one carries.
+    public let issued: [PlaceholderIncarnation]
+    /// Placeholders the producer has authoritatively withdrawn (never a diff over a window).
+    public let withdrawn: [PlaceholderIncarnation]
+
+    public init(scope: ThreadScope, epoch: String, issued: [PlaceholderIncarnation] = [],
+                withdrawn: [PlaceholderIncarnation] = []) {
+        self.scope = scope
+        self.epoch = epoch
+        self.issued = issued
+        self.withdrawn = withdrawn
+    }
+}
+
+/// Captured when a request is issued; the response may change the store only if both still match.
+public struct ThreadRequestFence: Sendable, Equatable {
+    public let scope: ThreadScope
+    public let generation: UInt64
+}
+
 public struct ThreadPage: Codable, Sendable, Equatable {
     public let items: [ThreadItem]
     public let nextAfter: String?
@@ -220,6 +270,8 @@ public struct ThreadPage: Codable, Sendable, Equatable {
     public let reset: Bool
     public let epoch: String
     public let appReplyLinks: AppReplyLinkSnapshot?
+    /// Absent on every legacy and unnegotiated page. See PlaceholderProof.
+    public let placeholderProof: PlaceholderProof?
 
     private enum CodingKeys: String, CodingKey {
         case items, stale, reset, epoch
@@ -239,9 +291,11 @@ public struct ThreadPage: Codable, Sendable, Equatable {
         stale: Bool = false,
         reset: Bool = false,
         epoch: String,
-        appReplyLinks: AppReplyLinkSnapshot? = nil
+        appReplyLinks: AppReplyLinkSnapshot? = nil,
+        placeholderProof: PlaceholderProof? = nil
     ) {
         self.appReplyLinks = appReplyLinks
+        self.placeholderProof = placeholderProof
         self.items = items
         self.nextAfter = nextAfter
         self.prevBefore = prevBefore
@@ -263,6 +317,8 @@ public struct ThreadPage: Codable, Sendable, Equatable {
         stale = try values.decodeIfPresent(Bool.self, forKey: .stale) ?? false
         reset = try values.decodeIfPresent(Bool.self, forKey: .reset) ?? false
         epoch = try values.decode(String.self, forKey: .epoch)
+        // PENDING (relay owner): decode only from the negotiated field once it is named.
+        placeholderProof = nil
     }
 }
 
@@ -302,6 +358,12 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     private var byGUID: [String: ThreadItem] = [:]
     private var moreWaiting = false
     private var retractedGUIDs: Set<String>?
+    /// In memory only. Bumped on refresh, scope change and restart; a response requested under
+    /// an older generation is discarded whole.
+    public private(set) var requestGeneration: UInt64 = 0
+    /// In memory only: the incarnation a negotiated page issued for each cached placeholder.
+    /// Missing means unknown, and an unknown placeholder is never withdrawn.
+    private var placeholderIncarnations: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
@@ -439,6 +501,8 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             let previous = byGUID[item.guid] ?? resetSnapshot[item.guid]
                 ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
             byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
+            // Re-sent without a fenced proof: its incarnation is unknown until a proof names it.
+            if item.isPlaceholder { placeholderIncarnations[item.guid] = nil }
         }
         byGUID = byGUID.mapValues(redactRetiredQuote)
         dropSettledPlaceholders()
@@ -460,6 +524,45 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return .applied
     }
 
+    public func requestFence(scope: ThreadScope) -> ThreadRequestFence {
+        ThreadRequestFence(scope: scope, generation: requestGeneration)
+    }
+
+    /// A refresh or scope change: no response requested before this may change the store.
+    public mutating func invalidateRequests() {
+        requestGeneration &+= 1
+    }
+
+    /// Fenced apply for the negotiated path. Returns nil, changing nothing, when the response was
+    /// requested under another scope or an older generation. Otherwise applies the page as
+    /// `apply(_:kind:)` does, then honors only an explicit, in-scope placeholder withdrawal.
+    @discardableResult
+    public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind, fence: ThreadRequestFence,
+                               currentScope: ThreadScope) -> ThreadApplyResult? {
+        guard fence.scope == currentScope, fence.generation == requestGeneration else { return nil }
+        let result = apply(page, kind: kind)
+        if result == .applied { applyPlaceholderProof(page, kind: kind, scope: currentScope) }
+        return result
+    }
+
+    private mutating func applyPlaceholderProof(_ page: ThreadPage, kind: ThreadPageKind, scope: ThreadScope) {
+        // Earlier-history loads, stale or reset pages and anything out of scope never prune.
+        guard let proof = page.placeholderProof, proof.scope == scope, proof.epoch == page.epoch,
+              epoch == page.epoch, !page.stale, !page.reset, kind == .newest || kind == .after else { return }
+        let onPage = Set(page.items.filter(\.isPlaceholder).map(\.guid))
+        for issued in proof.issued where onPage.contains(issued.guid) && byGUID[issued.guid]?.isPlaceholder == true {
+            placeholderIncarnations[issued.guid] = issued.incarnation
+        }
+        for withdrawn in proof.withdrawn {
+            // Only a cached, still-pending placeholder of exactly this incarnation. Real rows,
+            // tombstones, unknown or reissued incarnations and repeats are no-ops.
+            guard let cached = byGUID[withdrawn.guid], cached.isPlaceholder, !cached.retracted,
+                  placeholderIncarnations[withdrawn.guid] == withdrawn.incarnation else { continue }
+            byGUID[withdrawn.guid] = nil
+            placeholderIncarnations[withdrawn.guid] = nil
+        }
+    }
+
     /// A rejected cursor is not a new conversation. Keep what was displayed until identity
     /// is confirmed or replaced by the next newest page.
     public mutating func invalidateCursors() {
@@ -472,7 +575,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     /// A different epoch is a different conversation: don't carry the old cache across.
     public mutating func clear() {
+        let generation = requestGeneration
         self = ThreadStore()
+        // A restart also fences every response requested before it.
+        requestGeneration = generation &+ 1
     }
 
     /// What is written to disk: the newest 500 items. Trimmed history is re-anchored on the next sync.
@@ -515,7 +621,10 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     private mutating func dropSettledPlaceholders() {
         let real = Set(byGUID.values.filter { !$0.isPlaceholder }.compactMap { $0.turn?.id?.lowercased() })
         for item in byGUID.values where item.isPlaceholder {
-            if let id = item.turn?.id?.lowercased(), real.contains(id) { byGUID[item.guid] = nil }
+            if let id = item.turn?.id?.lowercased(), real.contains(id) {
+                byGUID[item.guid] = nil
+                placeholderIncarnations[item.guid] = nil
+            }
         }
     }
 }

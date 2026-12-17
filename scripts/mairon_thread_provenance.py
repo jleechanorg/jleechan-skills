@@ -65,6 +65,55 @@ class ProviderSnapshot:
     scope: ProofScope
     associations: tuple[ProviderAssociation, ...]
 
+@dataclass(frozen=True)
+class ProviderPlaceholderWithdrawal:
+    """An explicit producer observation, never inferred from rows or omission.
+
+    The trusted adapter supplies the authenticated scope and an incarnation it
+    had previously issued for this logical placeholder. No request field may
+    supply any of these claims on behalf of the provider.
+    """
+
+    scope: ProofScope
+    logical_id: str
+    incarnation: str
+    event: str
+
+
+def placeholder_withdrawals(scope, observed):
+    """Validate an explicit, bounded set of same-scope withdrawal receipts.
+
+    `scope` must be derived from a server-authenticated device/account/chat
+    binding by the caller. Stock imsg does not supply that binding or events.
+    A missing source, an empty snapshot or malformed evidence never prunes.
+    Projection only: does not reclassify a send or delete any ledger row.
+    """
+    if (type(scope) is not ProofScope or not isinstance(scope.binding, str)
+            or not _HEX.fullmatch(scope.binding) or not isinstance(scope.epoch, str)
+            or not _OPAQUE.fullmatch(scope.epoch) or type(observed) is not tuple
+            or len(observed) > MAX_SCOPE_ASSOCIATIONS):
+        return ()
+
+    def canonical_uuid(value):
+        try:
+            return isinstance(value, str) and str(uuid.UUID(value)) == value
+        except (ValueError, TypeError, AttributeError):
+            return False
+
+    by_target, by_event = {}, {}
+    for claim in observed:
+        if (type(claim) is not ProviderPlaceholderWithdrawal or claim.scope != scope
+                or not canonical_uuid(claim.logical_id) or not canonical_uuid(claim.incarnation)
+                or not isinstance(claim.event, str) or not _OPAQUE.fullmatch(claim.event)):
+            return ()
+        target = (claim.logical_id, claim.incarnation)
+        if (target in by_target and by_target[target] != claim
+                or claim.event in by_event and by_event[claim.event] != target):
+            return ()
+        by_target[target], by_event[claim.event] = claim, target
+    return tuple(by_target[t] for t in sorted(by_target))
+
+
 def ledger_digest(turn):
     """Bind an outgoing overlay to its exact persisted text and upload intent."""
     text = turn.get("text")
