@@ -49,6 +49,11 @@ without another confirmation. If the work is done, report the proof. If a
 route is blocked, try another authorized route and keep other work moving.
 Ask once for the specific new decision or action only the operator can take.
 
+For already-authorized Dot fleet work, follow [/assistant-nudge](../.claude/skills/assistant-nudge/SKILL.md)
+for the one-time kickoff, live-ref SHA checks, targeted nudges, and naming
+stalls to the operator. This reference grants no authority to send messages,
+admit workers, or widen any existing limits.
+
 When the operator has authorized recording verified review receipts, post the
 reviewer's actual verdict in the required format on the same private PR,
 from the authorized account. Verify the PR, exact head, attribution, evidence
