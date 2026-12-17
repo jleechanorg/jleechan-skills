@@ -50,6 +50,16 @@ import {
 } from "./chatState";
 import "./chat.css";
 import {AppConversation} from "./AppConversation";
+import {
+  cancelChecks,
+  checkFailed,
+  checkSucceeded,
+  initialLaneCheck,
+  laneView,
+  shouldPoll,
+  startCheck,
+} from "./laneRefresh";
+import type { LaneCheck } from "./laneRefresh";
 
 type Lane = {
   revision?: string;
@@ -328,12 +338,19 @@ function formatTime(timestamp: number): string {
 }
 
 export default function Chat({ icon }: { icon: string }) {
-  const [lanes, setLanes] = useState<Lane[]>([]);
+  // Lane checks live in a ref so async replies build on the newest state; see laneRefresh.
+  const laneCheckRef = useRef<LaneCheck<Lane>>(initialLaneCheck<Lane>());
+  const [laneCheck, setLaneCheck] = useState<LaneCheck<Lane>>(laneCheckRef.current);
+  const commitLaneCheck = useCallback((next: LaneCheck<Lane>) => {
+    if (next === laneCheckRef.current) return;
+    laneCheckRef.current = next;
+    setLaneCheck(next);
+  }, []);
+  const laneState = laneView<Lane>(laneCheck);
+  const lanes = laneState.lanes;
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [savedSelected, setSavedSelected] = useState(false);
   const [appRefresh, setAppRefresh] = useState(0);
-  const [relayReachable, setRelayReachable] = useState(false);
-  const laneRead = useRef(0);
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
@@ -347,8 +364,6 @@ export default function Chat({ icon }: { icon: string }) {
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
-  const [loadingLanes, setLoadingLanes] = useState(true);
-  const [laneError, setLaneError] = useState("");
   const [sendError, setSendError] = useState("");
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
@@ -571,27 +586,25 @@ export default function Chat({ icon }: { icon: string }) {
   }, [selectedLane, revision]);
 
   const refreshLanes = useCallback(async () => {
-    const read = ++laneRead.current;
+    const { state, id } = startCheck(laneCheckRef.current);
+    commitLaneCheck(state);
     try {
-      const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
-      if (read !== laneRead.current) return;
-      if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
-      setLanes(result.lanes);
-      setRelayReachable(true);
-      setLaneError("");
+      const result = await chat<{ lanes?: unknown } | null>({ op: "lanes" });
+      commitLaneCheck(checkSucceeded(laneCheckRef.current, id, result?.lanes));
     } catch {
-      if (read !== laneRead.current) return;
-      setRelayReachable(false);
-      setLaneError("Destinations are unavailable. Drafts stay on this computer.");
-    } finally {
-      if (read === laneRead.current) setLoadingLanes(false);
+      commitLaneCheck(checkFailed(laneCheckRef.current, id));
     }
-  }, []);
+  }, [commitLaneCheck]);
 
   useEffect(() => {
     void refreshLanes();
-    const interval = window.setInterval(() => { void refreshLanes(); }, 15000);
-    return () => { ++laneRead.current; window.clearInterval(interval); };
+    const interval = window.setInterval(() => {
+      if (shouldPoll(laneCheckRef.current)) void refreshLanes();
+    }, 15000);
+    return () => {
+      laneCheckRef.current = cancelChecks(laneCheckRef.current);
+      window.clearInterval(interval);
+    };
   }, [refreshLanes]);
 
   const updateTurn = useCallback(
@@ -1027,7 +1040,7 @@ export default function Chat({ icon }: { icon: string }) {
         </View>
       </View>
       <View className="chat-lanes" accessibilityLabel="Conversations">
-        {loadingLanes && !lanes.length && (
+        {laneState.loading && (
           <View className="chat-lane-skeleton" />
         )}
         {lanes.map((item) => (
@@ -1065,17 +1078,21 @@ export default function Chat({ icon }: { icon: string }) {
             <View
               className={
                 "chat-presence " +
-                (item.online
+                (item.online && !laneState.stale
                   ? "chat-presence--online"
                   : "chat-presence--offline")
               }
             >
               <span />
-              <Text>{item.online ? "Available" : "Offline"}</Text>
+              <Text>
+                {laneState.stale
+                  ? "Not confirmed"
+                  : item.online ? "Available" : "Offline"}
+              </Text>
             </View>
           </Pressable>
         ))}
-        {!loadingLanes && !lanes.length && (
+        {laneState.empty && (
           <View className="chat-lane-empty">
             <Text className="chat-lane-empty__title">No destinations yet</Text>
             <Text className="chat-muted">
@@ -1088,12 +1105,12 @@ export default function Chat({ icon }: { icon: string }) {
         <button type="button" aria-pressed={!savedSelected} onClick={() => setSavedSelected(false)}>Messages</button>
         <button type="button" aria-pressed={savedSelected} onClick={() => setSavedSelected(true)}>Mairon</button>
       </div>}
-      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={relayReachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
+      {savedLane?.revision && <AppConversation key={savedLane.revision} revision={savedLane.revision} active={savedOpen} connected={laneState.reachable && savedLane.online === true} refreshKey={appRefresh} reconnect={() => void refreshLanes()} />}
       {!savedOpen && <><View className="chat-thread">
-        {laneError && (
+        {laneState.error && (
           <View className="chat-banner chat-banner--error">
             <ShieldAlert size={16} />
-            <Text>{laneError}</Text>
+            <Text>{laneState.error}</Text>
             <Pressable
               className="chat-banner__action"
               onPress={() => void refreshLanes()}
