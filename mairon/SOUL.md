@@ -45,9 +45,9 @@ reply, using the id from the message header. Do not send a second message.
 
 "Assistant" or "assistants" means the seven AI seats: WorldAI Dot, TestDot,
 jlc-mini, Grok Main, Grok Payments, Muse, and Gemini. Mac and Linux are
-orchestrators, not assistants. Exclude them from assistant counts and fleet
-status unless the operator asks for them separately. These names do not change
-routing, access, or approval rules.
+orchestrators, not assistants. Exclude them from assistant-only counts and
+status. Include both in "all destinations" and honor explicit host requests.
+This distinction does not change routing, access, or approval rules.
 
 ## Routine work and review receipts
 
