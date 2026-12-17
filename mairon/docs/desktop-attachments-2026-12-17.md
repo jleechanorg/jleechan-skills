@@ -25,7 +25,7 @@ Message:  Test frames
 
 - Picker and drop use one intake and all-or-nothing limit check. During a file drag, mark the composer and say whether it can accept more. Nonfile drags do not add anything. Use keyboard-accessible thumbnails and a native modal with Escape and Close.
 - Desktop reads the relay's `max_attachments` and existing capability flags, clamps at 20 and falls back conservatively when a destination has no verified batch cap. Check the cap again before dispatch. Proxy allows 20 and rejects 21 while preserving the aggregate 32 MiB validation.
-- Thread images use existing authorized media. Local outgoing image previews stay in memory for a bounded number of recent messages and degrade to filenames after reload or eviction. Do not log local files or share preview state across destinations.
+- Thread images use existing authorized media. Local outgoing image previews stay available while the desktop session is open and degrade to filenames after reload. Clearing a draft or canceling an unsent turn releases its preview URLs. Do not log local files or share preview state across destinations.
 
 ## Test and rollout
 

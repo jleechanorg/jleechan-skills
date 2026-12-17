@@ -515,6 +515,19 @@ async def run():
         await page.keyboard.press("Escape")
         assert not await dialog.is_visible()
 
+        # Later sends must not evict previews from still-visible messages.
+        for sequence in range(1, 4):
+            text = f"Follow-up image {sequence}"
+            await page.locator("input[type=file]").set_input_files(photo_file)
+            await box.fill(text)
+            await page.get_by_role("button", name="Send message", exact=True).click()
+            await page.get_by_text(f"Reply to mac: {text}", exact=True).wait_for()
+        await outbound.scroll_into_view_if_needed()
+        await outbound.click()
+        await dialog.get_by_role("img", name="batch-20.png").wait_for()
+        await page.keyboard.press("Escape")
+        assert not await dialog.is_visible()
+
         # A single-file lane advertises its restriction and never accepts a batch.
         await page.get_by_role("tab", name=re.compile("^Single image")).click()
         assert "One attachment per message" in await page.get_by_test_id("chat-attachment-capability").inner_text()
@@ -528,7 +541,7 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await asyncio.wait_for(file_upload_sent.wait(), timeout=3)
         await page.get_by_text("Reply to instinct: notes.txt", exact=True).wait_for()
-        assert len(sent) == 5
+        assert len(sent) == 8
         assert {item["lane"] for item in sent.values()} == {"instinct", "mac"}
         file_note = next(item for item in sent.values() if item.get("attachment", {}).get("name") == "notes.txt")
         assert file_note["text"] == ""
@@ -563,7 +576,7 @@ async def run():
         )
         assert not violations, violations
         assert not page_errors, page_errors
-        assert len(sent) == 6
+        assert len(sent) == 9
         await browser.close()
 
 

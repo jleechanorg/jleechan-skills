@@ -85,7 +85,6 @@ type FilePreview = { mime: string; size: number; text: string | null; truncated:
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
 const ATTACHMENT_COUNT_LIMIT = 20;
-const RECENT_IMAGE_BATCHES = 3;
 
 function attachmentLimit(lane?: Lane): number {
   if (!lane?.attachments) return 0;
@@ -369,7 +368,7 @@ export default function Chat({ icon }: { icon: string }) {
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [dropping, setDropping] = useState(false);
   const dropDepth = useRef(0);
-  const recentImages = useRef(new Map<string, Upload[]>());
+  const outgoingImages = useRef(new Map<string, (string | undefined)[]>());
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
   const [threadSupported, setThreadSupported] = useState(true);
   const [threadStale, setThreadStale] = useState(false);
@@ -759,6 +758,7 @@ export default function Chat({ icon }: { icon: string }) {
       mountedRef.current = false;
       objectUrlsRef.current.forEach(URL.revokeObjectURL);
       objectUrlsRef.current.clear();
+      outgoingImages.current.clear();
     };
   }, []);
 
@@ -815,15 +815,15 @@ export default function Chat({ icon }: { icon: string }) {
     addFiles(Array.from(event.currentTarget.files ?? []));
     event.currentTarget.value = "";
   };
-  const releasePreview = (item: Upload) => {
-    if (!item.preview) return;
-    URL.revokeObjectURL(item.preview);
-    objectUrlsRef.current.delete(item.preview);
+  const releasePreview = (url?: string) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    objectUrlsRef.current.delete(url);
   };
   const clearUpload = (index: number) => {
     const current = uploads[selectedLane] ?? [];
     const removed = current[index];
-    if (removed) releasePreview(removed);
+    releasePreview(removed?.preview);
     setAttachmentNotice("");
     setUploads((all) => ({
       ...all,
@@ -834,8 +834,8 @@ export default function Chat({ icon }: { icon: string }) {
   const cancelQueued = (turn: ChatTurn) => {
     if (dispatching.current.has(turn.id)) return;
     queuedFiles.current.delete(turn.id);
-    recentImages.current.get(turn.id)?.forEach(releasePreview);
-    recentImages.current.delete(turn.id);
+    outgoingImages.current.get(turn.id)?.forEach(releasePreview);
+    outgoingImages.current.delete(turn.id);
     commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
   const dispatch = async (turn: ChatTurn) => {
@@ -992,16 +992,8 @@ export default function Chat({ icon }: { icon: string }) {
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
-    if (laneUploads.some((item) => item.preview)) {
-      recentImages.current.set(turn.id, laneUploads);
-      if (recentImages.current.size > RECENT_IMAGE_BATCHES) {
-        const oldest = recentImages.current.keys().next().value;
-        if (oldest !== undefined) {
-          recentImages.current.get(oldest)?.forEach(releasePreview);
-          recentImages.current.delete(oldest);
-        }
-      }
-    }
+    const previewUrls = laneUploads.map((item) => item.preview);
+    if (previewUrls.some(Boolean)) outgoingImages.current.set(turn.id, previewUrls);
     turnsRef.current = queued;
     setTurns(queued);
     cancelDraft(true);
@@ -1012,7 +1004,7 @@ export default function Chat({ icon }: { icon: string }) {
   };
 
   const cancelDraft = (keepPreviews = false) => {
-    if (!keepPreviews) laneUploads.forEach(releasePreview);
+    if (!keepPreviews) laneUploads.forEach((item) => releasePreview(item.preview));
     setAttachmentNotice("");
     setDrafts((all) => ({
       ...all,
@@ -1050,12 +1042,12 @@ export default function Chat({ icon }: { icon: string }) {
   const renderOutgoingAttachments = (turn: ChatTurn) => {
     const names = turn.attachmentNames ?? (turn.attachmentName ? [turn.attachmentName] : []);
     if (!names.length) return null;
-    const batch = recentImages.current.get(turn.id);
-    const gallery = names.length > 1 && batch?.every((item) => !!item.preview);
+    const batch = outgoingImages.current.get(turn.id);
+    const gallery = names.length > 1 && batch?.every(Boolean);
     return (
       <div className={gallery ? "chat-attachment-gallery" : "chat-attachment-stack"}>
         {names.map((name, index) => {
-          const url = batch?.[index]?.preview;
+          const url = batch?.[index];
           return url ? <ImagePreview key={index} url={url} name={name} /> : (
             <View key={index} className="chat-message__attachment">
               <Paperclip size={15} />
