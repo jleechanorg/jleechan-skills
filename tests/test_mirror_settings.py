@@ -60,7 +60,10 @@ def test_linux_run_lease():
     docs = [json.loads(p.read_text()) for p in (Path.home() / ".config/disk-magician/config.json", Path.home() / ".config/disk-magician/linux-scratch.json") if p.exists()]
     sc = [d.get("volumes", {}).get("classes", {}).get("scratch", {}) for d in docs]
     pick = lambda key, fallback: next((s[key] for s in sc if s.get(key)), fallback)
-    fuse2fs = pick("fuse2fs_bin", shutil.which("fuse2fs") or str(Path.home() / ".local/libexec/diskm-fuse2fs/usr/bin/fuse2fs"))
+    bundled = Path.home() / ".local/libexec/diskm-fuse2fs"
+    fuse2fs = pick("fuse2fs_bin", shutil.which("fuse2fs") or str(bundled / "usr/bin/fuse2fs"))
+    if not os.path.exists(fuse2fs) and (bundled / "usr/bin/fuse2fs").exists():
+        fuse2fs = str(bundled / "usr/bin/fuse2fs")
     mkfs, blkid = "/usr/sbin/mkfs.ext4", "/usr/sbin/blkid"
     fusermount = shutil.which("fusermount3") or shutil.which("fusermount") or "/usr/bin/fusermount3"
     tmp = Path(tempfile.mkdtemp(prefix="lm-lease-")).resolve()
@@ -80,6 +83,9 @@ def test_linux_run_lease():
         cfg.write_text(json.dumps({"volumes": {"swap_headroom_gb": 40, "alarm_floor_gb": 20, "encryption": "none", "classes": {"scratch": {"name": "diskm-scratch", "quota_gb": 1, "image_path": str(image), "mountpoint": str(mnt), "backend": "fuse"}}}}))
         (state / "volumes/registry.json").write_text(json.dumps({"schema_version": 1, "volumes": {"scratch": {"class": "scratch", "state": "active", "image_path": str(image), "mountpoint": str(mnt), "quota_bytes": 1 << 30, "filesystem_uuid": uuid, "name": "diskm-scratch"}}}))
         lib_path = pick("fuse2fs_library_path", "")
+        if not lib_path:
+            libs = sorted(bundled.glob("lib/*-linux-gnu/libfuse*")) or sorted(bundled.glob("lib/**/libfuse*"))
+            lib_path = str(libs[0].parent) if libs else ""
         log = open(tmp / "fuse.log", "w")
         subprocess.Popen([fuse2fs, "-o", "noatime", str(image), str(mnt)], env={**os.environ, **({"LD_LIBRARY_PATH": lib_path} if lib_path else {})}, stdout=log, stderr=subprocess.STDOUT)
         mounted = bool(wait(lambda: any(str(mnt) in l and str(image) in l and " - fuse.ext4 " in l for l in Path("/proc/self/mountinfo").read_text().splitlines()), "test Scratch mount"))
