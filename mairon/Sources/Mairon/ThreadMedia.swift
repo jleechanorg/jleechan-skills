@@ -92,7 +92,7 @@ struct ThreadMedia: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: attachment.displayFilename).lineLimit(2)
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Color.primary)
                             }
                             Spacer(minLength: 5)
                             Image(systemName: "arrow.up.right.square").accessibilityHidden(true)

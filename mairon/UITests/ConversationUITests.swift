@@ -142,12 +142,16 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["thread-file-fx-md"].label.contains("review.md"))
         XCTAssertTrue(text.label.contains("notes.txt"))
         XCTAssertTrue(app.buttons["thread-file-fx-zip"].label.contains("proof.zip"))
-        XCTAssertFalse(app.buttons["Done"].exists, "A synced file never opens on arrival")
+        let closePreview = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label ==[c] %@ OR label ==[c] %@",
+            "QLOverlayDoneButtonAccessibilityIdentifier", "Close", "Done"
+        )).firstMatch
+        XCTAssertFalse(closePreview.exists, "A synced file never opens on arrival")
         snap("file-01-names-and-actions")
         text.tap()
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 8), "User tap opens the native preview")
+        XCTAssertTrue(closePreview.waitForExistence(timeout: 8), "User tap opens the native preview")
         snap("file-02-native-preview")
-        app.buttons["Done"].tap()
+        closePreview.tap()
         XCTAssertTrue(text.waitForExistence(timeout: 5))
     }
 
