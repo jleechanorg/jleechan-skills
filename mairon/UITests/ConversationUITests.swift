@@ -159,6 +159,36 @@ final class ConversationUITests: XCTestCase {
             "per-keystroke cost grows with history: empty \(empty.median) ms vs seeded \(seeded.median) ms")
     }
 
+    func testComposerPreservesSeparateUnsentDraftsOnLaneSwitch() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let send = app.buttons["lane-send"]
+        let header = app.buttons["lane-recipient-header"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        input.typeText("First lane draft")
+        XCTAssertTrue(send.isEnabled)
+        snap("typing-composer-draft")
+
+        func pick(_ name: String) {
+            header.tap()
+            let lane = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(lane.waitForExistence(timeout: 5))
+            lane.tap()
+        }
+        pick("Mac orchestrator")
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        input.typeText("Second lane draft")
+        XCTAssertTrue(send.isEnabled)
+        pick("Instinct")
+        XCTAssertEqual(input.value as? String, "First lane draft")
+        pick("Mac orchestrator")
+        XCTAssertEqual(input.value as? String, "Second lane draft")
+    }
+
     private func fixtureApp(_ state: String, lanes: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
