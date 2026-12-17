@@ -38,3 +38,31 @@ public enum ChatLinks {
         return output
     }
 }
+
+/// A device-local browser bookmark, never a chat destination or relay credential.
+public struct WebChatShortcut: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+    private let address: String
+
+    public init?(name: String, address: String) {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label.count <= 60, Self.browserURL(address) != nil else { return nil }
+        id = UUID()
+        self.name = label
+        self.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Revalidate on read too: Codable can otherwise bypass the validating initializer.
+    public var url: URL? { Self.browserURL(address) }
+
+    private static func browserURL(_ raw: String) -> URL? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.count <= 2048, !value.contains("\\"),
+              value.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              let parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        return parts.url
+    }
+}
