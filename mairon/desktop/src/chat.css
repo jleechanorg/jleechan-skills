@@ -326,6 +326,21 @@
   gap: 11px;
   justify-content: flex-end;
 }
+.chat-message__meta--thread {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.chat-message__stamp {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-track {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
 .chat-state {
   align-items: center;
   display: inline-flex;

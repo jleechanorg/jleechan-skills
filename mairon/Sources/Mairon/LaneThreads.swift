@@ -1859,7 +1859,7 @@ private enum UIFixtureThread {
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
         ThreadItem(guid: "fx-between", ts: base + 10_500, text: "Between note typed in Messages"),
         ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
-                   turn: ThreadTurnRef(state: "replied", answers: turn)),
+                   turn: ThreadTurnRef(state: "replied", answers: turn), track: "bd-abc1"),
         ThreadItem(guid: "fx-external", ts: base + 12_000, text: "Typed directly in Messages",
                    replyTo: ThreadQuote(guid: "fx-mairon", excerpt: "Question sent by Mairon"),
                    reactions: [ThreadReaction(type: "like", fromMe: true, ts: base + 12_500),

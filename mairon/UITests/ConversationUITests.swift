@@ -711,6 +711,16 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["reply-incoming"].firstMatch.exists)
     }
 
+    func testReplyShowsTrackedCaption() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let caption = app.descendants(matching: .any)["thread-track-fx-answer"].firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 10))
+        XCTAssertEqual(caption.label, "Tracked bd-abc1")
+        let captions = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Tracked "))
+        XCTAssertEqual(captions.count, 1, "only the tracked Instinct answer has a caption")
+    }
+
     func testHistoricalMessagesStayFlatInTransportOrder() {
         let app = fixtureApp("populated", lanes: true, thread: true)
         openTab(app, "Chat")

@@ -2,7 +2,7 @@ import { Paperclip, Reply, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
-import { reactionChips } from "./chatState";
+import { reactionChips, trackLabel } from "./chatState";
 import type { ThreadAttachment, ThreadItem } from "./chatState";
 
 function formatStamp(timestamp: number): string {
@@ -187,9 +187,14 @@ export function ThreadMessages({
                 ))}
               </div>
             )}
-            <div className="chat-message__meta">
-              <span>{formatStamp(item.ts)}</span>
+            <div className="chat-message__meta chat-message__meta--thread">
+              <span className="chat-message__stamp">{formatStamp(item.ts)}</span>
               {item.edited && !item.retracted && <span>Edited</span>}
+              {trackLabel(item) && (
+                <span className="chat-track" data-testid="thread-track">
+                  {trackLabel(item)}
+                </span>
+              )}
               {item.turn?.id && !item.turn.answers && (
                 <span className={"chat-state chat-state--" + (answered.has(item.turn.id) ? "replied" : item.turn.state)}>
                   {TURN_LABEL[answered.has(item.turn.id) ? "replied" : item.turn.state]}
