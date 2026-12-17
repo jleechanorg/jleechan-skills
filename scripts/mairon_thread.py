@@ -507,7 +507,7 @@ class ThreadReader:
             output[guid] = text[:EXCERPT] if text else None
         return output
 
-    def page(self, ledger, after=None, before=None, limit=100):
+    def page(self, ledger, after=None, before=None, limit=100, *, proof=None):
         with closing(self.connect()) as db:
             chat, chat_guid = self.chat(db)
             top = self.top(db, chat)
@@ -631,20 +631,23 @@ class ThreadReader:
                     ).fetchone()
                     is not None
                 )
-            return (
-                {
-                    "items": items,
-                    "next_after": None if older is not None else encode_cursor(processed, digest),
-                    "prev_before": encode_cursor(earliest, digest) if has_earlier else None,
-                    "has_earlier": has_earlier,
-                    "has_more": has_more,
-                    "stale": stale,
-                    "reset": reset,
-                    "epoch": self.epoch(chat, chat_guid),
-                    "server_time": int(time.time() * 1000),
-                },
-                updates,
-            )
+            epoch = self.epoch(chat, chat_guid)
+            response = {
+                "items": items,
+                "next_after": None if older is not None else encode_cursor(processed, digest),
+                "prev_before": encode_cursor(earliest, digest) if has_earlier else None,
+                "has_earlier": has_earlier,
+                "has_more": has_more,
+                "stale": stale,
+                "reset": reset,
+                "epoch": epoch,
+                "server_time": int(time.time() * 1000),
+            }
+            if proof is not None:
+                proof_page = proof.render(self.peer, epoch, normal, ledger)
+                if proof_page is not None:
+                    response["transcript_proof"] = proof_page
+            return response, updates
 
     def attachment(self, guid, token):
         """Resolve one attachment strictly inside the configured chat."""
