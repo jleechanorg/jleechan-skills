@@ -149,7 +149,13 @@ def attachment_limit(ping_response: object, *, https: bool) -> int:
     if not https or "max_attachments" not in ping_response:
         return LEGACY_MULTI_ATTACHMENT_LIMIT
     limit = ping_response["max_attachments"]
-    return limit if type(limit) is int and 1 <= limit <= MAX_ATTACHMENTS else 1
+    if type(limit) is not int or not 1 <= limit <= MAX_ATTACHMENTS:
+        return 1
+    if limit > LEGACY_MULTI_ATTACHMENT_LIMIT and ping_response.get("attachment_kinds") != ["image"]:
+        # Discovery and dispatch both use this limit. Missing, null, or broader kinds are not
+        # evidence for the expanded image-only tier; preserve the legacy multi-upload cap.
+        return LEGACY_MULTI_ATTACHMENT_LIMIT
+    return limit
 
 
 def supports_attachment_kinds(ping_response: object, uploads: list[Upload]) -> bool:

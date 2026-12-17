@@ -92,6 +92,7 @@ class FakeHTTPS:
         self.supports_attachments = False
         self.supports_multiple_attachments = False
         self.attachment_kinds = None
+        self.omit_attachment_kinds = False
         self.max_attachments = None
         self.threaded_replies = False
         self.busy = False
@@ -114,7 +115,7 @@ class FakeHTTPS:
                 "lane": body["lane"],
                 "attachments": self.supports_attachments,
                 "multiple_attachments": self.supports_multiple_attachments,
-                "attachment_kinds": self.attachment_kinds,
+                **({"attachment_kinds": self.attachment_kinds} if not self.omit_attachment_kinds else {}),
                 **({"max_attachments": self.max_attachments} if self.max_attachments is not None else {}),
                 "threaded_replies": self.threaded_replies,
                 **({"busy": True} if self.busy else {}),
@@ -717,6 +718,40 @@ class BridgeTests(unittest.TestCase):
             code, _ = self.post_at(url, {**request, "lane": key, "id": UPLOAD_IDS[1], "attachments": uploads})
             self.assertEqual(code, 400)
         self.assertEqual(len(remote.calls), 3)
+        self.assertFalse(self.runner.sent)
+
+    def test_expanded_https_count_requires_explicit_image_only_kinds(self):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "vision": {"kind": "https", "name": "Vision", "endpoint": "https://vision.example",
+                       "credential": "remote.key"}
+        }))
+        remote = FakeHTTPS()
+        remote.supports_attachments = remote.supports_multiple_attachments = True
+        remote.max_attachments = 20
+        url = self.start_additional(lambda *_: remote)
+        uploads = [{"name": f"f-{i:02d}.png", "kind": "image", "data": "eA=="} for i in range(11)]
+        request = {"op": "send", "lane": "vision", "id": UPLOAD_IDS[0], "text": "Compare frames",
+                   "attachments": uploads}
+        for omitted, kinds in ((True, None), (False, None), (False, ["image", "file"])):
+            with self.subTest(omitted=omitted, kinds=kinds):
+                remote.omit_attachment_kinds, remote.attachment_kinds = omitted, kinds
+                status, discovered = self.post_at(url, {"op": "lanes"})
+                self.assertEqual(status, 200)
+                vision = next(lane for lane in discovered["lanes"] if lane["id"] == "vision")
+                self.assertEqual(vision["max_attachments"], 10)
+                remote.calls.clear()
+                code, result = self.post_at(url, request)
+                self.assertEqual(code, 422)
+                self.assertTrue(result["not_sent"])
+                self.assertEqual([c["op"] for c in remote.calls], ["ping"])
+                self.assertFalse((state / "chat-ledger.json").exists())
+        # The legacy ten still work on a peer that advertises the count without kinds.
+        remote.omit_attachment_kinds, remote.attachment_kinds = True, None
+        remote.calls.clear()
+        self.assertEqual(self.post_at(url, {**request, "attachments": uploads[:10]})[0], 200)
+        self.assertEqual([c["op"] for c in remote.calls], ["ping", "send"])
         self.assertFalse(self.runner.sent)
 
     def test_mixed_upload_rejected_before_dispatch_without_explicit_capabilities(self):
