@@ -18,3 +18,9 @@ No new-messages pill, blank-transcript fix, live Saved-feed projection or App St
 ## Proof and risk
 
 Run Swift package checks, exact native fixture proof and contract CI. Compare matching device/runtime and synthesized data; preserve historical SHA provenance when a screenshot predates the current merge. Report unsupported OS versions, live device, and unrelated scoped PRs as unverified. Main is merged into the published draft without rewriting history; verify current target and downstream custody before merging.
+
+## Held older-page review amendments
+
+- An older-page result is authorized only for the initiating thread scope, validated pairing, in-memory store generation, epoch and unchanged earlier cursor. A late result cannot clear a newer transcript or advance its cursor; background forward refresh still owns epoch restart. No stale-result failure banner is published after scope has changed.
+- Tapping a quote supersedes an outstanding earlier-page gesture. Its delayed response does not prepend or consume the cursor, and a subsequent explicit Load Earlier can retry. An own-send during a held request keeps the bottom after that prepend; if the reader acts again, no queued scroll restore overrides that newer action.
+- Same simulator exact five cases: epoch restart then held response; ordinary prepend with overlapping row once; own send then held prepend; quote location unchanged and explicit retry applies; reader drag wins. Earlier historical tests and the two new review gates remain separate. No live pairing, device, or install claim.

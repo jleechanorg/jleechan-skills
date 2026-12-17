@@ -364,7 +364,8 @@ final class ConversationUITests: XCTestCase {
 
     // MARK: scroll position while reading older history (synthetic fixture, no relay, no device)
 
-    private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false) -> (XCUIApplication, String) {
+    private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false,
+                                  restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false) -> (XCUIApplication, String) {
         let dir = "/tmp/mairon-scroll-fixture-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let app = XCUIApplication()
@@ -373,6 +374,8 @@ final class ConversationUITests: XCTestCase {
         app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "scroll-away"
         app.launchEnvironment["MAIRON_UI_FIXTURE_RELEASE_DIR"] = dir
         if holdBefore { app.launchEnvironment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] = "1" }
+        if restartWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] = "1" }
+        if quoteWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] = "1" }
         if promoteLocal { app.launchEnvironment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] = "1" }
         if tallOldest { app.launchEnvironment["MAIRON_UI_FIXTURE_TALL_OLDEST"] = "1" }
         if ownSendFixture {
@@ -507,6 +510,66 @@ final class ConversationUITests: XCTestCase {
         sleep(1)
         XCTAssertTrue(sent.isHittable, "a stale restore pulled the reader away from their own send")
         snap("held-send-final")
+    }
+
+    func testHeldEarlierPageCannotClearNewerEpoch() {
+        let (app, dir) = scrollFixtureApp(holdBefore: true, restartWhileHeld: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !earlier.isHittable && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.isHittable)
+        earlier.tap()
+        waitForMarker(dir, "started-before")
+        FileManager.default.createFile(atPath: dir + "/release-1", contents: Data())
+        waitForMarker(dir, "applied-last-m220")
+        let fresh = syntheticRow(app, "m220")
+        XCTAssertTrue(fresh.waitForExistence(timeout: 10), "new epoch must land before releasing stale page")
+        FileManager.default.createFile(atPath: dir + "/release-before", contents: Data())
+        let deadline = Date().addingTimeInterval(6)
+        while !FileManager.default.fileExists(atPath: dir + "/earlier-finished-m220") &&
+              !FileManager.default.fileExists(atPath: dir + "/earlier-finished-empty") && Date() < deadline {
+            usleep(100_000)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir + "/earlier-finished-m220"),
+                      "late older-page handler must leave the new epoch's store intact")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m91"))
+        XCTAssertTrue(fresh.exists)
+        snap("held-earlier-new-epoch-preserved")
+    }
+
+    func testQuoteJumpWinsWhileEarlierPageIsHeld() {
+        let (app, dir) = scrollFixtureApp(holdBefore: true, quoteWhileHeld: true)
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !earlier.isHittable && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.isHittable)
+        let quote = app.buttons["thread-quote-m104"]
+        XCTAssertTrue(quote.isHittable, "quote must be visible before capturing the older-page anchor")
+        earlier.tap()
+        quote.tap()
+        let target = syntheticRow(app, "m115")
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        let afterQuote = settledMinY(target)
+        XCTAssertTrue(target.isHittable, "the quote jump must actually settle at the target")
+        FileManager.default.createFile(atPath: dir + "/release-before", contents: Data())
+        waitForMarker(dir, "earlier-finished-m120")
+        guard target.waitForExistence(timeout: 3), target.isHittable else {
+            XCTFail("older prepend undid quote navigation")
+            return
+        }
+        let afterPrepend = settledMinY(target)
+        XCTAssertEqual(afterQuote, afterPrepend, accuracy: 44, "late page moved away from the explicit quote jump")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m91"), "the superseded request must not advance paging")
+        snap("held-earlier-quote-navigation-preserved")
+        var returns = 0
+        while !earlier.isHittable && returns < 30 { app.swipeDown(); returns += 1 }
+        XCTAssertTrue(earlier.isHittable, "manual paging must still be available from the same cursor")
+        earlier.tap()
+        waitForMarker(dir, "applied-first-m91")
     }
 
     /// A relay row with the same durable turn ID replaces the local fallback while the reader is parked above the bottom.

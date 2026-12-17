@@ -203,6 +203,7 @@ struct LaneThreads: View {
     @State private var origin = ""
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
+    @State private var threadStoreGeneration: UInt64 = 0
     @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
@@ -210,6 +211,8 @@ struct LaneThreads: View {
     @State private var readerAnchor = ReaderAnchor()
     @State private var ownSendTick = 0
     @State private var restoreTick = 0
+    @State private var earlierNavigationTick = 0
+    @State private var earlierIntentGeneration: UInt64 = 0
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
@@ -606,7 +609,11 @@ struct LaneThreads: View {
             .onChange(of: draft) { _, _ in runEditorFixtureIfReady() }
             #endif
             .task(id: threadSyncKey) { await syncThread() }
-            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
+            .onChange(of: observedPairingNonce) { _, _ in
+                threadStoreGeneration &+= 1
+                readerAnchor.invalidate()
+                replyLinkSession.bind(client?.currentReplyPairing)
+            }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 recheckPendingMessages()
@@ -780,7 +787,14 @@ struct LaneThreads: View {
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
                 quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
                 showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
+                onQuote: { guid in
+                    // Explicit quote navigation supersedes the outstanding older-page gesture.
+                    // Do not prepend under the new location or advance the older cursor: the reader
+                    // can retry from the same point if they return to Load Earlier.
+                    earlierIntentGeneration &+= 1
+                    readerAnchor.invalidate()
+                    withAnimation { proxy.scrollTo(guid, anchor: .center) }
+                }
             )
             .environment(\.openURL, linkOpener)
             .background(GeometryReader { geometry in
@@ -827,6 +841,7 @@ struct LaneThreads: View {
     private func restoreThread() {
         guard threadLoadedOrigin != origin else { return }
         threadLoadedOrigin = origin
+        threadStoreGeneration &+= 1
         threadStore = UserDefaults.standard.data(forKey: threadKey)
             .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
     }
@@ -842,7 +857,11 @@ struct LaneThreads: View {
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
-        next.apply(page, kind: kind)
+        let result = next.apply(page, kind: kind)
+        if result == .restarted || next.epoch != threadStore.epoch || (kind == .after && page.reset) {
+            threadStoreGeneration &+= 1
+            readerAnchor.invalidate()
+        }
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
@@ -936,6 +955,8 @@ struct LaneThreads: View {
                     replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                     var next = threadStore
                     next.invalidateCursors()
+                    threadStoreGeneration &+= 1
+                    readerAnchor.invalidate()
                     threadStore = next
                     UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                     backoff.failed()
@@ -971,29 +992,55 @@ struct LaneThreads: View {
         guard !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
         threadLoadingEarlier = true
         threadNotice = nil
-        let expectedOrigin = origin
-        let expectedLane = selectedLaneID
+        let scope = threadSyncKey
+        let pairing = client?.currentReplyPairing
+        let generation = threadStoreGeneration
+        let earlierIntent = earlierIntentGeneration
+        let epoch = threadStore.epoch
+        func isCurrent() -> Bool {
+            !Task.isCancelled && threadSyncKey == scope && client?.currentReplyPairing == pairing
+                && threadStoreGeneration == generation && threadStore.epoch == epoch
+                && earlierIntentGeneration == earlierIntent
+                && threadStore.earlierRequest() == request
+        }
         readerAnchor.remember()
         let token = readerAnchor.generation
         let anchorGuid = readerAnchor.pendingGuid
         Task {
-            defer { threadLoadingEarlier = false }
+            defer {
+                threadLoadingEarlier = false
+                #if MAIRON_UI_TEST_FIXTURES
+                if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
+                    let tail = threadStore.items.last?.guid ?? "empty"
+                    FileManager.default.createFile(atPath: dir + "/earlier-finished-\(tail)", contents: Data())
+                }
+                #endif
+            }
             do {
                 let page = try await fetch(request)
-                // Page acceptance is unchanged: the page is applied whenever the origin still matches.
-                guard origin == expectedOrigin else { readerAnchor.invalidate(); return }
+                // An older page is not authority to reset a newer or different transcript.
+                guard isCurrent(), let epoch, page.epoch == epoch, !page.reset else {
+                    if readerAnchor.generation == token { readerAnchor.invalidate() }
+                    return
+                }
                 // Live pre/post state around this one application: the old head must survive the same store
                 // and a different row must now be first. A restarted store or an unrelated head change fails this.
                 let headNow = threadStore.items.first?.guid
                 applyThread(page, kind: .before)
-                if selectedLaneID == expectedLane, readerAnchor.generation == token,
-                   let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow,
-                   threadStore.contains(guid: anchorGuid ?? "") {
+                guard let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow else {
+                    readerAnchor.invalidate()
+                    return
+                }
+                if readerAnchor.generation == token, threadStore.contains(guid: anchorGuid ?? "") {
                     restoreTick += 1
+                } else if readerAnchor.navigation != nil {
+                    // A prepend can itself shift the lazy stack. Honor a deliberate location selected
+                    // while this page was held, not the reading position captured before that action.
+                    earlierNavigationTick += 1
                 } else { readerAnchor.invalidate() }
             } catch {
-                readerAnchor.invalidate()
-                guard origin == expectedOrigin else { return }
+                if readerAnchor.generation == token { readerAnchor.invalidate() }
+                guard isCurrent() else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
         }
@@ -1088,8 +1135,21 @@ struct LaneThreads: View {
             .onChange(of: origin) { _, _ in readerAnchor.invalidate() }
             .onDisappear { readerAnchor.invalidate() }
             .onChange(of: ownSendTick) { _, _ in
-                readerAnchor.invalidate()
+                readerAnchor.recordNavigation(.bottom, whileLoadingEarlier: threadLoadingEarlier)
                 scrollToTranscriptBottom(proxy)
+            }
+            .onChange(of: earlierNavigationTick) { _, _ in
+                guard let navigation = readerAnchor.takeNavigation() else { return }
+                let token = readerAnchor.generation
+                DispatchQueue.main.async {
+                    guard readerAnchor.generation == token else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        switch navigation {
+                        case .bottom: proxy.scrollTo("lane-bottom", anchor: .bottom)
+                        }
+                    }
+                }
             }
             // Restore the reading position only for one exact successful older-page prepend that the reader
             // has not interacted with since it was requested.
@@ -1487,6 +1547,7 @@ struct LaneThreads: View {
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
+            threadStoreGeneration &+= 1
             threadStore = ThreadStore()
             threadLoadedOrigin = ""
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
@@ -2133,6 +2194,9 @@ private actor UIFixtureScrollThread {
     private let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] ?? ""
     private let base = 1_700_100_000_000
     private let epoch = "scroll-fixture"
+    private let restart = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] == "1"
+    private let quote = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] == "1"
+    private var fixtureEpoch = "scroll-fixture"
     private let holdBefore = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] == "1"
     private let tallOldest = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TALL_OLDEST"] == "1"
     private let promoteLocal = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] == "1"
@@ -2142,15 +2206,22 @@ private actor UIFixtureScrollThread {
             ? " " + Array(repeating: "tall synthetic filler line for the oldest row.", count: 60).joined(separator: " ")
             : ""
         return ThreadItem(guid: "m\(n)", ts: base + n * 1000, fromMe: n % 2 == 0,
-                          text: "Synthetic row m\(n)" + filler)
+                          text: "Synthetic row m\(n)" + filler,
+                          replyTo: quote && n == 104 ? ThreadQuote(guid: "m115", excerpt: "Jump to fixture row 115") : nil)
     }
 
     func serve(_ request: ThreadRequest) async throws -> ThreadPage {
         switch request.kind {
         case .newest, .anchor:
+            if restart, fixtureEpoch != epoch {
+                return ThreadPage(items: [row(220)], nextAfter: "v3:40:0000000000000000", epoch: fixtureEpoch)
+            }
             return ThreadPage(items: (101...120).map(row), nextAfter: "v3:20:0000000000000000",
                               prevBefore: "v3:10:0000000000000000", hasEarlier: true, epoch: epoch)
         case .before:
+            if restart && !dir.isEmpty {
+                FileManager.default.createFile(atPath: dir + "/started-before", contents: Data())
+            }
             // Overlaps the existing oldest row m101 with identical content on purpose.
             while holdBefore && !dir.isEmpty && !FileManager.default.fileExists(atPath: dir + "/release-before") {
                 try await Task.sleep(for: .milliseconds(100))
@@ -2159,6 +2230,18 @@ private actor UIFixtureScrollThread {
         case .after:
             forwardRequests += 1
             let n = forwardRequests
+            if restart && !dir.isEmpty {
+                if n == 1 {
+                    while !FileManager.default.fileExists(atPath: dir + "/release-1") {
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    fixtureEpoch = "scroll-fixture-restarted"
+                    return ThreadPage(items: [], epoch: fixtureEpoch)
+                }
+                // Do not repair a bad clear in the UI before the held-page assertion.
+                try await Task.sleep(for: .seconds(30))
+                return ThreadPage(items: [], epoch: fixtureEpoch)
+            }
             guard n <= 2, !dir.isEmpty else {
                 try await Task.sleep(for: .seconds(2))
                 return ThreadPage(items: [], nextAfter: "v3:\(20 + 2):0000000000000000", epoch: epoch)
@@ -2194,6 +2277,7 @@ private extension View {
 
 /// Viewport bookkeeping for the Messages transcript. Not observed state: reading it never re-renders.
 private final class ReaderAnchor {
+    enum Navigation { case bottom }
     struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let generation: Int }
     var frames: [String: CGRect] = [:]
     var viewportHeight: CGFloat = 0
@@ -2201,19 +2285,25 @@ private final class ReaderAnchor {
     /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
     private(set) var generation = 0
     private var pending: Pending?
+    private(set) var navigation: Navigation?
     var pendingGuid: String? { pending?.guid }
 
     /// Anchor on the topmost row that is fully inside the viewport and shorter than it, so the restore never
     /// has to place a clipped or taller-than-viewport row. If no row qualifies, there is no anchor and the
     /// transcript is left alone.
     func remember() {
-        generation += 1
+        invalidate()
         let usable = frames.filter { $0.value.minY >= 0 && $0.value.maxY <= viewportHeight && $0.value.height < viewportHeight }
         guard let top = usable.min(by: { $0.value.minY < $1.value.minY }) else { pending = nil; return }
         pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, generation: generation)
     }
 
-    func invalidate() { generation += 1; pending = nil }
+    func invalidate() { generation += 1; pending = nil; navigation = nil }
+    func recordNavigation(_ action: Navigation, whileLoadingEarlier: Bool) {
+        invalidate()
+        if whileLoadingEarlier { navigation = action }
+    }
+    func takeNavigation() -> Navigation? { defer { navigation = nil }; return navigation }
     func takePending() -> Pending? { defer { pending = nil }; return pending }
 }
 
