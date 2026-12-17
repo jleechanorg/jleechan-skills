@@ -134,6 +134,23 @@ final class ConversationUITests: XCTestCase {
         return app
     }
 
+    func testSyncedFileAttachmentsShowNamesAndOpenWithTap() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_THREAD": "received-files"])
+        openTab(app, "Chat")
+        let text = app.buttons["thread-file-fx-txt"]
+        XCTAssertTrue(text.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["thread-file-fx-md"].label.contains("review.md"))
+        XCTAssertTrue(text.label.contains("notes.txt"))
+        XCTAssertTrue(app.buttons["thread-file-fx-zip"].label.contains("proof.zip"))
+        XCTAssertFalse(app.buttons["Done"].exists, "A synced file never opens on arrival")
+        snap("file-01-names-and-actions")
+        text.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 8), "User tap opens the native preview")
+        snap("file-02-native-preview")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+    }
+
     private func snap(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let shot = XCTAttachment(screenshot: screenshot)

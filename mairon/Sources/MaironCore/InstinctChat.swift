@@ -89,11 +89,49 @@ public struct ChatMedia: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let kind: String
     public let label: String?
+    public let name: String?
+    public let mime: String?
 
-    public init(id: String, kind: String, label: String? = nil) {
+    public init(id: String, kind: String, label: String? = nil, name: String? = nil, mime: String? = nil) {
         self.id = id
         self.kind = kind
         self.label = label
+        self.name = name
+        self.mime = mime
+    }
+
+    public init(threadAttachment attachment: ThreadItemAttachment) {
+        self.init(id: attachment.id, kind: attachment.kind, name: attachment.name, mime: attachment.mime)
+    }
+
+    public var displayFilename: String {
+        let leaf = (name ?? "").split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? ""
+        let clean = leaf.unicodeScalars.filter {
+            $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
+        }
+        let value = String(String.UnicodeScalarView(clean)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || value == "." || value == ".." ? "Attachment" : String(value.prefix(160))
+    }
+
+    /// A separately-scoped local name for the native viewer, never a path supplied by the sender.
+    public var previewFilename: String {
+        let visible = displayFilename
+        let ext = (visible as NSString).pathExtension.lowercased()
+        let harmlessTypes: [String: Set<String>] = [
+            "txt": ["text/plain"], "md": ["text/plain", "text/markdown", "text/x-markdown"],
+            "csv": ["text/plain", "text/csv"], "json": ["application/json", "text/plain"],
+            "pdf": ["application/pdf"], "zip": ["application/zip", "application/x-zip-compressed"],
+            "docx": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+            "xlsx": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+            "pptx": ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+        ]
+        let mediaType = mime?.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        let generic = mediaType.isEmpty || mediaType == "application/octet-stream"
+        let permitted = harmlessTypes[ext]?.contains(mediaType) == true || (generic && harmlessTypes[ext] != nil)
+        let stem = (visible as NSString).deletingPathExtension.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let bounded = String(stem.prefix(96))
+        let safeStem = bounded.isEmpty || bounded.utf8.count > 200 ? "Attachment" : bounded
+        return "\(safeStem).\(permitted ? ext : "bin")"
     }
 }
 

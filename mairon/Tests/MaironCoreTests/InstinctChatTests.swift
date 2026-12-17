@@ -522,3 +522,32 @@ extension InstinctChatTests {
         XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: false), .unchanged)
     }
 }
+
+
+final class ReceivedAttachmentNameTests: XCTestCase {
+    func testDecodesWireMetadataAndPreservesUsefulFilename() throws {
+        let wire = Data(#"{"id":"fake-token","kind":"file","name":"review.md","mime":"text/markdown; charset=utf-8","size":9}"#.utf8)
+        let item = try JSONDecoder().decode(ThreadItemAttachment.self, from: wire)
+        let media = ChatMedia(threadAttachment: item)
+        XCTAssertEqual(media.id, "fake-token")
+        XCTAssertEqual(media.displayFilename, "review.md")
+        XCTAssertEqual(media.previewFilename, "review.md")
+        XCTAssertEqual(ChatMedia(id: "two", kind: "file", name: "proof.zip", mime: "application/zip").previewFilename, "proof.zip")
+    }
+
+    func testLocalFilenameIsOnlyOneComponentAndUnexpectedFormatsStayInert() {
+        let file = ChatMedia(id: "1", kind: "file", name: "some/other\\review\u{202E}.command", mime: "text/plain")
+        XCTAssertEqual(file.displayFilename, "review.command")
+        XCTAssertEqual(file.previewFilename, "review.bin")
+        XCTAssertEqual(ChatMedia(id: "2", kind: "file", name: "report.pdf", mime: "text/html").previewFilename, "report.bin")
+        XCTAssertEqual(ChatMedia(id: "3", kind: "file", name: "../..").previewFilename, "Attachment.bin")
+        XCTAssertEqual(ChatMedia(id: "4", kind: "file", name: "report.txt", mime: "application/octet-stream").previewFilename, "report.txt")
+    }
+
+    func testStoredTurnWithoutOptionalMetadataStillDecodes() throws {
+        let old = Data(#"{"id":"old-media","kind":"file"}"#.utf8)
+        let media = try JSONDecoder().decode(ChatMedia.self, from: old)
+        XCTAssertEqual(media.displayFilename, "Attachment")
+        XCTAssertEqual(media.previewFilename, "Attachment.bin")
+    }
+}

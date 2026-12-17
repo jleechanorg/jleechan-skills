@@ -1,6 +1,7 @@
 import AVKit
 import Foundation
 import MaironCore
+import QuickLook
 import SwiftUI
 
 #if os(iOS)
@@ -21,6 +22,7 @@ struct ThreadMedia: View {
     @State private var states: [String: LoadState] = [:]
     @State private var players: [String: AVPlayer] = [:]
     @State private var retryTasks: [String: Task<Void, Never>] = [:]
+    @State private var previewURL: URL?
 
     private var requestIdentity: String {
         "\(lane):\(itemGUID ?? turnID?.uuidString ?? ""):" + attachments.map(\.id).joined(separator: ",")
@@ -53,15 +55,23 @@ struct ThreadMedia: View {
             }
         }
         .task(id: requestIdentity) { await loadAttachments() }
+        .quickLookPreview($previewURL)
         .onDisappear { removeTemporaryMedia() }
     }
 
     @ViewBuilder
     private func attachmentTile(_ attachment: ChatMedia) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(attachment.label?.capitalized ?? attachment.kind.capitalized)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            if attachment.kind != "file" {
+                Text(attachment.label?.capitalized ?? attachment.kind.capitalized)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            } else if case .file = states[attachment.id] {
+                EmptyView()
+            } else {
+                Label { Text(verbatim: attachment.displayFilename) } icon: { Image(systemName: "doc") }
+                    .font(.caption.weight(.semibold))
+            }
             switch states[attachment.id] {
             case .loading, nil:
                 ProgressView()
@@ -75,8 +85,25 @@ struct ThreadMedia: View {
                         .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, minHeight: 100)
-            case .file(let size, let preview):
-                Label(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file), systemImage: "doc")
+            case .file(let url, let size, let preview):
+                Button { previewURL = url } label: {
+                    Label {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: attachment.displayFilename).lineLimit(2)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 5)
+                            Image(systemName: "arrow.up.right.square").accessibilityHidden(true)
+                        }
+                    } icon: { Image(systemName: "doc") }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Opens a preview of this attachment")
+                .accessibilityIdentifier("thread-file-\(attachment.id)")
                 if let preview {
                     Text(verbatim: preview).font(.callout.monospaced()).lineLimit(8).textSelection(.enabled)
                 }
@@ -110,13 +137,29 @@ struct ThreadMedia: View {
         }
     }
 
+    // The UI test fixture is compiled out of distributable builds.
+    private var fixtureBytes: [String: Data]? {
+        #if MAIRON_UI_TEST_FIXTURES
+        guard itemGUID == "fx-received-files",
+              ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] == "received-files" else { return nil }
+        return [
+            "fx-md": Data("Synthetic Markdown attachment".utf8),
+            "fx-txt": Data("Synthetic text attachment".utf8),
+            "fx-zip": Data(base64Encoded: "UEsDBBQAAAAAAPBukV3gcjvkGAAAABgAAAALAAAAZml4dHVyZS50eHRTeW50aGV0aWMgYXJjaGl2ZSBzYW1wbGVQSwECFAMUAAAAAADwbpFd4HI75BgAAAAYAAAACwAAAAAAAAAAAAAAgAEAAAAAZml4dHVyZS50eHRQSwUGAAAAAAEAAQA5AAAAQQAAAAAA") ?? Data(),
+        ]
+        #else
+        return nil
+        #endif
+    }
+
     @MainActor
     private func loadAttachments() async {
         removeTemporaryMedia()
         guard !attachments.isEmpty else { return }
         states = [:]
         for attachment in attachments { states[attachment.id] = .loading }
-        guard let client = InstinctChatClient.paired() else {
+        let client = fixtureBytes == nil ? InstinctChatClient.paired() : nil
+        guard client != nil || fixtureBytes != nil else {
             markFailed(attachments)
             return
         }
@@ -131,7 +174,8 @@ struct ThreadMedia: View {
     private func retry(_ attachment: ChatMedia) {
         removeTemporaryMedia(for: attachment.id)
         states[attachment.id] = .loading
-        guard let client = InstinctChatClient.paired() else {
+        let client = fixtureBytes == nil ? InstinctChatClient.paired() : nil
+        guard client != nil || fixtureBytes != nil else {
             states[attachment.id] = .failed
             return
         }
@@ -144,19 +188,22 @@ struct ThreadMedia: View {
     }
 
     @MainActor
-    private func load(_ attachment: ChatMedia, client: InstinctChatClient, expectedIdentity: String) async {
+    private func load(_ attachment: ChatMedia, client: InstinctChatClient?, expectedIdentity: String) async {
         var temporaryDirectory: URL?
         do {
             guard ["image", "video", "file"].contains(attachment.kind) else {
                 throw MediaError.unsupportedType
             }
             let data: Data
-            if let itemGUID {
+            if let fixtureBytes {
+                guard let fixture = fixtureBytes[attachment.id] else { throw MediaError.empty }
+                data = fixture
+            } else if let client, let itemGUID {
                 data = try await client.threadMedia(
                     guid: itemGUID,
                     attachment: ThreadItemAttachment(id: attachment.id, kind: attachment.kind)
                 )
-            } else if let turnID {
+            } else if let client, let turnID {
                 data = try await client.media(lane: lane, id: turnID, attachment: attachment)
             } else {
                 throw MediaError.unsupportedType
@@ -164,12 +211,6 @@ struct ThreadMedia: View {
             guard !Task.isCancelled, expectedIdentity == requestIdentity else { return }
             guard !data.isEmpty else { throw MediaError.empty }
 
-            if attachment.kind == "file" {
-                // Display bounded, inert text. Never open a received file automatically.
-                let preview = String(data: data.prefix(4096), encoding: .utf8)
-                states[attachment.id] = .file(data.count, preview?.contains("\0") == false ? preview : nil)
-                return
-            }
             let directory = FileManager.default.temporaryDirectory
                 .appending(path: "mairon-thread-\(UUID().uuidString)", directoryHint: .isDirectory)
             temporaryDirectory = directory
@@ -178,10 +219,22 @@ struct ThreadMedia: View {
                 withIntermediateDirectories: false,
                 attributes: [.posixPermissions: 0o700]
             )
-            let url = directory.appending(path: attachment.kind == "video" ? "attachment.mp4" : "attachment.img")
+            let leaf = switch attachment.kind {
+            case "video": "attachment.mp4"
+            case "file": attachment.previewFilename
+            default: "attachment.img"
+            }
+            let url = directory.appending(component: leaf)
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
 
+            if attachment.kind == "file" {
+                // Private bytes are staged, never opened until the user taps.
+                let preview = String(data: data.prefix(4096), encoding: .utf8)
+                states[attachment.id] = .file(url, data.count, preview?.contains("\0") == false ? preview : nil)
+                temporaryDirectory = nil
+                return
+            }
             if attachment.kind == "image" {
                 guard image(at: url) != nil else {
                     try? FileManager.default.removeItem(at: directory)
@@ -234,8 +287,11 @@ struct ThreadMedia: View {
             retryTasks[id] = nil
             players[id]?.pause()
             players[id] = nil
-            if case .loaded(let url) = states[id] {
+            switch states[id] {
+            case .loaded(let url), .file(let url, _, _):
+                if previewURL == url { previewURL = nil }
                 try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            default: break
             }
             states[id] = nil
         }
@@ -257,7 +313,7 @@ struct ThreadMedia: View {
 private enum LoadState {
     case loading
     case loaded(URL)
-    case file(Int, String?)
+    case file(URL, Int, String?)
     case failed
 }
 
