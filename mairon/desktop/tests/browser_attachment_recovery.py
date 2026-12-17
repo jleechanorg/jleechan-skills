@@ -14,8 +14,10 @@ reopened message must show its text and file placeholder with no request made.
 On the unchanged base this is expected to finish with exit 2 at the first recovery
 observation, because the message offers no recovery controls. With the product fix every
 observation should match: two safe no-send paths (an empty replacement file is refused,
-Remove drops a stranded message), a reattach that sends nothing while offline, Retry
-disabled until the destination is back, then exactly one explicit, intercepted mock send
+Remove drops a stranded message), Restore to composer refusing to overwrite a newer draft
+and then restoring the text with focus, a reattach that sends nothing while offline, Retry
+disabled until the destination is back, a confirmation whose safe choice has focus and
+sends nothing, then exactly one intercepted mock send from a doubled confirm press,
 carrying the replacement bytes to the original lane and revision.
 
 Every request stays on a loopback base. Reads are stubbed; every other /v1 call is
@@ -90,7 +92,9 @@ PROBE = """([text]) => {
     state: state ? state.textContent : null,
     recovery: !!panel,
     status: clean(panel?.querySelector('.chat-recovery__status')?.textContent),
-    notice: clean(panel?.querySelector('[role=status]')?.textContent) || null,
+    notice: clean(panel?.querySelector('.chat-recovery__notice')?.textContent) || null,
+    focused: document.activeElement && panel?.contains(document.activeElement)
+      ? document.activeElement.textContent.trim() : null,
     buttons: panel ? [...panel.querySelectorAll('button')]
       .map((node) => node.textContent.trim() + (node.disabled ? ' (disabled)' : '')) : [],
   };
@@ -300,8 +304,20 @@ async def exercise(base):
                           status="Files reattached. Nothing is sent until you retry.",
                           buttons=["Reattach", "Retry", "Restore to composer", "Remove"], writes=0)
 
-            # 8. Explicit retry: exactly one intercepted mock send with the replacement bytes.
+            # 8. Retry asks first, bound to Mac: keeping it here sends nothing.
             await retry.get_by_role("button", name="Retry", exact=True).click()
+            await observe(page, "retry asks for confirmation, focus on the safe choice", RETRY_TEXT,
+                          state="Queued", recovery=True,
+                          status="Send this message and its file to Mac now?",
+                          buttons=["Send to Mac", "Keep it here"], focused="Keep it here", writes=0)
+            await page.keyboard.press("Enter")
+            await observe(page, "keeping it here sends nothing", RETRY_TEXT, state="Queued", recovery=True,
+                          buttons=["Reattach", "Retry", "Restore to composer", "Remove"], writes=0)
+
+            # 9. Explicit confirmed retry, clicked twice: exactly one intercepted mock send.
+            await retry.get_by_role("button", name="Retry", exact=True).click()
+            # Two clicks in the same task, before any re-render, as a fast double press would.
+            await retry.get_by_role("button", name="Send to Mac").evaluate("(node) => { node.click(); node.click(); }")
             await page.get_by_text(MOCK_NOT_SENT).wait_for()
             await observe(page, "explicit retry reached the intercepted send once", RETRY_TEXT,
                           placeholders=[REPLACEMENT_NAME], state="Not sent", recovery=False, writes=1)

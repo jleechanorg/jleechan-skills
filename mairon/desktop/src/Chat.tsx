@@ -469,6 +469,8 @@ export default function Chat({ icon }: { icon: string }) {
   // Turns whose files were chosen again after their bytes were lost.
   const [reattached, setReattached] = useState<Record<string, true>>({});
   const [recoveryNotices, setRecoveryNotices] = useState<Record<string, string>>({});
+  // A retry waits for a second, explicit confirmation bound to this revision.
+  const [confirmingRetry, setConfirmingRetry] = useState<Record<string, string>>({});
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
   const mediaRetry = (key: string) => {
@@ -957,14 +959,42 @@ export default function Chat({ icon }: { icon: string }) {
   };
   const removeStranded = (turn: ChatTurn) => {
     cancelQueued(turn);
+    stopConfirming(turn.id);
     setReattached(({ [turn.id]: _, ...rest }) => rest);
     setRecoveryNotices(({ [turn.id]: _, ...rest }) => rest);
   };
-  const retryStranded = (turn: ChatTurn) => {
+  const stopConfirming = (id: string) =>
+    setConfirmingRetry(({ [id]: _, ...rest }) => rest);
+  const askToRetry = (turn: ChatTurn) => {
     const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
-    if (!current) return;
+    if (!current || dispatching.current.has(current.id)) return;
     const destination = lanes.find((item) => item.id === current.lane);
     const blocked = retryBlock(current, destination, localFileCount(current));
+    if (blocked) {
+      setRecoveryNotices((all) => ({ ...all, [current.id]: blocked }));
+      return;
+    }
+    setRecoveryNotices((all) => ({ ...all, [current.id]: "" }));
+    setConfirmingRetry((all) => ({ ...all, [current.id]: current.revision ?? "" }));
+    window.setTimeout(
+      () =>
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-recovery-turn="' + current.id + '"] .chat-recovery__keep',
+          )
+          ?.focus(),
+      0,
+    );
+  };
+  const retryStranded = (turn: ChatTurn) => {
+    const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
+    const bound = confirmingRetry[turn.id];
+    stopConfirming(turn.id);
+    if (!current || bound === undefined || dispatching.current.has(current.id)) return;
+    const destination = lanes.find((item) => item.id === current.lane);
+    const blocked = (current.revision ?? "") !== bound
+      ? "The destination changed after this message was queued. Nothing was sent."
+      : retryBlock(current, destination, localFileCount(current));
     if (blocked) {
       setRecoveryNotices((all) => ({ ...all, [current.id]: blocked }));
       return;
@@ -1216,9 +1246,31 @@ export default function Chat({ icon }: { icon: string }) {
           ? "Files reattached. " + blocked
           : "Files reattached. Nothing is sent until you retry.";
     const notice = recoveryNotices[turn.id];
+    const confirming = confirmingRetry[turn.id] !== undefined && !blocked;
+    const name = destination?.name || turn.lane;
+    if (confirming)
+      return (
+        <div
+          className="chat-delivery-note chat-delivery-note--recovery"
+          data-testid="attachment-recovery"
+          data-recovery-turn={turn.id}
+        >
+          <span className="chat-recovery__status" role="status">
+            {"Send this message and its " + (count === 1 ? "file" : count + " files") + " to " + name + " now?"}
+          </span>
+          <button type="button" onClick={() => retryStranded(turn)}>{"Send to " + name}</button>
+          <button type="button" className="chat-recovery__keep" onClick={() => stopConfirming(turn.id)}>
+            Keep it here
+          </button>
+        </div>
+      );
     return (
-      <div className="chat-delivery-note chat-delivery-note--recovery" data-testid="attachment-recovery">
-        <span className="chat-recovery__status">{status}</span>
+      <div
+        className="chat-delivery-note chat-delivery-note--recovery"
+        data-testid="attachment-recovery"
+        data-recovery-turn={turn.id}
+      >
+        <span className="chat-recovery__status" aria-live="polite">{status}</span>
         {notice && <span className="chat-recovery__notice" role="status">{notice}</span>}
         <button
           type="button"
@@ -1237,7 +1289,7 @@ export default function Chat({ icon }: { icon: string }) {
             event.currentTarget.value = "";
           }}
         />
-        <button type="button" disabled={!!blocked} onClick={() => retryStranded(turn)}>
+        <button type="button" disabled={!!blocked} onClick={() => askToRetry(turn)}>
           Retry
         </button>
         <button type="button" onClick={() => restoreStranded(turn)}>Restore to composer</button>
