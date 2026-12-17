@@ -357,13 +357,13 @@ current PR lifecycle owner.
 ### When to Run
 
 - **After** `/commentreply` completes
-- **Before** final `/pushl` when useful for advisory triage
+- **Before** the final push when useful for advisory triage
 - **Report** comment coverage; defer push/merge gates to their canonical owners
 
 ## Command Flow Integration
 
 ```
-/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck (advisory) → /pushl (per canonical lifecycle)
+/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck (advisory) → push (per canonical lifecycle)
                                                         ↓
                                                [comment coverage reported]
 ```

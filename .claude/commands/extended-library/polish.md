@@ -45,7 +45,7 @@ for iteration in 1..N:
   1. Run /copilot <PR_NUMBER>   # fetch + triage all comments, fix blocking issues
   2. Run /copilot <PR_NUMBER>   # triage PR feedback and address remaining blockers
   3. Run /er                    # check evidence bundle (skip if none present)
-  4. If changes made → commit + push with /pushl
+  4. If changes made → review, commit and push the scoped changes
   5. Wait for CI to settle (gh run watch or poll statusCheckRollup)
   6. Evaluate the canonical draft-readiness and `/green` conditions:
      # Fetch CI status and mergeability
@@ -110,7 +110,7 @@ Run the loop algorithm above up to N times (default 5).
 
 Apply intelligence: if /copilot finds no blocking issues and CI is already green, skip to evaluation immediately rather than making unnecessary changes.
 
-**IMPORTANT — Uncommitted changes guard**: Before evaluating green conditions (Step 6), verify there are no uncommitted changes with `git status --porcelain` (covers staged, unstaged, AND untracked files). If any output exists, do NOT report the PR as green — commit first with `/pushl` before Step 7 evaluation.
+**IMPORTANT — Uncommitted changes guard**: Before evaluating green conditions (Step 6), verify there are no uncommitted changes with `git status --porcelain` (covers staged, unstaged, AND untracked files). If any output exists, do NOT report the PR as green — review the worktree and commit only in-scope changes before Step 7 evaluation.
 
 ---
 

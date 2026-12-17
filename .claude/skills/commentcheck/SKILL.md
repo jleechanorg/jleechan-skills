@@ -400,13 +400,13 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 ### When to Run
 
 - **After** `/commentreply` completes
-- **Before** final `/pushl` in copilot workflow
+- **Before** the final push in copilot workflow
 - **Verify** comment coverage is complete
 
 ## Command Flow Integration
 
 ```
-/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck → /pushl (final)
+/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck → final push
                                                         ↓
                                                [100% coverage verified]
 ```

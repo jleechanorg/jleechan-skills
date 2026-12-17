@@ -418,7 +418,7 @@ Result: Builds feature incrementally with validation at each step
 - **`/copilot`**: Complete PR review and comment processing
 - **Focused test runs**: Test execution and failure resolution
 - **`/orch`**: Complex multi-agent task orchestration
-- **`/pushl`**: Git operations and PR creation
+- **Git and GitHub CLI**: Git operations and PR creation
 
 ### Command Selection Logic
 

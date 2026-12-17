@@ -52,12 +52,11 @@ Each agent must:
 - Gate 6: Add evidence or N/A justification to PR body
 - Gates 3-4 (CR/Bugbot): read feedback if useful, fix any real code issues it surfaces — never required to unblock
 
-### Step 6: Trigger Smoke on GREEN PRs
+### Step 6: Check smoke coverage on green PRs
+
+Use the project’s documented smoke test when applicable and authorized. Record missing coverage.
 
 ```bash
-# Trigger smoke
-gh pr comment <NUM> --body "/smoke"
-
 # Green Gate re-run (if no recent run)
 gh workflow run green-gate.yml --ref <branch> -f pr_number=<NUM>
 ```

@@ -134,7 +134,7 @@ If MCP CLI is not available or fails, use the manual HTTP approach with authenti
 **Action Steps:**
 1. **Run a full memory search** in the background to gather context from available memory sources:
    ```
-   /memory_search "$ARGUMENTS"
+   /ms "$ARGUMENTS"
    ```
 2. Display results as "📍 Prior Context Found" — these should inform the second opinion to avoid re-analyzing known issues
 3. Continue to authentication while memory search runs in parallel
