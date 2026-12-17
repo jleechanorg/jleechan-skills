@@ -20,6 +20,7 @@ from scripts.mairon_orchestrator import (
     Orchestrator,
     create_handler,
     installed_revision,
+    serve,
     parse_usage_limit_reset,
     verify_pinned,
 )
@@ -1101,6 +1102,30 @@ class DaemonLifecycleTests(unittest.TestCase):
         self.assertEqual(self.post(second_port, send)[1]["state"], "replied")
         self.assertEqual(self.wait_turn(second_port, ID1, "replied")["reply"], "fixture reply: hello")
         self.assertEqual(len([c for c in self.engine_calls() if c[:1] == ["exec"]]), 1)
+
+    def test_port_is_listening_before_the_ledger_is_loaded(self):
+        # A competitor bound with SO_REUSEADDR but not yet listening must not be able
+        # to take the port while this owner loads and replays its ledger.
+        with socket.socket() as rival:
+            rival.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            rival.bind(("127.0.0.1", 0))
+            port = rival.getsockname()[1]
+            seen = []
+
+            class Stop(Exception):
+                pass
+
+            def build():
+                try:
+                    rival.listen()
+                    seen.append("rival listening")
+                except OSError:
+                    seen.append("rival refused")
+                raise Stop()
+
+            with self.assertRaises(Stop):
+                serve(self.state, port, build)
+        self.assertEqual(seen, ["rival refused"])
 
     def test_busy_socket_cannot_start_workers_or_replay(self):
         seed = Orchestrator(

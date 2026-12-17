@@ -173,7 +173,7 @@ a side-effect-free liveness probe.
 
 The daemon is the single owner of its ledger. It takes an owner-only lock
 (`.<bearer>.orchestrator/owner.lock`) before reading state, and binds its
-port before it loads the ledger, clears a latch or replays work. A second
+port and listens on it before it loads the ledger, clears a latch or replays work. A second
 daemon on the same ledger, or one whose port is busy, exits non-zero and
 leaves the ledger unchanged. `--clear-unavailable` takes the same lock and
 fails while the service is running. Stop the service with its manager

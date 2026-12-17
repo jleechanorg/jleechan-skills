@@ -1323,11 +1323,14 @@ def create_handler(orchestrator):
 
 
 def serve(state_file, port, build, ready=None):
-    """Run one ledger owner: lock, bind loopback, then load, start workers and serve.
+    """Run one ledger owner: lock, listen on loopback, then load, start workers and serve.
 
-    The lock is taken before any ledger state is read and the socket is bound
-    before the ledger is loaded, a latch is cleared or work is replayed, so a
-    second owner or a busy port exits without touching the ledger.
+    The lock is taken before any ledger state is read, and the socket is bound and
+    listening before the ledger is loaded, a latch is cleared or work is replayed.
+    Listening (not only binding) matters: with SO_REUSEADDR two sockets can bind the
+    same port, and only the first to listen keeps it. A second owner or a busy port
+    therefore exits without touching the ledger. Connections that arrive before the
+    handler is installed wait in the backlog until serve_forever starts.
     """
     lock = acquire_owner_lock(state_file)
     server = None
@@ -1336,9 +1339,9 @@ def serve(state_file, port, build, ready=None):
             ("127.0.0.1", port), BaseHTTPRequestHandler, bind_and_activate=False
         )
         server.server_bind()
+        server.server_activate()
         orchestrator = build()
         server.RequestHandlerClass = create_handler(orchestrator)
-        server.server_activate()
         if ready is not None:
             ready(server)
         server.serve_forever()
