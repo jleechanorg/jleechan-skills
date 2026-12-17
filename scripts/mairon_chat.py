@@ -1025,6 +1025,13 @@ def create_handler(
     store = Store(state)
     if send_trace is not None:
         store.send_trace = send_trace
+    trace_mailbox = None
+    if outbox_enabled and send_trace is not None:
+        try:
+            from .mairon_send_trace import TraceMailbox
+        except ImportError:
+            from mairon_send_trace import TraceMailbox
+        trace_mailbox = TraceMailbox(send_trace)
     schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
@@ -1140,7 +1147,9 @@ def create_handler(
             from .mairon_desktop_outbox import DesktopOutbox
         except ImportError:
             from mairon_desktop_outbox import DesktopOutbox
-        return DesktopOutbox(state / "desktop-outbox")
+        return DesktopOutbox(
+            state / "desktop-outbox", trace_offer=trace_mailbox.offer if trace_mailbox else None,
+        )
 
     def outbox_response(body):
         if not outbox_enabled:
@@ -1159,6 +1168,8 @@ def create_handler(
         with store.turn_lock(key):
             try:
                 if enqueue:
+                    if trace_mailbox is not None:
+                        trace_mailbox.offer("relay_entry", identifier)
                     if key in store.snapshot():
                         return 409, {**bound, "error": "legacy_turn_exists"}
                     result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
@@ -1972,7 +1983,12 @@ def create_handler(
                 return self.respond(503, {"error": "chat destination is unavailable"})
 
     Handler.watch_replies = staticmethod(watch_replies)
-    Handler.stop_watcher = staticmethod(schedule.stop)
+    def stop_watcher():
+        schedule.stop()
+        if trace_mailbox is not None:
+            trace_mailbox.close()
+
+    Handler.stop_watcher = staticmethod(stop_watcher if trace_mailbox is not None else schedule.stop)
     return Handler
 
 

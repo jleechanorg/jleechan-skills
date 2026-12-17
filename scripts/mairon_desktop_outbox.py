@@ -75,8 +75,9 @@ def validate_text(text):
 
 
 class DesktopOutbox:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, trace_offer=None):
         self.root = root
+        self.trace_offer = trace_offer
         self.path = root / 'outbox.sqlite3'
         secure_dir(root)
         os.close(private_fd(self.path, os.O_CREAT | os.O_RDWR))
@@ -86,6 +87,13 @@ class DesktopOutbox:
                 revision TEXT NOT NULL, digest TEXT NOT NULL, text TEXT,
                 state TEXT NOT NULL CHECK (state IN ('queued','dispatching','accepted','replied','needs_attention')),
                 queued_ns INTEGER NOT NULL, reason TEXT)''')
+
+    def trace(self, phase, identifier):
+        if self.trace_offer is not None:
+            try:
+                self.trace_offer(phase, identifier)
+            except Exception:
+                pass
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=2)
@@ -116,6 +124,7 @@ class DesktopOutbox:
         with closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM turn WHERE id=?', (turn.id,)).fetchone()
+            inserted = row is None
             if row:
                 if row['revision'] != turn.revision or row['digest'] != digest:
                     raise OutboxConflict('Turn ID already belongs to a different request')
@@ -123,7 +132,9 @@ class DesktopOutbox:
                 db.execute('INSERT INTO turn (id,revision,digest,text,state,queued_ns) VALUES (?,?,?,?,?,?)',
                            (turn.id, turn.revision, digest, turn.text, 'queued', time.time_ns()))
                 row = db.execute('SELECT * FROM turn WHERE id=?', (turn.id,)).fetchone()
-            return self._public(row)
+        if inserted:
+            self.trace('outbox_durable', turn.id)
+        return self._public(row)
 
     @contextmanager
     def worker(self):
@@ -150,6 +161,8 @@ class DesktopOutbox:
                                  "WHERE id=? AND revision=? AND (state='accepted' OR "
                                  "(state='needs_attention' AND reason IN ('interrupted','handoff_unconfirmed')))",
                                  (identifier, revision)).rowcount
+        if changed:
+            self.trace('reply_received', identifier)
         return changed == 1
 
 
@@ -186,6 +199,7 @@ class _Worker:
                 db.execute("UPDATE turn SET state='needs_attention',reason='destination_changed' WHERE id=?", (identifier,))
                 return identifier
             db.execute("UPDATE turn SET state='dispatching',reason=NULL WHERE id=?", (identifier,))
+        ob.trace('messages_dispatch', identifier)
         try:
             accepted = transport(Turn(identifier, row['revision'], row['text'])) is True
         except Exception:
@@ -197,4 +211,6 @@ class _Worker:
             else:
                 db.execute("UPDATE turn SET state='needs_attention',reason='handoff_unconfirmed' "
                            "WHERE id=? AND state='dispatching'", (identifier,))
+        if accepted:
+            ob.trace('messages_accepted', identifier)
         return identifier
