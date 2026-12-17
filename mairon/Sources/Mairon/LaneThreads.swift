@@ -202,10 +202,39 @@ struct LaneThreads: View {
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
     @State private var polling = Set<UUID>()
-    @State private var threadStore = ThreadStore()
+    @State private var legacyThreadStore = ThreadStore()
+    @State private var authenticatedThread: AuthenticatedThreadProjection?
+    @State private var rejectedDeviceSession: DeviceThreadSessionIdentity?
+    private let deviceThreadTransport: DeviceThreadTransport?
+
+    // Installed clients pass nil until an independent enrollment flow provisions
+    // verified server identity, device credentials, and the expected binding/epoch.
+    init(deviceThreadTransport: DeviceThreadTransport? = nil) {
+        self.deviceThreadTransport = deviceThreadTransport
+    }
+
+    private struct AuthenticatedThreadProjection {
+        let key: String
+        let session: DeviceThreadSessionIdentity
+        var store: ThreadStore
+    }
+
+    private var threadStore: ThreadStore {
+        activeAuthenticatedThread?.store ?? legacyThreadStore
+    }
+
+    private var activeAuthenticatedThread: AuthenticatedThreadProjection? {
+        guard let projection = authenticatedThread, let session = deviceThreadTransport?.identity,
+              session != rejectedDeviceSession, projection.session == session,
+              projection.key == threadSyncKey, showsThread, scenePhase == .active else { return nil }
+        return projection
+    }
+
     @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
+    @State private var foregroundThreadGeneration = UUID()
+    @State private var earlierThreadRequest: UUID?
     @State private var threadSyncFailing = false
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
@@ -599,7 +628,10 @@ struct LaneThreads: View {
             .task(id: threadSyncKey) { await syncThread() }
             .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
-                guard phase == .active else { return }
+                guard phase == .active else {
+                    dropDeviceThreadProjection()
+                    return
+                }
                 recheckPendingMessages()
                 Task { await refreshLanes() }
             }
@@ -644,7 +676,7 @@ struct LaneThreads: View {
     }
 
     private var threadSyncKey: String {
-        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
+        "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")|\(deviceThreadTransport?.identity.id.uuidString ?? "")"
     }
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
@@ -813,16 +845,16 @@ struct LaneThreads: View {
     private func restoreThread() {
         guard threadLoadedOrigin != origin else { return }
         threadLoadedOrigin = origin
-        threadStore = UserDefaults.standard.data(forKey: threadKey)
+        legacyThreadStore = UserDefaults.standard.data(forKey: threadKey)
             .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
     }
 
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
-        var next = threadStore
+        var next = legacyThreadStore
         next.apply(page, kind: kind)
         threadLastSync = Date()
-        guard next != threadStore else { return }
-        threadStore = next
+        guard next != legacyThreadStore else { return }
+        legacyThreadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
         if let original = messagesByLane["instinct"] {
             var changed = false
@@ -850,23 +882,90 @@ struct LaneThreads: View {
         }
     }
 
+    private func isCurrentForegroundThread(generation: UUID, key: String) -> Bool {
+        !Task.isCancelled && foregroundThreadGeneration == generation && threadSyncKey == key
+            && showsThread && selectedLane != nil && scenePhase == .active
+    }
+
+    private func dropDeviceThreadProjection() {
+        if var projection = authenticatedThread {
+            projection.store.clearAuthenticatedThreadAuthority()
+        }
+        authenticatedThread = nil
+    }
+
+    private func ownsDeviceThread(_ session: DeviceThreadSessionIdentity, generation: UUID, key: String) -> Bool {
+        isCurrentForegroundThread(generation: generation, key: key)
+            && session == deviceThreadTransport?.identity && session != rejectedDeviceSession
+    }
+
+    private func applyDeviceThread(_ page: AuthenticatedThreadPage, session: DeviceThreadSessionIdentity,
+                                   generation: UUID, key: String) -> Bool {
+        guard ownsDeviceThread(session, generation: generation, key: key) else { return false }
+        var next = activeAuthenticatedThread?.store ?? ThreadStore()
+        guard next.applyAuthenticated(page, currentSession: session) != nil else { return false }
+        authenticatedThread = AuthenticatedThreadProjection(key: key, session: session, store: next)
+        threadLastSync = Date()
+        // No persistence or local turn mutation. Don't authorize withdrawal-based
+        // suppression by logical turn ID alone: its local attempt is not attested.
+        return true
+    }
+
+    private func syncDeviceThread(_ transport: DeviceThreadTransport, generation: UUID, key: String) async {
+        let session = transport.identity
+        var backoff = ThreadBackoff()
+        while ownsDeviceThread(session, generation: generation, key: key) {
+            let current = activeAuthenticatedThread?.store ?? ThreadStore()
+            do {
+                // The device endpoint has no long-poll contract yet. Cursor and scope
+                // are captured by MaironCore; no bearer client can build this page type.
+                let request = try current.captureAuthenticatedRequest(current.nextRequest(longPollMs: 0), in: session)
+                let page = try await transport.fetch(request)
+                guard ownsDeviceThread(session, generation: generation, key: key) else { return }
+                guard applyDeviceThread(page, session: session, generation: generation, key: key) else {
+                    // A concurrent page may have moved the cursor. Re-read with a fresh fence.
+                    try? await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                threadSyncFailing = false
+                backoff.succeeded(empty: page.isEmpty && !page.hasMore)
+                let delay = page.hasMore ? 0.15 : max(1, backoff.delay)
+                try? await Task.sleep(for: .seconds(delay))
+            } catch {
+                guard ownsDeviceThread(session, generation: generation, key: key) else { return }
+                // No scope/epoch learned from an HTTP page. A replaced or failed
+                // session loses its in-memory projection before using legacy cache.
+                rejectedDeviceSession = session
+                dropDeviceThreadProjection()
+                return
+            }
+        }
+    }
+
     /// Foreground only: one request in flight, long-polling for rows after the stored cursor.
     private func syncThread() async {
-        guard showsThread, selectedLane != nil, scenePhase == .active, !origin.isEmpty,
-              let fetch = threadFetcher() else { return }
-        let expectedOrigin = origin
-        let expectedPairing = client?.currentReplyPairing
+        guard !Task.isCancelled else { return }
+        let generation = UUID()
+        foregroundThreadGeneration = generation
+        earlierThreadRequest = nil
+        threadLoadingEarlier = false
+        let expectedKey = threadSyncKey
+        guard isCurrentForegroundThread(generation: generation, key: expectedKey), !origin.isEmpty else { return }
         restoreThread()
+        if activeAuthenticatedThread == nil { dropDeviceThreadProjection() }
+        if let transport = deviceThreadTransport, transport.identity != rejectedDeviceSession {
+            await syncDeviceThread(transport, generation: generation, key: expectedKey)
+        }
+        guard isCurrentForegroundThread(generation: generation, key: expectedKey),
+              let fetch = threadFetcher() else { return }
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
-              client?.currentReplyPairing == expectedPairing {
-            let request = threadStore.nextRequest()
+        while isCurrentForegroundThread(generation: generation, key: expectedKey) {
+            let request = legacyThreadStore.nextRequest()
             replyLinkSession.bind(client?.currentReplyPairing)
             let linkGeneration = replyLinkSession.generation
             do {
                 let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 if request.kind != .before {
                     replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 }
@@ -874,17 +973,15 @@ struct LaneThreads: View {
                 threadSyncFailing = false
                 backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
             } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
-                var next = threadStore
+                var next = legacyThreadStore
                 next.invalidateCursors()
-                threadStore = next
+                legacyThreadStore = next
                 UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
                 backoff.failed()
             } catch {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
+                guard isCurrentForegroundThread(generation: generation, key: expectedKey) else { return }
                 replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
                 threadSyncFailing = true
                 backoff.failed()
@@ -893,19 +990,51 @@ struct LaneThreads: View {
         }
     }
 
+    private func ownsEarlierThreadRequest(_ requestID: UUID, generation: UUID, key: String) -> Bool {
+        earlierThreadRequest == requestID && isCurrentForegroundThread(generation: generation, key: key)
+    }
+
     private func loadEarlier() {
-        guard !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
+        let generation = foregroundThreadGeneration
+        let expectedKey = threadSyncKey
+        guard isCurrentForegroundThread(generation: generation, key: expectedKey),
+              !threadLoadingEarlier, let request = threadStore.earlierRequest() else { return }
+        let authenticated = activeAuthenticatedThread
+        let transport = deviceThreadTransport
+        let fetch = threadFetcher()
+        guard authenticated != nil || fetch != nil else { return }
+        let requestID = UUID()
+        earlierThreadRequest = requestID
         threadLoadingEarlier = true
         threadNotice = nil
-        let expectedOrigin = origin
         Task {
-            defer { threadLoadingEarlier = false }
+            defer {
+                // Clearing a spinner is scoped too. A superseded request must
+                // not clear the currently active request's loading state.
+                if ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) {
+                    earlierThreadRequest = nil
+                    threadLoadingEarlier = false
+                }
+            }
             do {
-                let page = try await fetch(request)
-                guard origin == expectedOrigin else { return }
-                applyThread(page, kind: .before)
+                guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) else { return }
+                if let authenticated, let transport {
+                    let session = authenticated.session
+                    guard ownsDeviceThread(session, generation: generation, key: expectedKey),
+                          session == transport.identity else { return }
+                    let capture = try authenticated.store.captureAuthenticatedRequest(request, in: session)
+                    let page = try await transport.fetch(capture)
+                    guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey),
+                          ownsDeviceThread(session, generation: generation, key: expectedKey) else { return }
+                    _ = applyDeviceThread(page, session: session, generation: generation, key: expectedKey)
+                } else if let fetch, activeAuthenticatedThread == nil {
+                    let page = try await fetch(request)
+                    guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey),
+                          activeAuthenticatedThread == nil else { return }
+                    applyThread(page, kind: .before)
+                }
             } catch {
-                guard origin == expectedOrigin else { return }
+                guard ownsEarlierThreadRequest(requestID, generation: generation, key: expectedKey) else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
             }
         }
@@ -1365,7 +1494,8 @@ struct LaneThreads: View {
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
-            threadStore = ThreadStore()
+            legacyThreadStore = ThreadStore()
+            dropDeviceThreadProjection()
             threadLoadedOrigin = ""
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []

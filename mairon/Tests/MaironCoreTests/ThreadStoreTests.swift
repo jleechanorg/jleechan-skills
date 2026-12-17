@@ -453,10 +453,6 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.items.map(\.guid), ["a", "turn:" + turn, "h1"])
     }
 
-    func testDecodedNegotiatedWithdrawalRemovesPlaceholder() throws {
-        throw XCTSkip("PENDING relay owner: negotiated withdrawal field not named; no guessed wire key")
-    }
-
     func testExplicitInScopeWithdrawalRemovesOnlyThatPlaceholder() {
         let turn = "0a1b2c3d-0000-4000-8000-000000000011"
         var store = issuedStore(turn)
@@ -588,46 +584,18 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertTrue(store.isRetracted(guid: "unsent"))
     }
 
-    /// A withdrawn placeholder must not come back as the local optimistic bubble, also after a
-    /// restore, while nothing claims the turn was sent, settled or answered.
-    func testWithdrawnTurnKeepsLocalBubbleHiddenAcrossRestoreWithoutSettlement() throws {
+    func testWithdrawalDoesNotSuppressAnUnboundLocalAttemptOrPersistAuthority() throws {
         let turn = "0a1b2c3d-0000-4000-8000-00000000001b"
-        let key = "turn:" + turn
-        let id = UUID(uuidString: turn)!
+        let id = try XCTUnwrap(UUID(uuidString: turn))
         var store = issuedStore(turn)
-        // Before withdrawal the placeholder itself hides the local bubble.
-        XCTAssertTrue(store.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
-        XCTAssertFalse(store.withdrew(turn: id))
-        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertTrue(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        fenced(&store, npage([], proof: proof(withdrawn: [("turn:" + turn, "1")])), .after)
         XCTAssertEqual(store.items.map(\.guid), ["a"])
-        XCTAssertTrue(store.withdrew(turn: id))
-        XCTAssertTrue(store.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
         XCTAssertFalse(store.covers(turn: id))
         XCTAssertFalse(store.answered(turn: id))
-        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
-        let restored = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
-        XCTAssertTrue(restored.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
-        // Reissued: pending again, covered by the new placeholder, not by the withdrawal.
-        var reissued = restored
-        reissued.apply(page([pending(turn, ts: 200)]), kind: .after)
-        XCTAssertFalse(reissued.withdrew(turn: id))
-        XCTAssertTrue(reissued.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
-        // Another epoch is another conversation.
-        var restarted = restored
-        restarted.apply(page([item("n", 10)], epoch: "e2"), kind: .newest)
-        XCTAssertFalse(restarted.withdrew(turn: id))
-        // A turn that was never withdrawn or listed is shown as before.
-        XCTAssertFalse(restored.hidesLocalOutgoing(turn: UUID(), hasText: true, attachmentCount: 0))
-    }
-
-    func testPersistedStoreWithoutWithdrawalsStillDecodes() throws {
-        var store = ThreadStore()
-        store.apply(page([item("a", 50)]), kind: .newest)
-        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.persisted())) as! [String: Any]
-        json.removeValue(forKey: "withdrawnTurns")
-        let decoded = try JSONDecoder().decode(ThreadStore.self, from: JSONSerialization.data(withJSONObject: json))
-        XCTAssertEqual(decoded.items.map(\.guid), ["a"])
-        XCTAssertFalse(decoded.withdrew(turn: UUID()))
+        let encoded = try JSONEncoder().encode(store.persisted())
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("withdrawnTurns"))
     }
 
     /// The GUID prefix is not enough: a same-GUID, same-incarnation placeholder that is no longer

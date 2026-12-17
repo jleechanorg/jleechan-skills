@@ -244,8 +244,7 @@ public struct PlaceholderIncarnation: Sendable, Equatable, Hashable {
 }
 
 /// A negotiated producer's explicit statement about pending placeholders on one page.
-/// Not decoded yet: the wire field and its negotiation belong to the relay owner, so every
-/// page decoded today carries nil, which retains placeholders exactly as before.
+/// Legacy page decoding ignores it; the authenticated envelope adapter validates it first.
 public struct PlaceholderProof: Sendable, Equatable {
     public let scope: ThreadScope
     public let epoch: String
@@ -279,7 +278,7 @@ public struct ThreadPage: Codable, Sendable, Equatable {
     public let reset: Bool
     public let epoch: String
     public let appReplyLinks: AppReplyLinkSnapshot?
-    /// Absent on every legacy and unnegotiated page. See PlaceholderProof.
+    /// Never decoded from a legacy ThreadPage. Only the authenticated envelope adapter fills it.
     public let placeholderProof: PlaceholderProof?
 
     private enum CodingKeys: String, CodingKey {
@@ -326,7 +325,7 @@ public struct ThreadPage: Codable, Sendable, Equatable {
         stale = try values.decodeIfPresent(Bool.self, forKey: .stale) ?? false
         reset = try values.decodeIfPresent(Bool.self, forKey: .reset) ?? false
         epoch = try values.decode(String.self, forKey: .epoch)
-        // PENDING (relay owner): decode only from the negotiated field once it is named.
+        // Legacy decoding never accepts withdrawal proof, including injected keys.
         placeholderProof = nil
     }
 }
@@ -376,13 +375,12 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     /// In memory only: the incarnation a negotiated page issued for each cached placeholder.
     /// Missing means unknown, and an unknown placeholder is never withdrawn.
     private var placeholderIncarnations: [String: String] = [:]
-    /// Lowercased turn IDs whose placeholder a negotiated producer explicitly withdrew in this
-    /// epoch. Persisted so a restart cannot bring the withdrawn row back as a local bubble.
-    /// Records the withdrawal only: it is not a send, a settlement or an answer.
-    private var withdrawnTurns: Set<String>?
+    // A device-authenticated projection is in memory only. Never reuse its cursor or authority
+    // for a legacy bearer request, even if both transports happen to return the same epoch text.
+    private var authenticatedSession: DeviceThreadSessionIdentity?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs, withdrawnTurns
+        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
     }
 
     public init() {}
@@ -431,17 +429,6 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             return (!hasText || !text.isEmpty) && item.attachments.count >= attachmentCount
                 && (!text.isEmpty || !item.attachments.isEmpty)
         }
-    }
-
-    /// The producer explicitly withdrew this turn's placeholder in the current epoch.
-    public func withdrew(turn id: UUID) -> Bool {
-        withdrawnTurns?.contains(id.uuidString.lowercased()) == true
-    }
-
-    /// Whether a local optimistic outgoing bubble must stay hidden: a visible relay row covers it,
-    /// or its placeholder was withdrawn. Hiding is not settlement; the local turn's state is untouched.
-    public func hidesLocalOutgoing(turn id: UUID, hasText: Bool, attachmentCount: Int) -> Bool {
-        withdrew(turn: id) || coversVisibleOutgoing(turn: id, hasText: hasText, attachmentCount: attachmentCount)
     }
 
     public func isRetracted(guid: String) -> Bool {
@@ -500,6 +487,12 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     @discardableResult
     public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind) -> ThreadApplyResult {
+        // Do not publish auth rows/cursors into a legacy projection even if the caller reuses the store.
+        if authenticatedSession != nil { clear() }
+        return applyRows(page, kind: kind)
+    }
+
+    private mutating func applyRows(_ page: ThreadPage, kind: ThreadPageKind) -> ThreadApplyResult {
         var kind = kind
         // A same-chat populated reset can reissue an incomplete representation of a
         // previously rendered row. Preserve matching known fields, not old missing rows.
@@ -529,11 +522,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
                 ?? key.flatMap { byGUID[$0] ?? resetSnapshot[$0] }
             byGUID[item.guid] = Self.preserveKnownOutgoingContent(item, from: previous)
             // Re-sent without a fenced proof: its incarnation is unknown until a proof names it.
-            if item.isPlaceholder {
-                placeholderIncarnations[item.guid] = nil
-                // Listed again, so it is pending again and the placeholder covers the turn.
-                if let id = item.turn?.id?.lowercased() { withdrawnTurns?.remove(id) }
-            }
+            if item.isPlaceholder { placeholderIncarnations[item.guid] = nil }
         }
         byGUID = byGUID.mapValues(redactRetiredQuote)
         dropSettledPlaceholders()
@@ -555,7 +544,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return .applied
     }
 
-    public func requestFence(scope: ThreadScope) -> ThreadRequestFence {
+    func requestFence(scope: ThreadScope) -> ThreadRequestFence {
         ThreadRequestFence(scope: scope, generation: requestGeneration)
     }
 
@@ -568,10 +557,11 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     /// requested under another scope or an older generation. Otherwise applies the page as
     /// `apply(_:kind:)` does, then honors only an explicit, in-scope placeholder withdrawal.
     @discardableResult
-    public mutating func apply(_ page: ThreadPage, kind: ThreadPageKind, fence: ThreadRequestFence,
-                               currentScope: ThreadScope) -> ThreadApplyResult? {
+    // Internal store-only receipt path. External callers must pass an AuthenticatedThreadPage.
+    mutating func apply(_ page: ThreadPage, kind: ThreadPageKind, fence: ThreadRequestFence,
+                        currentScope: ThreadScope) -> ThreadApplyResult? {
         guard fence.scope == currentScope, fence.generation == requestGeneration else { return nil }
-        let result = apply(page, kind: kind)
+        let result = applyRows(page, kind: kind)
         if result == .applied { applyPlaceholderProof(page, kind: kind, scope: currentScope) }
         return result
     }
@@ -591,10 +581,39 @@ public struct ThreadStore: Codable, Sendable, Equatable {
                   placeholderIncarnations[withdrawn.guid] == withdrawn.incarnation else { continue }
             byGUID[withdrawn.guid] = nil
             placeholderIncarnations[withdrawn.guid] = nil
-            if let id = cached.turn?.id?.lowercased() {
-                withdrawnTurns = (withdrawnTurns ?? []).union([id])
-            }
         }
+    }
+
+    public func captureAuthenticatedRequest(_ request: ThreadRequest,
+                                            in session: DeviceThreadSessionIdentity) throws -> AuthenticatedThreadRequest {
+        guard authenticatedSession == session || request.kind == .newest else { throw DeviceThreadError.staleSession }
+        return try AuthenticatedThreadRequest(request, session: session, generation: requestGeneration)
+    }
+
+    @discardableResult
+    public mutating func applyAuthenticated(_ response: AuthenticatedThreadPage,
+                                            currentSession: DeviceThreadSessionIdentity) -> ThreadApplyResult? {
+        let request = response.request
+        guard request.session == currentSession, request.generation == requestGeneration else { return nil }
+        if authenticatedSession != currentSession {
+            guard request.kind == .newest, !response.page.stale, !response.page.reset else { return nil }
+            // Only a bound, healthy initial authenticated page may replace the previous projection.
+            clear()
+        } else {
+            guard request.after.map({ $0 == after }) ?? true,
+                  request.before.map({ $0 == before }) ?? true else { return nil }
+        }
+        // Same-generation recovery is a new request boundary; discard outstanding reads.
+        if response.page.reset { invalidateRequests() }
+        let result = applyRows(response.page, kind: request.kind)
+        authenticatedSession = currentSession
+        if result == .applied { applyPlaceholderProof(response.page, kind: request.kind, scope: currentSession.storeScope) }
+        return result
+    }
+
+    public mutating func clearAuthenticatedThreadAuthority() {
+        if authenticatedSession != nil { clear() }
+        else { invalidateRequests(); placeholderIncarnations.removeAll() }
     }
 
     /// A rejected cursor is not a new conversation. Keep what was displayed until identity
@@ -617,6 +636,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
 
     /// What is written to disk: the newest 500 items. Trimmed history is re-anchored on the next sync.
     public func persisted() -> ThreadStore {
+        guard authenticatedSession == nil else { return ThreadStore() }
         var copy = self
         copy.retractedGUIDs = (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid))
         copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })

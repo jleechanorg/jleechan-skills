@@ -498,12 +498,12 @@ public struct InstinctChatClient: Sendable {
               (page.nextAfter.map { (try? validateCursor($0)) != nil } ?? true),
               (page.prevBefore.map { (try? validateCursor($0)) != nil } ?? true),
               !page.hasMore || page.nextAfter != nil,
-              page.items.allSatisfy(isValid)
+              page.items.allSatisfy(isValidThreadItem)
         else { throw InstinctClientError.invalidResponse }
         return page
     }
 
-    private static func isValid(_ item: ThreadItem) -> Bool {
+    static func isValidThreadItem(_ item: ThreadItem) -> Bool {
         (try? validateThreadID(item.guid)) != nil
             && item.ts > 0 && item.ts < latestThreadTimestamp
             && (item.text?.utf8.count ?? 0) <= maxTextBytes
