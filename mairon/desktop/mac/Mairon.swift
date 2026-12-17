@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Darwin
+import OSLog
 import UniformTypeIdentifiers
 import WebKit
 
@@ -27,9 +28,10 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 
 @main
 final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
-    WKNavigationDelegate, WKUIDelegate
+    WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler
 {
     private let redirectDelegate = NoRedirectDelegate()
+    private let sendTrace = Logger(subsystem: "org.mairon.desktop", category: "SendTrace")
     private lazy var healthSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -141,6 +143,7 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         preferences.allowsContentJavaScript = true
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences = preferences
+        configuration.userContentController.add(self, name: "maironSendTrace")
         webView = WKWebView(frame: frame, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -410,6 +413,21 @@ final class MaironAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 self.showServiceError(message)
             }
         }
+    }
+
+    func userContentController(_ controller: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.name == "maironSendTrace", message.frameInfo.isMainFrame,
+              origin.`protocol` == "http", origin.host == "127.0.0.1", origin.port == servicePort,
+              let values = message.body as? [String: Any], values.count == 2,
+              let id = values["turnID"] as? String, let uuid = UUID(uuidString: id),
+              uuid.uuidString.lowercased() == id,
+              let createdAt = values["createdAtMs"] as? Double, createdAt.isFinite,
+              createdAt.rounded() == createdAt else { return }
+        let now = Date().timeIntervalSince1970 * 1_000
+        guard createdAt >= now - 600_000, createdAt <= now + 1_000 else { return }
+        sendTrace.notice("phase=app_enqueue turn_id=\(id, privacy: .public) created_at_ms=\(Int64(createdAt), privacy: .public)")
     }
 
     private func loadWebsite() {

@@ -28,6 +28,11 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
+try:
+    from scripts.mairon_send_trace import record as record_send_trace
+except ModuleNotFoundError:
+    from mairon_send_trace import record as record_send_trace
+
 CHAT_HOST = "127.0.0.1"
 CHAT_PORT = 18796
 CHAT_BEARER_PATH = Path.home() / ".local/share/mairon/chat/bearer"
@@ -713,6 +718,7 @@ def create_handler(
     cmux_config_path: Path = CMUX_WORKSPACES_PATH,
     cmux_now=time.time,
     cmux_reader=read_cmux_activity,
+    send_trace=None,
 ):
     dist = dist.resolve(strict=True)
     if not dist.is_dir():
@@ -978,6 +984,10 @@ def create_handler(
                     )
                 )
                 try:
+                    if (send_trace is not None and is_chat and op in ("send", "app_send")
+                            and body.get("lane", "instinct") == "instinct"
+                            and not any(k in body for k in ("attachment", "attachments", "reply_to"))):
+                        send_trace("proxy_forward", body.get("id"))
                     connection.request(
                         "POST",
                         endpoint_path,
@@ -1062,7 +1072,9 @@ def main(argv=None):
         work_origin = read_private_value(WORK_ORIGIN_PATH, kind="origin")
         server = ThreadingHTTPServer(
             ("127.0.0.1", args.port),
-            create_handler(args.dist, chat_bearer, work_origin, work_bearer),
+            create_handler(args.dist, chat_bearer, work_origin, work_bearer,
+                           send_trace=lambda phase, turn_id: record_send_trace(
+                               Path.home() / '.local/state/mairon/send-trace', phase, turn_id)),
         )
         server.daemon_threads = True
         server.serve_forever()

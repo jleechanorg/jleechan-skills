@@ -331,6 +331,18 @@ class Destinations:
         )
 
 
+def desktop_trace(phase, identifier):
+    # Older service bundles can keep running before the trace module is deployed.
+    try:
+        from .mairon_send_trace import record
+    except ImportError:
+        try:
+            from mairon_send_trace import record
+        except ImportError:
+            return
+    record(Path.home() / '.local/state/mairon/send-trace', phase, identifier)
+
+
 class Store:
     def __init__(self, state: Path):
         self.state = state
@@ -339,6 +351,7 @@ class Store:
         self.locks = weakref.WeakValueDictionary()
         self.changed = threading.Condition(self.lock)
         self.listeners = []
+        self.send_trace = lambda phase, identifier: None
 
     def wait_for_reply(self, key, seconds):
         with self.changed:
@@ -913,6 +926,8 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False, database=N
             item = ledger.get(key)
             if item and accept_reply(item, reply):
                 store.commit(key, ledger)
+                if not item.get("upload") and not item.get("reply_to"):
+                    store.send_trace("reply_received", identifier)
                 count += 1
     return count
 
@@ -990,6 +1005,7 @@ def create_handler(
     thread_clock=time.monotonic,
     schedule=None,
     thread_provenance_source=None,
+    send_trace=None,
 ):
     # Stock imsg does not attest exact associations. This slice supplies a
     # separate contract exercised only with an explicitly isolated transport.
@@ -1003,6 +1019,8 @@ def create_handler(
             from mairon_thread_provenance import TranscriptProof
         proof = TranscriptProof(state, bearer, thread_provenance_source)
     store = Store(state)
+    if send_trace is not None:
+        store.send_trace = send_trace
     schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
@@ -1326,6 +1344,9 @@ def create_handler(
                     raise TypeError
                 op = body.get("op")
                 app_send = op == "app_send"
+                if (op in ("send", "app_send") and body.get("lane", "instinct") == "instinct"
+                        and not any(key in body for key in ("attachment", "attachments", "reply_to"))):
+                    store.send_trace("relay_entry", body.get("id"))
                 if app_send:
                     if (set(body) - {"op", "lane", "revision", "id", "text", "reply_to"}
                             or body.get("lane") != "instinct" or not isinstance(body.get("revision"), str)
@@ -1832,6 +1853,9 @@ def create_handler(
                         )
                         stamp(item, "dispatch")
                         store.commit(turn_key, ledger)
+                        traced = not uploads and not reply_to
+                        if traced:
+                            store.send_trace("messages_dispatch", identifier)
                         try:
                             if uploads:
                                 with private_file(state, uploads[0]) as path:
@@ -1839,6 +1863,8 @@ def create_handler(
                             else:
                                 imsg.send(outgoing, chat)
                             stamp(item, "accepted")
+                            if traced:
+                                store.send_trace("messages_accepted", identifier)
                             item["state"] = "pending"
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
@@ -1860,6 +1886,8 @@ def create_handler(
                                 item["lane"] = lane_id
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
+                                if not item.get("upload") and not item.get("reply_to"):
+                                    store.send_trace("reply_received", identifier)
                         return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -1910,7 +1938,7 @@ def main():
         if len(bearer) < 32:
             raise BridgeError("credential is invalid")
         Handler = create_handler(
-            args.state, bearer, peer, executable=args.imsg, background=True
+            args.state, bearer, peer, executable=args.imsg, background=True, send_trace=desktop_trace
         )
         # Keep chat secrets and peer identity bound to this Mac.
         with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
