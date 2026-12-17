@@ -1134,6 +1134,38 @@ def create_handler(
             bearer.encode(), json.dumps(identity, sort_keys=True).encode(), "sha256"
         ).hex()
 
+    def desktop_outbox():
+        # Never import or initialize the SQLite store unless explicitly enabled.
+        try:
+            from .mairon_desktop_outbox import DesktopOutbox
+        except ImportError:
+            from mairon_desktop_outbox import DesktopOutbox
+        return DesktopOutbox(state / "desktop-outbox")
+
+    def outbox_response(body):
+        if not outbox_enabled:
+            return 404, {"error": "outbox_disabled"}
+        try:
+            from .mairon_desktop_outbox import OutboxConflict, Turn, request_key
+        except ImportError:
+            from mairon_desktop_outbox import OutboxConflict, Turn, request_key
+        identifier, revision = request_key(body, enqueue=True)
+        bound = {"lane": "instinct", "id": identifier, "revision": revision}
+        current_revision = lane_revision(destinations.lane("instinct"))
+        if not hmac.compare_digest(revision, current_revision):
+            return 409, {**bound, "error": "destination_changed"}
+        key = "instinct:" + identifier
+        with store.turn_lock(key):
+            try:
+                if key in store.snapshot():
+                    return 409, {**bound, "error": "legacy_turn_exists"}
+                result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
+            except OutboxConflict:
+                return 409, {**bound, "error": "id_conflict"}
+            except (OSError, sqlite3.Error, BridgeError):
+                return 503, {**bound, "state": "uncertain", "retry": "status_only"}
+            return 202, {**bound, "state": result["state"], "reason": result["reason"]}
+
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
         attachments = lane["kind"] == "imessage"
@@ -1347,6 +1379,8 @@ def create_handler(
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                if op == "app_outbox_enqueue":
+                    return self.respond(*outbox_response(body))
                 app_send = op == "app_send"
                 if (op in ("send", "app_send") and body.get("lane", "instinct") == "instinct"
                         and not any(key in body for key in ("attachment", "attachments", "reply_to"))):
@@ -1524,6 +1558,14 @@ def create_handler(
                     if wait:
                         store.wait_for_reply(turn_key, wait / 1000)
                 with store.turn_lock(turn_key):
+                    if (outbox_enabled and lane_id == "instinct" and op == "send"
+                            and (state / "desktop-outbox" / "outbox.sqlite3").exists()):
+                        try:
+                            reserved = desktop_outbox().has_id(identifier)
+                        except (OSError, sqlite3.Error):
+                            return self.respond(503, {"error": "outbox_state_unavailable"})
+                        if reserved:
+                            return self.respond(409, {"error": "outbox_turn_exists"})
                     ledger = store.snapshot()
                     item = ledger.get(turn_key)
                     if item and item.get("app_history") and op == "status":

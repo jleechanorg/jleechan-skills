@@ -70,3 +70,52 @@ class DisabledTests(unittest.TestCase):
     def test_setting_is_explicit_boolean(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
             create_handler(Path(tmp), TOKEN, PEER, runner=FakeMessages(), outbox_enabled="false")
+
+
+class EnqueueTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.messages = FakeMessages()
+        self.handler = create_handler(self.root, TOKEN, PEER, runner=self.messages, outbox_enabled=True)
+        self.rev = revision(self.handler)
+        self.body = {"op": "app_outbox_enqueue", "lane": "instinct", "id": ID,
+                     "revision": self.rev, "text": "synthetic private text"}
+        self.messages.attempts.clear()
+
+    def test_validation_and_disabled_route_do_not_create_storage(self):
+        disabled = create_handler(self.root, TOKEN, PEER, runner=self.messages)
+        self.assertEqual(post(disabled, self.body), (404, {"error": "outbox_disabled"}))
+        for changes in ({"id": ID.replace("-", "")}, {"lane": "other"},
+                        {"revision": "b" * 64}, {"revision": self.rev.upper()},
+                        {"text": " "}, {"attachments": []}, {"reply_to": None}):
+            with self.subTest(changes=changes):
+                self.assertIn(post(self.handler, {**self.body, **changes})[0], (400, 409))
+        self.assertEqual(post(self.handler, self.body, "invalid")[0], 401)
+        self.assertFalse((self.root / "desktop-outbox").exists())
+        self.assertEqual(self.messages.attempts, [])
+
+    def test_commit_before_ack_and_repeat_id_over_reopen(self):
+        from scripts.mairon_desktop_outbox import DesktopOutbox
+        code, ack = post(self.handler, self.body)
+        self.assertEqual((code, ack), (202, {"id": ID, "revision": self.rev,
+            "lane": "instinct", "state": "queued", "reason": None}))
+        store = DesktopOutbox(self.root / "desktop-outbox")
+        self.assertEqual(store.status(ID, self.rev)["state"], "queued")
+        self.assertEqual(post(self.handler, self.body), (code, ack))
+        self.assertEqual(post(self.handler, {**self.body, "text": "new"})[1]["error"], "id_conflict")
+        self.assertEqual(post(self.handler, {**self.body, "op": "app_send"})[1]["error"], "outbox_turn_exists")
+        self.assertEqual(self.messages.attempts, [])
+        with store.worker() as worker:
+            attempted = []
+            worker.drain_one(self.rev, lambda turn: attempted.append(turn.id) is None)
+            self.assertIsNone(worker.drain_one(self.rev, lambda _: self.fail("duplicate attempt")))
+        self.assertEqual(attempted, [ID])
+        self.assertEqual(post(self.handler, self.body)[1]["state"], "accepted")
+
+    def test_existing_legacy_turn_cannot_move_to_the_queue(self):
+        self.assertEqual(post(self.handler, {**self.body, "op": "app_send"})[0], 200)
+        self.assertEqual(post(self.handler, self.body)[1]["error"], "legacy_turn_exists")
+        self.assertEqual(len(self.messages.attempts), 1)
+        self.assertFalse((self.root / "desktop-outbox").exists())

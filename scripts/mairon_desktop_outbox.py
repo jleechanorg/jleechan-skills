@@ -35,6 +35,29 @@ class Turn:
     text: str
 
 
+def valid_key(identifier, revision):
+    return is_turn_id(identifier) and isinstance(revision, str) and _REV.fullmatch(revision) is not None
+
+
+def request_key(body, *, enqueue):
+    """Validate the closed plain-text protocol before opening a store."""
+    fields = {"op", "lane", "id", "revision"} | ({"text"} if enqueue else set())
+    if set(body) != fields or body["lane"] != "instinct":
+        raise ValueError("Invalid desktop outbox request")
+    identifier, revision = body["id"], body["revision"]
+    if not valid_key(identifier, revision):
+        raise ValueError("Invalid desktop outbox key")
+    if enqueue:
+        validate_text(body["text"])
+    return identifier, revision
+
+
+def validate_text(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > 12_000:
+        raise ValueError("Invalid desktop text turn")
+    return text.encode("utf-8")
+
+
 class DesktopOutbox:
     def __init__(self, root: Path):
         self.root = root
@@ -59,17 +82,20 @@ class DesktopOutbox:
         return {k: row[k] for k in ('id', 'revision', 'state', 'queued_ns', 'reason')}
 
     def status(self, identifier: str, revision: str):
-        if not is_turn_id(identifier) or not isinstance(revision, str) or not _REV.fullmatch(revision):
+        if not valid_key(identifier, revision):
             raise ValueError('Invalid turn key')
         with closing(self.connect()) as db:
             row = db.execute('SELECT * FROM turn WHERE id=? AND revision=?', (identifier, revision)).fetchone()
             return self._public(row) if row else None
 
+    def has_id(self, identifier):
+        with closing(self.connect()) as db:
+            return db.execute('SELECT 1 FROM turn WHERE id=?', (identifier,)).fetchone() is not None
+
     def enqueue(self, turn: Turn):
-        if (not is_turn_id(turn.id) or not isinstance(turn.revision, str) or not _REV.fullmatch(turn.revision)
-                or not isinstance(turn.text, str) or not turn.text.strip() or len(turn.text) > 12_000):
-            raise ValueError('Invalid desktop text turn')
-        data = turn.text.encode('utf-8')
+        if not valid_key(turn.id, turn.revision):
+            raise ValueError('Invalid desktop turn key')
+        data = validate_text(turn.text)
         digest = hashlib.sha256(data).hexdigest()
         with closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
