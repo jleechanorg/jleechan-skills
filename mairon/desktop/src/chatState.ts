@@ -49,6 +49,9 @@ export type LaneDraft = {
   text: string;
   replyTo?: ReplyQuote | null;
   sendingTurnId?: string;
+  // Set when a stranded queued message is restored here: the draft may only be
+  // sent to the destination revision it was originally queued for.
+  revision?: string;
 };
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";

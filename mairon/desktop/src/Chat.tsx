@@ -51,9 +51,12 @@ import {
 } from "./chatState";
 import {
   REATTACH_ERROR,
+  isRecoverable,
   needsRecovery as turnNeedsRecovery,
   relinkProblem,
   requiredFileCount,
+  restoreBlock,
+  restoredQuote,
   retryBlock,
 } from "./attachmentRecovery";
 import "./chat.css";
@@ -778,6 +781,8 @@ export default function Chat({ icon }: { icon: string }) {
       [selectedLane]: {
         text: value,
         replyTo: all[selectedLane]?.replyTo ?? null,
+        // Clearing the composer drops a restored draft's destination binding.
+        revision: value ? all[selectedLane]?.revision : undefined,
       },
     }));
 
@@ -893,6 +898,62 @@ export default function Chat({ icon }: { icon: string }) {
       attachmentName: files[0].name,
       attachmentNames: files.map((file) => file.name),
     });
+  };
+  // Put a stranded message back in its own lane's composer, bound to the
+  // revision it was queued for. A newer draft there is never overwritten, and
+  // the message is removed only after the composer is durably saved.
+  const restoreStranded = (turn: ChatTurn) => {
+    const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
+    if (!current || !isRecoverable(current, dispatching.current.has(current.id))) return;
+    const destination = lanes.find((item) => item.id === current.lane);
+    const blocked = restoreBlock(current, destination, {
+      text: drafts[current.lane]?.text ?? "",
+      uploads: uploads[current.lane]?.length ?? 0,
+      quote: quotes[current.lane] ?? null,
+    });
+    if (blocked) {
+      setRecoveryNotices((all) => ({ ...all, [current.id]: blocked }));
+      return;
+    }
+    const quote = restoredQuote(current);
+    const nextDrafts = {
+      ...drafts,
+      [current.lane]: { text: current.text, replyTo: quote, revision: current.revision },
+    };
+    const nextQuotes = { ...quotes, [current.lane]: quote };
+    if (!saveComposer({ drafts: nextDrafts, quotes: nextQuotes })) {
+      setRecoveryNotices((all) => ({
+        ...all,
+        [current.id]: "Couldn’t save the composer. The message stays here.",
+      }));
+      return;
+    }
+    const files = localFileCount(current) === requiredFileCount(current)
+      ? queuedFiles.current.get(current.id) ?? []
+      : [];
+    setDrafts(nextDrafts);
+    setQuotes(nextQuotes);
+    if (files.length)
+      setUploads((all) => ({
+        ...all,
+        [current.lane]: files.map((file) => {
+          const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+          if (preview) objectUrlsRef.current.add(preview);
+          return { file, preview };
+        }),
+      }));
+    else {
+      const names = current.attachmentNames ?? (current.attachmentName ? [current.attachmentName] : []);
+      setAttachmentNotice("Choose the file again before sending: " + names.join(", "));
+    }
+    removeStranded(current);
+    window.setTimeout(
+      () =>
+        document
+          .querySelector<HTMLTextAreaElement>(".chat-composer__input")
+          ?.focus(),
+      0,
+    );
   };
   const removeStranded = (turn: ChatTurn) => {
     cancelQueued(turn);
@@ -1029,6 +1090,13 @@ export default function Chat({ icon }: { icon: string }) {
     }
     if (replyLimitError) {
       setSendError(replyLimitError);
+      return;
+    }
+    const pinned = drafts[lane.id]?.revision;
+    if (pinned && pinned !== lane.revision) {
+      setSendError(
+        "The destination changed after this draft was restored. Nothing was sent. Copy the text and clear the composer to send it to the current destination.",
+      );
       return;
     }
     const turn: ChatTurn = {
@@ -1172,6 +1240,7 @@ export default function Chat({ icon }: { icon: string }) {
         <button type="button" disabled={!!blocked} onClick={() => retryStranded(turn)}>
           Retry
         </button>
+        <button type="button" onClick={() => restoreStranded(turn)}>Restore to composer</button>
         <button type="button" onClick={() => removeStranded(turn)}>Remove</button>
       </div>
     );

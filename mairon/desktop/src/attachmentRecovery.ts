@@ -111,7 +111,7 @@ export function restoreBlock(
 ): string {
   if (destinationChanged(turn, destination))
     return "The destination changed after this message was queued, so it can't go back to the composer. Copy the text or remove the message.";
-  if (composer.text.trim() || composer.uploads > 0 || composer.quote)
+  if (composer.text || composer.uploads > 0 || composer.quote)
     return "The composer already has a newer draft. Send or clear it first.";
   return "";
 }

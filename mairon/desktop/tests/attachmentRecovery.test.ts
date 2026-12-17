@@ -68,7 +68,9 @@ test("restore never overwrites a newer draft or retargets a stale binding", () =
   assert.equal(restoreBlock(turn(), mac, empty), "");
   assert.equal(restoreBlock(turn(), { ...mac, online: false }, empty), "", "offline is fine");
   assert.match(restoreBlock(turn(), mac, { ...empty, text: "newer" }), /newer draft/);
+  assert.match(restoreBlock(turn(), mac, { ...empty, text: " " }), /newer draft/, "even whitespace");
   assert.match(restoreBlock(turn(), mac, { ...empty, uploads: 1 }), /newer draft/);
+  assert.match(restoreBlock(turn(), mac, { ...empty, quote: { lane: "mac", kind: "message_id", id: "m", text: "q" } }), /newer draft/);
   assert.match(restoreBlock(turn(), { ...mac, revision: "rev-mac-2" }, empty), /destination changed/);
   assert.equal(restoredQuote(turn()), null);
   assert.deepEqual(
