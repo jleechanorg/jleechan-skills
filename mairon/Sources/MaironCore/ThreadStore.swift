@@ -273,10 +273,9 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     private var byGUID: [String: ThreadItem] = [:]
     private var moreWaiting = false
     private var retractedGUIDs: Set<String>?
-    private var localPositions: [UUID: LocalConversationPosition]?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs, localPositions
+        case epoch, after, before, hasEarlier, stale, byGUID, retractedGUIDs
     }
 
     public init() {}
@@ -287,17 +286,6 @@ public struct ThreadStore: Codable, Sendable, Equatable {
     }
 
     public var isEmpty: Bool { byGUID.isEmpty }
-
-    public func presentationPositions(including current: [UUID: LocalConversationPosition]) -> [UUID: LocalConversationPosition] {
-        (localPositions ?? [:]).merging(current) { remembered, fresh in
-            LocalConversationPosition(sentAt: remembered.sentAt, answerAt: remembered.answerAt ?? fresh.answerAt)
-        }
-    }
-
-    public mutating func rememberPresentationPositions(_ current: [UUID: LocalConversationPosition]) {
-        guard !current.isEmpty else { return }
-        localPositions = presentationPositions(including: current)
-    }
 
     /// Correlation alone does not mean the relay has enough information to render a bubble.
     public func covers(turn id: UUID) -> Bool {
@@ -404,14 +392,12 @@ public struct ThreadStore: Codable, Sendable, Equatable {
             guard kind == .newest else { return .restarted }
         }
         if page.reset && kind == .after {
-            let sameEpochPositions = epoch == page.epoch ? localPositions : nil
             if page.items.isEmpty, epoch == page.epoch {
                 // No replacement snapshot yet. Restart the cursor, not the visible conversation.
                 invalidateCursors()
                 return .restarted
             }
             clear()
-            localPositions = sameEpochPositions
             kind = .newest
         }
         epoch = page.epoch
@@ -465,11 +451,6 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         var copy = self
         copy.retractedGUIDs = (retractedGUIDs ?? []).union(byGUID.values.filter(\.retracted).map(\.guid))
         copy.byGUID = Dictionary(uniqueKeysWithValues: items.suffix(Self.persistedLimit).map { ($0.guid, $0) })
-        let referenced = Set(copy.byGUID.values.compactMap { item -> UUID? in
-            let raw = item.fromMe ? item.turn?.id : item.turn?.answers
-            return raw.flatMap(UUID.init(uuidString:))
-        })
-        copy.localPositions = localPositions?.filter { referenced.contains($0.key) }
         guard byGUID.count > Self.persistedLimit else { return copy }
         copy.before = nil
         copy.hasEarlier = true

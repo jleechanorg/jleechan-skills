@@ -152,7 +152,6 @@ private struct LaneMessage: Codable, Identifiable {
     var replyID: String?
     var inReplyTo: ReplyDraft?
     var outgoingRetracted: Bool? = nil
-    var answerReceivedAt: Date? = nil
     var hasCachedAnswer: Bool { reply?.isEmpty == false || !replyMedia.isEmpty }
     var files: [ThreadAttachment] { (attachment.map { [$0] } ?? []) + (additionalAttachments ?? []) }
     var fileSummary: String { files.count > 1 ? "\(files.count) attachments" : attachment?.name ?? "Attachment" }
@@ -308,6 +307,42 @@ struct LaneThreads: View {
     }
     @State private var outgoingFixtureStep = 0
     @State private var outgoingFixtureSends = 0
+    #if MAIRON_UI_TEST_FIXTURES
+    @State private var editorFixtureStage = 0
+    private static let editorFixture = ProcessInfo.processInfo.environment["MAIRON_UI_EDITOR_REFRESH_PROOF"] == "1"
+
+    private func prepareEditorFixture() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, selectedLaneID == "instinct", client == nil else { return }
+        let rows = (0..<10).map { index in
+            ThreadItem(guid: "editor-proof-\(index)", ts: 1_800_000_000_000 + index * 1000,
+                       text: "Synthetic history \(index + 1). A fixed scroll reference in the conversation.")
+        }
+        applyThread(ThreadPage(items: rows + [
+            ThreadItem(guid: "editor-proof-reference", ts: 1_800_000_011_000, text: "Viewport reference row")
+        ], epoch: "editor-refresh-proof"), kind: .newest)
+        editorFixtureStage = 1
+    }
+
+    private func runEditorFixtureIfReady() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, client == nil, editorFixtureStage == 1,
+              draft == "Fresh live draft" else { return }
+        editorFixtureStage = 2
+        let key = draftKey
+        Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard Self.editorFixture, client == nil, draftKey == key, selectedLaneID == "instinct" else { return }
+            UserDefaults.standard.set("Stale stored draft", forKey: key)
+            restoreLaneMessages()
+            let rows = (0..<4).map { index in
+                ThreadItem(guid: "editor-proof-new-\(index)", ts: 1_800_000_012_000 + index * 1000,
+                           text: "New synthetic tail update \(index + 1). This was inserted while editing.")
+            }
+            applyThread(ThreadPage(items: rows, epoch: "editor-refresh-proof"), kind: .after)
+            editorFixtureStage = 3
+        }
+    }
+    #endif
+
     private var outgoingFixtureKey: String { "fixture.outgoing.\(origin)" }
     private var outgoingFixtureText: String { "Disposable outgoing visibility fixture" }
 
@@ -422,7 +457,7 @@ struct LaneThreads: View {
     private var draftBinding: Binding<String> {
         let scope = draftKey
         return Binding(get: { draft }, set: { value in
-            guard scope == draftKey else { return }
+            guard draftKey == scope else { return }
             if value != draft { foregroundSubmission = nil }
             liveDraftScope = scope
             draft = value
@@ -500,6 +535,17 @@ struct LaneThreads: View {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
                 }
+                #if MAIRON_UI_TEST_FIXTURES
+                if Self.editorFixture, Self.uiFixtureLanes != nil {
+                    if editorFixtureStage == 0 {
+                        Button("Prepare synthetic conversation") { prepareEditorFixture() }
+                            .accessibilityIdentifier("editor-proof-prepare")
+                    } else {
+                        Text(editorFixtureStage == 3 ? "Refresh applied" : "Synthetic conversation ready")
+                            .font(.caption)
+                    }
+                }
+                #endif
                 if !savedHistoryVisible { composer }
             }
             .navigationTitle("Chat")
@@ -536,6 +582,9 @@ struct LaneThreads: View {
                 await reconnectWhileQueued()
             }
             .refreshable { await refreshLanes() }
+            #if MAIRON_UI_TEST_FIXTURES
+            .onChange(of: draft) { _, _ in runEditorFixtureIfReady() }
+            #endif
             .task(id: threadSyncKey) { await syncThread() }
             .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
@@ -643,46 +692,42 @@ struct LaneThreads: View {
             }
             return true
         }
-        let layoutByID = Dictionary(threadLayout(visibleLocalTurns).map { ($0.message.id, $0) },
-                                    uniquingKeysWith: { first, _ in first })
-        let plan = ConversationPresentation.rows(
-            relay: relayRows, outgoing: outgoing.map(\.id), answers: Array(answerIDs),
-            positions: threadStore.presentationPositions(including: localPositions(for: visibleLocalTurns)))
-        let rowIDByRelayGUID = Dictionary(plan.compactMap { row -> (String, String)? in
-            guard case .relay(let item) = row.content else { return nil }
-            return (item.guid, row.id)
-        }, uniquingKeysWith: { first, _ in first })
-        ForEach(plan) { row in
-            Group {
-                switch row.content {
-                case .relay(let item):
-                    ThreadItemRow(
-                        item: item,
-                        answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
-                        quoteLoaded: item.replyTo.map { rowIDByRelayGUID[$0.guid] != nil } ?? false,
-                        showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                        onQuote: { guid in
-                            guard let rowID = rowIDByRelayGUID[guid] else { return }
-                            withAnimation { proxy.scrollTo(rowID, anchor: .center) }
-                        }
-                    )
-                    .environment(\.openURL, linkOpener)
-                case .outgoing(let id):
-                    if let entry = layoutByID[id] { threadedRow(entry, showAnswer: false) }
-                case .answer(let id):
-                    if let entry = layoutByID[id] { messageRow(entry.message, showOutgoing: false) }
-                }
+        let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
+        let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
+        ForEach(relayRows) { item in
+            if let local = outgoingAnchors[item.guid] {
+                messageRow(local, showAnswer: false).id(local.id)
             }
-            .id(row.id)
+            ThreadItemRow(
+                item: item,
+                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
+                showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
+                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
+            )
+            .environment(\.openURL, linkOpener)
+            .id(item.guid)
+        }
+        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
+        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
+            let message = entry.message
+            let visibility = Self.threadVisibility(message, by: threadStore)
+            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                .id(message.id)
         }
     }
 
-    private func localPositions(for turns: [LaneMessage]) -> [UUID: LocalConversationPosition] {
-        Dictionary(turns.map { turn in
-            (turn.id, LocalConversationPosition(
-                sentAt: Int(turn.createdAt.timeIntervalSince1970 * 1000),
-                answerAt: turn.answerReceivedAt.map { Int($0.timeIntervalSince1970 * 1000) }))
-        }, uniquingKeysWith: { first, _ in first })
+    /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
+    private static func anchorOutgoingFallbacks(_ outgoing: [LaneMessage], beforeAnswersIn rows: [ThreadItem]) -> [String: LaneMessage] {
+        var unmatched = Dictionary(outgoing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var anchored: [String: LaneMessage] = [:]
+        for row in rows where !row.fromMe {
+            guard let id = row.turn?.answers.flatMap(UUID.init(uuidString:)),
+                  let local = unmatched.removeValue(forKey: id) else { continue }
+            anchored[row.guid] = local
+        }
+        return anchored
     }
 
     private var staleBannerText: String {
@@ -706,8 +751,6 @@ struct LaneThreads: View {
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
         next.apply(page, kind: kind)
-        // Record before retiring a covered optimistic bubble. Only position metadata survives.
-        next.rememberPresentationPositions(localPositions(for: messagesByLane["instinct"] ?? []))
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
@@ -862,7 +905,7 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
-            .defaultScrollAnchor(composerFocused ? nil : .bottom)
+            .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
@@ -872,7 +915,7 @@ struct LaneThreads: View {
                 }
             })
             .onChange(of: transcriptTail) { _, _ in
-                guard !composerFocused else { return }
+                guard ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
                 }
@@ -1316,7 +1359,7 @@ struct LaneThreads: View {
         guard !origin.isEmpty else { draft = ""; liveDraftScope = nil; return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
-        guard ConversationPresentation.shouldRestoreDraft(focused: composerFocused,
+        guard ConversationEditorRefreshPolicy.shouldHydrate(focused: composerFocused,
                 liveScope: liveDraftScope, requestedScope: draftKey) else { return }
         liveDraftScope = draftKey
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
@@ -1762,7 +1805,6 @@ struct LaneThreads: View {
                 message.delivery = .replied
                 message.reply = turn.reply
                 message.replyMedia = turn.media ?? []
-                message.answerReceivedAt = message.answerReceivedAt ?? Date()
                 message.statusNote = nil
             case "pending":
                 message.delivery = .waiting

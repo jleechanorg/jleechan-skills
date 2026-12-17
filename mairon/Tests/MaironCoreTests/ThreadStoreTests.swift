@@ -15,25 +15,6 @@ final class ThreadStoreTests: XCTestCase {
                    stale: stale, reset: reset, epoch: epoch)
     }
 
-    func testConversationPositionsPersistForRetainedRowsAndStayWithinEpoch() throws {
-        let id = UUID()
-        let unused = UUID()
-        let placement = LocalConversationPosition(sentAt: 10, answerAt: 20)
-        let outgoing = item("canonical", 40, fromMe: true, origin: "mairon",
-                            turn: ThreadTurnRef(id: id.uuidString, state: "accepted"))
-        var store = ThreadStore()
-        store.apply(page([outgoing]), kind: .newest)
-        let legacy = try JSONEncoder().encode(store)
-        XCTAssertEqual(try JSONDecoder().decode(ThreadStore.self, from: legacy).presentationPositions(including: [:]), [:])
-        store.rememberPresentationPositions([id: placement, unused: placement])
-        store.apply(page([outgoing], reset: true), kind: .after)
-        let bytes = try JSONEncoder().encode(store.persisted())
-        var reopened = try JSONDecoder().decode(ThreadStore.self, from: bytes)
-        XCTAssertEqual(reopened.presentationPositions(including: [:]), [id: placement])
-        reopened.apply(page([], epoch: "e2"), kind: .newest)
-        XCTAssertEqual(reopened.presentationPositions(including: [:]), [:])
-    }
-
     func testRealRelayRetractionWinsOnOlderOverlapAndClearsPersistedExcerpt() throws {
         struct Fixture: Decodable { let initial: ThreadPage; let retraction: ThreadPage }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
