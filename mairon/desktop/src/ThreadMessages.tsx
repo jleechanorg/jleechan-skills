@@ -1,5 +1,5 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
@@ -20,6 +20,27 @@ function formatSize(size: number): string {
   if (size < 1024) return size + " bytes";
   if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
   return (size / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+export function ImagePreview({ url, name, inlineClass, onError }: {
+  url: string;
+  name: string;
+  inlineClass?: string;
+  onError?: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" className="chat-photo" aria-label={"Preview " + name}
+        onClick={() => dialog.current?.showModal()}>
+        <img src={url} alt={name} className={inlineClass} onError={onError} />
+      </button>
+      <dialog className="chat-photo-dialog" aria-label="Image preview" ref={dialog}>
+        <form method="dialog"><button type="submit">Close</button></form>
+        <img src={url} alt={name} loading="lazy" />
+      </dialog>
+    </>
+  );
 }
 
 function ThreadAttachmentView({
@@ -66,7 +87,7 @@ function ThreadAttachmentView({
   return (
     <div className="chat-media" data-testid="thread-attachment">
       {url && attachment.kind === "image" && (
-        <img src={url} className="chat-media__image" alt={attachment.name || "Shared image"} onError={() => setFailed(true)} />
+        <ImagePreview url={url} name={attachment.name || "Shared image"} inlineClass="chat-media__image" onError={() => setFailed(true)} />
       )}
       {url && attachment.kind === "video" && (
         <video src={url} className="chat-media__video" controls onError={() => setFailed(true)} />

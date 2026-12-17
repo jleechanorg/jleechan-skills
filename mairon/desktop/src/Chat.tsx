@@ -24,7 +24,7 @@ import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
 import { BrowserShortcuts } from "./BrowserShortcuts";
 import { ChatLinkText } from "./ChatLinkText";
-import { ThreadMessages } from "./ThreadMessages";
+import { ImagePreview, ThreadMessages } from "./ThreadMessages";
 import {
   ChatReplyTarget,
   ChatMedia,
@@ -60,6 +60,7 @@ type Lane = {
   online: boolean;
   attachments?: boolean;
   multiple_attachments?: boolean;
+  max_attachments?: number;
   attachment_kinds?: string[];
   threaded_replies?: boolean;
   app_history?: boolean;
@@ -83,7 +84,19 @@ type Upload = { file: File; preview?: string };
 type FilePreview = { mime: string; size: number; text: string | null; truncated: boolean };
 
 const ATTACHMENT_LIMIT = 32 * 1024 * 1024;
-const ATTACHMENT_COUNT_LIMIT = 10;
+const ATTACHMENT_COUNT_LIMIT = 20;
+
+function attachmentLimit(lane?: Lane): number {
+  if (!lane?.attachments) return 0;
+  const limit = lane.max_attachments;
+  return lane.multiple_attachments === true && typeof limit === "number" &&
+    Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, ATTACHMENT_COUNT_LIMIT) : 1;
+}
+
+function countNotice(limit: number): string {
+  return limit === 1 ? "This destination supports one attachment per message." :
+    `A message can contain at most ${limit} attachments.`;
+}
 const TEXT_PREVIEW_LIMIT = 12_000;
 const POLL_MIN = 500;
 const POLL_MAX = 30000;
@@ -353,6 +366,9 @@ export default function Chat({ icon }: { icon: string }) {
   const [sendError, setSendError] = useState("");
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState("");
+  const [dropping, setDropping] = useState(false);
+  const dropDepth = useRef(0);
+  const outgoingImages = useRef(new Map<string, (string | undefined)[]>());
   const [thread, setThread] = useState<ThreadState>(() => loadThread());
   const [threadSupported, setThreadSupported] = useState(true);
   const [threadStale, setThreadStale] = useState(false);
@@ -395,6 +411,12 @@ export default function Chat({ icon }: { icon: string }) {
   const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
+  const limit = attachmentLimit(lane);
+  const resetDrop = () => { dropDepth.current = 0; setDropping(false); };
+  useEffect(() => {
+    resetDrop();
+    setAttachmentNotice("");
+  }, [selectedLane]);
   const hasUpload = laneUploads.length > 0;
   const messageText = text.trim();
   const uploadKinds = lane?.attachment_kinds ??
@@ -403,15 +425,15 @@ export default function Chat({ icon }: { icon: string }) {
     (item) => !uploadKinds.includes(attachmentKind(item.file)),
   )
     ? "This destination does not accept every selected attachment type."
-    : laneUploads.length > 1 && lane?.multiple_attachments !== true
-      ? "This destination supports one attachment per message."
+    : laneUploads.length > limit && limit > 0
+      ? countNotice(limit)
       : null;
   const attachmentCapabilityNotice = !lane
     ? ""
     : !lane.attachments
       ? "Attachments are unavailable for this destination."
       : [
-          lane.multiple_attachments === true ? "" : "One attachment per message.",
+          limit > 1 ? `Up to ${limit} attachments per message.` : "One attachment per message.",
           lane.attachment_kinds &&
           lane.attachment_kinds.length < 3
             ? "Accepts " +
@@ -736,6 +758,7 @@ export default function Chat({ icon }: { icon: string }) {
       mountedRef.current = false;
       objectUrlsRef.current.forEach(URL.revokeObjectURL);
       objectUrlsRef.current.clear();
+      outgoingImages.current.clear();
     };
   }, []);
 
@@ -748,9 +771,7 @@ export default function Chat({ icon }: { icon: string }) {
       },
     }));
 
-  const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
+  const addFiles = (files: File[]) => {
     if (!files.length) return;
     if (!lane?.attachments) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
@@ -760,12 +781,8 @@ export default function Chat({ icon }: { icon: string }) {
     const allFiles = [...existing.map((item) => item.file), ...files];
     const allowed = lane.attachment_kinds ??
       (lane.attachments ? ["image", "video", "file"] : []);
-    if (allFiles.length > ATTACHMENT_COUNT_LIMIT) {
-      setAttachmentNotice("A message can contain at most 10 attachments.");
-      return;
-    }
-    if (allFiles.length > 1 && lane.multiple_attachments !== true) {
-      setAttachmentNotice("This destination supports one attachment per message.");
+    if (allFiles.length > limit) {
+      setAttachmentNotice(countNotice(limit));
       return;
     }
     if (allFiles.some((item) => !allowed.includes(attachmentKind(item)))) {
@@ -782,12 +799,11 @@ export default function Chat({ icon }: { icon: string }) {
     setAttachmentNotice("");
     const next = [
       ...existing,
-      ...files.map((file) => ({
-        file,
-        preview: file.type.startsWith("image/")
-          ? URL.createObjectURL(file)
-          : undefined,
-      })),
+      ...files.map((file) => {
+        const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+        if (preview) objectUrlsRef.current.add(preview);
+        return { file, preview };
+      }),
     ];
     setUploads((all) => ({
       ...all,
@@ -795,10 +811,20 @@ export default function Chat({ icon }: { icon: string }) {
     }));
   };
 
+  const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
+    addFiles(Array.from(event.currentTarget.files ?? []));
+    event.currentTarget.value = "";
+  };
+  const releasePreview = (url?: string) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    objectUrlsRef.current.delete(url);
+  };
   const clearUpload = (index: number) => {
     const current = uploads[selectedLane] ?? [];
     const removed = current[index];
-    if (removed?.preview) URL.revokeObjectURL(removed.preview);
+    releasePreview(removed?.preview);
+    setAttachmentNotice("");
     setUploads((all) => ({
       ...all,
       [selectedLane]: current.filter((_, position) => position !== index),
@@ -808,6 +834,8 @@ export default function Chat({ icon }: { icon: string }) {
   const cancelQueued = (turn: ChatTurn) => {
     if (dispatching.current.has(turn.id)) return;
     queuedFiles.current.delete(turn.id);
+    outgoingImages.current.get(turn.id)?.forEach(releasePreview);
+    outgoingImages.current.delete(turn.id);
     commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
   const dispatch = async (turn: ChatTurn) => {
@@ -834,6 +862,13 @@ export default function Chat({ icon }: { icon: string }) {
       updateTurn(laneId, id, {
         state: "not_sent",
         error: "Reattach every file before sending.",
+      });
+      return;
+    }
+    if (files.length > attachmentLimit(destination)) {
+      updateTurn(laneId, id, {
+        state: "not_sent",
+        error: "The destination no longer accepts this attachment batch. Nothing was sent.",
       });
       return;
     }
@@ -957,17 +992,20 @@ export default function Chat({ icon }: { icon: string }) {
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
+    const previewUrls = laneUploads.map((item) => item.preview);
+    if (previewUrls.some(Boolean)) outgoingImages.current.set(turn.id, previewUrls);
     turnsRef.current = queued;
     setTurns(queued);
-    cancelDraft();
+    cancelDraft(true);
     if (lane.online) void dispatch(turn);
     requestAnimationFrame(() =>
       scrollRef.current?.scrollToEnd({ animated: true }),
     );
   };
 
-  const cancelDraft = () => {
-    for (const item of laneUploads) if (item.preview) URL.revokeObjectURL(item.preview);
+  const cancelDraft = (keepPreviews = false) => {
+    if (!keepPreviews) laneUploads.forEach((item) => releasePreview(item.preview));
+    setAttachmentNotice("");
     setDrafts((all) => ({
       ...all,
       [selectedLane]: { text: "", replyTo: null },
@@ -1001,6 +1039,26 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
 
+  const renderOutgoingAttachments = (turn: ChatTurn) => {
+    const names = turn.attachmentNames ?? (turn.attachmentName ? [turn.attachmentName] : []);
+    if (!names.length) return null;
+    const batch = outgoingImages.current.get(turn.id);
+    const gallery = names.length > 1 && batch?.every(Boolean);
+    return (
+      <div className={gallery ? "chat-attachment-gallery" : "chat-attachment-stack"}>
+        {names.map((name, index) => {
+          const url = batch?.[index];
+          return url ? <ImagePreview key={index} url={url} name={name} /> : (
+            <View key={index} className="chat-message__attachment">
+              <Paperclip size={15} />
+              <Text>{name}</Text>
+            </View>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderLocalTurn = (turn: ChatTurn) => (
     <View key={turn.lane + ":" + turn.id} className="chat-exchange">
       <View className="chat-message chat-message--outgoing">
@@ -1011,14 +1069,7 @@ export default function Chat({ icon }: { icon: string }) {
           </div>
         )}
         <Text className="chat-message__text"><ChatLinkText text={turn.text} /></Text>
-        {(turn.attachmentNames ??
-          (turn.attachmentName ? [turn.attachmentName] : [])
-        ).map((name) => (
-          <View key={name} className="chat-message__attachment">
-            <Paperclip size={15} />
-            <Text>{name}</Text>
-          </View>
-        ))}
+        {renderOutgoingAttachments(turn)}
         <View className="chat-message__meta">
           <Text>{formatTime(turn.createdAt)}</Text>
           <Text className={"chat-state chat-state--" + turn.state}>
@@ -1394,7 +1445,32 @@ export default function Chat({ icon }: { icon: string }) {
           )}
         </ScrollView>
       </View>
-      <View className="chat-composer">
+      <div
+        className={"chat-composer" + (dropping ? " chat-composer--dropping" : "")}
+        onDragEnter={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          dropDepth.current += 1;
+          setDropping(true);
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = limit > laneUploads.length ? "copy" : "none";
+        }}
+        onDragLeave={() => {
+          if (dropDepth.current > 0 && --dropDepth.current === 0) resetDrop();
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          resetDrop();
+          addFiles(Array.from(event.dataTransfer.files));
+        }}
+      >
+        {dropping && <div className="chat-composer__drop-hint" data-testid="chat-drop-hint" role="status">
+          {limit > laneUploads.length ? "Drop files to attach" : "No space for more attachments"}
+        </div>}
         {composerSaveFailed && (
           <Text className="chat-composer__notice" role="status">
             Draft could not be saved on this device. Copy your text before reloading.
@@ -1422,7 +1498,9 @@ export default function Chat({ icon }: { icon: string }) {
           </View>
         )}
         {laneUploads.length > 0 && (
-          <div className="chat-upload-list" data-testid="chat-upload-list">
+          <div className="chat-upload-panel">
+            <Text className="chat-composer__notice">{laneUploads.length} of {limit} attachments</Text>
+            <div className="chat-upload-list" data-testid="chat-upload-list">
             {laneUploads.map((item, index) => (
               <View className="chat-upload" key={item.file.name + ":" + index}>
                 {item.preview ? (
@@ -1446,6 +1524,7 @@ export default function Chat({ icon }: { icon: string }) {
                 </Pressable>
               </View>
             ))}
+            </div>
           </div>
         )}
         {attachmentNotice && (
@@ -1477,9 +1556,7 @@ export default function Chat({ icon }: { icon: string }) {
             accessibilityLabel="Attach a file"
             onPress={() => fileRef.current?.click()}
             disabled={
-              !lane?.attachments ||
-              (!lane.multiple_attachments && laneUploads.length >= 1) ||
-              laneUploads.length >= ATTACHMENT_COUNT_LIMIT
+              laneUploads.length >= limit
             }
           >
             <FilePlus2 size={19} />
@@ -1488,7 +1565,7 @@ export default function Chat({ icon }: { icon: string }) {
             ref={fileRef}
             className="chat-file-input"
             type="file"
-            multiple={lane?.multiple_attachments === true}
+            multiple={limit > 1}
             accept={lane?.attachment_kinds?.length
               ? lane.attachment_kinds.map((kind) =>
                   kind === "image" ? "image/*" : kind === "video" ? "video/*" : "*/*",
@@ -1515,7 +1592,7 @@ export default function Chat({ icon }: { icon: string }) {
             <Pressable
               className="chat-composer__cancel"
               accessibilityLabel="Clear unsent draft"
-              onPress={cancelDraft}
+              onPress={() => cancelDraft()}
             >
               <X size={17} />
             </Pressable>
@@ -1544,7 +1621,7 @@ export default function Chat({ icon }: { icon: string }) {
               : "Sent to this destination"}
           </Text>
         </View>
-      </View></>}
+      </div></>}
     </View>
   );
 }

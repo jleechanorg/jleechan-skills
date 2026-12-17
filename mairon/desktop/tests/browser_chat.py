@@ -75,6 +75,8 @@ async def run():
 
         page.on("pageerror", lambda error: page_errors.append(str(error)))
 
+        batch_names = [f"batch-{index:02}.png" for index in range(1, 21)]
+
         async def route(request):
             path = request.request.url.split("?", 1)[0]
             if path.endswith("/v1/cmux") and request.request.method == "GET":
@@ -105,7 +107,7 @@ async def run():
                     json={
                         "lanes": [
                             {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
-                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+                            {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "max_attachments": 20, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
                             {"id": "single", "name": "Single image", "kind": "https", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image"], "threaded_replies": False},
                             {"id": "linux", "name": "Linux", "kind": "https", "online": False, "attachments": False, "multiple_attachments": False, "attachment_kinds": [], "threaded_replies": False},
                         ]
@@ -148,6 +150,8 @@ async def run():
                         "second.png": (IMAGE, "image"),
                         "notes.txt": (b"synthetic file", "file"),
                     }.get(attachment["name"])
+                    if attachment["name"] in batch_names:
+                        expected = (IMAGE, "image")
                     if not expected or decoded != expected[0] or attachment["kind"] != expected[1]:
                         violations.append("outbound attachment bytes or kind mismatched")
                     if attachment["name"] == "notes.txt":
@@ -480,6 +484,50 @@ async def run():
         ]
         assert [item["kind"] for item in mixed["attachments"]] == ["image", "video"]
 
+        # Dragging and picking enforce one cap; the accepted batch makes one send.
+        transfer = await page.evaluate_handle("""({ names, png }) => {
+            const files = new DataTransfer();
+            const bytes = Uint8Array.from(atob(png), letter => letter.charCodeAt(0));
+            for (const name of names) files.items.add(new File([bytes], name, {type:"image/png"}));
+            return files;
+        }""", {"names": batch_names, "png": base64.b64encode(IMAGE).decode()})
+        composer = page.locator(".chat-composer")
+        await composer.dispatch_event("dragenter", {"dataTransfer": transfer})
+        await page.get_by_test_id("chat-drop-hint").wait_for()
+        await composer.dispatch_event("drop", {"dataTransfer": transfer})
+        assert await page.locator(".chat-upload").count() == 20
+        await page.locator("input[type=file]").set_input_files(photo_file)
+        await page.get_by_text("A message can contain at most 20 attachments.", exact=True).wait_for()
+        assert await page.locator(".chat-upload").count() == 20
+        await box.fill("Twenty-photo batch")
+        await page.get_by_role("button", name="Send message", exact=True).click()
+        await page.get_by_text("Reply to mac: Twenty-photo batch", exact=True).wait_for()
+        batches = [request for request in send_requests if request.get("text") == "Twenty-photo batch"]
+        assert len(batches) == 1
+        assert batches[0]["lane"] == "mac" and "attachment" not in batches[0]
+        assert [item["name"] for item in batches[0]["attachments"]] == batch_names
+        assert all(item["kind"] == "image" for item in batches[0]["attachments"])
+        outbound = page.get_by_role("button", name="Preview batch-20.png", exact=True)
+        await outbound.scroll_into_view_if_needed()
+        await outbound.click()
+        dialog = page.get_by_role("dialog", name="Image preview")
+        await dialog.get_by_role("img", name="batch-20.png").wait_for()
+        await page.keyboard.press("Escape")
+        assert not await dialog.is_visible()
+
+        # Later sends must not evict previews from still-visible messages.
+        for sequence in range(1, 4):
+            text = f"Follow-up image {sequence}"
+            await page.locator("input[type=file]").set_input_files(photo_file)
+            await box.fill(text)
+            await page.get_by_role("button", name="Send message", exact=True).click()
+            await page.get_by_text(f"Reply to mac: {text}", exact=True).wait_for()
+        await outbound.scroll_into_view_if_needed()
+        await outbound.click()
+        await dialog.get_by_role("img", name="batch-20.png").wait_for()
+        await page.keyboard.press("Escape")
+        assert not await dialog.is_visible()
+
         # A single-file lane advertises its restriction and never accepts a batch.
         await page.get_by_role("tab", name=re.compile("^Single image")).click()
         assert "One attachment per message" in await page.get_by_test_id("chat-attachment-capability").inner_text()
@@ -493,7 +541,7 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await asyncio.wait_for(file_upload_sent.wait(), timeout=3)
         await page.get_by_text("Reply to instinct: notes.txt", exact=True).wait_for()
-        assert len(sent) == 4
+        assert len(sent) == 8
         assert {item["lane"] for item in sent.values()} == {"instinct", "mac"}
         file_note = next(item for item in sent.values() if item.get("attachment", {}).get("name") == "notes.txt")
         assert file_note["text"] == ""
@@ -528,13 +576,13 @@ async def run():
         )
         assert not violations, violations
         assert not page_errors, page_errors
-        assert len(sent) == 5
+        assert len(sent) == 9
         await browser.close()
 
 
 LANES = [
     {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True, "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"], "threaded_replies": False},
-    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
+    {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True, "multiple_attachments": True, "max_attachments": 20, "attachment_kinds": ["image", "video", "file"], "threaded_replies": True},
 ]
 GOLDEN = json.loads((ROOT / "fixtures/thread_page.json").read_text())
 EPOCH = GOLDEN["epoch"]
@@ -711,7 +759,7 @@ async def run_thread():
             [thread_item("g-ext-2", base_ts + 400_000, "Typed on my laptop", attachments=[{"id": "att-2", "kind": "image", "name": "photo.png", "mime": "image/png", "size": len(IMAGE)}])],
             "v3:42:0a1b", more=True))
         await page.get_by_text("Typed on my laptop", exact=True).wait_for()
-        await page.locator('[data-guid="g-ext-2"] img').wait_for()
+        await page.get_by_role("button", name="Preview photo.png").wait_for()
         assert media_requests and media_requests[-1]["guid"] == "g-ext-2" and media_requests[-1]["attachment"] == "att-2"
 
         # has_more makes the client ask again at once from the advanced cursor; the second page

@@ -495,8 +495,11 @@ class MaironDesktopServerTests(unittest.TestCase):
         self.assertEqual(submit(reply_to=dict(target, lane="other")), 400)
         self.assertEqual(submit(reply_to=dict(target, id="")), 400)
         self.assertEqual(submit(attachment=body["attachments"][0]), 400)
-        self.assertEqual(submit(attachments=body["attachments"] * 6), 400)
-        self.assertEqual(len(FakeChat.requests), 1)
+        twenty = body["attachments"] * 10
+        self.assertEqual(submit(attachments=twenty), 200)
+        self.assertEqual(FakeChat.requests[-1][2], dict(body, text="", attachments=twenty))
+        self.assertEqual(submit(attachments=twenty + twenty[:1]), 400)
+        self.assertEqual(len(FakeChat.requests), 2)
 
     def test_attachment_size_ceiling_accepts_configured_boundary_and_rejects_overflow(
         self,
