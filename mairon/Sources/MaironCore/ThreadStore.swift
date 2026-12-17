@@ -71,12 +71,37 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
     public let origin: String
     public let turn: ThreadTurnRef?
     public let truncated: Bool
+    /// The reply's `Track:` id from the relay: a bead id, or "none" when no work was asked.
+    public let track: String?
 
     public var id: String { guid }
     public var isPlaceholder: Bool { guid.hasPrefix(ThreadStore.placeholderPrefix) }
 
+    /// "Tracked <id>" under a live Instinct answer with a tracking id; nil otherwise.
+    /// The desktop app's trackLabel follows the same rule.
+    public var trackCaption: String? {
+        guard !fromMe, !retracted, let answer = turn?.answers, !answer.isEmpty,
+              let track, track != "none" else { return nil }
+        return "Tracked " + track
+    }
+
+    /// The relay's shape: "none", or 2 to 81 ASCII letters, digits, ".", "_" or "-"
+    /// starting with a letter or digit. Anything else is dropped.
+    static func validTrack(_ value: String?) -> String? {
+        guard let value, let first = value.unicodeScalars.first else { return nil }
+        if value == "none" { return value }
+        let count = value.unicodeScalars.count
+        func alnum(_ c: Unicode.Scalar) -> Bool {
+            (0x61...0x7A).contains(c.value) || (0x41...0x5A).contains(c.value) || (0x30...0x39).contains(c.value)
+        }
+        guard (2...81).contains(count), alnum(first),
+              value.unicodeScalars.allSatisfy({ alnum($0) || [0x2E, 0x5F, 0x2D].contains($0.value) })
+        else { return nil }
+        return value
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case guid, ts, text, reactions, attachments, edited, retracted, origin, turn, truncated
+        case guid, ts, text, reactions, attachments, edited, retracted, origin, turn, truncated, track
         case fromMe = "from_me"
         case replyTo = "reply_to"
     }
@@ -93,7 +118,8 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
         retracted: Bool = false,
         origin: String = "external",
         turn: ThreadTurnRef? = nil,
-        truncated: Bool = false
+        truncated: Bool = false,
+        track: String? = nil
     ) {
         self.guid = guid
         self.ts = ts
@@ -107,6 +133,7 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
         self.origin = origin
         self.turn = turn
         self.truncated = truncated
+        self.track = Self.validTrack(track)
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +150,8 @@ public struct ThreadItem: Codable, Sendable, Equatable, Identifiable {
         origin = try values.decodeIfPresent(String.self, forKey: .origin) ?? "external"
         turn = try values.decodeIfPresent(ThreadTurnRef.self, forKey: .turn)
         truncated = try values.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        // A malformed track never rejects the item; it is dropped like a missing one.
+        track = Self.validTrack(try? values.decodeIfPresent(String.self, forKey: .track))
     }
 }
 
@@ -338,7 +367,7 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: item.text,
                           replyTo: ThreadQuote(guid: quote.guid, excerpt: nil), reactions: item.reactions,
                           attachments: item.attachments, edited: item.edited, retracted: item.retracted,
-                          origin: item.origin, turn: item.turn, truncated: item.truncated)
+                          origin: item.origin, turn: item.turn, truncated: item.truncated, track: item.track)
     }
 
     /// True when the store holds a message, without sorting the whole conversation.
@@ -516,7 +545,8 @@ public struct ThreadStore: Codable, Sendable, Equatable {
         guard text != item.text || attachments != item.attachments else { return item }
         return ThreadItem(guid: item.guid, ts: item.ts, fromMe: item.fromMe, text: text,
                           replyTo: item.replyTo, reactions: item.reactions, attachments: attachments,
-                          edited: item.edited, origin: item.origin, turn: item.turn, truncated: item.truncated)
+                          edited: item.edited, origin: item.origin, turn: item.turn, truncated: item.truncated,
+                          track: item.track)
     }
 
     private mutating func applySettledTurns() {

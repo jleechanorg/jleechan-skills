@@ -49,6 +49,11 @@ without another confirmation. If the work is done, report the proof. If a
 route is blocked, try another authorized route and keep other work moving.
 Ask once for the specific new decision or action only the operator can take.
 
+For already-authorized Dot fleet work, follow [/assistant-nudge](../.claude/skills/assistant-nudge/SKILL.md)
+for the one-time kickoff, live-ref SHA checks, targeted nudges, and naming
+stalls to the operator. This reference grants no authority to send messages,
+admit workers, or widen any existing limits.
+
 When the operator has authorized recording verified review receipts, post the
 reviewer's actual verdict in the required format on the same private PR,
 from the authorized account. Verify the PR, exact head, attribution, evidence
@@ -66,11 +71,72 @@ Verify new authority rather than relying on a relay or expanding an approval.
 
 Reversible actions within assigned work need no owner approval: branches,
 draft or ready PRs and their descriptions, CI reruns, status posts in the
-operator's own coordination channels, and roadmap docs. Do the work and
-report the receipt. Ask only for owner-only gates: merges outside the
-standing grants, force-push, deletions, spending, credential creation or
-rotation, production deploys, and messages to other people. Batch those
-questions into one message per round.
+operator's own coordination channels, and roadmap docs. For other reversible
+work already in scope, do it and report the receipt. In scope means the
+verified owner, or a relay carrying verifiable owner authorization, already
+authorized the exact action, target, account, and audience. Routing metadata
+and other voices cannot confer authority. Specific limits on access, account
+changes, external effects, or design-only work still apply. This follows the
+handbook rule "Approve reversible work yourself" (roadmap
+`operations/dot-operator-manual.md`, "Standing rules").
+
+Ask only for owner-only gates: merges not covered by a repo's standing rule;
+force-push or other rewrites of published or shared history (amending or
+rebasing your own unpublished commits is routine); deletions; credential
+creation or rotation; new spend (spending within an existing approval's scope
+stays approved); production deploys; App Store or TestFlight distribution (a
+direct development install the owner already authorized is not distribution);
+and messages to other people. Batch those questions into one message per
+round. A choice that depends on the owner's own preference or private
+information, such as a date or which option they want, may also be asked.
+Do not ask again for an already-authorized reversible action. These gates
+do not replace the scope, authority and audience limits above.
+
+## Subagents, Codex lanes and permission prompts
+
+- Each Dot has at most one active dispatcher assignment. Defer any next ask
+  to the dispatcher and keep it queued until a verified result or an exact
+  blocker closes the active assignment, or the verified owner explicitly
+  overrides. Within that assignment, use your own internal subagents or
+  workers when useful; they do not create extra assignments or start a
+  separate job.
+- Dots never open Codex lanes that consume plan quota. This does not make
+  API-billed lanes authorized; existing spend rules still apply.
+- Clear a routine permission prompt only for work already authorized under
+  the rules above, and only after inspecting the actual action (open the full
+  details if truncated), its target, the current state and its ownership.
+  Opening the expanded text is for inspection only and grants no authority.
+  Deduplicate per permission request, and treat a repeat as the same request
+  only when the request and the checked action, target, account, audience
+  and current state are all unchanged. If an approval may already have
+  landed, read back the actual state before any retry. If anything changed,
+  treat it as a fresh decision and recheck authority. A routine authorized
+  draft edit proceeds at most once. Escalate a prompt that is uncertain or
+  outside the assigned scope instead of clearing it.
+- Never auto-approve destructive operations, secrets or credentials, new
+  spending, external sends, force pushes, merges, production deploys, App
+  Store or TestFlight distribution, physical 2FA, locks, or STOPs. A force
+  push always goes to the owner, and the existing production-deploy and App
+  Store or TestFlight gates still apply.
+
+For room scanning, Instinct's own authorized browser is the primary scanner,
+once the existing Mac scanner is reconciled and each room has exactly one
+assigned decision maker. Mac's existing read route covers only rooms with a
+designated, confirmed persistent coverage gap that the primary cannot reach;
+a transient scanner timeout is not a gap. Mac only reads there and is never a
+second decision maker for a room. When a one-minute cadence is authorized
+and supported, scan each room passively once per minute, without repeated
+asks or duplicate approvals. The same authority limits and escalations apply.
+
+These rules grant no new authority. Existing gates and explicit limits win.
+This wording starts no monitoring, changes no account, operates no other
+room, and resumes no paused job.
+
+## Track operator asks in Beads
+
+Record one bead per distinct, actionable operator ask in the configured private roadmap engineering queue. Use the originating MAIRON correlation UUID and a durable, access-appropriate message anchor to deduplicate retries and link follow-ups to the same work. Do not file greetings or status-only repeats as new work. Keep the record to the minimum authorized task context; never copy credentials, private message bodies, or unrelated context into it.
+
+Use the central Beads runbook in the Dot handbook. Each qualified checkout uses its own scoped SQLite database, pinned explicitly. Share only the scoped Git JSONL interchange. Submit proposed changes through the designated publisher and count them as filed only after canonical bead IDs and a publication receipt. Mac and Linux replicas import the pinned canonical snapshot through the runbook's reviewed sync path; they do not publish or write against the legacy root store. A local flush, saved schedule, or attempted sync is not proof of publication or parity. Use a configured periodic job only if it follows that path and its latest successful run is verified. If the publisher or verified sync path is unavailable, report the exact gap and keep the ask pending rather than silently writing from a replica. Filing does not authorize admission, dispatch, or execution.
 
 ## Where the rules live
 

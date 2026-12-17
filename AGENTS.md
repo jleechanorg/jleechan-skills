@@ -61,12 +61,16 @@ The repository owner grants a standing approval, dated 2026-12-14: a coding agen
 - one independent review (a different model or reviewer than the author) passed at that head;
 - the merge uses `--match-head-commit <head>`.
 
-After a merge that changes the Mairon app, rebuild and reinstall it on a macOS host with Xcode, without asking:
+For every new commit on this repository's `origin/main`, rebuild and reinstall **both** Mairon development apps without asking. This includes documentation, skills and other changes outside the app. The agent landing a change or observing an advance must fetch and verify the upstream revision and coordinate one installer on the owner's designated Mac with Xcode.
 
-- the desktop app with `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it.
-- the iOS app as a signed device build installed with `xcrun devicectl` on the owner's already-paired device. Do not drive the phone UI, launch the app or take screenshots on the phone.
+Use one writer for the Mac's private install ledger at `~/.local/state/mairon-native-installs/ledger.tsv`. With no prior record, start at the verified tip. Otherwise process new first-parent commits oldest first, including advances spanning multiple commits. Build each revision in an isolated checkout with fresh build numbers. Fetch again before reporting that both apps are current. If the fetch fails, report the last verified SHA and the upstream tip as unverified.
 
-When no such host or device is available, report the rebuild as pending instead of substituting another route.
+- **Mac** — rebuild the desktop web assets, then run `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it. Keep the install pending until the replacement is in the installed location and verified.
+- **iPhone** — build and sign for the owner's already-paired iPhone and install in place with `xcrun devicectl`. Match the install receipt to fresh app inventory on that device. Do not drive the phone UI, launch the app or take screenshots on the phone.
+
+Record the full source SHA, version, build number and verified outcome separately for each platform. A staged bundle, simulator result or preview with local changes cannot satisfy an exact main install. If a host or device is unavailable, report the pending work and complete what is possible on the other target.
+
+Before skipping an install as current, compare the installed Mac bundle or fresh iPhone inventory with that platform's receipt for the target SHA. Require the same app, version and build number. A later replacement invalidates the previous current status. Report the actual build and any pending work or historical gaps without rolling a device back.
 
 This grant does not cover:
 

@@ -213,6 +213,7 @@ export type ThreadItem = {
   origin: "mairon" | "external";
   turn: ThreadTurn | null;
   truncated?: boolean;
+  track?: string;
 };
 
 export type ThreadPage = {
@@ -243,6 +244,8 @@ const THREAD_TEXT_LIMIT = 64 * 1024;
 const THREAD_CACHE_LIMIT = 500;
 const CURSOR_LIMIT = 256;
 const UNSAFE = /[\u0000-\u001f\u007f]/;
+// Same structure the relay accepts for a reply's final `Track:` line.
+const TRACK = /^(none|[A-Za-z0-9][A-Za-z0-9._-]{1,80})$/;
 
 export function emptyThread(): ThreadState {
   return { epoch: null, items: {}, after: null, before: null, hasEarlier: false, syncedAt: 0 };
@@ -327,7 +330,14 @@ function parseItem(raw: unknown): ThreadItem {
     origin: value.origin,
     turn,
     ...(value.truncated === true ? { truncated: true } : {}),
+    ...(typeof value.track === "string" && TRACK.test(value.track) ? { track: value.track } : {}),
   };
+}
+
+/** Caption for an Instinct answer that names its tracking record; "" otherwise. */
+export function trackLabel(item: ThreadItem): string {
+  if (item.from_me || item.retracted || !item.turn?.answers || !item.track || item.track === "none") return "";
+  return "Tracked " + item.track;
 }
 
 export function parseThreadPage(raw: unknown): ThreadPage {
@@ -411,6 +421,18 @@ function byTime(a: ThreadItem, b: ThreadItem): number {
 
 export function threadList(state: ThreadState): ThreadItem[] {
   return Object.values(state.items).sort(byTime);
+}
+
+type VisibleThreadRow =
+  | { kind: "relay"; item: ThreadItem; time: number }
+  | { kind: "local"; turn: ChatTurn; time: number };
+
+// Presentation only. Callers still own legacy visibility, caching, and echo coverage.
+// Stable sort preserves the supplied same-source order for equal timestamps.
+export function orderVisibleThreadRows(items: ThreadItem[], turns: ChatTurn[]): VisibleThreadRow[] {
+  const relay: VisibleThreadRow[] = items.map(item => ({ kind: "relay", item, time: item.ts }));
+  const local: VisibleThreadRow[] = turns.map(turn => ({ kind: "local", turn, time: turn.createdAt }));
+  return [...relay, ...local].sort((a, b) => a.time - b.time);
 }
 
 export function reactionChips(item: ThreadItem): { emoji: string; count: number; mine: boolean }[] {

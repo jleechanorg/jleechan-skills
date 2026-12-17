@@ -573,6 +573,74 @@ class MediaTests(Fixture):
         self.assertEqual(ask(guid=header, attachment="0" * 32)[0], 404)
 
 
+class TrackTests(Fixture):
+    def answer(self, page):
+        return next(i for i in page["items"] if i["turn"] and i["turn"]["answers"] == T1)
+
+    def test_answer_item_carries_track(self):
+        self.turn(T1, "ledger words", state="replied", track="bd-abc1")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | the answer\nTrack: bd-abc1")
+        self.turn(T2, "second", state="replied")
+        self.header_row(T2)
+        self.chat.msg(f"MAIRON {T2} | untracked answer")
+        self.serve()
+        page = self.thread()
+        tracked = self.answer(page)
+        self.assertEqual((tracked["text"], tracked["track"]), ("the answer", "bd-abc1"))
+        untracked = next(i for i in page["items"] if i["turn"] and i["turn"]["answers"] == T2)
+        self.assertEqual(untracked["text"], "untracked answer")
+        self.assertNotIn("track", untracked)
+
+    def test_chatdb_reply_row_trailer_is_stripped(self):
+        self.turn(T1, "ledger words", state="pending")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | the answer\nTrack: bd-x1")
+        self.serve()
+        answer = self.answer(self.thread())
+        self.assertEqual((answer["text"], answer["track"]), ("the answer", "bd-x1"))
+
+    def test_replacement_reply_uses_its_own_track_not_the_old_guids_track(self):
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid="old-guid-missing", track="bd-stale")
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | replacement body\nTrack: bd-current")
+        self.serve()
+        answer = self.answer(self.thread())
+        self.assertEqual((answer["guid"], answer["text"], answer["track"]),
+                         (chosen, "replacement body", "bd-current"))
+
+    def test_replacement_reply_without_trailer_does_not_inherit_track(self):
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid="old-guid-missing", track="bd-stale")
+        self.header_row(T1)
+        self.chat.msg(f"MAIRON {T1} | replacement without a trailer")
+        self.serve()
+        self.assertNotIn("track", self.answer(self.thread()))
+
+    def test_same_guid_without_row_trailer_does_not_prove_legacy_track(self):
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | exact matching reply")
+        self.turn(T1, "outgoing fixture", state="replied", reply_guid=chosen, track="bd-same")
+        self.serve()
+        self.assertNotIn("track", self.answer(self.thread()))
+
+    def test_unbound_legacy_track_never_appears_after_reply_guid_inference(self):
+        self.turn(T1, "outgoing fixture", state="replied", track="bd-stale")
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | visible reply without a track trailer")
+        clock = [10.0]
+        self.serve(thread_clock=lambda: clock[0])
+        first = self.answer(self.thread())
+        self.assertEqual(first["guid"], chosen)
+        self.assertNotIn("track", first)
+        ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.assertEqual(ledger["instinct:" + T1]["reply_guid"], chosen)
+        self.assertEqual(ledger["instinct:" + T1]["track"], "bd-stale")
+        clock[0] += 120
+        second = self.answer(self.thread())
+        self.assertEqual(second["guid"], chosen)
+        self.assertNotIn("track", second)
+
+
 class GoldenTests(Fixture):
     def test_golden_page_is_the_contract_for_clients(self):
         self.turn(T1, "ledger words", state="replied")

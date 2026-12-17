@@ -64,6 +64,95 @@ const when = (at: number) =>
     minute: "2-digit",
   });
 
+const queueSelection = () => new URLSearchParams(location.hash.slice(1)).get("job");
+
+function SupervisorQueue({ jobs, state }: {
+  jobs: Job[];
+  state: "loading" | "ready" | "stale" | "offline";
+}) {
+  const [id, setId] = useState(queueSelection);
+  const rows = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLElement>(null);
+  const chosen = jobs.find((job) => job.id === id);
+  useEffect(() => {
+    const changed = () => setId(queueSelection());
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  function selectJob(next: string | null) {
+    history.replaceState(null, "", location.pathname + location.search +
+      (next ? "#" + new URLSearchParams({ job: next }) : ""));
+    setId(next);
+    requestAnimationFrame(() => (next ? detail.current : rows.current)?.focus());
+  }
+  const groups = [
+    { label: "Needs attention", jobs: jobs.filter((job) => job.status === "reconcile") },
+    { label: "Running now", jobs: jobs.filter(active) },
+    { label: "Up next", jobs: jobs.filter((job) => job.status === "queued") },
+    { label: "Recent outcomes", jobs: jobs.filter((job) =>
+        ["complete", "failed", "stopped"].includes(job.status))
+        .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id)) },
+  ];
+  return (
+    <div className={"supervisor-queue" + (id ? " supervisor-queue--selected" : "")}>
+      <div className="supervisor-queue__rows" ref={rows} tabIndex={-1}>
+        {groups.map((group) => {
+          if (!group.jobs.length && group.label !== "Running now") return null;
+          return (
+            <details key={group.label} open>
+              <summary>{group.label} <small>{group.jobs.length || ""}</small></summary>
+              {group.jobs.length ? group.jobs.map((job) => (
+                <button type="button" key={job.id} className="row supervisor-queue__row"
+                  aria-current={job.id === id ? "true" : undefined} onClick={() => selectJob(job.id)}>
+                  <i className="chip" aria-hidden="true"><Activity size={16} /></i>
+                  <span className="grow">
+                    <strong>{title(job)}</strong>
+                    {job.kind !== "agent" && <small>{job.payload}</small>}
+                    <small>{job.host} · {when(job.updated_at)}</small>
+                  </span>
+                  <span className={"badge supervisor-queue__state" +
+                    (state === "ready" && job.status === "running" ? " supervisor-queue__state--running" : "") +
+                    (state === "ready" && job.status === "reconcile" ? " supervisor-queue__state--attention" : "")}>
+                    {state === "stale" ? "Last known: " : ""}{job.status === "reconcile" ? "Needs attention" : job.status}
+                  </span>
+                </button>
+              )) : <p className="empty">
+                {state === "loading" ? "Loading supervisor-tracked jobs…" : state === "ready" ? "Supervisor confirms no tracked jobs are running." : state === "stale" ? "No running jobs in the last verified snapshot." : "Running jobs could not be checked."}
+              </p>}
+            </details>
+          );
+        })}
+      </div>
+      <section className="supervisor-queue__detail" aria-label="Tracked task detail" ref={detail} tabIndex={-1}>
+        {id ? (
+          <>
+            <button type="button" className="link" onClick={() => selectJob(null)}>
+              <ArrowLeft size={15} /> Back to task list
+            </button>
+            {chosen ? (
+              <>
+                <h2>{title(chosen)}</h2>
+                <p>{chosen.payload}</p>
+                {state === "stale" && <p role="status" className="alert">Stale supervisor snapshot</p>}
+                <dl>
+                  <dt>Supervisor status</dt><dd>{chosen.status}</dd>
+                  <dt>Destination</dt><dd>{chosen.host}</dd>
+                  <dt>Last supervisor update</dt><dd>{when(chosen.updated_at)}</dd>
+                  <dt>Task ID</dt><dd><code>{chosen.id}</code></dd>
+                </dl>
+                {chosen.instinct_note && <><h3>Reported note · unverified</h3><p>{chosen.instinct_note}</p></>}
+                <p className="muted">No approval, evidence gate, or next step is inferred from this status.</p>
+              </>
+            ) : <p role="status" className="muted">
+              {state === "ready" ? "This task is not in the current supervisor list." : "The selected task could not be verified."}
+            </p>}
+          </>
+        ) : <p className="muted">Select a tracked task to see its latest recorded status.</p>}
+      </section>
+    </div>
+  );
+}
+
 const unavailableStatus = (reason: CmuxWorkspace["reason"]) =>
   reason === "timeout"
     ? "Status unavailable · cmux did not respond"
@@ -323,7 +412,7 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const [page, go] = useState<Page>(nav[0].name),
+  const [page, go] = useState<Page>(() => queueSelection() ? "Queue" : nav[0].name),
     [selected, select] = useState<Display>(),
     [brief, catchUp] = useState(false);
   const [data, set] = useState<Snapshot>({
@@ -455,6 +544,9 @@ function App() {
     report("");
   }
   function navigate(p: Page) {
+    if (p !== "Queue" && queueSelection()) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
     go(p);
     open();
     filter("");
@@ -903,24 +995,9 @@ function App() {
                     <span>{updates.length} work updates</span>
                     <ChevronRight size={16} />
                   </button>
-                  <h2>Running now</h2>
                   {jobState === "stale" && <p className="alert" role="status">Showing the last verified supervisor snapshot. It may be out of date.</p>}
                   {jobState === "offline" && <p className="alert" role="status">Supervisor status is unavailable. No empty state can be verified yet.</p>}
-                  <div className="rows">
-                    {live.length ? (
-                      category(live)
-                    ) : (
-                      <p className="empty">
-                        {jobState === "loading" ? "Loading supervisor-tracked jobs…" : jobState === "ready" ? "Supervisor confirms no tracked jobs are running." : jobState === "stale" ? "No running jobs in the last verified snapshot." : "Running jobs could not be checked."}
-                      </p>
-                    )}
-                  </div>
-                  {jobState === "ready" && queued.length > 0 && (
-                    <>
-                      <h2>Up next</h2>
-                      <div className="rows">{category(queued)}</div>
-                    </>
-                  )}
+                  <SupervisorQueue jobs={jobs} state={jobState} />
                   <div className="bar">
                     <h2>Explicit decisions requested</h2>
                     <button className="link" onClick={() => navigate("Cards")}>

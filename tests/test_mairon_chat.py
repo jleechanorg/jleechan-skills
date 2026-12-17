@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -1474,6 +1475,32 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["state"], "replied")
         self.assertEqual(result["reply"], "Here is the answer")
 
+    def remote_status(self, ident, **extra):
+        state = Path(self.tmp.name)
+        (state / "remote.key").write_text(TOKEN)
+        (state / "destinations.json").write_text(json.dumps({
+            "remote": {"kind": "https", "name": "Remote",
+                       "endpoint": "https://remote.example", "credential": "remote.key"}
+        }))
+        remote = FakeHTTPS()
+        original = remote.request
+
+        def request(body, timeout=8):
+            result = original(body, timeout)
+            return {**result, **extra} if body["op"] == "status" else result
+
+        remote.request = request
+        url = self.start_additional(lambda *_: remote)
+        self.assertEqual(self.post_at(url, {"op": "send", "lane": "remote", "id": ident, "text": "Hi"})[0], 200)
+        code, result = self.post_at(url, {"op": "status", "lane": "remote", "id": ident})
+        self.assertEqual(code, 200)
+        return result
+
+    def test_remote_lane_track_is_kept_only_when_well_formed(self):
+        self.assertEqual(self.remote_status(MESSAGE_ID, track="bd-abc1")["track"], "bd-abc1")
+        self.assertNotIn("track", self.remote_status(OTHER_MESSAGE_ID))
+        self.assertNotIn("track", self.remote_status(UPLOAD_IDS[0], track="not an id!"))
+
     def test_auth_ping_and_mismatched_id(self):
         self.assertEqual(self.post({"op": "ping"}, token="wrong")[0], 401)
         self.assertEqual(self.post({"op": "ping"}), (200, {"ok": True}))
@@ -1933,6 +1960,95 @@ class BridgeTests(unittest.TestCase):
             Store(state).read()
 
 
+class TrackTrailerTests(unittest.TestCase):
+    """A reply's final `Track: <id>` line is stored on the turn and never shown."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def pending_store(self):
+        store = Store(Path(self.tmp.name))
+        store.write({"instinct:" + MESSAGE_ID: {
+            "id": MESSAGE_ID, "state": "pending", "text": "Open a draft PR",
+            "lane": "instinct", "reply": None,
+        }})
+        return store
+
+    def history_runner(self, reply):
+        runner = FakeMessages()
+
+        def history(command, **kwargs):
+            if command[1] == "chats":
+                return runner(command, **kwargs)
+            rows = [{"sender": PEER, "is_from_me": False, "text": f"MAIRON {MESSAGE_ID} | {reply}"}]
+            return CompletedProcess(command, 0, json.dumps(rows), "")
+
+        return history
+
+    def reconcile(self, reply):
+        from mairon_chat import reconcile_replies
+
+        store = self.pending_store()
+        self.assertEqual(reconcile_replies(store, Imessage(PEER, run=self.history_runner(reply))), 1)
+        return store.read()["instinct:" + MESSAGE_ID]
+
+    def test_reply_track_trailer_is_parsed(self):
+        turn = self.reconcile("Opened the draft PR.\nTrack: bd-abc1")
+        self.assertEqual(turn["state"], "replied")
+        self.assertEqual(turn["reply"], "Opened the draft PR.")
+        self.assertEqual(turn["track"], "bd-abc1")
+
+    def test_reply_track_none_is_parsed(self):
+        turn = self.reconcile("Good morning.\nTrack: none")
+        self.assertEqual((turn["reply"], turn["track"]), ("Good morning.", "none"))
+
+    def test_reply_without_trailer_has_no_track(self):
+        turn = self.reconcile("Opened the draft PR.")
+        self.assertEqual(turn["state"], "replied")
+        self.assertEqual(turn["reply"], "Opened the draft PR.")
+        self.assertNotIn("track", turn)
+
+    def test_trailer_must_be_a_final_line_with_text_above_it(self):
+        from mairon_thread import extract_track
+
+        cases = {
+            "Track: bd-abc1": ("Track: bd-abc1", None),
+            "Track: bd-abc1\nmore words": ("Track: bd-abc1\nmore words", None),
+            "Done\nTrack: not an id!": ("Done\nTrack: not an id!", None),
+            "Done\ntrack: bd-abc1": ("Done\ntrack: bd-abc1", None),
+            "Done\r\nTrack: bd-abc1\r\n": ("Done\r", "bd-abc1"),
+            "Done\n\nTrack: bd-abc1\n\n": ("Done", "bd-abc1"),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                body, track = extract_track(text)
+                self.assertEqual((body.rstrip("\r"), track), (expected[0].rstrip("\r"), expected[1]))
+
+    def test_indexed_and_full_readers_agree_on_track(self):
+        db = Path(self.tmp.name) / "messages.sqlite"
+        reply = f"MAIRON {MESSAGE_ID} | Opened the draft PR.\nTrack: bd-abc1"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE message(text, is_from_me, service, cache_has_attachments, handle_id, date, attributedBody);
+                CREATE TABLE handle(id);
+                CREATE TABLE chat(chat_identifier);
+                CREATE TABLE chat_message_join(message_id,chat_id);
+            """)
+            conn.execute("INSERT INTO handle VALUES (?)", (PEER,))
+            conn.execute("INSERT INTO chat VALUES (?)", (PEER,))
+            conn.execute(
+                "INSERT INTO message (text, is_from_me, service, cache_has_attachments, handle_id, date)"
+                " VALUES (?, 0, 'iMessage', 0, 1, 1)", (reply,))
+            conn.execute("INSERT INTO chat_message_join VALUES (1, 1)")
+            conn.commit()
+        indexed = Imessage(PEER).indexed_replies(db, {MESSAGE_ID})[MESSAGE_ID]
+        full = Imessage(PEER, run=self.history_runner(reply.split("| ", 1)[1])).replies(
+            {MESSAGE_ID}, full=True)[MESSAGE_ID]
+        for found in (indexed, full):
+            self.assertEqual((found["reply"], found["track"]), ("Opened the draft PR.", "bd-abc1"))
+
+
 class MaironMessageCliTests(unittest.TestCase):
     """Exercise the /mairon client against the existing fake Messages relay."""
 
@@ -1988,6 +2104,45 @@ class MaironMessageCliTests(unittest.TestCase):
         self.assertEqual(report["http"], 401)
         self.assertEqual(report["error"], "unauthorized")
         self.assertEqual(self.runner.sent, [])
+
+    def history(self, replies):
+        (self.state / "peer").write_text(PEER)
+        with closing(sqlite3.connect(chat_cli.DB)) as db:
+            db.executescript("""
+                CREATE TABLE chat(chat_identifier, style);
+                CREATE TABLE handle(id);
+                CREATE TABLE chat_message_join(chat_id, message_id);
+                CREATE TABLE message(is_from_me, is_delivered, text, attributedBody, handle_id, service);
+            """)
+            db.execute("INSERT INTO chat VALUES (?,45)", (PEER,))
+            db.execute("INSERT INTO handle VALUES (?)", (PEER,))
+            prefix = f"MAIRON {MESSAGE_ID}"
+            for mine, text in [(1, prefix + "\nrequest"), *((0, prefix + " | " + reply) for reply in replies)]:
+                row = db.execute("INSERT INTO message VALUES (?,?,?,NULL,1,'iMessage')", (mine, mine, text))
+                db.execute("INSERT INTO chat_message_join VALUES (1,?)", (row.lastrowid,))
+            db.commit()
+
+    def test_history_replies_drop_the_track_line(self):
+        self.history(["ack\nTrack: none", "Opened the draft.\nTrack: bd-x1y2"])
+        self.invoke("send", "request")
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        result, report = self.invoke("status", "", "--relay-dir", str(scripts))
+        self.assertEqual(result, 0)
+        self.assertEqual(report["replies"], ["ack", "Opened the draft."])
+        self.assertEqual(report["track"], "bd-x1y2")
+
+    def test_history_replies_stay_whole_with_a_relay_that_has_no_track_support(self):
+        self.history(["Opened the draft.\nTrack: bd-x1y2"])
+        old = Path(self.tmp.name) / "old-relay"
+        old.mkdir()
+        (old / "mairon_thread.py").write_text(
+            (Path(__file__).resolve().parents[1] / "scripts/mairon_thread.py").read_text()
+            .replace("def extract_track(", "def _no_extract_track("))
+        self.invoke("send", "request")
+        result, report = self.invoke("status", "", "--relay-dir", str(old))
+        self.assertEqual(result, 0)
+        self.assertEqual(report["replies"], ["Opened the draft.\nTrack: bd-x1y2"])
+        self.assertNotIn("track", report)
 
     def test_receipts_distinguish_ack_and_later_answer(self):
         (self.state / "peer").write_text(PEER)

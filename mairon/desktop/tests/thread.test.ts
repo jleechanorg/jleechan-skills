@@ -7,6 +7,8 @@ import {
   parseThreadPage,
   reactionChips,
   threadList,
+  orderVisibleThreadRows,
+  trackLabel,
   uncoveredTurns,
 } from "../src/chatState.ts";
 import type { ChatTurn, ThreadItem, ThreadPage } from "../src/chatState.ts";
@@ -298,4 +300,46 @@ test("app history rejects an intervening deletion or superseded same-origin read
   const after = await collectAppHistory(rev, async () => ({...first, entries: [{...entry, text: undefined,
     answer: undefined, state: "removed"}], next: null}), () => true);
   assert.equal(after[0].text, undefined);
+});
+
+test("only a live Instinct answer with a tracking id gets a Tracked caption", () => {
+  const base = {
+    ts: 1, from_me: false, text: "Opened the draft PR.", reply_to: null, reactions: [],
+    attachments: [], edited: false, retracted: false, origin: "external",
+    turn: { id: null, state: "replied", answers: "t1" },
+  };
+  const page = parseThreadPage({
+    items: [
+      { ...base, guid: "tracked", track: "bd-abc1" },
+      { ...base, guid: "none", track: "none" },
+      { ...base, guid: "untracked" },
+      { ...base, guid: "unsent", track: "bd-abc1", retracted: true, text: null },
+      { ...base, guid: "malformed", track: "not an id!" },
+      { ...base, guid: "turn-row", from_me: true, origin: "mairon", track: "bd-abc1",
+        turn: { id: "t1", state: "replied", answers: null } },
+      { ...base, guid: "outgoing-answer-field", from_me: true, track: "bd-abc1" },
+    ],
+    next_after: "v3:6:0", prev_before: "v3:1:0", has_earlier: false, has_more: false,
+    epoch: "e".repeat(64), server_time: 1,
+  });
+  assert.deepEqual(
+    page.items.map((item) => [item.guid, trackLabel(item)]),
+    [["tracked", "Tracked bd-abc1"], ["none", ""], ["untracked", ""], ["unsent", ""],
+     ["malformed", ""], ["turn-row", ""], ["outgoing-answer-field", ""]],
+  );
+  const restored = mergeThread(emptyThread(), page, "newest");
+  assert.equal(trackLabel(restored.items["g:tracked"]), "Tracked bd-abc1");
+});
+
+
+test("visible relay and unresolved local rows are chronologically interleaved without dropping either", () => {
+  const item = (guid: string, ts: number) => ({ guid, ts } as Parameters<typeof orderVisibleThreadRows>[0][number]);
+  const turn = (id: string, createdAt: number) => ({ id, createdAt } as Parameters<typeof orderVisibleThreadRows>[1][number]);
+  const relay = [item("older", 10), item("tied", 20), item("later", 40)];
+  const local = [turn("first", 15), turn("also-tied", 20), turn("last", 80)];
+  const rows = orderVisibleThreadRows(relay, local);
+  assert.deepEqual(rows.map(row => row.kind === "relay" ? row.item.guid : row.turn.id),
+    ["older", "first", "tied", "also-tied", "later", "last"]);
+  assert.equal(rows[1].kind === "local" && rows[1].turn, local[0]);
+  assert.equal(rows[4].kind === "relay" && rows[4].item, relay[2]);
 });

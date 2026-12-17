@@ -156,6 +156,56 @@ async def main():
         assert await page.get_by_text("No explicit human decisions are waiting on the current pull request revisions.").count() == 1
         await context.close()
 
+        # Queue list selection is read-only and resolves the same ID against current data.
+        context, page = await new_page(browser)
+        running = {"id": "current-job-1", "host": "linux", "kind": "check", "status": "running",
+                   "payload": "Run controlled queue checks", "updated_at": int(time.time()),
+                   "instinct_note": "Reported that checks are underway"}
+        state = await install_routes(page, jobs=[running], list_mode=lambda n: "ok" if n == 1 else "offline")
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
+        row = page.get_by_text("Run controlled queue checks", exact=True)
+        group = page.locator("summary").filter(has_text="Running now")
+        await row.wait_for()
+        await group.click()
+        assert not await row.is_visible()
+        await group.click()
+        await row.click()
+        detail = page.get_by_role("region", name="Tracked task detail")
+        await detail.get_by_text("current-job-1", exact=True).wait_for()
+        assert "linux" in await detail.inner_text()
+        assert "Reported that checks are underway" in await detail.inner_text()
+        assert not state["submissions"]
+        await page.get_by_role("button", name="Refresh").click()
+        await detail.get_by_text("Stale supervisor snapshot", exact=True).wait_for()
+        await page.set_viewport_size({"width": 390, "height": 844})
+        assert await detail.is_visible()
+        await detail.get_by_role("button", name="Back to task list").click()
+        assert not await detail.is_visible()
+        await row.wait_for()
+        await context.close()
+
+        # Every terminal job in a snapshot remains reachable, newest first.
+        context, page = await new_page(browser)
+        outcomes = [
+            {"id": f"outcome-{n}", "host": "linux", "kind": "agent",
+             "status": ["complete", "failed", "stopped"][n % 3],
+             "payload": f"Outcome {n}", "updated_at": n}
+            for n in (2, 7, 1, 6, 3, 5, 4)
+        ]
+        state = await install_routes(page, jobs=outcomes)
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Queue", exact=True).click()
+        results = page.locator("details").filter(has=page.locator("summary").filter(has_text="Recent outcomes"))
+        await results.get_by_text("Outcome 7", exact=True).wait_for()
+        assert await results.locator("button strong").all_text_contents() == [
+            f"Outcome {n}" for n in range(7, 0, -1)
+        ]
+        await results.get_by_text("Outcome 1", exact=True).click()
+        await page.get_by_role("region", name="Tracked task detail").get_by_text("outcome-1", exact=True).wait_for()
+        assert not state["submissions"]
+        await context.close()
+
         # The Queue shows only an unresolved owner request on the current head.
         current = card("Human decision on current head", needs=True)
         routine = card("Routine review", needs=False)

@@ -37,8 +37,10 @@ try:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        TRACK,
         decode_attributed_body,
         decode_cursor,
+        extract_track,
     )
     from .mairon_upload import (
         MAX_ENCODED_BYTES,
@@ -56,8 +58,10 @@ except ImportError:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        TRACK,
         decode_attributed_body,
         decode_cursor,
+        extract_track,
     )
     from mairon_upload import (
         MAX_ENCODED_BYTES,
@@ -77,7 +81,7 @@ MAX_MEDIA = 32 * 1024 * 1024
 DOT_PING_TIMEOUT = 45
 DOT_SEND_TIMEOUT = 120
 DESTINATION_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms"}
+THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms", "transcript_contract"}
 THREAD_POLL_SECONDS = 0.65
 THREAD_CACHE_SECONDS = 0.5
 
@@ -602,10 +606,7 @@ class Imessage:
                             and match.group(1).lower() == identifier
                             and match.group(2).strip()
                         ):
-                            found[identifier] = {
-                                "reply": match.group(2).strip(),
-                                "media": [],
-                            }
+                            found[identifier] = reply_result(match.group(2).strip(), [])
                             break
         except sqlite3.Error:
             # Older schemas or unavailable Messages access use the CLI reader.
@@ -664,7 +665,7 @@ class Imessage:
                     text, body = rows[0]
                     text = text or decode_attributed_body(body)
                     if isinstance(text, str) and text.strip():
-                        found[identifier] = {"reply": text.strip(), "media": []}
+                        found[identifier] = reply_result(text.strip(), [])
         except sqlite3.Error:
             return {}
         return found
@@ -704,7 +705,7 @@ class Imessage:
             identifier, answer = match.group(1).lower(), match.group(2).strip()
             if identifier in identifiers and answer:
                 found.setdefault(
-                    identifier, {"reply": answer, "media": self._media(message)}
+                    identifier, reply_result(answer, self._media(message))
                 )
         return found
 
@@ -760,6 +761,15 @@ class Imessage:
                     return data, mime
                 return data, "application/octet-stream"
         raise BridgeError("attachment is unavailable")
+
+
+def reply_result(text, media):
+    """One reply shape for every reader: the trailer is stored, never shown."""
+    body, track = extract_track(text)
+    result = {"reply": body, "media": media}
+    if track is not None:
+        result["track"] = track
+    return result
 
 
 def stamp(item, stage):
@@ -979,7 +989,19 @@ def create_handler(
     thread_sleep=time.sleep,
     thread_clock=time.monotonic,
     schedule=None,
+    thread_provenance_source=None,
 ):
+    # Stock imsg does not attest exact associations. This slice supplies a
+    # separate contract exercised only with an explicitly isolated transport.
+    proof = None
+    if thread_provenance_source is not None:
+        if runner is subprocess.run:
+            raise ValueError("stock imsg does not support transcript provenance")
+        try:
+            from .mairon_thread_provenance import TranscriptProof
+        except ImportError:
+            from mairon_thread_provenance import TranscriptProof
+        proof = TranscriptProof(state, bearer, thread_provenance_source)
     store = Store(state)
     schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
@@ -998,6 +1020,10 @@ def create_handler(
         try:
             if set(body) - THREAD_KEYS or body.get("lane", "instinct") != "instinct":
                 raise ThreadInvalid
+            request_contract = body.get("transcript_contract")
+            if request_contract is not None and (not isinstance(request_contract, str) or len(request_contract) > 64):
+                raise ThreadInvalid
+            negotiated = proof is not None and request_contract == proof.contract
             after, before = body.get("after"), body.get("before")
             if after is not None and before is not None:
                 raise ThreadInvalid
@@ -1023,7 +1049,8 @@ def create_handler(
             with thread_lock:
                 hit = thread_cache.get(key)
                 if (
-                    hit
+                    not negotiated
+                    and hit
                     and hit[0] == current[0]
                     and thread_clock() - hit[1] < THREAD_CACHE_SECONDS
                 ):
@@ -1032,7 +1059,7 @@ def create_handler(
                 snapshot = store.snapshot()
                 legacy = {key: value for key, value in snapshot.items()
                           if not (isinstance(value, dict) and value.get("app_history"))}
-                response, updates = reader.page(legacy, after, before, limit)
+                response, updates = reader.page(legacy, after, before, limit, proof=proof if negotiated else None)
                 if before is None and not response["stale"] and not response["reset"]:
                     links = logical_reply_snapshot(legacy, destinations.lane("instinct"))
                     if links["edges"]:
@@ -1045,8 +1072,11 @@ def create_handler(
                             for field, value in fields.items():
                                 turn.setdefault(field, value)
                             store.commit(turn_key, ledger)
-                thread_cache.clear()
-                thread_cache[key] = (generation, thread_clock(), response)
+                # Provider identity or capability can change independently of
+                # the ledger, including within the legacy cache's TTL.
+                if not negotiated:
+                    thread_cache.clear()
+                    thread_cache[key] = (generation, thread_clock(), response)
                 return 200, response
         except (ChatUnavailable, sqlite3.Error):
             return 503, {"error": "chat unavailable"}
@@ -1713,6 +1743,9 @@ def create_handler(
                                 "message_id", "reply_id",
                             )
                         }
+                        track = result.get("track")
+                        if isinstance(track, str) and TRACK.match("Track: " + track):
+                            saved["track"] = track
                         saved["lane"] = lane_id
                         saved["lane_config"] = {
                             "kind": lane["kind"],

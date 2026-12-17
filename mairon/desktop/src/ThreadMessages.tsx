@@ -1,9 +1,10 @@
 import { Paperclip, Reply, LoaderCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { threadMedia } from "./api";
 import { ChatLinkText } from "./ChatLinkText";
-import { reactionChips } from "./chatState";
-import type { ThreadAttachment, ThreadItem } from "./chatState";
+import { orderVisibleThreadRows, reactionChips, trackLabel } from "./chatState";
+import type { ChatTurn, ThreadAttachment, ThreadItem } from "./chatState";
 
 function formatStamp(timestamp: number): string {
   const when = new Date(timestamp);
@@ -19,6 +20,27 @@ function formatSize(size: number): string {
   if (size < 1024) return size + " bytes";
   if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
   return (size / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+export function ImagePreview({ url, name, inlineClass, onError }: {
+  url: string;
+  name: string;
+  inlineClass?: string;
+  onError?: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" className="chat-photo" aria-label={"Preview " + name}
+        onClick={() => dialog.current?.showModal()}>
+        <img src={url} alt={name} className={inlineClass} onError={onError} />
+      </button>
+      <dialog className="chat-photo-dialog" aria-label="Image preview" ref={dialog}>
+        <form method="dialog"><button type="submit">Close</button></form>
+        <img src={url} alt={name} loading="lazy" />
+      </dialog>
+    </>
+  );
 }
 
 function ThreadAttachmentView({
@@ -65,7 +87,7 @@ function ThreadAttachmentView({
   return (
     <div className="chat-media" data-testid="thread-attachment">
       {url && attachment.kind === "image" && (
-        <img src={url} className="chat-media__image" alt={attachment.name || "Shared image"} onError={() => setFailed(true)} />
+        <ImagePreview url={url} name={attachment.name || "Shared image"} inlineClass="chat-media__image" onError={() => setFailed(true)} />
       )}
       {url && attachment.kind === "video" && (
         <video src={url} className="chat-media__video" controls onError={() => setFailed(true)} />
@@ -114,8 +136,12 @@ export function ThreadMessages({
   retractedGUIDs,
   lane,
   laneName,
+  visibleTurns,
+  renderTurn,
 }: {
   items: ThreadItem[];
+  visibleTurns: ChatTurn[];
+  renderTurn: (turn: ChatTurn) => ReactNode;
   retractedGUIDs?: readonly string[];
   lane: string;
   laneName: string;
@@ -130,7 +156,10 @@ export function ThreadMessages({
   const answered = new Set(items.flatMap((item) => (item.turn?.answers ? [item.turn.answers] : [])));
   return (
     <>
-      {items.map((item) => (
+      {orderVisibleThreadRows(items, visibleTurns).map(row => {
+        if (row.kind === "local") return renderTurn(row.turn);
+        const { item } = row;
+        return (
         <div key={item.turn && !item.turn.answers ? "t:" + item.turn.id : "g:" + item.guid} className="chat-exchange">
           <div
             className={"chat-message chat-message--" + (item.from_me ? "outgoing" : "incoming")}
@@ -187,9 +216,14 @@ export function ThreadMessages({
                 ))}
               </div>
             )}
-            <div className="chat-message__meta">
-              <span>{formatStamp(item.ts)}</span>
+            <div className="chat-message__meta chat-message__meta--thread">
+              <span className="chat-message__stamp">{formatStamp(item.ts)}</span>
               {item.edited && !item.retracted && <span>Edited</span>}
+              {trackLabel(item) && (
+                <span className="chat-track" data-testid="thread-track">
+                  {trackLabel(item)}
+                </span>
+              )}
               {item.turn?.id && !item.turn.answers && (
                 <span className={"chat-state chat-state--" + (answered.has(item.turn.id) ? "replied" : item.turn.state)}>
                   {TURN_LABEL[answered.has(item.turn.id) ? "replied" : item.turn.state]}
@@ -198,7 +232,8 @@ export function ThreadMessages({
             </div>
           </div>
         </div>
-      ))}
+        );
+      })}
     </>
   );
 }

@@ -171,6 +171,7 @@ struct LaneThreads: View {
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
     @State private var draft = ""
+    @State private var liveDraftScope: String?
     @State private var replyDraft: ReplyDraft?
     private var replyKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "reply") }
     private func selectReply(_ value: ReplyDraft?) {
@@ -197,6 +198,7 @@ struct LaneThreads: View {
     @State private var attachmentTasks: [UUID: Task<Void, Never>] = [:]
     @State private var dispatchedAttachmentIDs = Set<UUID>()
     @State private var chooseLane = false
+    @State private var showWebShortcuts = false
     @State private var connectionStatus = "Connecting to your assistants…"
     @State private var origin = ""
     @State private var polling = Set<UUID>()
@@ -281,6 +283,14 @@ struct LaneThreads: View {
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
         #if MAIRON_UI_TEST_FIXTURES
+        if fixture == "mixed-local-layout" {
+            return { request in
+                if request.kind == .after { try await Task.sleep(for: .seconds(3)) }
+                return ThreadPage(items: request.kind == .newest ? [
+                    ThreadItem(guid: "fx-layout-incoming", ts: 1_010_000, text: "Independent synced row")
+                ] : [], nextAfter: "v3:1:0000000000000000", epoch: "layout-fixture")
+            }
+        }
         if fixture == "relay-recovers" {
             let relay = UIFixtureRecoveringThread()
             return { try await relay.serve($0) }
@@ -315,6 +325,42 @@ struct LaneThreads: View {
     }
     @State private var outgoingFixtureStep = 0
     @State private var outgoingFixtureSends = 0
+    #if MAIRON_UI_TEST_FIXTURES
+    @State private var editorFixtureStage = 0
+    private static let editorFixture = ProcessInfo.processInfo.environment["MAIRON_UI_EDITOR_REFRESH_PROOF"] == "1"
+
+    private func prepareEditorFixture() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, selectedLaneID == "instinct", client == nil else { return }
+        let rows = (0..<10).map { index in
+            ThreadItem(guid: "editor-proof-\(index)", ts: 1_800_000_000_000 + index * 1000,
+                       text: "Synthetic history \(index + 1). A fixed scroll reference in the conversation.")
+        }
+        applyThread(ThreadPage(items: rows + [
+            ThreadItem(guid: "editor-proof-reference", ts: 1_800_000_011_000, text: "Viewport reference row")
+        ], epoch: "editor-refresh-proof"), kind: .newest)
+        editorFixtureStage = 1
+    }
+
+    private func runEditorFixtureIfReady() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, client == nil, editorFixtureStage == 1,
+              draft == "Fresh live draft" else { return }
+        editorFixtureStage = 2
+        let key = draftKey
+        Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard Self.editorFixture, client == nil, draftKey == key, selectedLaneID == "instinct" else { return }
+            UserDefaults.standard.set("Stale stored draft", forKey: key)
+            restoreLaneMessages()
+            let rows = (0..<4).map { index in
+                ThreadItem(guid: "editor-proof-new-\(index)", ts: 1_800_000_012_000 + index * 1000,
+                           text: "New synthetic tail update \(index + 1). This was inserted while editing.")
+            }
+            applyThread(ThreadPage(items: rows, epoch: "editor-refresh-proof"), kind: .after)
+            editorFixtureStage = 3
+        }
+    }
+    #endif
+
     private var outgoingFixtureKey: String { "fixture.outgoing.\(origin)" }
     private var outgoingFixtureText: String { "Disposable outgoing visibility fixture" }
 
@@ -427,11 +473,14 @@ struct LaneThreads: View {
     }
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
-        Binding(get: { draft }, set: { value in
+        let scope = draftKey
+        return Binding(get: { draft }, set: { value in
+            guard draftKey == scope else { return }
             if value != draft { foregroundSubmission = nil }
+            liveDraftScope = scope
             draft = value
             guard !origin.isEmpty else { return }
-            UserDefaults.standard.set(value, forKey: draftKey)
+            UserDefaults.standard.set(value, forKey: scope)
         })
     }
     private var showsMessagesHandoff: Bool {
@@ -504,6 +553,17 @@ struct LaneThreads: View {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
                 }
+                #if MAIRON_UI_TEST_FIXTURES
+                if Self.editorFixture, Self.uiFixtureLanes != nil {
+                    if editorFixtureStage == 0 {
+                        Button("Prepare synthetic conversation") { prepareEditorFixture() }
+                            .accessibilityIdentifier("editor-proof-prepare")
+                    } else {
+                        Text(editorFixtureStage == 3 ? "Refresh applied" : "Synthetic conversation ready")
+                            .font(.caption)
+                    }
+                }
+                #endif
                 if !savedHistoryVisible { composer }
             }
             .navigationTitle("Chat")
@@ -534,12 +594,17 @@ struct LaneThreads: View {
                     }
                 }
                 Button("Refresh destinations") { Task { await refreshLanes() } }
+                Button("Browser shortcuts…") { showWebShortcuts = true }
             }
+            .sheet(isPresented: $showWebShortcuts) { BrowserShortcutsSheet() }
             .task {
                 await refreshLanes()
                 await reconnectWhileQueued()
             }
             .refreshable { await refreshLanes() }
+            #if MAIRON_UI_TEST_FIXTURES
+            .onChange(of: draft) { _, _ in runEditorFixtureIfReady() }
+            #endif
             .task(id: threadSyncKey) { await syncThread() }
             .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
@@ -594,6 +659,34 @@ struct LaneThreads: View {
 
     private var threadKey: String { "mairon.thread.v1.\(origin)" }
 
+    // Layout only: this does not change the legacy admission or echo rules.
+    private enum VisibleThreadRow: Identifiable {
+        case relay(ThreadItem)
+        case anchoredOutgoing(LaneMessage, answerTime: Int)
+        case local(root: ThreadEntry, descendants: [ThreadEntry])
+
+        var id: String {
+            switch self {
+            case .relay(let item): return "relay:" + item.guid
+            case .anchoredOutgoing(let message, _): return "local:" + message.id.uuidString
+            case .local(let root, _): return "local:" + root.message.id.uuidString
+            }
+        }
+
+        var timestamp: Double {
+            switch self {
+            case .relay(let item): return Double(item.ts)
+            case .anchoredOutgoing(let message, let answerTime):
+                // Preserve the existing outgoing-before-linked-answer behavior even if
+                // the two devices' clocks disagree. No new correlation is inferred.
+                return min(message.createdAt.timeIntervalSince1970 * 1_000, Double(answerTime))
+            case .local(let root, _):
+                // The legacy exchange stays intact; its root supplies its display time.
+                return root.message.createdAt.timeIntervalSince1970 * 1_000
+            }
+        }
+    }
+
     @ViewBuilder private func threadRows(_ proxy: ScrollViewProxy) -> some View {
         let links = replyLinkSession.visibleEdges(pairing: client?.currentReplyPairing, revision: selectedLane?.revision)
         if !links.isEmpty {
@@ -633,6 +726,12 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("thread-stale-banner")
         }
+        ForEach(orderedThreadRows) { row in
+            orderedThreadRow(row, proxy)
+        }
+    }
+
+    private var orderedThreadRows: [VisibleThreadRow] {
         let visibleLocalTurns = localTurns
         let outgoing = visibleLocalTurns.filter { Self.threadVisibility($0, by: threadStore).outgoing }
         let outgoingIDs = Set(outgoing.map(\.id))
@@ -650,10 +749,32 @@ struct LaneThreads: View {
         }
         let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
         let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
+        var rows: [VisibleThreadRow] = relayRows.flatMap { item -> [VisibleThreadRow] in
             if let local = outgoingAnchors[item.guid] {
-                messageRow(local, showAnswer: false).id(local.id)
+                return [.anchoredOutgoing(local, answerTime: item.ts), .relay(item)]
             }
+            return [.relay(item)]
+        }
+        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
+        // Interleave at the top level only. Splitting depth-first entries would
+        // let an unrelated row separate a nested reply from its parent.
+        var groups: [(root: ThreadEntry, descendants: [ThreadEntry])] = []
+        for entry in threadLayout(unanchored) {
+            if entry.depth == 0 || groups.isEmpty {
+                groups.append((entry, []))
+            } else {
+                groups[groups.count - 1].descendants.append(entry)
+            }
+        }
+        rows += groups.map { .local(root: $0.root, descendants: $0.descendants) }
+        return rows.enumerated().sorted { a, b in
+            a.element.timestamp == b.element.timestamp ? a.offset < b.offset : a.element.timestamp < b.element.timestamp
+        }.map(\.element)
+    }
+
+    @ViewBuilder private func orderedThreadRow(_ row: VisibleThreadRow, _ proxy: ScrollViewProxy) -> some View {
+        switch row {
+        case .relay(let item):
             ThreadItemRow(
                 item: item,
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
@@ -667,18 +788,20 @@ struct LaneThreads: View {
                                        value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
             })
             .id(item.guid)
-        }
-        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
-            let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+        case .anchoredOutgoing(let local, _):
+            messageRow(local, showAnswer: false).id(local.id)
+        case .local(let root, let descendants):
+            ForEach([root] + descendants, id: \.message.id) { entry in
+                let message = entry.message
+                let visibility = Self.threadVisibility(message, by: threadStore)
+                threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                            showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                    .id(message.id)
+            }
         }
     }
 
-    /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
+    /// Retain the existing explicit outgoing fallback link when an answer names it.
     private static func anchorOutgoingFallbacks(_ outgoing: [LaneMessage], beforeAnswersIn rows: [ThreadItem]) -> [String: LaneMessage] {
         var unmatched = Dictionary(outgoing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var anchored: [String: LaneMessage] = [:]
@@ -946,7 +1069,7 @@ struct LaneThreads: View {
                     .onAppear { readerAnchor.viewportHeight = geometry.size.height }
                     .onChange(of: geometry.size.height) { _, height in readerAnchor.viewportHeight = height }
             })
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in readerAnchor.invalidate() }.onEnded { gesture in
@@ -1424,9 +1547,12 @@ struct LaneThreads: View {
     }
 
     private func restoreLaneMessages() {
-        guard !origin.isEmpty else { draft = ""; return }
+        guard !origin.isEmpty else { draft = ""; liveDraftScope = nil; return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
+        guard ConversationEditorRefreshPolicy.shouldHydrate(focused: composerFocused,
+                liveScope: liveDraftScope, requestedScope: draftKey) else { return }
+        liveDraftScope = draftKey
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
         replyDraft = UserDefaults.standard.data(forKey: replyKey).flatMap { try? JSONDecoder().decode(ReplyDraft.self, from: $0) }
         restoreDraftAttachments(selectedScope)
@@ -1930,7 +2056,7 @@ private enum UIFixtureThread {
                    origin: "mairon", turn: ThreadTurnRef(id: turn, state: "replied")),
         ThreadItem(guid: "fx-between", ts: base + 10_500, text: "Between note typed in Messages"),
         ThreadItem(guid: "fx-answer", ts: base + 11_000, text: "Answer from Instinct",
-                   turn: ThreadTurnRef(state: "replied", answers: turn)),
+                   turn: ThreadTurnRef(state: "replied", answers: turn), track: "bd-abc1"),
         ThreadItem(guid: "fx-external", ts: base + 12_000, text: "Typed directly in Messages",
                    replyTo: ThreadQuote(guid: "fx-mairon", excerpt: "Question sent by Mairon"),
                    reactions: [ThreadReaction(type: "like", fromMe: true, ts: base + 12_500),
@@ -2095,6 +2221,83 @@ private struct ReaderRowFramesKey: PreferenceKey {
     static var defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
         value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// Separate from LaneThreads state: no relay client, transcript, draft, or selected lane.
+private struct BrowserShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("mairon.browser-shortcuts.v1") private var saved = Data()
+    @State private var name = ""
+    @State private var address = ""
+    @State private var browserCouldNotOpen = false
+
+    private var shortcuts: [WebChatShortcut] {
+        (try? JSONDecoder().decode([WebChatShortcut].self, from: saved)) ?? []
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Open web chat") {
+                    Text("Opens the link outside Mairon with your device's default handler. If an app is associated with the site it may open instead of a browser. Mairon cannot tell whether the page loaded or you signed in, and never sends or syncs messages through shortcuts.")
+                        .foregroundStyle(.secondary)
+                    ForEach(shortcuts) { shortcut in
+                        if let url = shortcut.url {
+                            HStack {
+                                Button {
+                                    openURL(url) { accepted in browserCouldNotOpen = !accepted }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Label(shortcut.name, systemImage: "arrow.up.right.square")
+                                        Text(url.host ?? "").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.borderless)
+                                Spacer()
+                                Button(role: .destructive) { save(shortcuts.filter { $0.id != shortcut.id }) } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove \(shortcut.name)")
+                            }
+                        }
+                    }
+                }
+                Section("Add on this device") {
+                    TextField("Name", text: $name)
+                    TextField("HTTPS address", text: $address)
+                        .autocorrectionDisabled()
+                    Text("Use a browser chat link without credentials, query parameters, or a fragment.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Add shortcut") {
+                        guard let shortcut = WebChatShortcut(name: name, address: address),
+                              !shortcuts.contains(where: { $0.url == shortcut.url }) else { return }
+                        save(shortcuts + [shortcut])
+                        name = ""
+                        address = ""
+                    }
+                    .disabled(!canAdd)
+                }
+            }
+            .navigationTitle("Browser shortcuts")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Couldn't open this link", isPresented: $browserCouldNotOpen) {
+                Button("OK", role: .cancel) {}
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 330)
+        #endif
+    }
+
+    private var canAdd: Bool {
+        guard let shortcut = WebChatShortcut(name: name, address: address) else { return false }
+        return !shortcuts.contains { $0.url == shortcut.url }
+    }
+
+    private func save(_ shortcuts: [WebChatShortcut]) {
+        if let data = try? JSONEncoder().encode(shortcuts) { saved = data }
     }
 }
 
