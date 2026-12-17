@@ -279,6 +279,400 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(reverse.items.map(\.guid), ["realguid"])
     }
 
+    // MARK: stale entries (e80825b7)
+
+    private func pending(_ turn: String, ts: Int) -> ThreadItem {
+        ThreadItem(guid: "turn:" + turn, ts: ts, fromMe: true, text: "hi", origin: "mairon",
+                   turn: ThreadTurnRef(id: turn, state: "pending"))
+    }
+
+    /// Build 35: the relay stops sending a retried turn's placeholder and sends both header rows
+    /// as external (test_mairon_thread_placeholder_withdrawal.py). The page has the same shape as
+    /// the three retain controls below, so omission alone is a no-op: the placeholder stays until
+    /// a negotiated producer withdraws it explicitly (see the withdrawal matrix below).
+    func testOmittedPlaceholderStaysCachedWithoutExplicitWithdrawal() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000002"
+        let header = ThreadItem(guid: "h1", ts: 101, fromMe: true, text: "hi")
+        var store = ThreadStore()
+        store.apply(page([item("a", 50), pending(turn, ts: 100)]), kind: .newest)
+        store.apply(page([header]), kind: .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "turn:" + turn, "h1"])
+    }
+
+    /// Control 1: a same-epoch forward page that was requested before the placeholder existed
+    /// can land after it. Complete and not stale, it still omits a newer still-pending turn.
+    func testLateCompleteForwardPageRetainsNewerPendingPlaceholder() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000005"
+        var store = ThreadStore()
+        store.apply(page([item("a", 50)], after: "v3:10:0000000000000000"), kind: .newest)
+        let late = page([item("b", 60)], after: "v3:11:0000000000000000")
+        store.apply(page([pending(turn, ts: 100)], after: "v3:10:0000000000000000"), kind: .after)
+        store.apply(late, kind: .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "b", "turn:" + turn])
+    }
+
+    /// Control 2: a compatible producer's empty forward page lists nothing, placeholders included.
+    func testEmptyCompatibleForwardPageRetainsPendingPlaceholder() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000006"
+        var store = ThreadStore()
+        store.apply(page([item("a", 50), pending(turn, ts: 100)]), kind: .newest)
+        store.apply(page([]), kind: .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "turn:" + turn])
+    }
+
+    /// Control 3: a limited compatible newest page need not list every placeholder.
+    func testLimitedCompatibleNewestPageRetainsPendingPlaceholder() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000007"
+        var store = ThreadStore()
+        store.apply(page([item("a", 50), pending(turn, ts: 40)]), kind: .newest)
+        store.invalidateCursors()
+        store.apply(page([item("a", 50), item("b", 60)], before: "v3:5:0000000000000000", earlier: true),
+                    kind: .newest)
+        XCTAssertEqual(store.items.map(\.guid), ["turn:" + turn, "a", "b"])
+    }
+
+    func testOutstandingPlaceholderSurvivesBacklogEarlierAndStalePages() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000003"
+        let placeholder = ThreadItem(guid: "turn:" + turn, ts: 100, fromMe: true, text: "hi", origin: "mairon",
+                                     turn: ThreadTurnRef(id: turn, state: "pending"))
+        var store = ThreadStore()
+        store.apply(page([item("a", 50), placeholder]), kind: .newest)
+        store.apply(page([item("b", 60)], more: true), kind: .after)
+        store.apply(page([item("z", 10)], before: nil), kind: .before)
+        store.apply(page([item("c", 70)], stale: true), kind: .after)
+        store.apply(page([item("d", 80), placeholder]), kind: .after)
+        XCTAssertEqual(store.items.map(\.guid), ["z", "a", "b", "c", "d", "turn:" + turn])
+    }
+
+    /// A same-epoch newest page after a rejected cursor keeps the visible conversation (#990,
+    /// testEmptySameEpochResetAndPersistencePreserveVisibleRowsButNotStaleCursors). Only the
+    /// placeholder rule prunes; text, media and tombstones stay.
+    func testSameEpochNewestRefreshKeepsTextMediaAndTombstones() {
+        let photo = ThreadItemAttachment(id: "att-1", kind: "image", mime: "image/jpeg", name: "p.jpg", size: 10)
+        let kept = ThreadItem(guid: "kept", ts: 10, text: "kept text", attachments: [photo])
+        let tombstone = ThreadItem(guid: "unsent", ts: 30, fromMe: true, retracted: true)
+        let newer = ThreadItem(guid: "newer", ts: 40, text: "newer")
+        var store = ThreadStore()
+        store.apply(page([kept, tombstone, newer]), kind: .newest)
+        store.invalidateCursors()
+        XCTAssertEqual(store.nextRequest().kind, .newest)
+        store.apply(page([newer]), kind: .newest)
+        XCTAssertEqual(store.items.map(\.guid), ["kept", "unsent", "newer"])
+        XCTAssertEqual(store.items.first?.text, "kept text")
+        XCTAssertEqual(store.items.first?.attachments, [photo])
+        XCTAssertTrue(store.isRetracted(guid: "unsent"))
+        XCTAssertFalse(store.stale)
+    }
+
+    /// A newest page with earlier history covers the newest ROWIDs, not a time range: a row
+    /// delivered late can be newer by ROWID and older by date. Valid cached rows must stay.
+    func testPartialNewestPageAndNormalRefreshRetainValidCachedRows() {
+        var store = ThreadStore()
+        store.apply(page([item("older-rowid-later-date", 900), item("y", 800), item("z", 1000)],
+                         before: "v3:5:0000000000000000", earlier: true), kind: .newest)
+        store.apply(page([]), kind: .after)
+        store.apply(page([item("n", 1100)]), kind: .after)
+        XCTAssertEqual(store.items.map(\.guid), ["y", "older-rowid-later-date", "z", "n"], "forward pages add, never prune rows")
+        store.invalidateCursors()
+        store.apply(page([item("late", 700), item("z", 1000), item("n", 1100)],
+                         before: "v3:7:0000000000000000", earlier: true), kind: .newest)
+        XCTAssertEqual(store.items.map(\.guid), ["late", "y", "older-rowid-later-date", "z", "n"])
+    }
+
+    func testEmptyOrPlaceholderOnlyNewestPageNeverClearsTheConversation() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000004"
+        let placeholder = ThreadItem(guid: "turn:" + turn, ts: 300, fromMe: true, text: "hi", origin: "mairon",
+                                     turn: ThreadTurnRef(id: turn, state: "pending"))
+        var store = ThreadStore()
+        store.apply(page([item("a", 100), item("b", 200)]), kind: .newest)
+        store.invalidateCursors()
+        store.apply(page([]), kind: .newest)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "b"])
+        store.invalidateCursors()
+        store.apply(page([placeholder]), kind: .newest)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "b", "turn:" + turn])
+    }
+
+    // MARK: explicit placeholder withdrawal (e80825b7, Mac seam Dec 17 10:43Z)
+    // Domain-level proofs only. Decoding from the wire is pending the relay owner's field name.
+
+    private static let scopeA = ThreadScope(account: "pairing-a", conversation: "instinct")
+    private static let scopeB = ThreadScope(account: "pairing-b", conversation: "instinct")
+
+    private func proof(_ scope: ThreadScope = ThreadStoreTests.scopeA, epoch: String = "e1",
+                       issued: [(String, String)] = [], withdrawn: [(String, String)] = []) -> PlaceholderProof {
+        PlaceholderProof(scope: scope, epoch: epoch,
+                         issued: issued.map { PlaceholderIncarnation(guid: $0.0, incarnation: $0.1) },
+                         withdrawn: withdrawn.map { PlaceholderIncarnation(guid: $0.0, incarnation: $0.1) })
+    }
+
+    private func npage(_ items: [ThreadItem], proof: PlaceholderProof?, after: String? = "v3:10:0000000000000000",
+                       before: String? = nil, earlier: Bool = false, epoch: String = "e1",
+                       stale: Bool = false, reset: Bool = false) -> ThreadPage {
+        ThreadPage(items: items, nextAfter: after, prevBefore: before, hasEarlier: earlier, hasMore: false,
+                   stale: stale, reset: reset, epoch: epoch, placeholderProof: proof)
+    }
+
+    @discardableResult
+    private func fenced(_ store: inout ThreadStore, _ page: ThreadPage, _ kind: ThreadPageKind,
+                        scope: ThreadScope = ThreadStoreTests.scopeA) -> ThreadApplyResult? {
+        let fence = store.requestFence(scope: scope)
+        return store.apply(page, kind: kind, fence: fence, currentScope: scope)
+    }
+
+    /// newest [a, P] issuing P#1, then a forward page that withdraws P#1.
+    private func issuedStore(_ turn: String, extra: [ThreadItem] = []) -> ThreadStore {
+        var store = ThreadStore()
+        fenced(&store, npage([item("a", 50), pending(turn, ts: 100)] + extra,
+                             proof: proof(issued: [("turn:" + turn, "1")])), .newest)
+        return store
+    }
+
+    func testDecodedLegacyAndUnnegotiatedPagesCarryNoProofAndRetainPlaceholders() throws {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000010"
+        let newest = """
+        {"items":[{"guid":"a","ts":50,"from_me":false,"text":"a","origin":"external"},
+          {"guid":"turn:\(turn)","ts":100,"from_me":true,"text":"hi","origin":"mairon",
+           "turn":{"id":"\(turn)","state":"pending","answers":null}}],
+         "next_after":"v3:10:0000000000000000","prev_before":null,"has_earlier":false,
+         "has_more":false,"stale":false,"reset":false,"epoch":"e1"}
+        """
+        // A field this build doesn't know is ignored, never read as a proof.
+        let forward = """
+        {"items":[{"guid":"h1","ts":101,"from_me":true,"text":"hi","origin":"external"}],
+         "next_after":"v3:11:0000000000000000","prev_before":null,"has_earlier":false,
+         "has_more":false,"stale":false,"reset":false,"epoch":"e1","unknown_future_field":{"x":1}}
+        """
+        let first = try JSONDecoder().decode(ThreadPage.self, from: Data(newest.utf8))
+        let second = try JSONDecoder().decode(ThreadPage.self, from: Data(forward.utf8))
+        XCTAssertNil(first.placeholderProof)
+        XCTAssertNil(second.placeholderProof)
+        var store = ThreadStore()
+        XCTAssertEqual(fenced(&store, first, .newest), .applied)
+        XCTAssertEqual(fenced(&store, second, .after), .applied)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "turn:" + turn, "h1"])
+    }
+
+    func testDecodedNegotiatedWithdrawalRemovesPlaceholder() throws {
+        throw XCTSkip("PENDING relay owner: negotiated withdrawal field not named; no guessed wire key")
+    }
+
+    func testExplicitInScopeWithdrawalRemovesOnlyThatPlaceholder() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000011"
+        var store = issuedStore(turn)
+        let header = ThreadItem(guid: "h1", ts: 101, fromMe: true, text: "hi")
+        XCTAssertEqual(fenced(&store, npage([header], proof: proof(withdrawn: [("turn:" + turn, "1")])), .after), .applied)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "h1"])
+        // Withdrawal infers neither a send nor a settlement.
+        let id = UUID(uuidString: turn)!
+        XCTAssertFalse(store.covers(turn: id))
+        XCTAssertFalse(store.answered(turn: id))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        XCTAssertFalse(store.retractedOutgoing(turn: id))
+    }
+
+    func testRetainControlsHoldUnderNegotiatedProofWithoutWithdrawal() {
+        // Control 1: a late complete forward page that omits a newer pending placeholder.
+        let one = "0a1b2c3d-0000-4000-8000-000000000012"
+        var late = ThreadStore()
+        fenced(&late, npage([item("a", 50)], proof: proof()), .newest)
+        fenced(&late, npage([pending(one, ts: 100)], proof: proof(issued: [("turn:" + one, "1")])), .after)
+        fenced(&late, npage([item("b", 60)], proof: proof(), after: "v3:11:0000000000000000"), .after)
+        XCTAssertEqual(late.items.map(\.guid), ["a", "b", "turn:" + one])
+        // Control 2: an empty compatible forward page.
+        let two = "0a1b2c3d-0000-4000-8000-000000000013"
+        var empty = issuedStore(two)
+        fenced(&empty, npage([], proof: proof()), .after)
+        XCTAssertEqual(empty.items.map(\.guid), ["a", "turn:" + two])
+        // Control 3: a limited compatible newest page that does not list the placeholder.
+        let three = "0a1b2c3d-0000-4000-8000-000000000014"
+        var limited = issuedStore(three)
+        limited.invalidateCursors()
+        fenced(&limited, npage([item("a", 50), item("b", 160)], proof: proof(),
+                               before: "v3:5:0000000000000000", earlier: true), .newest)
+        XCTAssertEqual(limited.items.map(\.guid), ["a", "turn:" + three, "b"])
+    }
+
+    func testWrongScopeOrEpochProofIsANoOp() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000015"
+        let key = "turn:" + turn
+        var store = issuedStore(turn)
+        fenced(&store, npage([], proof: proof(Self.scopeB, withdrawn: [(key, "1")])), .after)
+        fenced(&store, npage([], proof: proof(ThreadScope(account: "pairing-a", conversation: "other"),
+                                              withdrawn: [(key, "1")])), .after)
+        fenced(&store, npage([], proof: proof(epoch: "e0", withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", key])
+        // A request issued for another scope can't apply at all, even its rows.
+        let fence = store.requestFence(scope: Self.scopeB)
+        XCTAssertNil(store.apply(npage([item("x", 70)], proof: proof(Self.scopeB, withdrawn: [(key, "1")])),
+                                 kind: .after, fence: fence, currentScope: Self.scopeA))
+        XCTAssertEqual(store.items.map(\.guid), ["a", key])
+    }
+
+    func testResponseRequestedBeforeRefreshOrRestartChangesNothing() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000016"
+        let key = "turn:" + turn
+        var store = issuedStore(turn)
+        let before = store
+        let oldFence = store.requestFence(scope: Self.scopeA)
+        store.invalidateRequests()
+        let late = npage([item("x", 70)], proof: proof(withdrawn: [(key, "1")]))
+        XCTAssertNil(store.apply(late, kind: .after, fence: oldFence, currentScope: Self.scopeA))
+        XCTAssertEqual(store.items, before.items)
+        XCTAssertEqual(store.after, before.after)
+        // An epoch restart fences too.
+        let preRestart = store.requestFence(scope: Self.scopeA)
+        store.apply(npage([item("n", 10)], proof: nil, epoch: "e2"), kind: .newest)
+        XCTAssertNil(store.apply(npage([item("y", 20)], proof: nil, epoch: "e2"),
+                                 kind: .after, fence: preRestart, currentScope: Self.scopeA))
+        XCTAssertEqual(store.items.map(\.guid), ["n"])
+    }
+
+    func testDuplicateWithdrawalIsHarmless() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000017"
+        let key = "turn:" + turn
+        var store = issuedStore(turn, extra: [item("b", 120)])
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1"), (key, "1")])), .after)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", "b"])
+    }
+
+    func testLateWithdrawalCannotRemoveAReissuedPlaceholder() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000018"
+        let key = "turn:" + turn
+        var store = issuedStore(turn)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        fenced(&store, npage([pending(turn, ts: 200)], proof: proof(issued: [(key, "2")])), .after)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", key])
+        // A legacy re-send forgets the incarnation, so even the right one is ignored after it.
+        store.apply(page([pending(turn, ts: 200)]), kind: .after)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "2")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", key])
+        fenced(&store, npage([pending(turn, ts: 200)], proof: proof(issued: [(key, "2")])), .after)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "2")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a"])
+    }
+
+    func testUnknownIncarnationAndEarlierStaleOrResetPagesNeverPrune() {
+        let turn = "0a1b2c3d-0000-4000-8000-000000000019"
+        let key = "turn:" + turn
+        // Issued only by a legacy page: incarnation unknown.
+        var legacy = ThreadStore()
+        legacy.apply(page([item("a", 50), pending(turn, ts: 100)]), kind: .newest)
+        fenced(&legacy, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(legacy.items.map(\.guid), ["a", key])
+        var store = issuedStore(turn)
+        fenced(&store, npage([item("z", 10)], proof: proof(withdrawn: [(key, "1")]), before: nil), .before)
+        fenced(&store, npage([item("y", 20)], proof: proof(withdrawn: [(key, "1")])), .anchor)
+        fenced(&store, npage([item("c", 70)], proof: proof(withdrawn: [(key, "1")]), stale: true), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["z", "y", "a", "c", key])
+    }
+
+    func testWithdrawalNeverRemovesRealTextMediaOrTombstones() {
+        let turn = "0a1b2c3d-0000-4000-8000-00000000001a"
+        let photo = ThreadItemAttachment(id: "att-1", kind: "image", mime: "image/jpeg", name: "p.jpg", size: 10)
+        let text = ThreadItem(guid: "text", ts: 10, text: "kept text")
+        let media = ThreadItem(guid: "media", ts: 20, attachments: [photo])
+        let tombstone = ThreadItem(guid: "unsent", ts: 30, fromMe: true, retracted: true)
+        let sent = ThreadItem(guid: "sent", ts: 40, fromMe: true, text: "sent", origin: "mairon",
+                              turn: ThreadTurnRef(id: turn))
+        var store = ThreadStore()
+        fenced(&store, npage([text, media, tombstone, sent], proof: proof(issued: [("text", "1"), ("sent", "1")])),
+               .newest)
+        fenced(&store, npage([], proof: proof(withdrawn: [("text", "1"), ("media", "1"), ("unsent", "1"),
+                                                          ("sent", "1"), ("turn:" + turn, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["text", "media", "unsent", "sent"])
+        XCTAssertEqual(store.items[0].text, "kept text")
+        XCTAssertEqual(store.items[1].attachments, [photo])
+        XCTAssertTrue(store.isRetracted(guid: "unsent"))
+    }
+
+    /// A withdrawn placeholder must not come back as the local optimistic bubble, also after a
+    /// restore, while nothing claims the turn was sent, settled or answered.
+    func testWithdrawnTurnKeepsLocalBubbleHiddenAcrossRestoreWithoutSettlement() throws {
+        let turn = "0a1b2c3d-0000-4000-8000-00000000001b"
+        let key = "turn:" + turn
+        let id = UUID(uuidString: turn)!
+        var store = issuedStore(turn)
+        // Before withdrawal the placeholder itself hides the local bubble.
+        XCTAssertTrue(store.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        XCTAssertFalse(store.withdrew(turn: id))
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a"])
+        XCTAssertTrue(store.withdrew(turn: id))
+        XCTAssertTrue(store.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        XCTAssertFalse(store.covers(turn: id))
+        XCTAssertFalse(store.answered(turn: id))
+        XCTAssertFalse(store.coversVisibleOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        let restored = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(store.persisted()))
+        XCTAssertTrue(restored.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        // Reissued: pending again, covered by the new placeholder, not by the withdrawal.
+        var reissued = restored
+        reissued.apply(page([pending(turn, ts: 200)]), kind: .after)
+        XCTAssertFalse(reissued.withdrew(turn: id))
+        XCTAssertTrue(reissued.hidesLocalOutgoing(turn: id, hasText: true, attachmentCount: 0))
+        // Another epoch is another conversation.
+        var restarted = restored
+        restarted.apply(page([item("n", 10)], epoch: "e2"), kind: .newest)
+        XCTAssertFalse(restarted.withdrew(turn: id))
+        // A turn that was never withdrawn or listed is shown as before.
+        XCTAssertFalse(restored.hidesLocalOutgoing(turn: UUID(), hasText: true, attachmentCount: 0))
+    }
+
+    func testPersistedStoreWithoutWithdrawalsStillDecodes() throws {
+        var store = ThreadStore()
+        store.apply(page([item("a", 50)]), kind: .newest)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.persisted())) as! [String: Any]
+        json.removeValue(forKey: "withdrawnTurns")
+        let decoded = try JSONDecoder().decode(ThreadStore.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(decoded.items.map(\.guid), ["a"])
+        XCTAssertFalse(decoded.withdrew(turn: UUID()))
+    }
+
+    /// The GUID prefix is not enough: a same-GUID, same-incarnation placeholder that is no longer
+    /// pending (or never was, or isn't a Mairon turn row) is retained.
+    func testNonPendingPlaceholderWithSameGUIDAndIncarnationIsRetained() {
+        let turn = "0a1b2c3d-0000-4000-8000-00000000001c"
+        let key = "turn:" + turn
+        func placeholder(_ state: String?, id: String? = nil, origin: String = "mairon",
+                         answers: String? = nil) -> ThreadItem {
+            ThreadItem(guid: key, ts: 100, fromMe: true, text: "hi", origin: origin,
+                       turn: ThreadTurnRef(id: id ?? turn, state: state, answers: answers))
+        }
+        // Issued while pending, then re-listed as uncertain with the same incarnation.
+        var moved = issuedStore(turn)
+        fenced(&moved, npage([placeholder("uncertain")], proof: proof(issued: [(key, "1")])), .after)
+        fenced(&moved, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(moved.items.map(\.guid), ["a", key])
+        XCTAssertEqual(moved.items.last?.turn?.state, "uncertain")
+        // Never pending, or not a Mairon turn row for this GUID: never registered, never withdrawn.
+        let shapes: [ThreadItem] = [placeholder("uncertain"), placeholder("replied"), placeholder(nil),
+                                    placeholder("pending", id: "0a1b2c3d-0000-4000-8000-0000000000ff"),
+                                    placeholder("pending", origin: "external"),
+                                    placeholder("pending", answers: "0a1b2c3d-0000-4000-8000-0000000000fe")]
+        for shape in shapes {
+            var store = ThreadStore()
+            fenced(&store, npage([item("a", 50), shape], proof: proof(issued: [(key, "1")])), .newest)
+            fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+            XCTAssertEqual(store.items.map(\.guid), ["a", key], "\(String(describing: shape.turn))")
+        }
+    }
+
+    /// Incarnations are in memory only: a placeholder restored from disk is retained until a
+    /// negotiated page issues it again, then the matching withdrawal applies.
+    func testRestoredPlaceholderNeedsReissueBeforeWithdrawal() throws {
+        let turn = "0a1b2c3d-0000-4000-8000-00000000001d"
+        let key = "turn:" + turn
+        let saved = issuedStore(turn)
+        var store = try JSONDecoder().decode(ThreadStore.self, from: JSONEncoder().encode(saved.persisted()))
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a", key])
+        fenced(&store, npage([pending(turn, ts: 100)], proof: proof(issued: [(key, "1")])), .after)
+        fenced(&store, npage([], proof: proof(withdrawn: [(key, "1")])), .after)
+        XCTAssertEqual(store.items.map(\.guid), ["a"])
+    }
+
     func testLocalTurnIsCoveredOnceTheServerHasIt() {
         let id = UUID()
         var store = ThreadStore()
