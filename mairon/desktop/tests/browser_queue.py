@@ -164,7 +164,13 @@ async def main():
         state = await install_routes(page, jobs=[running], list_mode=lambda n: "ok" if n == 1 else "offline")
         await page.goto(BASE)
         await page.get_by_role("button", name="Queue", exact=True).click()
-        await page.get_by_role("button", name=re.compile("Run controlled queue checks")).click()
+        row = page.get_by_text("Run controlled queue checks", exact=True)
+        group = page.locator("summary").filter(has_text="Running now")
+        await row.wait_for()
+        await group.click()
+        assert not await row.is_visible()
+        await group.click()
+        await row.click()
         detail = page.get_by_role("region", name="Tracked task detail")
         await detail.get_by_text("current-job-1", exact=True).wait_for()
         assert "linux" in await detail.inner_text()
@@ -176,7 +182,7 @@ async def main():
         assert await detail.is_visible()
         await detail.get_by_role("button", name="Back to task list").click()
         assert not await detail.is_visible()
-        await page.get_by_role("button", name=re.compile("Run controlled queue checks")).wait_for()
+        await row.wait_for()
         await context.close()
 
         # The Queue shows only an unresolved owner request on the current head.
