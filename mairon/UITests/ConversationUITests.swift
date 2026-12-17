@@ -771,9 +771,18 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        let anchor = app.staticTexts["Viewport reference row"].firstMatch
-        XCTAssertTrue(anchor.waitForExistence(timeout: 5))
-        let before = anchor.frame.minY
+        // The fixture must not assume preparing rows auto-scrolls to the tail. Use an
+        // actually visible fixed row after focusing; keep checking that same row on refresh.
+        let visibleRows = app.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "Viewport reference row", "Synthetic history "
+        ))
+        XCTAssertTrue(visibleRows.firstMatch.waitForExistence(timeout: 5))
+        guard let visibleRow = visibleRows.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("fixture must start with a visible reading reference")
+            return
+        }
+        let anchor = app.staticTexts[visibleRow.label].firstMatch
+        let before = settledMinY(anchor)
         XCTAssertTrue(anchor.isHittable, "the baseline must include a visible reading reference")
         field.typeText("Fresh live draft")
         snap("phase-a-focused-before")
