@@ -27,6 +27,10 @@ def is_turn_id(value: object) -> bool:
 def secure_dir(path: Path) -> None:
     """Check the leaf itself, not a followed symlink."""
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check_private_dir(path)
+
+
+def check_private_dir(path: Path) -> None:
     check = path.lstat()
     if (not stat.S_ISDIR(check.st_mode) or check.st_uid != os.getuid()
             or check.st_mode & 0o077):

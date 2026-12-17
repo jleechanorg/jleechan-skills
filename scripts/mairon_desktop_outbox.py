@@ -18,9 +18,9 @@ import time
 from typing import Callable
 
 try:
-    from .mairon_send_trace import is_turn_id, private_fd, secure_dir
+    from .mairon_send_trace import check_private_dir, is_turn_id, private_fd, secure_dir
 except ImportError:
-    from mairon_send_trace import is_turn_id, private_fd, secure_dir
+    from mairon_send_trace import check_private_dir, is_turn_id, private_fd, secure_dir
 
 _REV = re.compile(r'[0-9a-f]{64}')
 
@@ -59,6 +59,7 @@ def read_receipt(root, identifier, revision):
         raise ValueError("Invalid desktop outbox key")
     path = root / "outbox.sqlite3"
     try:
+        check_private_dir(root)
         os.close(private_fd(path, os.O_RDONLY))
     except FileNotFoundError:
         return None

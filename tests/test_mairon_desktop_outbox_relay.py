@@ -144,3 +144,26 @@ class EnqueueTests(unittest.TestCase):
             self.assertFalse(clears("app_outbox_enqueue", 202, {**receipt, **change}))
         self.assertFalse(clears("app_outbox_enqueue", 503, receipt))
         self.assertEqual(self.messages.attempts, [])
+
+    def test_unscoped_legacy_id_is_refused_without_migration(self):
+        ledger = self.root / "chat-ledger.json"
+        original = json.dumps({ID: {"state": "pending", "text": "synthetic old record"}})
+        ledger.write_text(original)
+        self.assertEqual(post(self.handler, self.body)[1]["error"], "legacy_turn_exists")
+        self.assertEqual(ledger.read_text(), original)
+        self.assertFalse((self.root / "desktop-outbox").exists())
+        self.assertEqual(self.messages.attempts, [])
+
+    def test_lost_ack_after_commit_is_status_only(self):
+        from unittest.mock import patch
+        from scripts.mairon_desktop_outbox import DesktopOutbox
+        original = DesktopOutbox.enqueue
+        def lost_ack(box, turn):
+            original(box, turn)
+            raise OSError("synthetic lost ack")
+        with patch.object(DesktopOutbox, "enqueue", lost_ack):
+            code, uncertain = post(self.handler, self.body)
+        self.assertEqual((code, uncertain["retry"], uncertain["state"]), (503, "status_only", "uncertain"))
+        status = {k: self.body[k] for k in ("lane", "id", "revision")}
+        self.assertEqual(post(self.handler, {**status, "op": "app_outbox_status"})[1]["state"], "queued")
+        self.assertEqual(self.messages.attempts, [])

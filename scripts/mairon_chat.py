@@ -1151,6 +1151,26 @@ def create_handler(
             state / "desktop-outbox", trace_offer=trace_mailbox.offer if trace_mailbox else None,
         )
 
+    def legacy_owns_turn(identifier):
+        # Store.read() migrates old keys as a side effect; the draft must not.
+        try:
+            ledger = json.loads(store.path.read_text())
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError) as exc:
+            raise BridgeError("chat state is unreadable") from exc
+        if not isinstance(ledger, dict):
+            raise BridgeError("chat state is invalid")
+        if "instinct:" + identifier in ledger:
+            return True
+        for key in ledger:
+            try:
+                if str(uuid.UUID(key)) == identifier:
+                    return True
+            except ValueError:
+                continue
+        return False
+
     def outbox_response(body):
         if not outbox_enabled:
             return 404, {"error": "outbox_disabled"}
@@ -1170,7 +1190,7 @@ def create_handler(
                 if enqueue:
                     if trace_mailbox is not None:
                         trace_mailbox.offer("relay_entry", identifier)
-                    if key in store.snapshot():
+                    if legacy_owns_turn(identifier):
                         return 409, {**bound, "error": "legacy_turn_exists"}
                     result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
                 else:
