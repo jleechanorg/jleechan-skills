@@ -171,6 +171,7 @@ struct LaneThreads: View {
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
     @State private var draft = ""
+    @State private var liveDraftScope: String?
     @State private var replyDraft: ReplyDraft?
     private var replyKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "reply") }
     private func selectReply(_ value: ReplyDraft?) {
@@ -306,6 +307,42 @@ struct LaneThreads: View {
     }
     @State private var outgoingFixtureStep = 0
     @State private var outgoingFixtureSends = 0
+    #if MAIRON_UI_TEST_FIXTURES
+    @State private var editorFixtureStage = 0
+    private static let editorFixture = ProcessInfo.processInfo.environment["MAIRON_UI_EDITOR_REFRESH_PROOF"] == "1"
+
+    private func prepareEditorFixture() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, selectedLaneID == "instinct", client == nil else { return }
+        let rows = (0..<10).map { index in
+            ThreadItem(guid: "editor-proof-\(index)", ts: 1_800_000_000_000 + index * 1000,
+                       text: "Synthetic history \(index + 1). A fixed scroll reference in the conversation.")
+        }
+        applyThread(ThreadPage(items: rows + [
+            ThreadItem(guid: "editor-proof-reference", ts: 1_800_000_011_000, text: "Viewport reference row")
+        ], epoch: "editor-refresh-proof"), kind: .newest)
+        editorFixtureStage = 1
+    }
+
+    private func runEditorFixtureIfReady() {
+        guard Self.editorFixture, Self.uiFixtureLanes != nil, client == nil, editorFixtureStage == 1,
+              draft == "Fresh live draft" else { return }
+        editorFixtureStage = 2
+        let key = draftKey
+        Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard Self.editorFixture, client == nil, draftKey == key, selectedLaneID == "instinct" else { return }
+            UserDefaults.standard.set("Stale stored draft", forKey: key)
+            restoreLaneMessages()
+            let rows = (0..<4).map { index in
+                ThreadItem(guid: "editor-proof-new-\(index)", ts: 1_800_000_012_000 + index * 1000,
+                           text: "New synthetic tail update \(index + 1). This was inserted while editing.")
+            }
+            applyThread(ThreadPage(items: rows, epoch: "editor-refresh-proof"), kind: .after)
+            editorFixtureStage = 3
+        }
+    }
+    #endif
+
     private var outgoingFixtureKey: String { "fixture.outgoing.\(origin)" }
     private var outgoingFixtureText: String { "Disposable outgoing visibility fixture" }
 
@@ -418,11 +455,14 @@ struct LaneThreads: View {
     }
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
-        Binding(get: { draft }, set: { value in
+        let scope = draftKey
+        return Binding(get: { draft }, set: { value in
+            guard draftKey == scope else { return }
             if value != draft { foregroundSubmission = nil }
+            liveDraftScope = scope
             draft = value
             guard !origin.isEmpty else { return }
-            UserDefaults.standard.set(value, forKey: draftKey)
+            UserDefaults.standard.set(value, forKey: scope)
         })
     }
     private var showsMessagesHandoff: Bool {
@@ -495,6 +535,17 @@ struct LaneThreads: View {
                     Text(fixtureOpenReceipt ?? "No link opened")
                         .accessibilityIdentifier("chat-link-open-receipt")
                 }
+                #if MAIRON_UI_TEST_FIXTURES
+                if Self.editorFixture, Self.uiFixtureLanes != nil {
+                    if editorFixtureStage == 0 {
+                        Button("Prepare synthetic conversation") { prepareEditorFixture() }
+                            .accessibilityIdentifier("editor-proof-prepare")
+                    } else {
+                        Text(editorFixtureStage == 3 ? "Refresh applied" : "Synthetic conversation ready")
+                            .font(.caption)
+                    }
+                }
+                #endif
                 if !savedHistoryVisible { composer }
             }
             .navigationTitle("Chat")
@@ -531,6 +582,9 @@ struct LaneThreads: View {
                 await reconnectWhileQueued()
             }
             .refreshable { await refreshLanes() }
+            #if MAIRON_UI_TEST_FIXTURES
+            .onChange(of: draft) { _, _ in runEditorFixtureIfReady() }
+            #endif
             .task(id: threadSyncKey) { await syncThread() }
             .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
             .onChange(of: scenePhase) { _, phase in
@@ -851,7 +905,7 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
@@ -861,6 +915,7 @@ struct LaneThreads: View {
                 }
             })
             .onChange(of: transcriptTail) { _, _ in
+                guard ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
                 }
@@ -1301,9 +1356,12 @@ struct LaneThreads: View {
     }
 
     private func restoreLaneMessages() {
-        guard !origin.isEmpty else { draft = ""; return }
+        guard !origin.isEmpty else { draft = ""; liveDraftScope = nil; return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
+        guard ConversationEditorRefreshPolicy.shouldHydrate(focused: composerFocused,
+                liveScope: liveDraftScope, requestedScope: draftKey) else { return }
+        liveDraftScope = draftKey
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
         replyDraft = UserDefaults.standard.data(forKey: replyKey).flatMap { try? JSONDecoder().decode(ReplyDraft.self, from: $0) }
         restoreDraftAttachments(selectedScope)
