@@ -92,10 +92,12 @@ def builds(number=None):
     return list(pages("builds", query))
 
 
-def next_number(rows, run_number):
-    # Single serialized release lane. Include all ASC pages and all marketing versions.
+def next_number(rows, main_ordinal):
+    # One stable number per main commit, even before ASC lists an earlier submission.
     majors = [int(row["attributes"]["version"].split(".")[0]) for row in rows]
-    return str(max([int(run_number), *majors]) + 1)
+    require(int(main_ordinal) > max(majors, default=0),
+            "Source build number is not fresh. Inspect the existing Apple build.")
+    return main_ordinal
 
 
 def record(**updates):
@@ -132,6 +134,20 @@ def upload():
 
 
 def reconcile(attempts=60):
+    path = Path(ENV["RECEIPTS"]) / "manifest.json"
+    require(path.is_file(), "Original submission manifest required")
+    receipt = json.loads(path.read_text())
+    require(receipt.get("run_id") == (ENV.get("ORIGINAL_RUN") or ENV["GITHUB_RUN_ID"])
+            and receipt.get("source_sha") == ENV["SOURCE_SHA"]
+            and receipt.get("build_number") == ENV["BUILD_NUMBER"]
+            and receipt.get("app_id") == ENV["ASC_APP_ID"]
+            and receipt.get("bundle_id") == ENV["BUNDLE"]
+            and receipt.get("version") == ENV["APP_VERSION"]
+            and receipt.get("get_task_allow") is False
+            and re.fullmatch("[0-9a-f]{64}", receipt.get("ipa_sha256", "")),
+            "Release manifest does not match this source, run, or Apple build")
+    acknowledged = (receipt.get("upload_attempted") is True and receipt.get("upload_exit") == 0
+                    and re.fullmatch("[0-9a-f]{64}", receipt.get("upload_response_sha256", "")))
     for i in range(attempts):
         rows = builds(ENV["BUILD_NUMBER"])
         require(len(rows) <= 1, "Ambiguous Apple build identity")
@@ -139,13 +155,17 @@ def reconcile(attempts=60):
             row, = rows
             attrs = row["attributes"]
             state = attrs["processingState"]
-            record(asc_build_id=row["id"], processing=state,
-                   audience=attrs.get("buildAudienceType"))
             require(attrs["version"] == ENV["BUILD_NUMBER"], "Unexpected Apple build")
+            # A matching build number alone cannot bind an ambiguous upload to our binary.
+            if not acknowledged:
+                print("Apple reports", state, "but submission was unconfirmed. Never auto-retry.")
+                raise ValueError("Cannot attribute this Apple record to this IPA")
+            require(receipt.get("asc_build_id", row["id"]) == row["id"], "Changed Apple build identity")
             require(state in ("VALID", "PROCESSING"), "Apple rejected this build")
+            require(attrs.get("buildAudienceType") == "INTERNAL_ONLY",
+                    "Apple did not confirm internal-only distribution")
+            record(asc_build_id=row["id"], processing=state, audience="INTERNAL_ONLY")
             if state == "VALID":
-                require(attrs.get("buildAudienceType") == "INTERNAL_ONLY",
-                        "Apple did not confirm internal-only distribution")
                 print("ASC confirmed VALID and INTERNAL_ONLY")
                 return
         if i + 1 < attempts:
@@ -158,10 +178,8 @@ def main(action):
         record(source_sha=ENV["SOURCE_SHA"], app_id=ENV["ASC_APP_ID"], bundle_id=ENV["BUNDLE"],
                run_id=ENV["GITHUB_RUN_ID"], upload_attempted=False, processing="NOT_SUBMITTED")
         check_app()
-        number = next_number(builds(), ENV["GITHUB_RUN_NUMBER"])
+        number = next_number(builds(), ENV["BUILD_NUMBER"])
         record(app_and_profile_verified=True, build_number=number)
-        with open(ENV["GITHUB_ENV"], "a") as output:
-            print("BUILD_NUMBER=" + number, file=output)
         print("App, team profile and build inventory verified. Cloud signing remains a separate prerequisite.")
     elif action == "reserve":
         require(not builds(ENV["BUILD_NUMBER"]), "Build already exists on ASC")
@@ -175,10 +193,6 @@ def main(action):
     elif action == "upload":
         upload()
     elif action == "reconcile":
-        if not (Path(ENV["RECEIPTS"]) / "manifest.json").exists():
-            record(app_id=ENV["ASC_APP_ID"], bundle_id=ENV["BUNDLE"],
-                   version=ENV["APP_VERSION"], build_number=ENV["BUILD_NUMBER"],
-                   processing="READ_ONLY", upload_attempted=False)
         reconcile()
     else:
         raise ValueError("Unknown operation")

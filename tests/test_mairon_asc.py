@@ -18,7 +18,7 @@ class ReleaseTest(unittest.TestCase):
         env = patch.dict(os.environ, WORK=tmp.name, RECEIPTS=tmp.name,
                          SOURCE_SHA="a" * 40, APP_VERSION="1.0", BUILD_NUMBER="43",
                          BUNDLE="test.fixture", ASC_APP_ID="123", ASC_KEY_ID="fixture",
-                         ASC_ISSUER_ID="fixture", ASC_KEY_PATH="nonexistent")
+                         ASC_ISSUER_ID="fixture", ASC_KEY_PATH="nonexistent", GITHUB_RUN_ID="1000")
         env.start()
         self.addCleanup(env.stop)
         self.ipa = self.work / "Mairon.ipa"
@@ -30,13 +30,16 @@ class ReleaseTest(unittest.TestCase):
         self.manifest = self.work / "manifest.json"
 
     def reserve(self):
-        asc.record(upload_attempted=False, app_id="123")
+        asc.record(upload_attempted=False, app_id="123", run_id="1000")
         with patch.object(asc, "builds", return_value=[]):
             asc.main("reserve")
 
-    def test_uses_highest_build_across_versions(self):
+    def test_distinct_main_commits_even_when_apple_visibility_lags(self):
         rows = [{"attributes": {"version": v}} for v in ["4", "42.1", "28"]]
-        self.assertEqual(asc.next_number(rows, "5"), "43")
+        self.assertEqual(asc.next_number(rows, "43"), "43")
+        self.assertEqual(asc.next_number(rows, "44"), "44")
+        with self.assertRaises(ValueError):
+            asc.next_number(rows, "42")
 
     def test_duplicate_asc_build_refused(self):
         with patch.object(asc, "builds", return_value=[{}]), self.assertRaises(ValueError):
@@ -60,6 +63,8 @@ class ReleaseTest(unittest.TestCase):
             run.assert_called_once()
 
     def test_reconcile_requires_exact_internal_valid_build(self):
+        self.reserve()
+        asc.record(upload_attempted=True, upload_exit=0, upload_response_sha256="b" * 64)
         item = dict(id="100", attributes=dict(version="43", buildAudienceType="INTERNAL_ONLY",
                                               processingState="VALID"))
         with patch.object(asc, "builds", return_value=[item]):
@@ -95,3 +100,19 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pagination"):
                 list(asc.pages("builds", {}))
             opener.return_value.open.assert_called_once()
+
+    def test_bad_or_missing_receipts_never_certify_an_apple_record(self):
+        with patch.object(asc, "builds", return_value=[dict(id="100", attributes=dict(
+                version="43", buildAudienceType="INTERNAL_ONLY", processingState="VALID"))]):
+            with self.assertRaises(ValueError):
+                asc.main("reconcile")
+            for change in ({"upload_exit": 1}, {"upload_attempted": False},
+                           {"source_sha": "b" * 40}, {"run_id": "1001"},
+                           {"version": "2.0"}, {"build_number": "44"}):
+                data = dict(self.proof, run_id="1000", app_id="123", upload_exit=0,
+                            upload_attempted=True, upload_response_sha256="b" * 64)
+                data.update(change)
+                self.manifest.write_text(json.dumps(data))
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    asc.main("reconcile")
+                self.assertNotEqual(json.loads(self.manifest.read_text()).get("processing"), "VALID")

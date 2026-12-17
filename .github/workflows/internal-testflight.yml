@@ -18,8 +18,8 @@ on:
         description: Release only. Operator verified cloud distribution signing access for this team and key
         type: boolean
         default: false
-      existing_build:
-        description: Reconcile only. Exact marketing version and build from the upload receipt (version/build)
+      original_run:
+        description: Reconcile only. GitHub run ID of the original internal release
         type: string
 
 permissions:
@@ -50,14 +50,16 @@ jobs:
       - name: Pin the release controls and the candidate separately
         env:
           OPERATION: ${{ inputs.operation }}
-          EXISTING: ${{ inputs.existing_build }}
+          EXISTING: ${{ inputs.original_run }}
           SIGNING_VERIFIED: ${{ inputs.signing_verified }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          # Build numbers are the unique ordinals on protected main, never side-branch counts.
+          git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$SOURCE_SHA" >/dev/null
+          echo "BUILD_NUMBER=$(git rev-list --first-parent --count "$SOURCE_SHA")" >> "$GITHUB_ENV"
           work="$(mktemp -d "$RUNNER_TEMP/mairon.XXXXXXXX")"
           mkdir "$work/receipts"
           cp mairon/release/{asc,verify_ipa}.py "$work/"
@@ -71,9 +73,8 @@ jobs:
             release)
               test "$SIGNING_VERIFIED" = true || { echo 'Verify cloud distribution access first.' >&2; exit 1; } ;;
             reconcile)
-              [[ "$EXISTING" =~ ^([0-9]+(\.[0-9]+){0,2})/([1-9][0-9]*)$ ]]
-              echo "APP_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
-              echo "BUILD_NUMBER=${BASH_REMATCH[3]}" >> "$GITHUB_ENV" ;;
+              [[ "$EXISTING" =~ ^[1-9][0-9]*$ ]]
+              echo "ORIGINAL_RUN=$EXISTING" >> "$GITHUB_ENV" ;;
             *) exit 1 ;;
           esac
           git checkout --detach "$SOURCE_SHA"
@@ -93,6 +94,23 @@ jobs:
             echo 'Unexpected local Swift package reference; release review required.' >&2
             exit 1
           fi
+      - name: Bind read-only recovery to the original protected release
+        if: inputs.operation == 'reconcile'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN" |
+            jq -e --arg title "Mairon release $SOURCE_SHA" '
+              .event == "workflow_dispatch" and .head_branch == "main" and
+              .path == ".github/workflows/internal-testflight.yml" and
+              .run_attempt == 1 and .display_title == $title' >/dev/null
+          gh run download "$ORIGINAL_RUN" --name "mairon-receipts-$ORIGINAL_RUN" --dir "$WORK/original"
+          version="$(jq -er '.version' "$WORK/original/manifest.json")"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          cp "$WORK/original/manifest.json" "$RECEIPTS/manifest.json"
+
       - name: Load this repository's protected Apple key
         env:
           P8: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_P8 }}

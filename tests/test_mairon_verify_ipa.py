@@ -1,6 +1,7 @@
 """Executable behavior checks for the Mairon IPA identity verifier."""
 
 import hashlib
+import datetime
 import plistlib
 import tempfile
 import unittest
@@ -42,7 +43,7 @@ class VerifyIpaTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def extracted_app(self, changed=None):
+    def extracted_app(self, changed=None, *, profile=None, omit_profile=False):
         info = {
             "CFBundleIdentifier": EXPECTED["bundle"],
             "CFBundleVersion": EXPECTED["build_number"],
@@ -51,12 +52,26 @@ class VerifyIpaTest(unittest.TestCase):
             "UISupportedInterfaceOrientations~ipad": ORIENTATIONS,
         }
         info.update(changed or {})
+        profile = profile or {
+            "ExpirationDate": datetime.datetime.now(datetime.timezone.utc)
+            + datetime.timedelta(days=30),
+            "TeamIdentifier": [EXPECTED["team_id"]],
+            "Entitlements": {
+                "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+                "get-task-allow": False,
+            },
+        }
 
         def run(args):
             if Path(args[0]).name == "ditto":
                 app = Path(args[-1]) / "Payload" / "Mairon.app"
                 app.mkdir(parents=True)
                 (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                if not omit_profile:
+                    (app / "embedded.mobileprovision").write_bytes(b"synthetic")
+                return b""
+            if Path(args[0]).name == "security":
+                return plistlib.dumps(profile)
             return b""
 
         return run
@@ -100,6 +115,39 @@ class VerifyIpaTest(unittest.TestCase):
             "get-task-allow": True,
         }
         with self.assertRaisesRegex(verify_ipa.VerificationError, "permits debugging"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_missing_distribution_profile_is_rejected(self, run, entitlements):
+        run.side_effect = self.extracted_app(omit_profile=True)
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": False,
+        }
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "profile is missing"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_expired_distribution_profile_is_rejected(self, run, entitlements):
+        profile = {
+            "ExpirationDate": datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(days=1),
+            "TeamIdentifier": [EXPECTED["team_id"]],
+            "Entitlements": {
+                "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+                "get-task-allow": False,
+            },
+        }
+        run.side_effect = self.extracted_app(profile=profile)
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": False,
+        }
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "has expired"):
             verify_ipa.verify(self.ipa, EXPECTED, self.root)
 
 

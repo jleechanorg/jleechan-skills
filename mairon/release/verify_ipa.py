@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -114,22 +115,30 @@ def verify(ipa: Path, expected: dict[str, str], temporary_root: Path) -> dict:
             raise VerificationError("distribution app permits debugging")
 
         profile_path = app / "embedded.mobileprovision"
-        if profile_path.exists():
-            profile = _plist(
-                _run(["/usr/bin/security", "cms", "-D", "-i", str(profile_path)]),
-                "provisioning profile",
-            )
-            profile_entitlements = profile.get("Entitlements")
-            if not isinstance(profile_entitlements, dict):
-                raise VerificationError("provisioning entitlements are missing")
-            if profile_entitlements.get("application-identifier") != application_id:
-                raise VerificationError("provisioning application identifier mismatch")
-            if profile_entitlements.get("get-task-allow") is not False:
-                raise VerificationError("provisioning profile permits debugging")
-            if profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices") is True:
-                raise VerificationError("provisioning profile is not App Store distribution")
-            if team not in profile.get("TeamIdentifier", []):
-                raise VerificationError("provisioning team does not match release team")
+        if not profile_path.is_file() or profile_path.is_symlink():
+            raise VerificationError("distribution provisioning profile is missing")
+        profile = _plist(
+            _run(["/usr/bin/security", "cms", "-D", "-i", str(profile_path)]),
+            "provisioning profile",
+        )
+        profile_entitlements = profile.get("Entitlements")
+        if not isinstance(profile_entitlements, dict):
+            raise VerificationError("provisioning entitlements are missing")
+        if profile_entitlements.get("application-identifier") != application_id:
+            raise VerificationError("provisioning application identifier mismatch")
+        if profile_entitlements.get("get-task-allow") is not False:
+            raise VerificationError("provisioning profile permits debugging")
+        if profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices") is True:
+            raise VerificationError("provisioning profile is not App Store distribution")
+        if team not in profile.get("TeamIdentifier", []):
+            raise VerificationError("provisioning team does not match release team")
+        expiration = profile.get("ExpirationDate")
+        if not isinstance(expiration, datetime):
+            raise VerificationError("provisioning expiration is missing")
+        if expiration.tzinfo is None:
+            expiration = expiration.replace(tzinfo=timezone.utc)
+        if expiration <= datetime.now(timezone.utc):
+            raise VerificationError("provisioning profile has expired")
 
     return {
         "ipa_sha256": digest.hexdigest(),

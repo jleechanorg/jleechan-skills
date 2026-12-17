@@ -10,7 +10,7 @@ No public distribution, tester invitations, device installation, repository-to-r
 The release owner can inspect signing prerequisites before archiving and reconcile an uncertain upload without submitting a second copy. There is no change to the app's user interface.
 
 ## Acceptance
-Use a full tested commit reachable from main. Confirm independent review and the complete native feature set, including iPad orientations, before release. Check the protected Apple team's cloud distribution access separately. Access to the app or a profile cannot establish that permission.
+Use a full tested first-parent commit on main. Its position on the protected branch gives it a stable build number even if a prior upload is still processing. If that number is not above every visible Apple build, the run stops. Confirm independent review and the complete native feature set, including iPad orientations, before release. Check the protected Apple team's cloud distribution access separately. Access to the app or a profile cannot establish that permission.
 
 Run **preflight** to read the exact app, bundle, active App Store profile and build inventory. This operation never archives or uploads. If it fails, correct the reported signing or app prerequisite before continuing. Confirm the operator has verified cloud signing only when there is current evidence for that team and key.
 
@@ -23,4 +23,4 @@ Run actionlint and the two offline release test files. Exercise Apple preflight 
 This changes a manually dispatched release job with no new rendered surface. Synthetic fixtures exercise the parser, signature checks, build selection and ambiguous-upload behavior.
 
 ## Risk and recovery
-An interrupted upload can still reach Apple. A reservation is a stop signal, not evidence that Apple received the build. Never rerun a release to inspect its status. Use **reconcile** with the original SHA and exact version/build from the receipt. This checks Apple's processing state only. Retain the original receipt as the source and hash binding. Check prior releases even if GitHub artifacts have expired. After any unclear submission, do not authorize another upload based on a missing or delayed record.
+An interrupted upload can still reach Apple. A reservation is a stop signal, not evidence that Apple received the build. Never rerun a release to inspect its status. Use **reconcile** with the original SHA and GitHub release run ID. It reads that run's manifest and requires the original upload acknowledgment before attributing an Apple record to those bytes. A missing receipt or an unacknowledged upload needs manual Apple reconciliation. Retain the original receipt as the source and hash binding. Check prior releases even if GitHub artifacts have expired. After any unclear submission, do not authorize another upload based on a missing or delayed record.
