@@ -100,6 +100,10 @@ struct ThreadItemRow: View {
         if item.edited && !item.retracted {
             Text("Edited").font(.caption2).foregroundStyle(.secondary)
         }
+        if let caption = item.trackCaption {
+            Text(caption).font(.caption2).foregroundStyle(.secondary)
+                .accessibilityIdentifier("thread-track-\(item.guid)")
+        }
         if item.truncated {
             Text("Long message shortened").font(.caption2).foregroundStyle(.secondary)
         }

@@ -37,8 +37,10 @@ try:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        TRACK,
         decode_attributed_body,
         decode_cursor,
+        extract_track,
     )
     from .mairon_upload import (
         MAX_ENCODED_BYTES,
@@ -56,8 +58,10 @@ except ImportError:
         ChatUnavailable,
         ThreadInvalid,
         ThreadReader,
+        TRACK,
         decode_attributed_body,
         decode_cursor,
+        extract_track,
     )
     from mairon_upload import (
         MAX_ENCODED_BYTES,
@@ -602,10 +606,7 @@ class Imessage:
                             and match.group(1).lower() == identifier
                             and match.group(2).strip()
                         ):
-                            found[identifier] = {
-                                "reply": match.group(2).strip(),
-                                "media": [],
-                            }
+                            found[identifier] = reply_result(match.group(2).strip(), [])
                             break
         except sqlite3.Error:
             # Older schemas or unavailable Messages access use the CLI reader.
@@ -664,7 +665,7 @@ class Imessage:
                     text, body = rows[0]
                     text = text or decode_attributed_body(body)
                     if isinstance(text, str) and text.strip():
-                        found[identifier] = {"reply": text.strip(), "media": []}
+                        found[identifier] = reply_result(text.strip(), [])
         except sqlite3.Error:
             return {}
         return found
@@ -704,7 +705,7 @@ class Imessage:
             identifier, answer = match.group(1).lower(), match.group(2).strip()
             if identifier in identifiers and answer:
                 found.setdefault(
-                    identifier, {"reply": answer, "media": self._media(message)}
+                    identifier, reply_result(answer, self._media(message))
                 )
         return found
 
@@ -760,6 +761,15 @@ class Imessage:
                     return data, mime
                 return data, "application/octet-stream"
         raise BridgeError("attachment is unavailable")
+
+
+def reply_result(text, media):
+    """One reply shape for every reader: the trailer is stored, never shown."""
+    body, track = extract_track(text)
+    result = {"reply": body, "media": media}
+    if track is not None:
+        result["track"] = track
+    return result
 
 
 def stamp(item, stage):
@@ -1713,6 +1723,9 @@ def create_handler(
                                 "message_id", "reply_id",
                             )
                         }
+                        track = result.get("track")
+                        if isinstance(track, str) and TRACK.match("Track: " + track):
+                            saved["track"] = track
                         saved["lane"] = lane_id
                         saved["lane_config"] = {
                             "kind": lane["kind"],

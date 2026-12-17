@@ -16,6 +16,7 @@ parser.add_argument("--port", type=int, default=18799)
 parser.add_argument("--screenshot", help="write a screenshot of the merged thread here")
 parser.add_argument("--shortcut-screenshot", help="write the browser shortcut panel here")
 parser.add_argument("--browser-channel", default="chrome")
+parser.add_argument("--track-caption-only", action="store_true")
 ARGS = parser.parse_args()
 BASE = os.environ.get("MAIRON_TEST_BASE", f"http://127.0.0.1:{ARGS.port}/")
 
@@ -567,6 +568,11 @@ async def run_thread():
     older = thread_item("g-old-1", base_ts - 86_400_000, "Yesterday's note from the phone", from_me=True)
     current = copy.deepcopy(GOLDEN["items"])
 
+    track_fixture = "bd-" + "W" * 78
+    if ARGS.track_caption_only:
+        current[:] = [thread_item("g-track-long", base_ts, "Opened the draft.", track=track_fixture,
+                                  turn={"id": None, "state": "replied", "answers": "track-parent"})]
+
     def key(item):
         turn = item["turn"]
         return ("t", turn["id"]) if turn and not turn["answers"] else ("g", item["guid"])
@@ -639,7 +645,9 @@ async def run_thread():
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(channel="chrome", headless=True, args=["--disable-gpu"])
-        context = await browser.new_context(service_workers="block", viewport={"width": 1280, "height": 900})
+        context = await browser.new_context(service_workers="block", viewport={
+            "width": 380 if ARGS.track_caption_only else 1280, "height": 790 if ARGS.track_caption_only else 900,
+        })
         page = await context.new_page()
         page.set_default_timeout(12000)
         errors = []
@@ -651,6 +659,27 @@ async def run_thread():
         await page.goto(BASE)
         await page.get_by_role("button", name="Chat").click()
         items = page.get_by_test_id("thread-item")
+        if ARGS.track_caption_only:
+            bubble = page.locator('[data-guid="g-track-long"]')
+            caption = bubble.get_by_test_id("thread-track")
+            await caption.wait_for()
+            await bubble.scroll_into_view_if_needed()
+            assert await caption.inner_text() == "Tracked " + track_fixture
+            stamp = bubble.locator(".chat-message__meta > span").first
+            assert (await stamp.inner_text()).strip(), "expected a visible timestamp"
+            if ARGS.screenshot:
+                await page.screenshot(path=ARGS.screenshot)
+            bounds, caption_box, stamp_box = await bubble.bounding_box(), await caption.bounding_box(), await stamp.bounding_box()
+            assert bounds and caption_box and stamp_box
+            def contained(box):
+                return (box["x"] >= bounds["x"] and box["x"] + box["width"] <= bounds["x"] + bounds["width"]
+                        and box["y"] >= bounds["y"] and box["y"] + box["height"] <= bounds["y"] + bounds["height"])
+            assert contained(stamp_box) and contained(caption_box), (bounds, stamp_box, caption_box)
+            assert not await caption.evaluate("el => el.scrollWidth > el.clientWidth"), "caption text is clipped"
+            print("Compact 380px: accepted long tracking caption and timestamp both remain inside the bubble", flush=True)
+            closed.set()
+            await browser.close()
+            return
         await items.nth(len(GOLDEN["items"]) - 1).wait_for()
 
         # The whole thread renders: external text, a Mairon turn, another-device outgoing text,
@@ -776,5 +805,6 @@ async def run_thread():
         await browser.close()
 
 
-asyncio.run(run())
+if not ARGS.track_caption_only:
+    asyncio.run(run())
 asyncio.run(run_thread())

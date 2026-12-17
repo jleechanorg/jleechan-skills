@@ -19,7 +19,9 @@ def receipts(identifier, relay_dir):
     peer = (STATE / "peer").read_text().strip()
     decoder = runpy.run_path(str(relay_dir / "mairon_thread.py"))
     prefix = "MAIRON " + identifier
-    delivered, replies = False, []
+    # A relay without Track support leaves the reply whole.
+    extract = decoder.get("extract_track") or (lambda text: (text, None))
+    delivered, replies, track = False, [], None
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute("""
             SELECT m.is_from_me, m.is_delivered, m.text, m.attributedBody
@@ -37,8 +39,10 @@ def receipts(identifier, relay_dir):
             else:
                 match = decoder["REPLY"].match(text)
                 if match and match[1].lower() == identifier and match[2].strip():
-                    replies.append(match[2].strip())
-    return delivered, replies
+                    reply, found = extract(match[2].strip())
+                    replies.append(reply)
+                    track = found or track
+    return delivered, replies, track
 
 
 def main():
@@ -83,12 +87,16 @@ def main():
             return 1
         report["state"] = turn["state"]
         report["replies"] = [turn["reply"]] if turn.get("reply") else []
+        if isinstance(turn.get("track"), str):
+            report["track"] = turn["track"]
         try:
-            delivered, replies = receipts(identifier, args.relay_dir)
+            delivered, replies, track = receipts(identifier, args.relay_dir)
             if delivered:
                 report["delivery"] = "confirmed"
             if replies:
                 report["replies"] = replies
+            if track:
+                report["track"] = track
         except (ImportError, OSError, sqlite3.Error):
             report["history"] = "unavailable, relay only"
         if report["replies"] and report["delivery"] == "unverified":

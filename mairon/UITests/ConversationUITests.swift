@@ -530,6 +530,39 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["lane-offline"].waitForExistence(timeout: 5))
     }
 
+    func testFocusedEditorAndViewportSurviveRealRefreshHandlers() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: [
+            "MAIRON_UI_EDITOR_REFRESH_PROOF": "1", "MAIRON_UI_FIXTURE_SESSION": UUID().uuidString
+        ])
+        openTab(app, "Chat")
+        let prepare = app.buttons["editor-proof-prepare"]
+        XCTAssertTrue(prepare.waitForExistence(timeout: 12))
+        prepare.tap()
+        let field = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let anchor = app.staticTexts["Viewport reference row"].firstMatch
+        XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+        let before = anchor.frame.minY
+        XCTAssertTrue(anchor.isHittable, "the baseline must include a visible reading reference")
+        field.typeText("Fresh live draft")
+        snap("phase-a-focused-before")
+        XCTAssertTrue(app.staticTexts["Refresh applied"].firstMatch.waitForExistence(timeout: 12))
+        sleep(1)
+        let after = anchor.frame.minY
+        let value = field.value as? String
+        let focused = app.keyboards.firstMatch.exists
+        let visible = anchor.isHittable
+        snap("phase-a-focused-after")
+        print("PHASE-A-METRICS draft=\(value ?? "missing") keyboard=\(focused) visible=\(visible) anchorBefore=\(before) anchorAfter=\(after)")
+        continueAfterFailure = true
+        XCTAssertEqual(value, "Fresh live draft", "same-lane refresh must not hydrate the focused editor")
+        XCTAssertTrue(focused, "refresh must not dismiss the active editor")
+        XCTAssertTrue(visible, "tail insertion must not scroll the reading reference away")
+        XCTAssertEqual(after, before, accuracy: 2, "the active reading reference must not jump to the tail")
+    }
+
     func testChatHeaderIsOneRowAndRecipientChooserStaysReachable() {
         let app = fixtureApp("populated", lanes: true)
         openTab(app, "Chat")
@@ -676,6 +709,16 @@ final class ConversationUITests: XCTestCase {
         XCTAssertLessThan(second.frame.minY, reply.frame.minY)
         XCTAssertFalse(app.descendants(matching: .any)["lane-thread-child"].firstMatch.exists)
         XCTAssertFalse(app.buttons["reply-incoming"].firstMatch.exists)
+    }
+
+    func testReplyShowsTrackedCaption() {
+        let app = fixtureApp("populated", lanes: true, thread: true)
+        openTab(app, "Chat")
+        let caption = app.descendants(matching: .any)["thread-track-fx-answer"].firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 10))
+        XCTAssertEqual(caption.label, "Tracked bd-abc1")
+        let captions = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Tracked "))
+        XCTAssertEqual(captions.count, 1, "only the tracked Instinct answer has a caption")
     }
 
     func testHistoricalMessagesStayFlatInTransportOrder() {

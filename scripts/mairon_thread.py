@@ -20,6 +20,7 @@ from pathlib import Path
 CURSOR = re.compile(r"^v3:([0-9]{1,15}):([0-9a-f]{16})$")
 HEADER = re.compile(r"^MAIRON ([0-9a-fA-F-]{36})$")
 REPLY = re.compile(r"^MAIRON\s+([0-9a-fA-F-]{36})\s*\|\s*(.*)$", re.DOTALL)
+TRACK = re.compile(r"^Track: (none|[A-Za-z0-9][A-Za-z0-9._-]{1,80})$")
 APPLE_EPOCH_MS = 978307200000
 MAX_LIMIT = 200
 MAX_TEXT = 64 * 1024
@@ -139,6 +140,23 @@ def kind_of(mime):
     return "image" if mime.startswith("image/") else "video" if mime.startswith("video/") else "file"
 
 
+def extract_track(text):
+    """Split an optional final `Track: <id>` line from a reply body.
+
+    Structure only: the last non-empty line must match TRACK exactly and at
+    least one other non-empty line must remain, so a reply is never emptied.
+    Returns (body, track) where track is None when there is no trailer.
+    """
+    if not isinstance(text, str):
+        return text, None
+    lines = text.rstrip().split("\n")
+    match = TRACK.match(lines[-1].strip("\r")) if lines else None
+    body = "\n".join(lines[:-1]).rstrip()
+    if not match or not body.strip():
+        return text, None
+    return body, match.group(1)
+
+
 class Index:
     """Incremental map of Mairon header rows and peer replies, keyed by turn uuid."""
 
@@ -170,14 +188,14 @@ class Index:
                 match = REPLY.match(text.strip())
                 if match and match.group(2).strip():
                     self.replies.setdefault(match.group(1).lower(), []).append(
-                        entry + (match.group(2).strip(),)
+                        entry + extract_track(match.group(2).strip())
                     )
         self.scanned = top
 
 
 def correlate(index, ledger):
     """Single place that decides which rows belong to which ledger turn."""
-    header_of, reply_of, answers = {}, {}, {}
+    header_of, reply_of, answers, tracks = {}, {}, {}, {}
     for key, turn in ledger.items():
         if not key.startswith("instinct:") or not isinstance(turn, dict):
             continue
@@ -199,7 +217,9 @@ def correlate(index, ledger):
         if pick:
             reply_of[pick[1]] = uuid
             answers[pick[1]] = pick[3]
-    return {"header_of": header_of, "reply_of": reply_of, "answers": answers}
+            if pick[4] is not None:
+                tracks[pick[1]] = pick[4]
+    return {"header_of": header_of, "reply_of": reply_of, "answers": answers, "tracks": tracks}
 
 
 def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
@@ -239,6 +259,11 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
             turn = ledger["instinct:" + reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
             item["turn"] = {"id": None, "state": turn.get("state"), "answers": reply_uuid}
+            # An inferred reply GUID cannot attest where a legacy track came from.
+            # Emit only a trailer extracted from the current canonical reply row.
+            track = canon.get("tracks", {}).get(guid)
+            if not row["retracted"] and isinstance(track, str) and TRACK.fullmatch("Track: " + track):
+                item["track"] = track
             updates.setdefault("instinct:" + reply_uuid, {})["reply_guid"] = guid
         if row["orig"] and row["orig"] in origins:
             item["reply_to"] = {"guid": row["orig"], "excerpt": origins[row["orig"]]}
