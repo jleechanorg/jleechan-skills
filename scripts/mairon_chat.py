@@ -1006,7 +1006,11 @@ def create_handler(
     schedule=None,
     thread_provenance_source=None,
     send_trace=None,
+    outbox_enabled=False,
 ):
+    # Explicit opt-in only. The installed service does not select this draft.
+    if type(outbox_enabled) is not bool:
+        raise ValueError("desktop outbox setting must be boolean")
     # Stock imsg does not attest exact associations. This slice supplies a
     # separate contract exercised only with an explicitly isolated transport.
     proof = None
