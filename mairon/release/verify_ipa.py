@@ -103,6 +103,9 @@ def verify(ipa: Path, expected: dict[str, str], temporary_root: Path) -> dict:
         }
         if not isinstance(orientations, list) or set(orientations) != required_orientations:
             raise VerificationError("iPad orientations are incomplete")
+        device_family = info.get("UIDeviceFamily")
+        if not isinstance(device_family, list) or not {1, 2}.issubset(device_family):
+            raise VerificationError("iPhone and iPad device families are required")
 
         entitlements = _signed_entitlements(app)
         team = expected["team_id"]
@@ -132,6 +135,22 @@ def verify(ipa: Path, expected: dict[str, str], temporary_root: Path) -> dict:
             raise VerificationError("provisioning profile is not App Store distribution")
         if team not in profile.get("TeamIdentifier", []):
             raise VerificationError("provisioning team does not match release team")
+        certificates = profile.get("DeveloperCertificates")
+        if not isinstance(certificates, list) or not certificates or any(
+            not isinstance(certificate, bytes) for certificate in certificates
+        ):
+            raise VerificationError("distribution certificate list is missing")
+        certificate_prefix = Path(td) / "signed-leaf-certificate-"
+        _run([
+            "/usr/bin/codesign", "-d", "--extract-certificates",
+            str(certificate_prefix), str(app),
+        ])
+        try:
+            leaf_certificate = Path(f"{certificate_prefix}0").read_bytes()
+        except OSError as exc:
+            raise VerificationError("signed leaf certificate could not be extracted") from exc
+        if leaf_certificate not in certificates:
+            raise VerificationError("signed certificate is not in the distribution profile")
         expiration = profile.get("ExpirationDate")
         if not isinstance(expiration, datetime):
             raise VerificationError("provisioning expiration is missing")

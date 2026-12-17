@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 API = "https://api.appstoreconnect.apple.com/v1/"
 ENV = os.environ
@@ -128,9 +129,35 @@ def upload():
     result = subprocess.run(
         ["xcrun", "altool", "--upload-package", str(ipa), "--api-key", ENV["ASC_KEY_ID"],
          "--api-issuer", ENV["ASC_ISSUER_ID"], "--p8-file-path", ENV["ASC_KEY_PATH"],
-         "--output-format", "json"], capture_output=True, timeout=900)
-    record(upload_exit=result.returncode, upload_response_sha256=hashlib.sha256(result.stdout).hexdigest())
+         "--output-format", "normal"], capture_output=True, timeout=900)
+    response = result.stdout + b"\n" + result.stderr
+    record(upload_exit=result.returncode, upload_response_sha256=hashlib.sha256(response).hexdigest())
     require(result.returncode == 0, "Upload unconfirmed. Reconcile this build. Do not retry.")
+    ids = {str(UUID(value)) for value in re.findall(
+        r"(?im)^\s*Delivery (?:UUID|ID):\s*([a-f0-9-]{36})\s*$",
+        response.decode("utf-8", errors="replace"))}
+    require(len(ids) == 1, "Missing or ambiguous Apple delivery UUID. Do not retry.")
+    record(delivery_id=ids.pop(), processing="SUBMITTED")
+
+
+def linked_build(receipt):
+    # The source, package, delivery and ASC build must describe one internal submission.
+    delivery = str(UUID(receipt.get("delivery_id", "")))
+    query = {"filter[platform]": "IOS", "filter[cfBundleVersion]": receipt["build_number"],
+             "filter[cfBundleShortVersionString]": receipt["version"], "include": "build"}
+    matches = [r for r in pages("apps/" + receipt["app_id"] + "/buildUploads", query)
+               if r["type"] == "buildUploads" and r["id"].lower() == delivery]
+    if not matches:
+        return None
+    row, = matches
+    attrs = row["attributes"]
+    require(attrs["platform"] == "IOS" and attrs["cfBundleVersion"] == receipt["build_number"]
+            and attrs["cfBundleShortVersionString"] == receipt["version"], "Wrong Apple upload")
+    link = row["relationships"]["build"]["data"]
+    if link is None:
+        return None
+    require(link["type"] == "builds" and link["id"], "Wrong Apple build relationship")
+    return link["id"]
 
 
 def reconcile(attempts=60):
@@ -148,19 +175,21 @@ def reconcile(attempts=60):
             "Release manifest does not match this source, run, or Apple build")
     acknowledged = (receipt.get("upload_attempted") is True and receipt.get("upload_exit") == 0
                     and re.fullmatch("[0-9a-f]{64}", receipt.get("upload_response_sha256", "")))
+    require(acknowledged, "Upload not acknowledged. Inspect Apple before any further action.")
+    record(processing="RECONCILING")
     for i in range(attempts):
-        rows = builds(ENV["BUILD_NUMBER"])
+        expected_id = linked_build(receipt)
+        rows = builds(ENV["BUILD_NUMBER"]) if expected_id else []
         require(len(rows) <= 1, "Ambiguous Apple build identity")
         if rows:
             row, = rows
             attrs = row["attributes"]
             state = attrs["processingState"]
             require(attrs["version"] == ENV["BUILD_NUMBER"], "Unexpected Apple build")
-            # A matching build number alone cannot bind an ambiguous upload to our binary.
-            if not acknowledged:
-                print("Apple reports", state, "but submission was unconfirmed. Never auto-retry.")
-                raise ValueError("Cannot attribute this Apple record to this IPA")
-            require(receipt.get("asc_build_id", row["id"]) == row["id"], "Changed Apple build identity")
+            require(row["id"] == expected_id == receipt.get("asc_build_id", expected_id),
+                    "Build does not belong to the acknowledged Apple delivery")
+            if state not in ("VALID", "PROCESSING"):
+                record(asc_build_id=row["id"], processing=state)
             require(state in ("VALID", "PROCESSING"), "Apple rejected this build")
             require(attrs.get("buildAudienceType") == "INTERNAL_ONLY",
                     "Apple did not confirm internal-only distribution")
@@ -182,7 +211,7 @@ def main(action):
         record(app_and_profile_verified=True, build_number=number)
         print("App, team profile and build inventory verified. Cloud signing remains a separate prerequisite.")
     elif action == "reserve":
-        require(not builds(ENV["BUILD_NUMBER"]), "Build already exists on ASC")
+        next_number(builds(), ENV["BUILD_NUMBER"])
         proof = json.loads((Path(ENV["RECEIPTS"]) / "verified.json").read_text())
         require(proof["source_sha"] == ENV["SOURCE_SHA"] and
                 proof["build_number"] == ENV["BUILD_NUMBER"] and

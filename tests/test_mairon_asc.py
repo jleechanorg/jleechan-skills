@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from mairon.release import asc
 
+DELIVERY = "96ef638e-9aa0-4220-ac79-504088561ca0"
+
 
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
@@ -42,7 +44,7 @@ class ReleaseTest(unittest.TestCase):
             asc.next_number(rows, "42")
 
     def test_duplicate_asc_build_refused(self):
-        with patch.object(asc, "builds", return_value=[{}]), self.assertRaises(ValueError):
+        with patch.object(asc, "builds", return_value=[{"attributes":{"version": "44"}}]), self.assertRaises(ValueError):
             asc.main("reserve")
 
     def test_changed_ipa_blocks_upload(self):
@@ -64,10 +66,10 @@ class ReleaseTest(unittest.TestCase):
 
     def test_reconcile_requires_exact_internal_valid_build(self):
         self.reserve()
-        asc.record(upload_attempted=True, upload_exit=0, upload_response_sha256="b" * 64)
+        asc.record(upload_attempted=True, upload_exit=0, delivery_id=DELIVERY, upload_response_sha256="b" * 64)
         item = dict(id="100", attributes=dict(version="43", buildAudienceType="INTERNAL_ONLY",
                                               processingState="VALID"))
-        with patch.object(asc, "builds", return_value=[item]):
+        with patch.object(asc, "builds", return_value=[item]), patch.object(asc, "pages", return_value=self.uploads()):
             asc.reconcile(1)
             self.assertEqual(json.loads(self.manifest.read_text())["asc_build_id"], "100")
             for key, value in (("version", "42"), ("buildAudienceType", "APP_STORE_ELIGIBLE"),
@@ -106,13 +108,51 @@ class ReleaseTest(unittest.TestCase):
                 version="43", buildAudienceType="INTERNAL_ONLY", processingState="VALID"))]):
             with self.assertRaises(ValueError):
                 asc.main("reconcile")
-            for change in ({"upload_exit": 1}, {"upload_attempted": False},
+            for change in ({"upload_exit": 1}, {"upload_attempted": False}, {"delivery_id": ""},
                            {"source_sha": "b" * 40}, {"run_id": "1001"},
                            {"version": "2.0"}, {"build_number": "44"}):
                 data = dict(self.proof, run_id="1000", app_id="123", upload_exit=0,
-                            upload_attempted=True, upload_response_sha256="b" * 64)
+                            upload_attempted=True, delivery_id=DELIVERY, upload_response_sha256="b" * 64)
                 data.update(change)
                 self.manifest.write_text(json.dumps(data))
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     asc.main("reconcile")
                 self.assertNotEqual(json.loads(self.manifest.read_text()).get("processing"), "VALID")
+
+    @staticmethod
+    def uploads():
+        return [{"id": DELIVERY, "type": "buildUploads",
+                 "attributes": {"platform": "IOS", "cfBundleVersion": "43",
+                                "cfBundleShortVersionString": "1.0"},
+                 "relationships": {"build": {"data": {"type": "builds", "id": "100"}}}}]
+
+    def test_empty_acknowledgment_cannot_certify_an_unrelated_build(self):
+        self.reserve()
+        with patch.object(asc.subprocess, "run") as runner:
+            runner.return_value.returncode = 0
+            runner.return_value.stdout = runner.return_value.stderr = b""
+            with self.assertRaises(ValueError):
+                asc.main("upload")
+            self.assertFalse(json.loads(self.manifest.read_text()).get("delivery_id"))
+
+    def test_delivery_identity_and_rejection_are_recorded(self):
+        self.reserve()
+        with patch.object(asc.subprocess, "run") as runner:
+            runner.return_value.returncode = 0
+            runner.return_value.stdout = f"Delivery UUID: {DELIVERY}\n".encode()
+            runner.return_value.stderr = b""
+            asc.main("upload")
+            runner.assert_called_once()
+        self.assertEqual(json.loads(self.manifest.read_text())["delivery_id"], DELIVERY)
+        item = dict(id="other", attributes=dict(version="43", buildAudienceType="INTERNAL_ONLY",
+                                                processingState="VALID"))
+        with patch.object(asc, "pages", return_value=self.uploads()), patch.object(asc, "builds", return_value=[item]):
+            with self.assertRaises(ValueError):
+                asc.reconcile(1)
+            self.assertNotEqual(json.loads(self.manifest.read_text()).get("processing"), "VALID")
+            item["id"] = "100"
+            asc.reconcile(1)
+            item["attributes"]["processingState"] = "INVALID"
+            with self.assertRaises(ValueError):
+                asc.reconcile(1)
+            self.assertEqual(json.loads(self.manifest.read_text())["processing"], "INVALID")

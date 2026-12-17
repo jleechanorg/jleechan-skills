@@ -30,6 +30,7 @@ ORIENTATIONS = [
     "UIInterfaceOrientationLandscapeLeft",
     "UIInterfaceOrientationLandscapeRight",
 ]
+LEAF_CERTIFICATE = b"synthetic certificate DER"
 
 
 class VerifyIpaTest(unittest.TestCase):
@@ -50,12 +51,14 @@ class VerifyIpaTest(unittest.TestCase):
             "CFBundleShortVersionString": EXPECTED["version"],
             "MaironSourceSHA": EXPECTED["source_sha"],
             "UISupportedInterfaceOrientations~ipad": ORIENTATIONS,
+            "UIDeviceFamily": [1, 2],
         }
         info.update(changed or {})
         profile = profile or {
             "ExpirationDate": datetime.datetime.now(datetime.timezone.utc)
             + datetime.timedelta(days=30),
             "TeamIdentifier": [EXPECTED["team_id"]],
+            "DeveloperCertificates": [LEAF_CERTIFICATE],
             "Entitlements": {
                 "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
                 "get-task-allow": False,
@@ -69,6 +72,9 @@ class VerifyIpaTest(unittest.TestCase):
                 (app / "Info.plist").write_bytes(plistlib.dumps(info))
                 if not omit_profile:
                     (app / "embedded.mobileprovision").write_bytes(b"synthetic")
+                return b""
+            if Path(args[0]).name == "codesign" and "--extract-certificates" in args:
+                Path(args[-2] + "0").write_bytes(LEAF_CERTIFICATE)
                 return b""
             if Path(args[0]).name == "security":
                 return plistlib.dumps(profile)
@@ -136,6 +142,7 @@ class VerifyIpaTest(unittest.TestCase):
             "ExpirationDate": datetime.datetime.now(datetime.timezone.utc)
             - datetime.timedelta(days=1),
             "TeamIdentifier": [EXPECTED["team_id"]],
+            "DeveloperCertificates": [LEAF_CERTIFICATE],
             "Entitlements": {
                 "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
                 "get-task-allow": False,
@@ -148,6 +155,35 @@ class VerifyIpaTest(unittest.TestCase):
             "get-task-allow": False,
         }
         with self.assertRaisesRegex(verify_ipa.VerificationError, "has expired"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_certificate_not_in_profile_is_rejected(self, run, entitlements):
+        profile = {
+            "ExpirationDate": datetime.datetime.now(datetime.timezone.utc)
+            + datetime.timedelta(days=30),
+            "TeamIdentifier": [EXPECTED["team_id"]],
+            "DeveloperCertificates": [b"different certificate DER"],
+            "Entitlements": {
+                "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+                "get-task-allow": False,
+            },
+        }
+        run.side_effect = self.extracted_app(profile=profile)
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": False,
+        }
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "not in the distribution profile"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_device_family_missing_ipad_is_rejected(self, run, entitlements):
+        run.side_effect = self.extracted_app({"UIDeviceFamily": [1]})
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "device families"):
             verify_ipa.verify(self.ipa, EXPECTED, self.root)
 
 

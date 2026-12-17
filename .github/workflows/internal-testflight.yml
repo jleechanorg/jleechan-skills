@@ -100,12 +100,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN" |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN/attempts/1" |
             jq -e --arg title "Mairon release $SOURCE_SHA" '
               .event == "workflow_dispatch" and .head_branch == "main" and
               .path == ".github/workflows/internal-testflight.yml" and
               .run_attempt == 1 and .display_title == $title' >/dev/null
-          gh run download "$ORIGINAL_RUN" --name "mairon-receipts-$ORIGINAL_RUN" --dir "$WORK/original"
+          gh run download "$ORIGINAL_RUN" --name "mairon-submission-$ORIGINAL_RUN" --dir "$WORK/original"
           version="$(jq -er '.version' "$WORK/original/manifest.json")"
           [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
@@ -198,8 +198,16 @@ jobs:
           set -euo pipefail
           python3 "$WORK/asc.py" upload
 
-      - name: Reconcile with App Store Connect even if the submission response was lost
-        if: always() && !cancelled() && (inputs.operation == 'reconcile' && success() || steps.upload.outcome == 'success' || steps.upload.outcome == 'failure')
+      - name: Preserve submission identity before waiting for Apple
+        if: always() && (steps.upload.outcome == 'success' || steps.upload.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mairon-submission-${{ github.run_id }}
+          path: ${{ env.RECEIPTS }}/manifest.json
+          if-no-files-found: error
+
+      - name: Reconcile the acknowledged Apple delivery and linked build
+        if: inputs.operation == 'reconcile' || steps.upload.outcome == 'success'
         env: *apple
         run: python3 "$WORK/asc.py" reconcile
 

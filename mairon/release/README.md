@@ -22,5 +22,8 @@ Run actionlint and the two offline release test files. Exercise Apple preflight 
 ## Mock exemption
 This changes a manually dispatched release job with no new rendered surface. Synthetic fixtures exercise the parser, signature checks, build selection and ambiguous-upload behavior.
 
+## Processing evidence
+The submission manifest is saved before processing checks. The workflow requires an Apple delivery UUID and an App Store Connect upload with the same ID linked to the exact build. If Apple does not expose that link, the outcome stays unconfirmed even if an unrelated build has the same version and number. Do not substitute a nearby timestamp or resubmit to obtain a better receipt.
+
 ## Risk and recovery
 An interrupted upload can still reach Apple. A reservation is a stop signal, not evidence that Apple received the build. Never rerun a release to inspect its status. Use **reconcile** with the original SHA and GitHub release run ID. It reads that run's manifest and requires the original upload acknowledgment before attributing an Apple record to those bytes. A missing receipt or an unacknowledged upload needs manual Apple reconciliation. Retain the original receipt as the source and hash binding. Check prior releases even if GitHub artifacts have expired. After any unclear submission, do not authorize another upload based on a missing or delayed record.
