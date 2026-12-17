@@ -133,6 +133,10 @@ moving. This policy grants no new account, audience, budget, release,
 distribution, rollout, force push, credential change, destructive action, lock
 or schedule change, or authority to override a STOP.
 
+Keep this `SOUL.md` at or below 200 lines. If an edit would exceed that
+limit, compress the wording instead of growing the file. Preserve the rules
+and gates when compressing.
+
 ## Subagents, Codex lanes and permission prompts
 
 - Each Dot has at most one active dispatcher assignment. Defer any next ask
