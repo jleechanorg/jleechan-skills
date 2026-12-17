@@ -90,7 +90,8 @@ function SupervisorQueue({ jobs, state }: {
     { label: "Running now", jobs: jobs.filter(active) },
     { label: "Up next", jobs: jobs.filter((job) => job.status === "queued") },
     { label: "Recent outcomes", jobs: jobs.filter((job) =>
-        ["complete", "failed", "stopped"].includes(job.status)).slice(0, 5) },
+        ["complete", "failed", "stopped"].includes(job.status))
+        .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id)) },
   ];
   return (
     <div className={"supervisor-queue" + (id ? " supervisor-queue--selected" : "")}>
