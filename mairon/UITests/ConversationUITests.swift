@@ -1044,4 +1044,45 @@ extension ConversationUITests {
             app.terminate()
         }
     }
+
+    func testRecipientPickerSwitchesLaneWhenHittable() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let header = app.buttons["lane-recipient-header"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        XCTAssertTrue(header.isHittable, "Recipient header must be hittable")
+
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        let draft = "iPad picker draft check"
+        input.tap()
+        input.typeText(draft)
+
+        header.tap()
+        let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mac orchestrator")).firstMatch
+        XCTAssertTrue(mac.waitForExistence(timeout: 5), "Mac orchestrator row must exist in recipient picker")
+        let macHittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: mac)
+        XCTAssertEqual(XCTWaiter.wait(for: [macHittable], timeout: 5), .completed,
+                       "Mac orchestrator row must be hittable, not clipped under tabs")
+        snap("recipient-picker-open")
+        mac.tap()
+
+        let recipientLabel = app.staticTexts["lane-recipient"].firstMatch
+        XCTAssertTrue(recipientLabel.waitForExistence(timeout: 5))
+        XCTAssertEqual(recipientLabel.label, "Mac orchestrator")
+        XCTAssertTrue(app.descendants(matching: .any)["lane-empty-thread"].waitForExistence(timeout: 5))
+        XCTAssertFalse((input.value as? String ?? "").contains(draft))
+        snap("recipient-picker-mac-selected")
+
+        header.tap()
+        let instinct = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Instinct")).firstMatch
+        XCTAssertTrue(instinct.waitForExistence(timeout: 5), "Instinct row must exist in recipient picker")
+        let instinctHittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: instinct)
+        XCTAssertEqual(XCTWaiter.wait(for: [instinctHittable], timeout: 5), .completed,
+                       "Instinct row must be hittable when switching back")
+        instinct.tap()
+
+        XCTAssertEqual(recipientLabel.label, "Instinct")
+        XCTAssertEqual(input.value as? String, draft)
+    }
 }
