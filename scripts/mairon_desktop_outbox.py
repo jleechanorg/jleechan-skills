@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 from typing import Callable
 
@@ -142,9 +143,12 @@ class DesktopOutbox:
 
     def verified_reply(self, identifier: str, revision: str) -> bool:
         """Caller must already have proved same turn, destination and peer."""
+        if not valid_key(identifier, revision):
+            return False
         with closing(self.connect()) as db, db:
             changed = db.execute("UPDATE turn SET state='replied',text=NULL,reason=NULL "
-                                 "WHERE id=? AND revision=? AND state IN ('accepted','needs_attention','dispatching')",
+                                 "WHERE id=? AND revision=? AND (state='accepted' OR "
+                                 "(state='needs_attention' AND reason IN ('interrupted','handoff_unconfirmed')))",
                                  (identifier, revision)).rowcount
         return changed == 1
 
@@ -153,11 +157,24 @@ class _Worker:
     def __init__(self, outbox: DesktopOutbox):
         self.outbox = outbox
         self.active = True
+        self.owner = (os.getpid(), threading.get_ident())
+        self.running = False
 
     def drain_one(self, current_revision: str, transport: Callable[[Turn], bool]):
         """Reserve, commit, then make at most one injected transport attempt."""
-        if not self.active:
-            raise RuntimeError("Worker lock is no longer held")
+        if not self.active or self.owner != (os.getpid(), threading.get_ident()):
+            raise RuntimeError("Worker lock is not held by this caller")
+        if self.running:
+            raise RuntimeError("The sender is already processing a turn")
+        if not isinstance(current_revision, str) or _REV.fullmatch(current_revision) is None:
+            raise ValueError("Invalid current destination revision")
+        self.running = True
+        try:
+            return self._drain_one(current_revision, transport)
+        finally:
+            self.running = False
+
+    def _drain_one(self, current_revision, transport):
         ob = self.outbox
         with closing(ob.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
