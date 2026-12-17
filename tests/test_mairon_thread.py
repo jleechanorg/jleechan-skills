@@ -368,6 +368,19 @@ class ReaderTests(Fixture):
         self.assertEqual(len(seen), len(set(seen)))
         self.assertEqual(sorted(seen), sorted(i["guid"] for i in items))
 
+    def test_split_attachment_follower_recovers_parent_header_on_newest_and_before_pages(self):
+        self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
+        _, header = self.header_row(T1)
+        follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
+        self.chat.attach(follower, "photo.png", size=42)
+        self.serve()
+        newest = self.thread(limit=1)
+        self.assertEqual([i["guid"] for i in newest["items"]], [header])
+        self.assertNotIn(follower_guid, [i["guid"] for i in newest["items"]])
+        self.assertEqual([a["name"] for a in newest["items"][0]["attachments"]], ["photo.png"])
+        self.assertFalse(newest["has_earlier"])
+        self.assertIsNone(newest["prev_before"])
+
     def test_no_handle_or_path_leaks_and_attachment_ids_are_opaque(self):
         rowid, guid = self.chat.msg("see file", sender=PEER)
         self.chat.attach(rowid, f"{PEER}-scan.png", filename=f"/private/{PEER}/scan.png")

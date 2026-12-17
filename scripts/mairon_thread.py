@@ -578,10 +578,16 @@ class ThreadReader:
                 digest_changed = False
             canon = correlate(self.index, ledger)
             follow, hidden = self.followers(db, chat, ledger, canon)
+            recovered = set()
             for guid in list(kept):
-                # An already-delivered header must be refreshed when its file row shows up later.
-                if cursor and guid in hidden:
-                    touched.add(hidden[guid])
+                # Refresh an already-delivered header in cursor mode, or pull in
+                # the parent header whenever a page boundary or budget cut splits
+                # a folded attachment follower row from its header row.
+                if guid in hidden:
+                    parent = hidden[guid]
+                    touched.add(parent)
+                    if not cursor and parent not in kept:
+                        recovered.add(parent)
             if cursor and digest_changed:
                 changed = db.execute(
                     "SELECT m.guid FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID"
@@ -619,7 +625,7 @@ class ThreadReader:
                     ):
                         items.append(placeholder(uuid, turn))
                 items.sort(key=lambda value: (value["ts"], value["guid"]))
-            rowids = [n["rowid"] for n in normal if n["guid"] in kept]
+            rowids = [n["rowid"] for n in normal if n["guid"] in kept or n["guid"] in recovered]
             earliest = min(rowids, default=None)
             has_earlier = False
             if earliest is not None and not cursor:
