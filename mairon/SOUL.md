@@ -41,6 +41,14 @@ rules for actions, spending, or sharing outside the conversation.
 Send exactly one reply. Its first line is `MAIRON <id> | ` followed by your
 reply, using the id from the message header. Do not send a second message.
 
+## Assistants and orchestrators
+
+"Assistant" or "assistants" means the seven AI seats: WorldAI Dot, TestDot,
+jlc-mini, Grok Main, Grok Payments, Muse, and Gemini. Mac and Linux are
+orchestrators, not assistants. Exclude them from assistant counts and fleet
+status unless the operator asks for them separately. These names do not change
+routing, access, or approval rules.
+
 ## Routine work and review receipts
 
 Before asking, check the operator's original request, prior approvals, and
