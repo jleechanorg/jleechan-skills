@@ -1047,6 +1047,26 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
 
+  const renderOutgoingAttachments = (turn: ChatTurn) => {
+    const names = turn.attachmentNames ?? (turn.attachmentName ? [turn.attachmentName] : []);
+    if (!names.length) return null;
+    const batch = recentImages.current.get(turn.id);
+    const gallery = names.length > 1 && batch?.every((item) => !!item.preview);
+    return (
+      <div className={gallery ? "chat-attachment-gallery" : "chat-attachment-stack"}>
+        {names.map((name, index) => {
+          const url = batch?.[index]?.preview;
+          return url ? <ImagePreview key={index} url={url} name={name} /> : (
+            <View key={index} className="chat-message__attachment">
+              <Paperclip size={15} />
+              <Text>{name}</Text>
+            </View>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderLocalTurn = (turn: ChatTurn) => (
     <View key={turn.lane + ":" + turn.id} className="chat-exchange">
       <View className="chat-message chat-message--outgoing">
@@ -1057,19 +1077,7 @@ export default function Chat({ icon }: { icon: string }) {
           </div>
         )}
         <Text className="chat-message__text"><ChatLinkText text={turn.text} /></Text>
-        {(turn.attachmentNames ??
-          (turn.attachmentName ? [turn.attachmentName] : [])
-        ).map((name, index) => {
-          const preview = recentImages.current.get(turn.id)?.[index]?.preview;
-          return preview ? (
-            <ImagePreview key={index} url={preview} name={name} />
-          ) : (
-            <View key={index} className="chat-message__attachment">
-              <Paperclip size={15} />
-              <Text>{name}</Text>
-            </View>
-          );
-        })}
+        {renderOutgoingAttachments(turn)}
         <View className="chat-message__meta">
           <Text>{formatTime(turn.createdAt)}</Text>
           <Text className={"chat-state chat-state--" + turn.state}>
@@ -1498,7 +1506,9 @@ export default function Chat({ icon }: { icon: string }) {
           </View>
         )}
         {laneUploads.length > 0 && (
-          <div className="chat-upload-list" data-testid="chat-upload-list">
+          <div className="chat-upload-panel">
+            <Text className="chat-composer__notice">{laneUploads.length} of {limit} attachments</Text>
+            <div className="chat-upload-list" data-testid="chat-upload-list">
             {laneUploads.map((item, index) => (
               <View className="chat-upload" key={item.file.name + ":" + index}>
                 {item.preview ? (
@@ -1522,6 +1532,7 @@ export default function Chat({ icon }: { icon: string }) {
                 </Pressable>
               </View>
             ))}
+            </div>
           </div>
         )}
         {attachmentNotice && (

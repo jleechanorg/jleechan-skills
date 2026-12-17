@@ -937,3 +937,22 @@
 .chat-photo-dialog::backdrop { background: #142421cc; }
 .chat-photo-dialog form { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .chat-photo-dialog img { display: block; max-height: 76vh; max-width: 100%; object-fit: contain; }
+.chat-upload-panel .chat-upload-list {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  max-height: min(26dvh, 192px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chat-attachment-stack { display: flex; flex-direction: column; gap: 6px; }
+.chat-attachment-gallery {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(330px, 100%);
+  overflow: auto;
+  max-height: 230px;
+  overscroll-behavior: contain;
+}
+.chat-attachment-gallery .chat-photo img { width: 100%; aspect-ratio: 1; object-fit: cover; }
