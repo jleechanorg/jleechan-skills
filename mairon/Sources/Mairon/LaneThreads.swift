@@ -1,5 +1,6 @@
 import Foundation
 import MaironCore
+import Observation
 import SwiftUI
 
 private enum LaneDelivery: String, Codable {
@@ -51,6 +52,112 @@ private struct LaneMessage: Codable, Identifiable {
     var fileSummary: String { files.count > 1 ? "\(files.count) attachments" : attachment?.name ?? "Attachment" }
 }
 
+// Read reactive draft text only inside the input, not the transcript's view.
+@MainActor
+@Observable
+private final class LaneComposerDraft {
+    private(set) var text = ""
+    @ObservationIgnored private var pending: (key: String, text: String)?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    func edit(_ value: String, key: String?) {
+        text = value
+        guard let key else { return }
+        if let pending, pending.key != key { flush() }
+        pending = (key, value)
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) }
+            catch { return }
+            self?.flush()
+        }
+    }
+
+    func flush() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard let pending else { return }
+        self.pending = nil
+        UserDefaults.standard.set(pending.text, forKey: pending.key)
+    }
+
+    func restore(key: String?) {
+        if let pending, pending.key == key { return }
+        flush()
+        text = key.flatMap { UserDefaults.standard.string(forKey: $0) } ?? ""
+    }
+
+    func clear(key: String) {
+        // Invalidate the debounce before persisting the cleared draft.
+        if pending?.key == key {
+            pending = nil
+        }
+        flush()
+        text = ""
+        UserDefaults.standard.set("", forKey: key)
+    }
+}
+
+private struct LaneComposerInput: View {
+    let draft: LaneComposerDraft
+    let key: String?
+    let recipient: String?
+    let blocked: Bool
+    let hasAttachments: Bool
+    let messagesContact: String?
+    let notice: String?
+    let focused: FocusState<Bool>.Binding
+    let send: () -> Void
+
+    var body: some View {
+        let canSend = !blocked && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments)
+        VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField(recipient.map { "Message \($0)" } ?? "Choose a recipient",
+                          text: Binding(get: { draft.text }, set: { draft.edit($0, key: key) }), axis: .vertical)
+                    .lineLimit(1...6).textFieldStyle(.plain)
+                    .focused(focused)
+                    .disabled(recipient == nil)
+                    .accessibilityIdentifier("lane-composer")
+                    .onSubmit(send)
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+                }
+                .accessibilityLabel("Send message to \(recipient ?? "recipient")")
+                .accessibilityIdentifier("lane-send")
+                .disabled(!canSend)
+            }
+            .padding(.horizontal, 15).padding(.vertical, 11)
+            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 12).padding(.bottom, 6)
+            if let notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            }
+            if let messagesContact,
+               let url = InstinctMessageHandoff.url(contact: messagesContact, message: draft.text) {
+                Link(destination: url) {
+                    Label("Open in Messages", systemImage: "arrow.up.right.message")
+                        .font(.caption)
+                }
+                .accessibilityIdentifier("lane-messages-fallback")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 20).padding(.bottom, 5)
+            }
+        }
+    }
+
+    private var composerBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemBackground)
+        #else
+        Color(nsColor: .underPageBackgroundColor)
+        #endif
+    }
+}
+
 /// A native chat surface backed only by destinations returned from the paired host.
 struct LaneThreads: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -60,7 +167,7 @@ struct LaneThreads: View {
     @State private var messagesByLane: [String: [LaneMessage]] = [:]
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
-    @State private var draft = ""
+    @State private var composerDraft = LaneComposerDraft()
     @State private var replyDraft: ReplyDraft?
     private var replyKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "reply") }
     private func selectReply(_ value: ReplyDraft?) {
@@ -95,6 +202,23 @@ struct LaneThreads: View {
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
 
+    /// UI-test only: synthetic history for input-latency measurement.
+    private static func fixtureHistory(laneID: String, count: Int) -> [LaneMessage] {
+        let base = Date(timeIntervalSince1970: 1_734_000_000)
+        return (0..<count).map { i in
+            LaneMessage(
+                id: UUID(),
+                laneID: laneID,
+                text: "user message \(i) " + String(repeating: "lorem ipsum dolor sit amet ", count: 6),
+                createdAt: base.addingTimeInterval(Double(i) * 60),
+                delivery: .replied,
+                reply: "assistant reply \(i) " + String(repeating: "consectetur adipiscing elit ", count: 8),
+                replyMedia: [],
+                statusNote: nil
+            )
+        }
+    }
+
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
@@ -115,17 +239,6 @@ struct LaneThreads: View {
         attachmentsByDraftKey[attachmentDraftKey] ?? []
     }
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
-    private var draftBinding: Binding<String> {
-        Binding(get: { draft }, set: { value in
-            draft = value
-            guard !origin.isEmpty else { return }
-            UserDefaults.standard.set(value, forKey: draftKey)
-        })
-    }
-    private var messagesURL: URL? {
-        guard selectedLane?.id == "instinct", replyDraft == nil, draftAttachments.isEmpty else { return nil }
-        return InstinctMessageHandoff.url(contact: instinctContact, message: draft)
-    }
 
     var body: some View {
         NavigationStack {
@@ -182,7 +295,9 @@ struct LaneThreads: View {
             .refreshable { await refreshLanes() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await refreshLanes() } }
+                else { composerDraft.flush() }
             }
+            .onDisappear { composerDraft.flush() }
             .onChange(of: selectedLaneID) { _, _ in
                 restoreLaneMessages()
                 recheckPendingMessages()
@@ -402,39 +517,18 @@ struct LaneThreads: View {
                 Text(limit).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("attachment-limit")
             }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(selectedLane.map { "Message \($0.name)" } ?? "Choose a recipient",
-                          text: draftBinding, axis: .vertical)
-                    .lineLimit(1...6).textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .disabled(selectedLane == nil)
-                    .accessibilityIdentifier("lane-composer")
-                    .onSubmit(sendDraft)
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 31)).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                }
-                .accessibilityLabel("Send message to \(selectedLane?.name ?? "recipient")")
-                .accessibilityIdentifier("lane-send")
-                .disabled(!canSend)
-            }
-            .padding(.horizontal, 15).padding(.vertical, 11)
-            .background(composerBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 12).padding(.bottom, 6)
-            if let notice = uploadNoticeByLane[selectedLaneID] {
-                Text(notice).font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-            }
-            if let messagesURL {
-                Link(destination: messagesURL) {
-                    Label("Open in Messages", systemImage: "arrow.up.right.message")
-                        .font(.caption)
-                }
-                .accessibilityIdentifier("lane-messages-fallback")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 20).padding(.bottom, 5)
-            }
+            LaneComposerInput(
+                draft: composerDraft,
+                key: origin.isEmpty ? nil : draftKey,
+                recipient: selectedLane?.name,
+                blocked: batchLimit != nil || importing.contains(selectedScope),
+                hasAttachments: !draftAttachments.isEmpty,
+                messagesContact: selectedLane?.id == "instinct" && replyDraft == nil && draftAttachments.isEmpty
+                    ? instinctContact : nil,
+                notice: uploadNoticeByLane[selectedLaneID],
+                focused: $composerFocused,
+                send: sendDraft
+            )
         }
     }
 
@@ -451,19 +545,6 @@ struct LaneThreads: View {
         return "\(lane.name) accepts one attachment per message. Remove extra items to send."
     }
 
-    private var canSend: Bool {
-        selectedLane != nil && batchLimit == nil && !importing.contains(selectedScope) &&
-            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty)
-    }
-
-    private var composerBackground: Color {
-        #if os(iOS)
-        Color(uiColor: .secondarySystemBackground)
-        #else
-        Color(nsColor: .underPageBackgroundColor)
-        #endif
-    }
-
     private func refreshLanes() async {
         guard !refreshing else { return }
         refreshing = true
@@ -472,6 +553,13 @@ struct LaneThreads: View {
             if origin.isEmpty {
                 origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
                 for lane in fixture { messagesByLane[lane.id] = [] }
+                // UI-test only: seed a realistic history so composer input cost is measurable.
+                if let raw = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TURNS"],
+                   let count = Int(raw), count > 0 {
+                    let seeded = Self.fixtureHistory(laneID: "instinct", count: count)
+                    messagesByLane["instinct"] = seeded
+                    persistMessages(seeded, laneID: "instinct")
+                }
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
@@ -493,7 +581,7 @@ struct LaneThreads: View {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
                          attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies)
             }
-            draft = ""
+            composerDraft.restore(key: nil)
             for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
             restoreLaneMessages()
         }
@@ -536,16 +624,16 @@ struct LaneThreads: View {
 
     private func selectLane(_ laneID: String) {
         guard lanes.contains(where: { $0.id == laneID }) else { return }
-        UserDefaults.standard.set(draft, forKey: draftKey)
+        composerDraft.flush()
         selectedLaneID = laneID
         restoreLaneMessages()
     }
 
     private func restoreLaneMessages() {
-        guard !origin.isEmpty else { draft = ""; return }
+        guard !origin.isEmpty else { composerDraft.restore(key: nil); return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
-        draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
+        composerDraft.restore(key: draftKey)
         replyDraft = UserDefaults.standard.data(forKey: replyKey).flatMap { try? JSONDecoder().decode(ReplyDraft.self, from: $0) }
         restoreDraftAttachments(selectedScope)
     }
@@ -670,16 +758,16 @@ struct LaneThreads: View {
     }
 
     private func sendDraft() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = composerDraft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachment = draftAttachments.first
-        guard canSend, let lane = selectedLane else { return }
+        guard let lane = selectedLane, batchLimit == nil, !importing.contains(selectedScope),
+              !text.isEmpty || attachment != nil else { return }
         guard attachment == nil || lane.attachments == true else {
             uploadNoticeByLane[lane.id] = "This assistant does not support attachments. Choose a supported lane."
             return
         }
         let scope = selectedScope
-        draft = ""
-        UserDefaults.standard.set("", forKey: draftKey)
+        composerDraft.clear(key: draftKey)
         let message = LaneMessage(id: UUID(), laneID: lane.id, text: text,
                                   createdAt: Date(), delivery: .queued,
                                   reply: nil, replyMedia: [],

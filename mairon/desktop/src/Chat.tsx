@@ -373,7 +373,10 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
     () => (threadMode ? threadList(thread) : []),
     [thread, threadMode],
   );
-  const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
+  const visibleTurns = useMemo(
+    () => (threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns),
+    [laneTurns, threadMode, thread],
+  );
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
@@ -996,6 +999,273 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
     );
   };
 
+  // Memoized so per-keystroke draft updates skip reconciling the full history.
+  const historyJSX = useMemo(
+    () => (
+      visibleTurns.length === 0 && threadItems.length === 0 ? (
+                  <View className="chat-welcome">
+                    <Image
+                      source={{ uri: icon }}
+                      className="chat-welcome__portrait"
+                      accessibilityLabel="Mairon"
+                    />
+                    <Text className="chat-welcome__eyebrow">
+                      {lane?.name ?? "Mairon"}
+                    </Text>
+                    <Text className="chat-welcome__title">
+                      What would you like to work on?
+                    </Text>
+                    <Text className="chat-welcome__body">
+                      Send a note to {lane?.name ?? "this destination"}. Your
+                      conversation stays in this lane.
+                    </Text>
+                    {!lane?.online && (
+                      <View className="chat-welcome__offline">
+                        <Clock3 size={14} />
+                        <Text>
+                          Drafts stay here while this destination is offline.
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                ) : (
+                  <View className="chat-messages">
+                    {threadMode && thread.hasEarlier && (
+                      <Pressable
+                        className="chat-thread__earlier"
+                        data-testid="thread-load-earlier"
+                        disabled={loadingEarlier}
+                        onPress={() => void loadEarlier()}
+                      >
+                        <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
+                      </Pressable>
+                    )}
+                    {threadMode && (
+                      <ThreadMessages
+                        items={threadItems}
+                        lane={THREAD_LANE}
+                        laneName={lane?.name ?? "Instinct"}
+                      />
+                    )}
+                    {visibleTurns.map((turn) => (
+                      <View key={turn.lane + ":" + turn.id} className="chat-exchange">
+                        <View className="chat-message chat-message--outgoing">
+                          {turn.replyTo && turn.replyText && (
+                            <div className="chat-message__quoted">
+                              <span>Replying to</span>
+                              <Text>{turn.replyText}</Text>
+                            </div>
+                          )}
+                          <Text className="chat-message__text">{turn.text}</Text>
+                          {(turn.attachmentNames ??
+                            (turn.attachmentName ? [turn.attachmentName] : [])
+                          ).map((name) => (
+                            <View key={name} className="chat-message__attachment">
+                              <Paperclip size={15} />
+                              <Text>{name}</Text>
+                            </View>
+                          ))}
+                          <View className="chat-message__meta">
+                            <Text>{formatTime(turn.createdAt)}</Text>
+                            <Text className={"chat-state chat-state--" + turn.state}>
+                              {turn.state === "queued"
+                                ? "Queued"
+                                : turn.state === "replied"
+                                  ? "Sent"
+                                  : turn.state === "pending"
+                                    ? "Sent · awaiting reply"
+                                    : turn.state === "sending"
+                                      ? "Sending"
+                                      : turn.state === "not_sent"
+                                        ? "Not sent"
+                                        : "Checking delivery"}
+                            </Text>
+                            {lane?.threaded_replies === true && turn.messageId && (
+                              <Pressable
+                                className="chat-reply"
+                                accessibilityLabel="Reply to sent message"
+                                onPress={() => quoteReply(turn, "message_id")}
+                              >
+                                <Reply size={14} />
+                                <Text>Reply</Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        </View>
+                        {turn.replyTo && turn.replyText && (
+                          <View className="chat-delivery-note" data-testid="sent-reply-target">
+                            <Reply size={14} />
+                            <Text>Threaded reply to {turn.replyText}</Text>
+                          </View>
+                        )}
+                        {turn.state === "replied" && turn.reply && (
+                          <View className="chat-message chat-message--incoming">
+                            <View className="chat-message__sender">
+                              <View className="chat-avatar">
+                                {(lane?.name ?? "M").slice(0, 1).toUpperCase()}
+                              </View>
+                              <Text>{lane?.name ?? "Reply"}</Text>
+                            </View>
+                            <Text className="chat-message__text">{turn.reply}</Text>
+                            {(turn.media ?? []).map((item) => {
+                              const key =
+                                selectedLane + ":" + turn.id + ":" + item.id;
+                              const url = mediaUrls[key];
+                              const filePreview = filePreviews[key];
+                              const fileName =
+                                (typeof item.name === "string" && item.name.trim()) ||
+                                "Received file";
+                              const fileMime = filePreview?.mime ?? safeMimeType(item.mime);
+                              const reportedSize = item.size;
+                              const fileSize =
+                                filePreview?.size ??
+                                (Number.isSafeInteger(reportedSize) && (reportedSize ?? -1) >= 0
+                                  ? reportedSize
+                                  : undefined);
+                              return (
+                                <View key={item.id} className="chat-media">
+                                  {url && !mediaErrors[key] && item.kind === "image" && (
+                                    <img
+                                      src={url}
+                                      className="chat-media__image"
+                                      alt={
+                                        item.label
+                                          ? item.label + " image"
+                                          : "Shared image"
+                                      }
+                                      onError={() => mediaFailed(key)}
+                                    />
+                                  )}
+                                  {url && !mediaErrors[key] && item.kind === "video" && (
+                                    <video
+                                      src={url}
+                                      className="chat-media__video"
+                                      controls
+                                      onError={() => mediaFailed(key)}
+                                    />
+                                  )}
+                                  {item.kind === "file" && (
+                                    <div className="chat-media__file">
+                                      <div
+                                        className="chat-media__file-metadata"
+                                        data-testid="chat-file-metadata"
+                                      >
+                                        <Paperclip size={16} aria-hidden="true" />
+                                        <span className="chat-media__file-details">
+                                          <strong className="chat-media__file-name">
+                                            {fileName}
+                                          </strong>
+                                          <span className="chat-media__file-info">
+                                            {fileMime}
+                                            {fileSize !== undefined
+                                              ? ` · ${formatFileSize(fileSize)}`
+                                              : ""}
+                                          </span>
+                                        </span>
+                                      </div>
+                                      {filePreview?.text !== null &&
+                                        filePreview?.text !== undefined && (
+                                          <pre
+                                            className="chat-media__file-text"
+                                            data-testid="chat-file-text-preview"
+                                            aria-label={`Text preview of ${fileName}`}
+                                          >
+                                            {filePreview.text || "(Empty text file)"}
+                                          </pre>
+                                        )}
+                                      {filePreview?.truncated && (
+                                        <Text className="chat-media__file-truncated">
+                                          Preview truncated
+                                        </Text>
+                                      )}
+                                      {!filePreview && !mediaErrors[key] && (
+                                        <View className="chat-media__loading">
+                                          <LoaderCircle size={15} />
+                                          <Text>Loading file preview</Text>
+                                        </View>
+                                      )}
+                                      {mediaErrors[key] && (
+                                        <div className="chat-media__failure">
+                                          <Text className="chat-media__error">File contents unavailable.</Text>
+                                          <button onClick={() => mediaRetry(key)}>Retry</button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                  {item.kind !== "file" && mediaErrors[key] && (
+                                    <div className="chat-media__failure">
+                                      <Text className="chat-media__error">Attachment unavailable.</Text>
+                                      <button onClick={() => mediaRetry(key)}>Retry</button>
+                                    </div>
+                                  )}
+                                  {item.kind !== "file" && !url && !mediaErrors[key] && (
+                                    <View className="chat-media__loading">
+                                      <LoaderCircle size={15} />
+                                      <Text>Loading attachment</Text>
+                                    </View>
+                                  )}
+                                  {item.label && (
+                                    <Text className="chat-media__label">
+                                      {item.label}
+                                    </Text>
+                                  )}
+                                </View>
+                              );
+                            })}
+                            <View className="chat-message__footer">
+                              <Text className="chat-message__meta-text">{formatTime(turn.createdAt)}</Text>
+                              {lane?.threaded_replies === true && turn.replyId && (
+                                <Pressable
+                                  className="chat-reply"
+                                  accessibilityLabel="Reply to received message"
+                                  onPress={() => quoteReply(turn, "reply_id")}
+                                >
+                                  <Reply size={14} />
+                                  <Text>Reply</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          </View>
+                        )}
+                        {turn.state === "queued" && (
+                          <div className="chat-delivery-note">
+                            <span>
+                              {lane?.online
+                                ? "Ready when you are"
+                                : "Queued for " + (lane?.name || turn.lane)}
+                            </span>
+                            {lane?.online && (
+                              <button onClick={() => void dispatch(turn)}>
+                                Send now
+                              </button>
+                            )}
+                            <button onClick={() => cancelQueued(turn)}>Cancel</button>
+                          </div>
+                        )}
+                        {turn.state === "uncertain" && (
+                          <View className="chat-delivery-note">
+                            <Clock3 size={14} />
+                            <Text>
+                              Delivery is uncertain. Checking this message before
+                              taking another action.
+                            </Text>
+                          </View>
+                        )}
+                        {turn.state === "not_sent" && (
+                          <View className="chat-delivery-note chat-delivery-note--error">
+                            <ShieldAlert size={14} />
+                            <Text>{turn.error || "This message was not sent."}</Text>
+                          </View>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+      )
+    ),
+    [visibleTurns, threadItems, threadMode, thread, lane, selectedLane,
+     mediaUrls, filePreviews, mediaErrors, loadingEarlier, icon],
+  );
+
   return (
     <View className="mairon-chat">
       <View className="chat-topbar">
@@ -1114,265 +1384,7 @@ export default function Chat({ icon, onStartTask }: { icon: string; onStartTask?
           className="chat-thread__scroll"
           contentContainerClassName="chat-thread__content"
         >
-          {visibleTurns.length === 0 && threadItems.length === 0 ? (
-            <View className="chat-welcome">
-              <Image
-                source={{ uri: icon }}
-                className="chat-welcome__portrait"
-                accessibilityLabel="Mairon"
-              />
-              <Text className="chat-welcome__eyebrow">
-                {lane?.name ?? "Mairon"}
-              </Text>
-              <Text className="chat-welcome__title">
-                What would you like to work on?
-              </Text>
-              <Text className="chat-welcome__body">
-                Send a note to {lane?.name ?? "this destination"}. Your
-                conversation stays in this lane.
-              </Text>
-              {!lane?.online && (
-                <View className="chat-welcome__offline">
-                  <Clock3 size={14} />
-                  <Text>
-                    Drafts stay here while this destination is offline.
-                  </Text>
-                </View>
-              )}
-            </View>
-          ) : (
-            <View className="chat-messages">
-              {threadMode && thread.hasEarlier && (
-                <Pressable
-                  className="chat-thread__earlier"
-                  data-testid="thread-load-earlier"
-                  disabled={loadingEarlier}
-                  onPress={() => void loadEarlier()}
-                >
-                  <Text>{loadingEarlier ? "Loading…" : "Load earlier messages"}</Text>
-                </Pressable>
-              )}
-              {threadMode && (
-                <ThreadMessages
-                  items={threadItems}
-                  lane={THREAD_LANE}
-                  laneName={lane?.name ?? "Instinct"}
-                />
-              )}
-              {visibleTurns.map((turn) => (
-                <View key={turn.lane + ":" + turn.id} className="chat-exchange">
-                  <View className="chat-message chat-message--outgoing">
-                    {turn.replyTo && turn.replyText && (
-                      <div className="chat-message__quoted">
-                        <span>Replying to</span>
-                        <Text>{turn.replyText}</Text>
-                      </div>
-                    )}
-                    <Text className="chat-message__text">{turn.text}</Text>
-                    {(turn.attachmentNames ??
-                      (turn.attachmentName ? [turn.attachmentName] : [])
-                    ).map((name) => (
-                      <View key={name} className="chat-message__attachment">
-                        <Paperclip size={15} />
-                        <Text>{name}</Text>
-                      </View>
-                    ))}
-                    <View className="chat-message__meta">
-                      <Text>{formatTime(turn.createdAt)}</Text>
-                      <Text className={"chat-state chat-state--" + turn.state}>
-                        {turn.state === "queued"
-                          ? "Queued"
-                          : turn.state === "replied"
-                            ? "Sent"
-                            : turn.state === "pending"
-                              ? "Sent · awaiting reply"
-                              : turn.state === "sending"
-                                ? "Sending"
-                                : turn.state === "not_sent"
-                                  ? "Not sent"
-                                  : "Checking delivery"}
-                      </Text>
-                      {lane?.threaded_replies === true && turn.messageId && (
-                        <Pressable
-                          className="chat-reply"
-                          accessibilityLabel="Reply to sent message"
-                          onPress={() => quoteReply(turn, "message_id")}
-                        >
-                          <Reply size={14} />
-                          <Text>Reply</Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  </View>
-                  {turn.replyTo && turn.replyText && (
-                    <View className="chat-delivery-note" data-testid="sent-reply-target">
-                      <Reply size={14} />
-                      <Text>Threaded reply to {turn.replyText}</Text>
-                    </View>
-                  )}
-                  {turn.state === "replied" && turn.reply && (
-                    <View className="chat-message chat-message--incoming">
-                      <View className="chat-message__sender">
-                        <View className="chat-avatar">
-                          {(lane?.name ?? "M").slice(0, 1).toUpperCase()}
-                        </View>
-                        <Text>{lane?.name ?? "Reply"}</Text>
-                      </View>
-                      <Text className="chat-message__text">{turn.reply}</Text>
-                      {(turn.media ?? []).map((item) => {
-                        const key =
-                          selectedLane + ":" + turn.id + ":" + item.id;
-                        const url = mediaUrls[key];
-                        const filePreview = filePreviews[key];
-                        const fileName =
-                          (typeof item.name === "string" && item.name.trim()) ||
-                          "Received file";
-                        const fileMime = filePreview?.mime ?? safeMimeType(item.mime);
-                        const reportedSize = item.size;
-                        const fileSize =
-                          filePreview?.size ??
-                          (Number.isSafeInteger(reportedSize) && (reportedSize ?? -1) >= 0
-                            ? reportedSize
-                            : undefined);
-                        return (
-                          <View key={item.id} className="chat-media">
-                            {url && !mediaErrors[key] && item.kind === "image" && (
-                              <img
-                                src={url}
-                                className="chat-media__image"
-                                alt={
-                                  item.label
-                                    ? item.label + " image"
-                                    : "Shared image"
-                                }
-                                onError={() => mediaFailed(key)}
-                              />
-                            )}
-                            {url && !mediaErrors[key] && item.kind === "video" && (
-                              <video
-                                src={url}
-                                className="chat-media__video"
-                                controls
-                                onError={() => mediaFailed(key)}
-                              />
-                            )}
-                            {item.kind === "file" && (
-                              <div className="chat-media__file">
-                                <div
-                                  className="chat-media__file-metadata"
-                                  data-testid="chat-file-metadata"
-                                >
-                                  <Paperclip size={16} aria-hidden="true" />
-                                  <span className="chat-media__file-details">
-                                    <strong className="chat-media__file-name">
-                                      {fileName}
-                                    </strong>
-                                    <span className="chat-media__file-info">
-                                      {fileMime}
-                                      {fileSize !== undefined
-                                        ? ` · ${formatFileSize(fileSize)}`
-                                        : ""}
-                                    </span>
-                                  </span>
-                                </div>
-                                {filePreview?.text !== null &&
-                                  filePreview?.text !== undefined && (
-                                    <pre
-                                      className="chat-media__file-text"
-                                      data-testid="chat-file-text-preview"
-                                      aria-label={`Text preview of ${fileName}`}
-                                    >
-                                      {filePreview.text || "(Empty text file)"}
-                                    </pre>
-                                  )}
-                                {filePreview?.truncated && (
-                                  <Text className="chat-media__file-truncated">
-                                    Preview truncated
-                                  </Text>
-                                )}
-                                {!filePreview && !mediaErrors[key] && (
-                                  <View className="chat-media__loading">
-                                    <LoaderCircle size={15} />
-                                    <Text>Loading file preview</Text>
-                                  </View>
-                                )}
-                                {mediaErrors[key] && (
-                                  <div className="chat-media__failure">
-                                    <Text className="chat-media__error">File contents unavailable.</Text>
-                                    <button onClick={() => mediaRetry(key)}>Retry</button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            {item.kind !== "file" && mediaErrors[key] && (
-                              <div className="chat-media__failure">
-                                <Text className="chat-media__error">Attachment unavailable.</Text>
-                                <button onClick={() => mediaRetry(key)}>Retry</button>
-                              </div>
-                            )}
-                            {item.kind !== "file" && !url && !mediaErrors[key] && (
-                              <View className="chat-media__loading">
-                                <LoaderCircle size={15} />
-                                <Text>Loading attachment</Text>
-                              </View>
-                            )}
-                            {item.label && (
-                              <Text className="chat-media__label">
-                                {item.label}
-                              </Text>
-                            )}
-                          </View>
-                        );
-                      })}
-                      <View className="chat-message__footer">
-                        <Text className="chat-message__meta-text">{formatTime(turn.createdAt)}</Text>
-                        {lane?.threaded_replies === true && turn.replyId && (
-                          <Pressable
-                            className="chat-reply"
-                            accessibilityLabel="Reply to received message"
-                            onPress={() => quoteReply(turn, "reply_id")}
-                          >
-                            <Reply size={14} />
-                            <Text>Reply</Text>
-                          </Pressable>
-                        )}
-                      </View>
-                    </View>
-                  )}
-                  {turn.state === "queued" && (
-                    <div className="chat-delivery-note">
-                      <span>
-                        {lane?.online
-                          ? "Ready when you are"
-                          : "Queued for " + (lane?.name || turn.lane)}
-                      </span>
-                      {lane?.online && (
-                        <button onClick={() => void dispatch(turn)}>
-                          Send now
-                        </button>
-                      )}
-                      <button onClick={() => cancelQueued(turn)}>Cancel</button>
-                    </div>
-                  )}
-                  {turn.state === "uncertain" && (
-                    <View className="chat-delivery-note">
-                      <Clock3 size={14} />
-                      <Text>
-                        Delivery is uncertain. Checking this message before
-                        taking another action.
-                      </Text>
-                    </View>
-                  )}
-                  {turn.state === "not_sent" && (
-                    <View className="chat-delivery-note chat-delivery-note--error">
-                      <ShieldAlert size={14} />
-                      <Text>{turn.error || "This message was not sent."}</Text>
-                    </View>
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
+          {historyJSX}
         </ScrollView>
       </View>
       <View className="chat-composer">

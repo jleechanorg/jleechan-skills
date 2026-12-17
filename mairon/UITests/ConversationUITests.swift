@@ -118,6 +118,77 @@ final class ConversationUITests: XCTestCase {
 
     private let reviewSHA = "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e8f4b3a9d60"
 
+    private func measureTypingMedian(turns: Int) -> (median: Double, samples: [Double]) {
+        let app = XCUIApplication()
+        app.launchEnvironment["MAIRON_UI_FIXTURE_STATE"] = "populated"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_LANES"] = "1"
+        app.launchEnvironment["MAIRON_UI_FIXTURE_TURNS"] = String(turns)
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        var samples: [Double] = []
+        let chars = Array("abcdefghij")
+        for ch in chars {
+            let before = (input.value as? String ?? "")
+            let t0 = Date()
+            input.typeText(String(ch))
+            var appeared = false
+            let deadline = Date().addingTimeInterval(4)
+            while Date() < deadline {
+                let now = (input.value as? String ?? "")
+                if now.count > before.count { appeared = true; break }
+                usleep(20000)
+            }
+            XCTAssertTrue(appeared, "character never appeared")
+            samples.append(Date().timeIntervalSince(t0) * 1000)
+        }
+        app.terminate()
+        let sorted = samples.sorted()
+        return (sorted[sorted.count / 2], samples)
+    }
+
+    func testTypingLatencySeededHistory() {
+        let empty = measureTypingMedian(turns: 0)
+        let seeded = measureTypingMedian(turns: 1000)
+        print("TYPING-BENCH empty median ms: \(empty.median) samples: \(empty.samples)")
+        print("TYPING-BENCH seeded1000 median ms: \(seeded.median) samples: \(seeded.samples)")
+        XCTAssertLessThan(seeded.median - empty.median, 40,
+            "per-keystroke cost grows with history: empty \(empty.median) ms vs seeded \(seeded.median) ms")
+    }
+
+    func testComposerPreservesSeparateUnsentDraftsOnLaneSwitch() {
+        let app = fixtureApp("populated", lanes: true)
+        openTab(app, "Chat")
+        let input = app.descendants(matching: .any)["lane-composer"].firstMatch
+        let send = app.buttons["lane-send"]
+        let header = app.buttons["lane-recipient-header"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        input.typeText("First lane draft")
+        XCTAssertTrue(send.isEnabled)
+        snap("typing-composer-draft")
+
+        func pick(_ name: String) {
+            header.tap()
+            let lane = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(lane.waitForExistence(timeout: 5))
+            lane.tap()
+        }
+        pick("Mac orchestrator")
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        input.typeText("Second lane draft")
+        XCTAssertTrue(send.isEnabled)
+        pick("Instinct")
+        XCTAssertEqual(input.value as? String, "First lane draft")
+        pick("Mac orchestrator")
+        XCTAssertEqual(input.value as? String, "Second lane draft")
+    }
+
     private func fixtureApp(_ state: String, lanes: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
