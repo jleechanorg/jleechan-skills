@@ -616,12 +616,29 @@ class TrackTests(Fixture):
         self.serve()
         self.assertNotIn("track", self.answer(self.thread()))
 
-    def test_same_guid_may_keep_its_existing_track_without_a_trailer(self):
+    def test_same_guid_without_row_trailer_does_not_prove_legacy_track(self):
         self.header_row(T1)
         _, chosen = self.chat.msg(f"MAIRON {T1} | exact matching reply")
         self.turn(T1, "outgoing fixture", state="replied", reply_guid=chosen, track="bd-same")
         self.serve()
-        self.assertEqual(self.answer(self.thread())["track"], "bd-same")
+        self.assertNotIn("track", self.answer(self.thread()))
+
+    def test_unbound_legacy_track_never_appears_after_reply_guid_inference(self):
+        self.turn(T1, "outgoing fixture", state="replied", track="bd-stale")
+        self.header_row(T1)
+        _, chosen = self.chat.msg(f"MAIRON {T1} | visible reply without a track trailer")
+        clock = [10.0]
+        self.serve(thread_clock=lambda: clock[0])
+        first = self.answer(self.thread())
+        self.assertEqual(first["guid"], chosen)
+        self.assertNotIn("track", first)
+        ledger = json.loads((self.state / "chat-ledger.json").read_text())
+        self.assertEqual(ledger["instinct:" + T1]["reply_guid"], chosen)
+        self.assertEqual(ledger["instinct:" + T1]["track"], "bd-stale")
+        clock[0] += 120
+        second = self.answer(self.thread())
+        self.assertEqual(second["guid"], chosen)
+        self.assertNotIn("track", second)
 
 
 class GoldenTests(Fixture):

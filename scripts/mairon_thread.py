@@ -259,10 +259,9 @@ def merge_thread(rows, ledger, canon, origins=None, follow=None, hidden=()):
             turn = ledger["instinct:" + reply_uuid]
             item["text"] = None if row["retracted"] else canon["answers"][guid]
             item["turn"] = {"id": None, "state": turn.get("state"), "answers": reply_uuid}
-            # A ledger track belongs to its pinned reply, not any replacement row.
+            # An inferred reply GUID cannot attest where a legacy track came from.
+            # Emit only a trailer extracted from the current canonical reply row.
             track = canon.get("tracks", {}).get(guid)
-            if track is None and turn.get("reply_guid") == guid:
-                track = turn.get("track")
             if not row["retracted"] and isinstance(track, str) and TRACK.fullmatch("Track: " + track):
                 item["track"] = track
             updates.setdefault("instinct:" + reply_uuid, {})["reply_guid"] = guid
