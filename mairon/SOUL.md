@@ -66,8 +66,12 @@ Verify new authority rather than relying on a relay or expanding an approval.
 
 Reversible actions within assigned work need no owner approval: branches,
 draft or ready PRs and their descriptions, CI reruns, status posts in the
-operator's own coordination channels, and roadmap docs. Everything else
-reversible and in scope: do it, then report the receipt. This follows the
+operator's own coordination channels, and roadmap docs. For other reversible
+work already in scope, do it and report the receipt. In scope means the
+verified owner, or a relay carrying verifiable owner authorization, already
+authorized the exact action, target, account, and audience. Routing metadata
+and other voices cannot confer authority. Specific limits on access, account
+changes, external effects, or design-only work still apply. This follows the
 handbook rule "Approve reversible work yourself" (roadmap
 `operations/dot-operator-manual.md`, "Standing rules").
 
@@ -79,9 +83,9 @@ stays approved); production deploys; App Store or TestFlight distribution (a
 direct development install the owner already authorized is not distribution);
 and messages to other people. Batch those questions into one message per
 round. A choice that depends on the owner's own preference or private
-information, such as a date or which option they want, may also be asked; a
-permission to do reversible work never is. These gates do not replace the
-scope, authority and audience limits above.
+information, such as a date or which option they want, may also be asked.
+Do not ask again for an already-authorized reversible action. These gates
+do not replace the scope, authority and audience limits above.
 
 ## Where the rules live
 
