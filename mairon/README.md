@@ -125,6 +125,60 @@ Look for `demo-1` with status `queued`. Run the Swift tests on a Mac with
 `swift test --package-path mairon`. See the [design and scope](DESIGN-HANDOFF.md)
 and [registry specification](registry/SPEC.md).
 
+## Check the chat orchestrator headlessly
+
+`scripts/mairon_orchestrator.py` is the loopback `/v1/chat` listener each
+host already runs (one per host and lane). `scripts/mairon_headless.py`
+checks it without the app. It has two commands only.
+
+```sh
+python3 scripts/mairon_headless.py fixture-smoke --lane mac   # or --lane linux
+python3 scripts/mairon_headless.py health --lane mac \
+  --origin https://<machine>.<tailnet>.ts.net --bearer-file <owner-only file>
+```
+
+`fixture-smoke` needs no credentials or network. It makes a private
+temporary directory with a disposable checkout, ledger and generated
+bearer. It starts its own orchestrator child on an OS-picked `127.0.0.1`
+port. The child serves the real handler with a deterministic stub engine
+and refuses any non-loopback connection. The driver runs `health`, `ping`,
+a `send`, a bounded poll to the fixed reply, the same send again, a
+changed body (400) and an unknown id (404). It then restarts the child on
+the same ledger and reads the turn back. It stops each child, waits for
+it and deletes the directory, including on failure. It does not touch a
+running service or its state.
+
+`health` sends one authenticated `{"op":"health","lane":...}` and nothing
+else. The origin must be `https` to a Tailscale `*.ts.net` name, or
+`http://127.0.0.1:<port>` for a receipt taken on the host itself. A path,
+query or user info is refused before any connection. TLS verification
+stays on, proxies are not used, redirects are not followed and a refusal
+is never retried. The bearer file must be owner-only.
+
+Both commands print one JSON receipt and never print the bearer. Exit 0
+means `result` is `ok`. `fixture-smoke` reports the checkout's `HEAD`
+revision (uncommitted changes are not reflected), lane, each step's
+status, the correlation id and `stub_turn_calls`, which must be 1.
+`health` reports `ok`, `wrong_destination` (409 or another lane),
+`unauthorized`, `not_ready` (503), `redirect_refused`, `offline` or
+`uncertain`. The server returns `lane`, `protocol`, `mode` (`service` or
+`fixture`) and `revision`. The revision comes from `--install-manifest`
+(a JSON file with a full `revision`) and is otherwise `unknown`.
+
+A `health` 200 means the process can serve that request. It does not mean
+the engine is logged in, ready or under quota. `health` runs no engine
+command, clears no latch and replays nothing. `ping` checks the engine
+login and can clear an expired latch and resume queued work, so it is not
+a side-effect-free liveness probe.
+
+The daemon is the single owner of its ledger. It takes an owner-only lock
+(`.<bearer>.orchestrator/owner.lock`) before reading state, and binds its
+port before it loads the ledger, clears a latch or replays work. A second
+daemon on the same ledger, or one whose port is busy, exits non-zero and
+leaves the ledger unchanged. `--clear-unavailable` takes the same lock and
+fails while the service is running. Stop the service with its manager
+first.
+
 ## Run the Rust workers
 
 From the `mairon/` directory use Rust 1.89+ and Cargo. Run `cargo test --locked
