@@ -224,6 +224,10 @@ export type ThreadPage = {
   has_more: boolean;
   epoch: string;
   server_time: number;
+  // The relay answered but could not verify the page (it stopped at a row it could not read).
+  stale: boolean;
+  // The relay no longer knows the cursor and answered with its newest page instead.
+  reset: boolean;
 };
 
 export type ThreadMode = "newest" | "after" | "before";
@@ -262,6 +266,12 @@ function record(value: unknown): Record<string, unknown> {
 
 function token(value: unknown, limit = 200): string {
   if (typeof value !== "string" || !value || value.length > limit || UNSAFE.test(value)) fail();
+  return value;
+}
+
+function flag(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") fail();
   return value;
 }
 
@@ -354,6 +364,8 @@ export function parseThreadPage(raw: unknown): ThreadPage {
     has_more: value.has_more,
     epoch: token(value.epoch, CURSOR_LIMIT),
     server_time: typeof value.server_time === "number" ? value.server_time : 0,
+    stale: flag(value.stale),
+    reset: flag(value.reset),
   };
 }
 
@@ -404,14 +416,16 @@ export function mergeThread(
   const next: ThreadState = {
     ...state, epoch: page.epoch,
     items: redactRetiredQuotes(items, retracted), retractedGUIDs: [...retracted],
-    syncedAt: page.server_time || Date.now(),
+    // A stale page's rows are each valid, but the page is not a verified sync: keep the last
+    // verified time and the acknowledged cursor so the next request retries the same cursor.
+    syncedAt: page.stale ? state.syncedAt : page.server_time || Date.now(),
   };
-  if (mode === "after") next.after = page.next_after;
+  if (mode === "after" && !page.stale) next.after = page.next_after;
   if (mode === "before" || (mode === "newest" && state.before === null)) {
     next.before = page.prev_before;
     next.hasEarlier = page.has_earlier;
   }
-  if (mode === "newest" && state.after === null) next.after = page.next_after;
+  if (mode === "newest" && state.after === null && !page.stale) next.after = page.next_after;
   return next;
 }
 
