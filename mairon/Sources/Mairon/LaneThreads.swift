@@ -95,6 +95,23 @@ struct LaneThreads: View {
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
 
+    /// UI-test only: synthetic history for input-latency measurement.
+    private static func fixtureHistory(laneID: String, count: Int) -> [LaneMessage] {
+        let base = Date(timeIntervalSince1970: 1_734_000_000)
+        return (0..<count).map { i in
+            LaneMessage(
+                id: UUID(),
+                laneID: laneID,
+                text: "user message \(i) " + String(repeating: "lorem ipsum dolor sit amet ", count: 6),
+                createdAt: base.addingTimeInterval(Double(i) * 60),
+                delivery: .replied,
+                reply: "assistant reply \(i) " + String(repeating: "consectetur adipiscing elit ", count: 8),
+                replyMedia: [],
+                statusNote: nil
+            )
+        }
+    }
+
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
@@ -472,6 +489,13 @@ struct LaneThreads: View {
             if origin.isEmpty {
                 origin = "https://ui-fixture-\(UUID().uuidString.lowercased()).invalid"
                 for lane in fixture { messagesByLane[lane.id] = [] }
+                // UI-test only: seed a realistic history so composer input cost is measurable.
+                if let raw = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TURNS"],
+                   let count = Int(raw), count > 0 {
+                    let seeded = Self.fixtureHistory(laneID: "instinct", count: count)
+                    messagesByLane["instinct"] = seeded
+                    persistMessages(seeded, laneID: "instinct")
+                }
             }
             lanes = fixture
             connectionStatus = "Fixture destinations · local only"
