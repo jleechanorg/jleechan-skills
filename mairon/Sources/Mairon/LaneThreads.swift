@@ -152,6 +152,7 @@ private struct LaneMessage: Codable, Identifiable {
     var replyID: String?
     var inReplyTo: ReplyDraft?
     var outgoingRetracted: Bool? = nil
+    var answerReceivedAt: Date? = nil
     var hasCachedAnswer: Bool { reply?.isEmpty == false || !replyMedia.isEmpty }
     var files: [ThreadAttachment] { (attachment.map { [$0] } ?? []) + (additionalAttachments ?? []) }
     var fileSummary: String { files.count > 1 ? "\(files.count) attachments" : attachment?.name ?? "Attachment" }
@@ -171,6 +172,7 @@ struct LaneThreads: View {
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
     @State private var draft = ""
+    @State private var liveDraftScope: String?
     @State private var replyDraft: ReplyDraft?
     private var replyKey: String { ThreadAttachmentStore.metadataKey(scope: selectedScope, purpose: "reply") }
     private func selectReply(_ value: ReplyDraft?) {
@@ -418,11 +420,14 @@ struct LaneThreads: View {
     }
     private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
     private var draftBinding: Binding<String> {
-        Binding(get: { draft }, set: { value in
+        let scope = draftKey
+        return Binding(get: { draft }, set: { value in
+            guard scope == draftKey else { return }
             if value != draft { foregroundSubmission = nil }
+            liveDraftScope = scope
             draft = value
             guard !origin.isEmpty else { return }
-            UserDefaults.standard.set(value, forKey: draftKey)
+            UserDefaults.standard.set(value, forKey: scope)
         })
     }
     private var showsMessagesHandoff: Bool {
@@ -638,42 +643,46 @@ struct LaneThreads: View {
             }
             return true
         }
-        let outgoingAnchors = Self.anchorOutgoingFallbacks(outgoing, beforeAnswersIn: relayRows)
-        let anchoredIDs = Set(outgoingAnchors.values.map(\.id))
-        ForEach(relayRows) { item in
-            if let local = outgoingAnchors[item.guid] {
-                messageRow(local, showAnswer: false).id(local.id)
+        let layoutByID = Dictionary(threadLayout(visibleLocalTurns).map { ($0.message.id, $0) },
+                                    uniquingKeysWith: { first, _ in first })
+        let plan = ConversationPresentation.rows(
+            relay: relayRows, outgoing: outgoing.map(\.id), answers: Array(answerIDs),
+            positions: threadStore.presentationPositions(including: localPositions(for: visibleLocalTurns)))
+        let rowIDByRelayGUID = Dictionary(plan.compactMap { row -> (String, String)? in
+            guard case .relay(let item) = row.content else { return nil }
+            return (item.guid, row.id)
+        }, uniquingKeysWith: { first, _ in first })
+        ForEach(plan) { row in
+            Group {
+                switch row.content {
+                case .relay(let item):
+                    ThreadItemRow(
+                        item: item,
+                        answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
+                        quoteLoaded: item.replyTo.map { rowIDByRelayGUID[$0.guid] != nil } ?? false,
+                        showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
+                        onQuote: { guid in
+                            guard let rowID = rowIDByRelayGUID[guid] else { return }
+                            withAnimation { proxy.scrollTo(rowID, anchor: .center) }
+                        }
+                    )
+                    .environment(\.openURL, linkOpener)
+                case .outgoing(let id):
+                    if let entry = layoutByID[id] { threadedRow(entry, showAnswer: false) }
+                case .answer(let id):
+                    if let entry = layoutByID[id] { messageRow(entry.message, showOutgoing: false) }
+                }
             }
-            ThreadItemRow(
-                item: item,
-                answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
-                quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
-                showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
-            )
-            .environment(\.openURL, linkOpener)
-            .id(item.guid)
-        }
-        let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        ForEach(threadLayout(unanchored), id: \.message.id) { entry in
-            let message = entry.message
-            let visibility = Self.threadVisibility(message, by: threadStore)
-            threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+            .id(row.id)
         }
     }
 
-    /// The relay answer keeps its canonical position; the outgoing fallback that it answers belongs immediately before it.
-    private static func anchorOutgoingFallbacks(_ outgoing: [LaneMessage], beforeAnswersIn rows: [ThreadItem]) -> [String: LaneMessage] {
-        var unmatched = Dictionary(outgoing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var anchored: [String: LaneMessage] = [:]
-        for row in rows where !row.fromMe {
-            guard let id = row.turn?.answers.flatMap(UUID.init(uuidString:)),
-                  let local = unmatched.removeValue(forKey: id) else { continue }
-            anchored[row.guid] = local
-        }
-        return anchored
+    private func localPositions(for turns: [LaneMessage]) -> [UUID: LocalConversationPosition] {
+        Dictionary(turns.map { turn in
+            (turn.id, LocalConversationPosition(
+                sentAt: Int(turn.createdAt.timeIntervalSince1970 * 1000),
+                answerAt: turn.answerReceivedAt.map { Int($0.timeIntervalSince1970 * 1000) }))
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private var staleBannerText: String {
@@ -697,6 +706,8 @@ struct LaneThreads: View {
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
         next.apply(page, kind: kind)
+        // Record before retiring a covered optimistic bubble. Only position metadata survives.
+        next.rememberPresentationPositions(localPositions(for: messagesByLane["instinct"] ?? []))
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
@@ -851,7 +862,7 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(composerFocused ? nil : .bottom)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
@@ -861,6 +872,7 @@ struct LaneThreads: View {
                 }
             })
             .onChange(of: transcriptTail) { _, _ in
+                guard !composerFocused else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("lane-bottom", anchor: .bottom)
                 }
@@ -1301,9 +1313,12 @@ struct LaneThreads: View {
     }
 
     private func restoreLaneMessages() {
-        guard !origin.isEmpty else { draft = ""; return }
+        guard !origin.isEmpty else { draft = ""; liveDraftScope = nil; return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
+        guard ConversationPresentation.shouldRestoreDraft(focused: composerFocused,
+                liveScope: liveDraftScope, requestedScope: draftKey) else { return }
+        liveDraftScope = draftKey
         draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
         replyDraft = UserDefaults.standard.data(forKey: replyKey).flatMap { try? JSONDecoder().decode(ReplyDraft.self, from: $0) }
         restoreDraftAttachments(selectedScope)
@@ -1747,6 +1762,7 @@ struct LaneThreads: View {
                 message.delivery = .replied
                 message.reply = turn.reply
                 message.replyMedia = turn.media ?? []
+                message.answerReceivedAt = message.answerReceivedAt ?? Date()
                 message.statusNote = nil
             case "pending":
                 message.delivery = .waiting
