@@ -42,3 +42,170 @@ EOF
                     else:
                         flag = "--thinking" if cli == "pi" else "--effort"
                         self.assertEqual(argv[argv.index(flag) + 1], "high")
+
+
+def test_linux_run_lease():
+    """Lease each Linux mirror run through supervisor exit on a private Scratch fixture."""
+    import fcntl, json, os, shutil, sys, tempfile, time
+    case = unittest.TestCase()
+    if sys.platform != "linux":
+        raise unittest.SkipTest("linux-mirror run lease fixture requires Linux with diskm, tmux and fuse2fs")
+    root = Path(__file__).resolve().parents[1]
+    source = (root / ".claude/skills/linux-mirror/SKILL.md").read_text()
+    step4 = source[source.index("### 4. Remote checkout"):]
+    block = step4[step4.index("REL_PATH_B64="):]
+    block = block[:block.index("\n```") + 1]
+    diskm, tmux = shutil.which("diskm"), shutil.which("tmux")
+    case.assertTrue(diskm and tmux, "real diskm and tmux are required")
+    docs = [json.loads(p.read_text()) for p in (Path.home() / ".config/disk-magician/config.json", Path.home() / ".config/disk-magician/linux-scratch.json") if p.exists()]
+    sc = [d.get("volumes", {}).get("classes", {}).get("scratch", {}) for d in docs]
+    pick = lambda key, fallback: next((s[key] for s in sc if s.get(key)), fallback)
+    fuse2fs = pick("fuse2fs_bin", shutil.which("fuse2fs") or str(Path.home() / ".local/libexec/diskm-fuse2fs/usr/bin/fuse2fs"))
+    mkfs, blkid = "/usr/sbin/mkfs.ext4", "/usr/sbin/blkid"
+    fusermount = shutil.which("fusermount3") or shutil.which("fusermount") or "/usr/bin/fusermount3"
+    tmp = Path(tempfile.mkdtemp(prefix="lm-lease-")).resolve()
+    mnt, image, seed = tmp / "scratch", tmp / "scratch.ext4", tmp / "seed"
+    for d in (mnt, seed):
+        d.mkdir()
+    envs, mounted = [], False
+    wait = lambda fn, what, timeout=20: next((v for _ in range(int(timeout / 0.05)) if (time.sleep(0.05) or True) and (v := fn())), None) or case.fail(f"timed out waiting for {what}")
+    try:
+        with open(image, "wb") as h:
+            h.truncate(1 << 30)
+        subprocess.run([mkfs, "-F", "-q", "-L", "diskm-scratch", "-E", f"root_owner={os.getuid()}:{os.getgid()}", "-d", str(seed), str(image)], check=True, capture_output=True)
+        uuid = subprocess.check_output([blkid, "-s", "UUID", "-o", "value", str(image)], text=True).strip().lower()
+        state, cfg = tmp / "state", tmp / "config.json"
+        (state / "volumes").mkdir(parents=True)
+        os.chmod(state, 0o700)
+        cfg.write_text(json.dumps({"volumes": {"swap_headroom_gb": 40, "alarm_floor_gb": 20, "encryption": "none", "classes": {"scratch": {"name": "diskm-scratch", "quota_gb": 1, "image_path": str(image), "mountpoint": str(mnt), "backend": "fuse"}}}}))
+        (state / "volumes/registry.json").write_text(json.dumps({"schema_version": 1, "volumes": {"scratch": {"class": "scratch", "state": "active", "image_path": str(image), "mountpoint": str(mnt), "quota_bytes": 1 << 30, "filesystem_uuid": uuid, "name": "diskm-scratch"}}}))
+        lib_path = pick("fuse2fs_library_path", "")
+        log = open(tmp / "fuse.log", "w")
+        subprocess.Popen([fuse2fs, "-o", "noatime", str(image), str(mnt)], env={**os.environ, **({"LD_LIBRARY_PATH": lib_path} if lib_path else {})}, stdout=log, stderr=subprocess.STDOUT)
+        mounted = bool(wait(lambda: any(str(mnt) in l and str(image) in l and " - fuse.ext4 " in l for l in Path("/proc/self/mountinfo").read_text().splitlines()), "test Scratch mount"))
+        origin = tmp / "origin"
+        subprocess.run(["git", "init", "-q", "-b", "branch-a", str(origin)], check=True)
+        (origin / "seed.txt").write_text("seed\n")
+        subprocess.run(["git", "-C", str(origin), "add", "seed.txt"], check=True)
+        subprocess.run(["git", "-C", str(origin), "-c", "user.name=fixture", "-c", "user.email=f@example.test", "commit", "-q", "-m", "seed"], check=True)
+        subprocess.run(["git", "-C", str(origin), "branch", "branch-b"], check=True)
+        sha = subprocess.check_output(["git", "-C", str(origin), "rev-parse", "HEAD"], text=True).strip()
+        home, bin_dir, tmpdir = tmp / "home", tmp / "bin", tmp / "tmpdir"
+        for d in (home, bin_dir, tmpdir):
+            d.mkdir()
+        pi = bin_dir / "pi"
+        pi.write_text(
+            '#!/bin/bash\ntouch "$HOME/child_started"\n'
+            'bash -c \'printf "%s\\n" "$OUTPUT_ROOT" "$CLAUDE_CODE_TMPDIR" "$PYTEST_DEBUG_TEMPROOT" "$TMPDIR"\' > "$OUTPUT_ROOT/nested.txt"\n'
+            'if [ "$(git -C "$PWD" branch --show-current)" = branch-a ]; then bash -c "read x; exit 42"; fi\n'
+            'while [ ! -e "$OUTPUT_ROOT/release" ]; do sleep 0.05; done\nexit 0\n')
+        pi.chmod(0o755)
+        host_env = tmp / "host-bash-env.sh"
+        host_env.write_text(f'export CLAUDE_CODE_TMPDIR="{tmp}/host-output"\nexport PYTEST_DEBUG_TEMPROOT="{tmp}/host-output"\n')
+        tmain = tmp / "tmux-main"
+        tmain.mkdir(mode=0o700)
+        base = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+        base.update(HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}", DISK_MAGICIAN_CONFIG=str(cfg), DISK_MAGICIAN_STATE_DIR=str(state), DISK_MAGICIAN_DELETION_LOG=str(tmp / "deletions.log"), DISKM_SCRATCH=str(mnt), BASH_ENV=str(host_env), TMPDIR=str(tmpdir), TMUX_TMPDIR=str(tmain))
+        envs.append(base)
+
+        def boot(env, branch):
+            script = ("set -e\nssh() { shift; \"$@\"; }\nSSH_ARGS=() SSH_TARGET=fixture\n"
+                      f"REL_PATH=repo BRANCH={branch} REMOTE_URL='{origin}' CONTEXT='handoff'\n"
+                      f"AGENT_CLI=pi INTENDED_SHA={sha} target_model=vendor/selected target_effort=high\n" + block)
+            return subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+
+        def tmx(env, *args):
+            return subprocess.run([tmux, *args], env=env, text=True, capture_output=True).stdout.strip()
+
+        def ready(res):
+            case.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            lines = [l for l in res.stdout.splitlines() if l.startswith(("READY:", "RESUMED:"))]
+            case.assertEqual(len(lines), 1, res.stdout + res.stderr)
+            return lines[0].split(":")
+
+        def opt(env, sess):
+            return tmx(env, "show-option", "-qv", "-t", f"={sess}", "@mirror-output-root")
+
+        def lease(path):
+            out = subprocess.run([diskm, "scratch-lease", path], env=base, text=True, capture_output=True)
+            case.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)
+
+        def pane(env, sess, fmt):
+            return tmx(env, "display-message", "-p", "-t", f"={sess}", fmt)
+
+        a, b = ready(boot(base, "branch-a")), ready(boot(base, "branch-b"))
+        a_sess, b_sess = a[1], b[1]
+        a_root, b_root = opt(base, a_sess), opt(base, b_sess)
+        runs = os.path.realpath(str(mnt / "runs"))
+        case.assertEqual(a[3], a_root, "LM_SHARED_OUTPUT")
+        case.assertEqual((a_root != b_root, a_root.startswith(runs + os.sep), b_root.startswith(runs + os.sep)), (True, True, True), "LM_SHARED_OUTPUT")
+        for sess, run in ((a_sess, a_root), (b_sess, b_root)):
+            data = lease(run)
+            case.assertEqual((data["lease"]["kind"], data["lease"]["filepath"], data["finish"], data["owner_process_state"], data["lease"]["owner"]["pid"]), ("build", run, None, "live", int(pane(base, sess, "#{pane_pid}"))))
+            case.assertTrue(os.path.exists(f"/proc/{data['lease']['owner']['pid']}"))
+            case.assertEqual(pane(base, sess, "#{pane_dead}"), "0")
+            case.assertEqual(wait(lambda: (Path(run) / "nested.txt").read_text().splitlines() if (Path(run) / "nested.txt").exists() else None, f"nested Bash output under {run}"), [run, run, run, str(tmpdir)])
+        resumed = boot(base, "branch-a")
+        case.assertEqual(ready(resumed)[3], a_root)
+        case.assertIsNone(lease(a_root)["finish"])
+        tmx(base, "send-keys", "-t", f"={a_sess}", "Enter")
+        wait(lambda: pane(base, a_sess, "#{pane_dead}") == "1", "A exit")
+        case.assertEqual(pane(base, a_sess, "#{pane_dead_status}"), "42")
+        case.assertEqual(wait(lambda: lease(a_root)["finish"], "A finish")["outcome"], "abandoned")
+        case.assertIsNone(lease(b_root)["finish"])
+        case.assertEqual(pane(base, b_sess, "#{pane_dead}"), "0")
+        (Path(b_root) / "release").touch()
+        wait(lambda: pane(base, b_sess, "#{pane_dead}") == "1", "B exit")
+        case.assertEqual(pane(base, b_sess, "#{pane_dead_status}"), "0")
+        case.assertEqual(wait(lambda: lease(b_root)["finish"], "B finish")["outcome"], "completed")
+        for sess in (a_sess, b_sess):
+            subprocess.run([tmux, "kill-session", "-t", f"={sess}"], env=base, capture_output=True)
+        old = time.time() - 13 * 3600
+        for dirpath, dirnames, filenames in list(os.walk(b_root))[::-1]:
+            for name in [dirpath] + [os.path.join(dirpath, n) for n in dirnames + filenames]:
+                os.utime(name, (old, old), follow_symlinks=False)
+        s = ready(boot(base, "branch-a"))
+        a2_sess, a2_target, a2_root = s[1], s[2], s[3]
+        case.assertEqual(opt(base, a2_sess), a2_root)
+        case.assertNotEqual(a2_root, a_root)
+        case.assertTrue(a2_root.startswith(runs + os.sep))
+        case.assertEqual((lease(a2_root)["owner_process_state"], lease(a2_root)["finish"]), ("live", None))
+        dirty = Path(a2_target) / "dirty.txt"
+        dirty.write_text("uncommitted mirror work\n")
+        allowed = {"lost+found", "mirrors", "mirror-output", "runs"}
+        case.assertEqual(sorted(p.name for p in mnt.iterdir() if p.name not in allowed), [], "refuse live test Scratch volume")
+        live = pick("mountpoint", "")
+        if live:
+            case.assertNotEqual(os.path.realpath(str(mnt)), os.path.realpath(live), "refuse live test Scratch volume")
+        sweep = subprocess.run([diskm, "scratch-sweep", "--expired", "--root", "scratch", "--min-hours", "12", "--path", b_root, "--clean"], env=base, text=True, capture_output=True)
+        case.assertEqual(sweep.returncode, 0, sweep.stdout + sweep.stderr)
+        case.assertEqual((Path(b_root).exists(), Path(a2_root).is_dir(), lease(a2_root)["owner_process_state"], lease(a2_root)["finish"], bool(list(Path(a2_root).glob(".mirror-bash-env.*"))), dirty.exists()), (False, True, "live", None, True, True))
+        ck = lambda v: subprocess.check_output(["sh", "-c", 'printf %s "$1" | cksum | cut -d" " -f1', "sh", v], text=True).strip()
+        fd = os.open(mnt / "mirror-output" / ck("repo") / ck("branch-a"), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        marker = home / "child_started"
+        marker.unlink(missing_ok=True)
+        wrong = mnt / "wrong-mount"
+        wrong.mkdir()
+        wrong_bin, twrong = tmp / "wrong-bin", tmp / "tmux-wrong"
+        wrong_bin.mkdir()
+        twrong.mkdir(mode=0o700)
+        os.symlink(bin_dir / "pi", wrong_bin / "pi")
+        shim = wrong_bin / "diskm"
+        shim.write_text(f"#!/bin/sh\nif [ \"$1\" = scratch-new ]; then printf '%s\\n' '{wrong}'; exit 0; fi\nexec '{diskm}' \"$@\"\n")
+        shim.chmod(0o755)
+        wrong_env = {**base, "PATH": f"{wrong_bin}:{base['PATH']}", "TMUX_TMPDIR": str(twrong)}
+        envs.append(wrong_env)
+        rejected = boot(wrong_env, "branch-b")
+        case.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+        case.assertFalse(marker.exists(), "child launched despite wrong mount rejection")
+    finally:
+        for env in envs:
+            subprocess.run([tmux, "kill-server"], env=env, capture_output=True)
+        if mounted:
+            subprocess.run([fusermount, "-u", str(mnt)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
