@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseThreadPage } from "../src/chatState.ts";
-import { projectReadback } from "../src/syncedReplyReadback.ts";
+import { projectReadback, readVerifiedReplyPage } from "../src/syncedReplyReadback.ts";
 
 const parent = "00000000-0000-4000-8000-000000000011";
 const child = "00000000-0000-4000-8000-000000000012";
@@ -24,10 +24,13 @@ function page() {
     transcript_proof: { scope: { binding: scope.provenanceBinding, epoch: scope.epoch, destination: "instinct" },
       contract: receipt.transcriptContract, same_row_receipts: claims } };
 }
-function input() {
-  const rawPage = page();
+async function input(rawPage: unknown = page()) {
+  const verifiedPage = await readVerifiedReplyPage(receipt, async (expected) => {
+    assert.deepEqual(expected, receipt);
+    return { body: JSON.stringify(rawPage), receipt };
+  });
   const result: Parameters<typeof projectReadback>[0] = { currentScope: scope, newestRequest: request,
-    threadedReplies: true, rawPage, rows: parseThreadPage(rawPage).items, withdrawnGUIDs: [], transportReceipt: receipt };
+    threadedReplies: true, verifiedPage, rows: parseThreadPage(page()).items, withdrawnGUIDs: [] };
   return result;
 }
 function flat(candidate: Parameters<typeof projectReadback>[0]) {
@@ -36,37 +39,62 @@ function flat(candidate: Parameters<typeof projectReadback>[0]) {
   assert.equal(result.replyTargets.size, 0);
   assert.deepEqual(result.topLevel.map(r => r.guid), ["parent", "child"]);
 }
-test("verified current readback selects the intended parent and never rewrites visible IDs", () => {
-  const candidate = input();
+test("verified current readback selects the intended parent and never rewrites visible IDs", async () => {
+  const candidate = await input();
   const result = projectReadback(candidate);
   assert.deepEqual(result.childrenByParent.get("parent")?.map(x => x.guid), ["child"]);
   assert.deepEqual(result.replyTargets.get("parent"), {lane: "instinct", kind: "reply_id", id: parent + ":reply"});
   assert.deepEqual(candidate.rows.map(r => r.guid), ["parent", "child"]);
 });
-test("page fields alone cannot negotiate, even with a seemingly complete receipt array", () => {
-  flat({ ...input(), transportReceipt: null, rawPage: { ...page(), transportReceipt: receipt } });
+test("unverified page and plain or copied token cannot confer proof", async () => {
+  const candidate = await input();
+  flat({ ...candidate, verifiedPage: null });
+  flat({ ...candidate, verifiedPage: { ...candidate.verifiedPage } as NonNullable<typeof candidate.verifiedPage> });
+  flat({ ...candidate, verifiedPage: { body: page(), receipt } as unknown as NonNullable<typeof candidate.verifiedPage> });
 });
-test("old request, wrong conversation or pairing and non-newest request stay flat", () => {
-  flat({ ...input(), newestRequest: "newest-3" });
+test("old request, wrong conversation or pairing and non-newest request stay flat", async () => {
+  const candidate = await input();
+  flat({ ...candidate, newestRequest: "newest-3" });
   for (const key of ["conversation", "pairingGeneration", "account", "revision", "provenanceBinding"]) {
-    flat({ ...input(), currentScope: { ...scope, [key]: "different" } });
+    flat({ ...candidate, currentScope: { ...scope, [key]: "different" } });
   }
-  flat({ ...input(), transportReceipt: { ...receipt, mode: "before" } });
+  assert.equal(await readVerifiedReplyPage({ ...receipt, mode: "before" }, async () => {
+    assert.fail("cannot negotiate older or streaming read");
+  }), null);
 });
-test("no nesting without both directionally correct receipts or a current revision edge", () => {
+test("no nesting without both directionally correct receipts or a current revision edge", async () => {
   const p = page();
   for (const same_row_receipts of [claims.slice(1), [{ ...claims[0], direction: "out" }, claims[1]], [claims[0], claims[0], claims[1]]]) {
-    const result = projectReadback({ ...input(), rawPage: { ...p, transcript_proof: { ...p.transcript_proof, same_row_receipts } } });
+    const result = projectReadback(await input({ ...p, transcript_proof: { ...p.transcript_proof, same_row_receipts } }));
     assert.equal(result.childrenByParent.size, 0);
     assert.equal(result.replyTargets.has("parent"), false);
   }
-  flat({ ...input(), rawPage: { ...p, app_reply_links: { ...p.app_reply_links, revision: "prior" } } });
+  flat(await input({ ...p, app_reply_links: { ...p.app_reply_links, revision: "prior" } }));
 });
-test("stale, reset or withdrawn evidence is not carried to the next render", () => {
+test("stale, reset or withdrawn evidence is not carried to the next render", async () => {
   const p = page();
-  flat({ ...input(), rawPage: { ...p, stale: true } });
-  flat({ ...input(), rawPage: { ...p, reset: true } });
-  const result = projectReadback({ ...input(), withdrawnGUIDs: ["parent"] });
+  flat(await input({ ...p, stale: true }));
+  flat(await input({ ...p, reset: true }));
+  const result = projectReadback({ ...await input(), withdrawnGUIDs: ["parent"] });
   assert.equal(result.childrenByParent.size, 0);
   assert.equal(result.replyTargets.has("parent"), false);
+});
+test("the renderer cannot substitute another body for bytes bound to the verified fetch", async () => {
+  const candidate = await input({ ...page(), app_reply_links: null });
+  const extra = { ...candidate, rawPage: page(), transportReceipt: receipt };
+  flat(extra);
+});
+test("verifier rejects separately mismatched scope, request, body and negotiation", async () => {
+  for (const invalid of [{ ...receipt, request: "other" }, { ...receipt, scope: { ...scope, epoch: "old" } },
+    { ...receipt, transcriptContract: "different" }]) {
+    assert.equal(await readVerifiedReplyPage(receipt, async () => ({ body: JSON.stringify(page()), receipt: invalid })), null);
+  }
+  assert.equal(await readVerifiedReplyPage(receipt, async () => ({ body: "not json", receipt })), null);
+  assert.equal(await readVerifiedReplyPage(receipt, async () => { throw new Error("timeout"); }), null);
+});
+test("a returned envelope cannot be mutated after verification to replace the parsed body", async () => {
+  const reply = { body: JSON.stringify({ ...page(), app_reply_links: null }), receipt };
+  const verifiedPage = await readVerifiedReplyPage(receipt, async () => reply);
+  reply.body = JSON.stringify(page());
+  flat({ ...await input(), verifiedPage });
 });

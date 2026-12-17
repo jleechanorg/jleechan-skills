@@ -199,3 +199,15 @@ test("canonical pending turn:<child UUID> stays flat and cannot offer Reply, eve
   }, { offered: false, nested: 0 });
   assert.equal(actual.topLevel.filter(r => r.guid === placeholder).length, 1);
 });
+
+test("invalid final edge snapshot cannot return Reply targets from otherwise valid receipts", () => {
+  const valid = page();
+  for (const raw of [{ ...valid, app_reply_links: undefined },
+    { ...valid, app_reply_links: { revision: "stale", edges: [edge] } },
+    { ...valid, app_reply_links: { revision: scope.revision, edges: {} } },
+    { ...valid, app_reply_links: { revision: scope.revision, edges: Array(51).fill(edge) } }]) {
+    const result = projectSyncedReplies(input(raw));
+    assert.equal(result.childrenByParent.size, 0);
+    assert.equal(result.replyTargets.size, 0);
+  }
+});
