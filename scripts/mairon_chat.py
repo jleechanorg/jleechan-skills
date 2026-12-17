@@ -1001,7 +1001,7 @@ def create_handler(
             from .mairon_thread_provenance import TranscriptProof
         except ImportError:
             from mairon_thread_provenance import TranscriptProof
-        proof = TranscriptProof(state, bearer.encode(), thread_provenance_source)
+        proof = TranscriptProof(state, bearer, thread_provenance_source)
     store = Store(state)
     schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)

@@ -1,6 +1,7 @@
 """Wire contract probes over the production relay handler on synthetic loopback."""
 
 import json
+import sqlite3
 from dataclasses import replace
 
 from test_mairon_thread import BASE_MS, Fixture, OTHER, Runner, T1, T2, T3
@@ -50,11 +51,16 @@ class ProviderFixture:
         self.switch_on_observe = None
 
     def associations(self, scope, native_guids):
-        self.calls.append((scope, tuple(native_guids)))
+        # Discriminating control for the previous page-local implementation.
+        return tuple(a for a in self.events if a.guid in native_guids)
+
+    def snapshot(self, scope):
+        from mairon_thread_provenance import ProviderSnapshot
+        self.calls.append(scope)
         if self.switch_on_observe:
             self.verified_account = self.switch_on_observe
             self.switch_on_observe = None
-        return tuple(self.events) if self.available else None
+        return ProviderSnapshot(scope, tuple(self.events)) if self.available else None
 
 
 class CapableTranscriptTests(Fixture):
@@ -228,3 +234,46 @@ class CapableTranscriptTests(Fixture):
         self.assertEqual(proof["ledger_overlays"][0]["body"], req["text"])
         source.events.clear()
         self.assertEqual(self.see()["same_row_receipts"], [receipt])
+
+    def check_first_ambiguity_across_pages(self, older_first):
+        from mairon_thread_provenance import ProviderAssociation, ProofScope
+
+        source = ProviderFixture()
+        _, old = self.header_row(T1, "one claimed row on the earlier page")
+        _, new = self.header_row(T1, "different claimed row on the newest page")
+        self.serve(thread_provenance_source=source)
+        handshake = self.see(limit=1)
+        scope = ProofScope(handshake["scope"]["binding"], handshake["scope"]["epoch"])
+        cursor = self.thread(limit=1)["prev_before"]
+        source.events = [ProviderAssociation(scope, "out", T1, old, "older-provider-event"),
+                         ProviderAssociation(scope, "out", T1, new, "newer-provider-event")]
+        first = self.see(limit=1, **({"before": cursor} if older_first else {}))
+        second = self.see(limit=1, **({} if older_first else {"before": cursor}))
+        self.assertEqual(first["same_row_receipts"], [], "first page chose an ambiguous scoped receipt")
+        self.assertEqual(second["same_row_receipts"], [], "second page chose an ambiguous scoped receipt")
+
+    def test_earlier_first_cannot_pin_a_cross_page_ambiguity(self):
+        self.check_first_ambiguity_across_pages(older_first=True)
+
+    def test_newest_first_cannot_pin_a_cross_page_ambiguity(self):
+        self.check_first_ambiguity_across_pages(older_first=False)
+
+    def test_server_key_and_altered_persisted_receipt_are_private_and_fail_closed(self):
+        from mairon_thread_provenance import ProviderAssociation, ProofScope
+
+        source = ProviderFixture()
+        _, guid = self.header_row(T1, "independently observed row")
+        self.serve(thread_provenance_source=source)
+        first = self.see()
+        scope = ProofScope(first["scope"]["binding"], first["scope"]["epoch"])
+        source.events = [ProviderAssociation(scope, "out", T1, guid, "issued-event")]
+        (receipt,) = self.see()["same_row_receipts"]
+        dbpath = self.state / "thread-associations.sqlite3"
+        with sqlite3.connect(dbpath) as db:
+            db.execute("UPDATE associations SET logical_id=?", (T2,))
+        source.events.clear()
+        self.assertEqual(self.see()["same_row_receipts"], [])
+        key = self.state / "thread-proof-integrity.key"
+        self.assertEqual(key.stat().st_size, 32)
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(receipt["logical_id"], T1)

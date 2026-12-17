@@ -10,15 +10,18 @@ from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import hmac
-from itertools import islice
 import json
 import os
 import re
+import secrets
 import sqlite3
+import stat
+import tempfile
 import uuid
 
 
 CONTRACT = "scope-receipts-v1"
+MAX_SCOPE_ASSOCIATIONS = 2048
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _OPAQUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}\Z")
 
@@ -50,6 +53,18 @@ class ProviderAssociation:
     ledger_digest: str | None = None
 
 
+
+@dataclass(frozen=True)
+class ProviderSnapshot:
+    """Complete authority observations for this scope, not a page or cursor.
+
+    A provider with incomplete/uncertain coverage must return None, never a
+    prefix of a snapshot. Ambiguous claims remain in the complete snapshot.
+    """
+
+    scope: ProofScope
+    associations: tuple[ProviderAssociation, ...]
+
 def ledger_digest(turn):
     """Bind an outgoing overlay to its exact persisted text and upload intent."""
     text = turn.get("text")
@@ -59,7 +74,7 @@ def ledger_digest(turn):
     return hashlib.sha256(_encode([text, upload])).hexdigest()
 
 
-def _valid(association, scope, rows):
+def _valid_claim(association, scope):
     if type(association) is not ProviderAssociation or association.scope != scope:
         return False
     try:
@@ -76,28 +91,51 @@ def _valid(association, scope, rows):
         or not _HEX.fullmatch(association.ledger_digest)
     ):
         return False
-    row = rows.get(association.guid)
-    return row is not None and (association.direction == "out") == row["from_me"]
+    return True
 
 
 class TranscriptProof:
     contract = CONTRACT
 
-    def __init__(self, state, secret, source):
+    def __init__(self, state, pairing, source):
         self.path = state / "thread-associations.sqlite3"
-        self.secret, self.source = secret, source
+        self.key_path = state / "thread-proof-integrity.key"
+        self.pairing, self.source = pairing, source
 
-    def scope(self, peer, epoch):
-        # The source's verified provider account changes the scope even when
-        # a local database has retained the same chat GUID across an account swap.
+    def _key(self):
+        """A private, purpose-specific server key, never the pairing bearer."""
+        self.key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not self.key_path.exists():
+            fd, temporary = tempfile.mkstemp(prefix=".thread-proof-key-", dir=self.key_path.parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(secrets.token_bytes(32))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                try:
+                    os.link(temporary, self.key_path)
+                except FileExistsError:
+                    pass  # Another relay writer atomically installed the key.
+            finally:
+                os.unlink(temporary)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(self.key_path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_size != 32):
+                raise PermissionError("thread proof key is not private or valid")
+            return stream.read(32)
+
+    def scope(self, key, peer, epoch):
         account = self.source.verified_account
         if not isinstance(account, str) or not _OPAQUE.fullmatch(account):
             return None
-        seal = hmac.digest(self.secret, _encode([CONTRACT, account, "instinct", peer]), "sha256").hex()
+        seal = hmac.digest(key, _encode(["scope", CONTRACT, self.pairing, account, "instinct", peer]), "sha256").hex()
         return ProofScope(seal, epoch)
 
-    def _seal(self, scope, values):
-        return hmac.digest(self.secret, _encode([CONTRACT, scope.binding, scope.epoch, *values]), "sha256").hex()
+    @staticmethod
+    def _seal(key, scope, values):
+        return hmac.digest(key, _encode(["receipt", CONTRACT, scope.binding, scope.epoch, *values]), "sha256").hex()
 
     def _connect(self):
         # Do not follow any other file or make the database accessible under a
@@ -111,29 +149,30 @@ class TranscriptProof:
             os.close(fd)
         return sqlite3.connect(self.path, timeout=1)
 
-    def _bind(self, scope, candidates, rows):
-        accepted = {a for a in candidates if _valid(a, scope, rows)}
+    def _bind(self, key, scope, accepted, rows, selected):
         # Do not pick a winner among competing new observations. Already
         # recorded, sealed mappings survive ambiguous later observations.
         logical = {}
         canonical = {}
         for a in accepted:
             logical[a.direction, a.logical_id] = 1 + logical.get((a.direction, a.logical_id), 0)
-            canonical[a.direction, a.guid] = 1 + canonical.get((a.direction, a.guid), 0)
+            canonical[a.guid] = 1 + canonical.get(a.guid, 0)
         with closing(self._connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS associations (
                 binding TEXT, epoch TEXT, direction TEXT, logical_id TEXT, guid TEXT,
                 event TEXT, ledger_hash TEXT, seal TEXT,
                 PRIMARY KEY (binding, epoch, direction, logical_id),
-                UNIQUE (binding, epoch, direction, guid)
+                UNIQUE (binding, epoch, guid)
             )""")
             for a in accepted:
-                if logical[a.direction, a.logical_id] != 1 or canonical[a.direction, a.guid] != 1:
+                row = rows.get(a.guid)
+                if (logical[a.direction, a.logical_id] != 1 or canonical[a.guid] != 1
+                        or row is None or (a.direction == "out") != row):
                     continue
                 values = (a.direction, a.logical_id, a.guid, a.event, a.ledger_digest)
                 db.execute("INSERT INTO associations VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-                           (scope.binding, scope.epoch, *values, self._seal(scope, values)))
-            guids = list(rows)
+                           (scope.binding, scope.epoch, *values, self._seal(key, scope, values)))
+            guids = list(selected)
             recorded = []
             for offset in range(0, len(guids), 300):
                 chunk = guids[offset:offset + 300]
@@ -142,10 +181,10 @@ class TranscriptProof:
                     "WHERE binding=? AND epoch=? AND guid IN (" + ",".join("?" for _ in chunk) + ")",
                     (scope.binding, scope.epoch, *chunk),
                 ))
-        return [a for a in recorded if isinstance(a[-1], str) and hmac.compare_digest(a[-1], self._seal(scope, a[:-1]))
-                and (a[0] == "out") == rows[a[2]]["from_me"]]
+        return [a for a in recorded if isinstance(a[-1], str) and hmac.compare_digest(a[-1], self._seal(key, scope, a[:-1]))
+                and (a[0] == "out") == selected[a[2]]["from_me"]]
 
-    def render(self, peer, epoch, native_rows, ledger):
+    def render(self, peer, epoch, native_rows, ledger, lookup):
         """Return None on unavailable proof; the original page remains intact."""
         rows = {}
         for row in native_rows:
@@ -159,20 +198,23 @@ class TranscriptProof:
                 return None
             rows[guid] = row
         try:
-            scope = self.scope(peer, epoch)
+            if not self.source.verified_account:
+                return None
+            key = self._key()
+            scope = self.scope(key, peer, epoch)
             if scope is None:
                 return None
-            # The adapter reads local, independently obtained provider events.
-            # It receives no request-body hints, ledger, rendered text or aliases.
-            events = self.source.associations(scope, tuple(rows))
-            if events is None:
+            snapshot = self.source.snapshot(scope)
+            if (type(snapshot) is not ProviderSnapshot or snapshot.scope != scope
+                    or len(snapshot.associations) > MAX_SCOPE_ASSOCIATIONS
+                    or self.scope(key, peer, epoch) != scope):
                 return None
-            budget = 4 * max(1, len(rows))
-            picked = tuple(islice(events, budget + 1))
-            if len(picked) > budget or self.scope(peer, epoch) != scope:
-                return None
-            found = self._bind(scope, picked, rows)
-            if self.scope(peer, epoch) != scope:
+            claims = {a for a in snapshot.associations if _valid_claim(a, scope)}
+            # All same-scope claims participate in ambiguity checks, even if a
+            # row is outside the requested window or native ingestion is late.
+            verified_rows = lookup({a.guid for a in claims})
+            found = self._bind(key, scope, claims, verified_rows, rows)
+            if self.scope(key, peer, epoch) != scope:
                 return None
         except (AttributeError, OSError, sqlite3.Error, TypeError, ValueError):
             return None

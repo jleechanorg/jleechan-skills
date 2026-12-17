@@ -644,7 +644,21 @@ class ThreadReader:
                 "server_time": int(time.time() * 1000),
             }
             if proof is not None:
-                proof_page = proof.render(self.peer, epoch, normal, ledger)
+                def verified_directions(guids):
+                    directions = {}
+                    duplicate = set()
+                    for row in self.by_guids(db, chat, guids):
+                        if row["atype"] and 2000 <= row["atype"] < 4000:
+                            continue
+                        if not row["is_from_me"] and row["handle"] != self.peer:
+                            continue
+                        guid = row["guid"]
+                        if guid in directions:
+                            duplicate.add(guid)
+                        directions[guid] = bool(row["is_from_me"])
+                    return {guid: outgoing for guid, outgoing in directions.items() if guid not in duplicate}
+
+                proof_page = proof.render(self.peer, epoch, normal, ledger, verified_directions)
                 if proof_page is not None:
                     response["transcript_proof"] = proof_page
             return response, updates
