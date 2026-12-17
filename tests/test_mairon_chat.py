@@ -1933,6 +1933,120 @@ class BridgeTests(unittest.TestCase):
             Store(state).read()
 
 
+class DotQuotaTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = __import__("tempfile").TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runner = __import__("unittest").mock.Mock()
+
+    def _server(self, destinations):
+        import threading
+        from http.server import ThreadingHTTPServer
+        state = Path(self.tmp.name)
+        (state / "destinations.json").write_text(json.dumps(destinations))
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            create_handler(state, TOKEN, PEER, self.runner,
+                           dot_factory=lambda _s, _l: FakeHTTPS()),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        return state, f"http://127.0.0.1:{server.server_port}/v1/chat"
+
+    def _post(self, url, body):
+        request = urllib.request.Request(
+            url, data=json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+            method="POST")
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error)
+
+    def _lanes(self, url):
+        code, result = self._post(url, {"op": "lanes"})
+        self.assertEqual(code, 200, result)
+        return {lane["id"]: lane for lane in result["lanes"]}
+
+    def _with_runner(self, runner):
+        import mairon_chat
+        patcher = __import__("unittest").mock.patch.object(
+            mairon_chat, "default_dot_quota_runner", runner)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_status_unknown_quota_without_cache(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        lane = self._lanes(url)["dotlane"]
+        for key in ("last_read_at", "quota", "quota_as_of",
+                    "self_reported_status", "blocked_reason", "stale"):
+            self.assertIsNone(lane[key], key)
+
+    def test_refresh_records_fresh_value_and_status_surfaces_it(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        class Ok:
+            stdout = 'DOT_QUOTA {"quota": 42}\n'
+            returncode = 0
+        self._with_runner(lambda dot, account: Ok())
+        code, result = self._post(url, {"op": "quota_refresh", "lane": "dotlane"})
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["quota"], 42)
+        self.assertFalse(result["stale"])
+        self.assertIsNone(result["blocked_reason"])
+        self.assertIsNotNone(result["quota_as_of"])
+        self.assertEqual(self._lanes(url)["dotlane"]["quota"], 42)
+
+    def test_refresh_failure_keeps_last_good_labeled_stale(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        class Ok:
+            stdout = 'DOT_QUOTA {"quota": 42}\n'
+            returncode = 0
+        self._with_runner(lambda dot, account: Ok())
+        self._post(url, {"op": "quota_refresh", "lane": "dotlane"})
+        class Down:
+            stdout = ""
+            returncode = 1
+        self._with_runner(lambda dot, account: Down())
+        code, result = self._post(url, {"op": "quota_refresh", "lane": "dotlane"})
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["quota"], 42)
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["blocked_reason"], "probe failed")
+
+    def test_refresh_no_quota_page_keeps_self_reported(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        class NoPage:
+            stdout = ""
+            returncode = 3
+        self._with_runner(lambda dot, account: NoPage())
+        code, result = self._post(url, {"op": "quota_refresh", "lane": "dotlane"})
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["blocked_reason"], "no readable quota page")
+        self.assertIsNone(result["quota"])
+        self.assertFalse(result["stale"])
+
+    def test_refresh_rejects_non_dot_lane(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        code, _ = self._post(url, {"op": "quota_refresh", "lane": "instinct"})
+        self.assertEqual(code, 400)
+
+    def test_malformed_entry_fails_closed_without_disabling_others(self):
+        _, url = self._server({
+            "good": {"kind": "dot", "name": "Good", "account": "example"},
+            "bad": {"kind": "dot"},
+            "worse": "not-an-object",
+        })
+        lanes = self._lanes(url)
+        self.assertEqual(lanes["good"]["kind"], "dot")
+        self.assertEqual(lanes["bad"]["kind"], "invalid")
+        self.assertEqual(lanes["worse"]["kind"], "invalid")
+        self.assertTrue(lanes["bad"]["config_error"])
+
+
 class MaironMessageCliTests(unittest.TestCase):
     """Exercise the /mairon client against the existing fake Messages relay."""
 

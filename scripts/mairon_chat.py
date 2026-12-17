@@ -76,6 +76,7 @@ MAX_MEDIA = 32 * 1024 * 1024
 # CHAT_UPSTREAM_TIMEOUT must exceed their sum.
 DOT_PING_TIMEOUT = 45
 DOT_SEND_TIMEOUT = 120
+DOT_QUOTA_TIMEOUT = 45
 DESTINATION_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 THREAD_KEYS = {"op", "lane", "after", "before", "limit", "wait_ms"}
 THREAD_POLL_SECONDS = 0.65
@@ -187,6 +188,101 @@ class HTTPSLane:
             raise BridgeError("destination media is unavailable") from exc
 
 
+DOT_QUOTA_KEYS = (
+    "last_read_at", "quota", "quota_as_of", "self_reported_status",
+    "blocked_reason", "stale",
+)
+
+
+def dot_quota_cache_path(state, lane_id):
+    return Path(state) / ("dot-" + lane_id) / "quota-status.json"
+
+
+def read_dot_quota_status(state, lane_id):
+    """Latest known quota/status for a Dot lane; malformed or absent values are
+    unknown (None), never zero."""
+    try:
+        data = json.loads(dot_quota_cache_path(state, lane_id).read_text())
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        data = {}
+    return {key: data.get(key) for key in DOT_QUOTA_KEYS}
+
+
+def write_dot_quota_status(state, lane_id, status):
+    path = dot_quota_cache_path(state, lane_id)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    payload = {key: status.get(key) for key in DOT_QUOTA_KEYS}
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent))
+    with os.fdopen(fd, "w") as handle:
+        json.dump(payload, handle)
+    os.replace(tmp, path)
+
+
+def default_dot_quota_runner(dot, account):
+    return subprocess.run(
+        [str(dot), "--account", account, "quota"],
+        capture_output=True, text=True, timeout=DOT_QUOTA_TIMEOUT, check=False,
+    )
+
+
+def refresh_dot_quota(state, lane, runner=None):
+    """One bounded live quota probe through the account's own browser profile.
+
+    Explicit requests only; there is no polling clock. A failed or refused probe
+    keeps the last good value labeled stale, never an error state. An account
+    with no readable quota page keeps its last self-reported status instead.
+    """
+    lane_id = lane["id"]
+    account = lane["account"]
+    cache = read_dot_quota_status(state, lane_id)
+    now = round(time.time(), 3)
+    dot = Path.home() / ".claude/skills/dot/scripts/dot.sh"
+    try:
+        result = (runner or default_dot_quota_runner)(dot, account)
+        stdout, code = result.stdout, result.returncode
+    except (OSError, subprocess.SubprocessError):
+        stdout, code = "", -1
+    parsed = None
+    for line in (stdout or "").splitlines():
+        if line.startswith("DOT_QUOTA "):
+            try:
+                parsed = json.loads(line[len("DOT_QUOTA "):])
+            except ValueError:
+                parsed = None
+    if isinstance(parsed, dict) and parsed.get("quota") is not None:
+        status = {
+            "last_read_at": now,
+            "quota": parsed["quota"],
+            "quota_as_of": parsed.get("as_of", now),
+            "self_reported_status": cache.get("self_reported_status"),
+            "blocked_reason": None,
+            "stale": False,
+        }
+    elif code == 3:
+        # No readable quota page: say so plainly, keep self-reported fallback.
+        status = {
+            "last_read_at": now,
+            "quota": cache.get("quota"),
+            "quota_as_of": cache.get("quota_as_of"),
+            "self_reported_status": cache.get("self_reported_status"),
+            "blocked_reason": "no readable quota page",
+            "stale": cache.get("quota") is not None,
+        }
+    else:
+        status = {
+            "last_read_at": now,
+            "quota": cache.get("quota"),
+            "quota_as_of": cache.get("quota_as_of"),
+            "self_reported_status": cache.get("self_reported_status"),
+            "blocked_reason": "probe failed",
+            "stale": cache.get("quota") is not None,
+        }
+    write_dot_quota_status(state, lane_id, status)
+    return status
+
+
 class DotLane:
     """Resolve credentials in the named browser profile on this host."""
 
@@ -246,6 +342,26 @@ class Destinations:
             if lane_id == "instinct":
                 continue
             if not DESTINATION_ID.fullmatch(lane_id) or not isinstance(value, dict):
+                # Fail closed per entry: a malformed lane is a visible error and
+                # never disables the other lanes.
+                parsed[lane_id] = {
+                    "id": lane_id, "name": lane_id, "kind": "invalid",
+                    "config_error": "destination configuration is invalid",
+                }
+                continue
+            try:
+                parsed[lane_id] = self._parse_lane(lane_id, value)
+            except BridgeError as exc:
+                parsed[lane_id] = {
+                    "id": lane_id, "name": lane_id, "kind": "invalid",
+                    "config_error": str(exc),
+                }
+                continue
+        return parsed
+
+    def _parse_lane(self, lane_id, value):
+        if True:
+            if not DESTINATION_ID.fullmatch(lane_id) or not isinstance(value, dict):
                 raise BridgeError("destination configuration is invalid")
             name, kind = value.get("name"), value.get("kind")
             if (
@@ -260,14 +376,13 @@ class Destinations:
                     account
                 ):
                     raise BridgeError("Dot profile is invalid")
-                parsed[lane_id] = {
+                return {
                     "id": lane_id,
                     "name": name.strip(),
                     "kind": kind,
                     "account": account,
                     "endpoint": "dot:" + account,
                 }
-                continue
             endpoint = validate_https_endpoint(value.get("endpoint"))
             credential = value.get("credential")
             if (
@@ -276,14 +391,13 @@ class Destinations:
                 or Path(credential).name != credential
             ):
                 raise BridgeError("destination credential must name a file in state")
-            parsed[lane_id] = {
+            return {
                 "id": lane_id,
                 "name": name.strip(),
                 "kind": "https",
                 "endpoint": endpoint,
                 "credential": credential,
             }
-        return parsed
 
     def lane(self, lane_id):
         if lane_id == "instinct":
@@ -1130,6 +1244,8 @@ def create_handler(
             "threaded_replies": threaded_replies,
             **({"app_history": True} if lane_id == "instinct" else {}),
             **destinations.account_label(lane),
+            **(read_dot_quota_status(state, lane_id) if lane["kind"] == "dot" else {}),
+            **({"config_error": lane["config_error"]} if lane["kind"] == "invalid" else {}),
         }
 
     def turn_ids(item, lane):
@@ -1322,6 +1438,14 @@ def create_handler(
                     with ThreadPoolExecutor(max_workers=min(8, len(lane_ids))) as pool:
                         lanes = list(pool.map(lane_status, lane_ids))
                     return self.respond(200, {"lanes": lanes})
+                if op == "quota_refresh":
+                    lane_id = body.get("lane")
+                    if not isinstance(lane_id, str) or not DESTINATION_ID.fullmatch(lane_id):
+                        raise ValueError
+                    lane = destinations.lane(lane_id)
+                    if lane["kind"] != "dot":
+                        return self.respond(400, {"error": "invalid operation"})
+                    return self.respond(200, refresh_dot_quota(state, lane))
                 lane_id = body.get("lane", "instinct")
                 if not isinstance(lane_id, str) or not DESTINATION_ID.fullmatch(
                     lane_id

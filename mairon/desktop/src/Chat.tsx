@@ -64,6 +64,12 @@ type Lane = {
   app_history?: boolean;
   account_name?: string;
   account_email?: string;
+  quota?: number | null;
+  quota_as_of?: number | null;
+  last_read_at?: number | null;
+  self_reported_status?: string | null;
+  blocked_reason?: string | null;
+  stale?: boolean | null;
 };
 type TurnResponse = {
   id: string;
@@ -1030,6 +1036,13 @@ export default function Chat({ icon }: { icon: string }) {
               setSelectedLane(item.id);
               setSendError("");
               setAttachmentNotice("");
+              if (item.kind === "dot") {
+                // One bounded live probe per lane open (never polled); lanes
+                // refresh when it settles so fresh/stale labels stay honest.
+                void chat({ op: "quota_refresh", lane: item.id })
+                  .catch(() => {})
+                  .then(() => void refreshLanes());
+              }
             }}
             accessibilityRole="tab"
             accessibilityState={{ selected: selectedLane === item.id }}
@@ -1048,6 +1061,22 @@ export default function Chat({ icon }: { icon: string }) {
                   {[item.account_name, item.account_email]
                     .filter(Boolean)
                     .join(" · ")}
+                </Text>
+              )}
+              {item.kind === "dot" && (
+                <Text className="chat-lane__account" data-testid={"quota-" + item.id}>
+                  {item.quota != null
+                    ? item.quota + "% left" +
+                      (item.stale
+                        ? " (stale" + (item.quota_as_of ? ", as of " + formatTime(item.quota_as_of * 1000) : "") + ")"
+                        : item.quota_as_of
+                          ? " · as of " + formatTime(item.quota_as_of * 1000)
+                          : "")
+                    : item.blocked_reason === "no readable quota page"
+                      ? item.self_reported_status
+                        ? "No quota page · self-reported: " + item.self_reported_status
+                        : "No quota page"
+                      : "Quota unknown"}
                 </Text>
               )}
             </View>

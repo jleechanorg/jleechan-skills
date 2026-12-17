@@ -383,6 +383,20 @@ cmd_existing_profile_only() {
   exit "$rc"
 }
 
+cmd_quota() {
+  # Bounded live quota probe through the account's own profile. Exit 3 when the
+  # account exposes no readable quota page; the caller falls back, never retries.
+  local rc=0
+  run_chrome quota || rc=$?
+  if [[ $rc -eq 3 ]]; then
+    echo "dot.sh: account has no readable quota page" >&2; exit 3
+  fi
+  if [[ $rc -ne 0 || "$CHROME_OUT" != DOT_QUOTA\ * ]]; then
+    echo "dot.sh: quota probe unavailable" >&2; exit 2
+  fi
+  printf '%s\n' "$CHROME_OUT"
+}
+
 cmd_probe() {
   local expected_digest="${1:-}" rc=0
   [[ "$expected_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "usage: dot.sh [--account <name>] probe <expected-email-sha256>" >&2; exit 2; }
@@ -440,6 +454,7 @@ if [[ "${DOT_SKIP_DISPATCH:-0}" != "1" ]]; then
   case "${1:-}" in
     read) shift; cmd_read "$@" ;;
     read-structured) shift; cmd_read_structured "$@" ;;
+    quota) shift; cmd_quota "$@" ;;
     submit-draft) shift; cmd_simple submit-draft ;;
     clear-draft) shift; cmd_simple clear-draft ;;
     probe) shift; cmd_probe "$@" ;;
@@ -449,6 +464,6 @@ if [[ "${DOT_SKIP_DISPATCH:-0}" != "1" ]]; then
     existing-profile-only) shift; cmd_existing_profile_only "$@" ;;
     restore-session) shift; cmd_restore_session "$@" ;;
     login|auth) shift; cmd_login "$@" ;;
-    *) echo "usage: dot.sh [--account <name>] [--secondary] [--url <url>] read [chars] | read-structured <nonce> (prints DOT_READ_MESSAGES <nonce> <json>) | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
+    *) echo "usage: dot.sh [--account <name>] [--secondary] [--url <url>] read [chars] | read-structured <nonce> (prints DOT_READ_MESSAGES <nonce> <json>) | quota (prints DOT_QUOTA <json>) | submit-draft | clear-draft | probe <expected-email-sha256> | send|send-once|send-prepared <message-file> | existing-profile-only | restore-session | login" >&2; exit 2 ;;
   esac
 fi
