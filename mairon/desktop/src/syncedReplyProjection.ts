@@ -93,13 +93,16 @@ function rowMatches(row: ThreadItem | undefined, binding: VerifiedRowBinding): b
 export function projectSyncedReplies(view: ReplyView): Projection {
   const replyTargets = new Map<string, ReplyTarget>();
   const childrenByParent = new Map<string, ThreadItem[]>();
-  const flat = { topLevel: view.rows, childrenByParent, replyTargets };
+  const flat = { topLevel: view.rows, childrenByParent: new Map<string, ThreadItem[]>(), replyTargets: new Map<string, ReplyTarget>() };
   const raw = object(view.rawPage);
   const scope = view.scope;
   if (!scope || view.threadedReplies !== true || view.receipt.mode !== "newest" ||
       view.receipt.transcriptContract !== PROOF_CONTRACT || !view.newestRequest ||
       view.receipt.request !== view.newestRequest || !sameScope(scope, view.receipt.scope) ||
       !raw || raw.stale !== false || raw.reset !== false || raw.epoch !== scope.epoch) return flat;
+  const snapshot = object(raw.app_reply_links);
+  if (!snapshot || snapshot.revision !== scope.revision || !Array.isArray(snapshot.edges) ||
+      snapshot.edges.length > 50) return flat;
   const attested = attestedRows(raw, scope);
   if (!attested) return flat;
   let page;
@@ -125,9 +128,6 @@ export function projectSyncedReplies(view: ReplyView): Projection {
     verified.set(id, b);
     replyTargets.set(b.guid, { lane: "instinct", kind: b.kind, id: b.id });
   }
-  const snapshot = object(raw.app_reply_links);
-  if (!snapshot || snapshot.revision !== scope.revision || !Array.isArray(snapshot.edges) ||
-      snapshot.edges.length > 50) return flat;
   const edges = snapshot.edges.map(object);
   const occurrences = new Map<string, number>();
   for (const e of edges) if (uuid(e?.child_id)) {
@@ -159,5 +159,5 @@ export function projectSyncedReplies(view: ReplyView): Projection {
     if (children) children.push(row);
     else childrenByParent.set(parent, [row]);
   }
-  return { ...flat, topLevel: view.rows.filter(row => !parentByChildGUID.has(row.guid)) };
+  return { childrenByParent, replyTargets, topLevel: view.rows.filter(row => !parentByChildGUID.has(row.guid)) };
 }

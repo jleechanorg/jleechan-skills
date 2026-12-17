@@ -12,10 +12,9 @@ type Inputs = Readonly<{
   currentScope: Scope | null;
   newestRequest: string;
   threadedReplies: boolean;
-  rawPage: unknown;
+  verifiedPage: VerifiedReplyPage | null;
   rows: View["rows"];
   withdrawnGUIDs: View["withdrawnGUIDs"];
-  transportReceipt: NegotiatedReadback | null;
 }>;
 
 const scopeKeys = ["lane", "account", "conversation", "epoch", "revision", "pairingGeneration", "provenanceBinding"] as const;
@@ -27,18 +26,48 @@ function record(x: unknown): Record<string, unknown> | undefined {
   return x !== null && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : undefined;
 }
 
-// Only a successful authenticated transport may supply transportReceipt. The
-// JSON body, cached transcript, cursor or a turn ID cannot negotiate a receipt.
-// This projection does not persist capabilities or bindings across requests.
+const pageProof: unique symbol = Symbol("verified reply page");
+export type VerifiedReplyPage = Readonly<{ [pageProof]: true }>;
+type AuthenticatedReply = Readonly<{ body: string; receipt: NegotiatedReadback }>;
+type ReadAndVerify = (expected: NegotiatedReadback) => Promise<AuthenticatedReply | null>;
+const verified = new WeakMap<VerifiedReplyPage, { page: Record<string, unknown>; receipt: NegotiatedReadback }>();
+
+function sameReceipt(a: NegotiatedReadback, b: NegotiatedReadback): boolean {
+  return a.mode === "newest" && b.mode === a.mode && !!a.request && b.request === a.request &&
+    a.transcriptContract === CONTRACT && b.transcriptContract === CONTRACT && a.scope.lane === "instinct" &&
+    HEX.test(a.scope.provenanceBinding) && scopeKeys.every(key => !!a.scope[key] && a.scope[key] === b.scope[key]);
+}
+
+// The registered transport verifier must authenticate the body and receipt
+// together from this exact request. It must not derive a receipt from body JSON,
+// cached pages, a cursor, or a turn ID. The returned token retains only the
+// parsed bytes from that invocation; an independent caller cannot pair it with
+// another body or construct one by copying fields out of a response.
+export async function readVerifiedReplyPage(expected: NegotiatedReadback, readAndVerify: ReadAndVerify): Promise<VerifiedReplyPage | null> {
+  try {
+    const request = Object.freeze({ ...expected, scope: Object.freeze({ ...expected.scope }) });
+    if (!sameReceipt(request, request)) return null;
+    const response = await readAndVerify(request);
+    if (!response || typeof response.body !== "string" || !sameReceipt(request, response.receipt)) return null;
+    const page = record(JSON.parse(response.body));
+    if (!page) return null;
+    const token: VerifiedReplyPage = Object.freeze({ [pageProof]: true as const });
+    verified.set(token, { page, receipt: request });
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+// The renderer can pass display rows, but cannot substitute an unverified body.
 export function projectReadback(input: Inputs): ReturnType<typeof projectSyncedReplies> {
   const flat = { topLevel: input.rows, childrenByParent: new Map(), replyTargets: new Map() };
-  const { currentScope: scope, transportReceipt: receipt } = input;
-  const page = record(input.rawPage);
-  if (!scope || scope.lane !== "instinct" || !receipt || receipt.mode !== "newest" ||
-      receipt.transcriptContract !== CONTRACT || !input.threadedReplies || !input.newestRequest ||
-      receipt.request !== input.newestRequest || !HEX.test(scope.provenanceBinding) ||
-      scopeKeys.some(key => !scope[key] || scope[key] !== receipt.scope[key]) ||
-      !page || page.stale !== false || page.reset !== false || page.epoch !== scope.epoch) return flat;
+  const scope = input.currentScope;
+  const readback = input.verifiedPage && verified.get(input.verifiedPage);
+  if (!scope || !input.threadedReplies || !readback) return flat;
+  const { page, receipt } = readback;
+  if (!sameReceipt({ ...receipt, scope, request: input.newestRequest }, receipt) ||
+      page.stale !== false || page.reset !== false || page.epoch !== scope.epoch) return flat;
   const proof = record(page.transcript_proof);
   const bound = record(proof?.scope);
   const links = record(page.app_reply_links);
@@ -59,5 +88,5 @@ export function projectReadback(input: Inputs): ReturnType<typeof projectSyncedR
       id: incoming ? row.logical_id + ":reply" : row.logical_id, scope, request: receipt.request });
   }
   return projectSyncedReplies({ scope, receipt, threadedReplies: input.threadedReplies, newestRequest: input.newestRequest,
-    rawPage: input.rawPage, rows: input.rows, bindings, withdrawnGUIDs: input.withdrawnGUIDs });
+    rawPage: page, rows: input.rows, bindings, withdrawnGUIDs: input.withdrawnGUIDs });
 }
