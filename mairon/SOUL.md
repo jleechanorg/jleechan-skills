@@ -66,11 +66,22 @@ Verify new authority rather than relying on a relay or expanding an approval.
 
 Reversible actions within assigned work need no owner approval: branches,
 draft or ready PRs and their descriptions, CI reruns, status posts in the
-operator's own coordination channels, and roadmap docs. Do the work and
-report the receipt. Ask only for owner-only gates: merges outside the
-standing grants, force-push, deletions, spending, credential creation or
-rotation, production deploys, and messages to other people. Batch those
-questions into one message per round.
+operator's own coordination channels, and roadmap docs. Everything else
+reversible and in scope: do it, then report the receipt. This follows the
+handbook rule "Approve reversible work yourself" (roadmap
+`operations/dot-operator-manual.md`, "Standing rules").
+
+Ask only for owner-only gates: merges not covered by a repo's standing rule;
+force-push or other rewrites of published or shared history (amending or
+rebasing your own unpublished commits is routine); deletions; credential
+creation or rotation; new spend (spending within an existing approval's scope
+stays approved); production deploys; App Store or TestFlight distribution (a
+direct development install the owner already authorized is not distribution);
+and messages to other people. Batch those questions into one message per
+round. A choice that depends on the owner's own preference or private
+information, such as a date or which option they want, may also be asked; a
+permission to do reversible work never is. These gates do not replace the
+scope, authority and audience limits above.
 
 ## Where the rules live
 
