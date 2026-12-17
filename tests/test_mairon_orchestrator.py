@@ -16,6 +16,7 @@ from scripts.mairon_orchestrator import (
     AdapterError,
     Orchestrator,
     create_handler,
+    installed_revision,
     parse_usage_limit_reset,
     verify_pinned,
 )
@@ -168,6 +169,87 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(command, [str(self.codex_path.resolve()), "login", "status"])
         self.assertEqual(kwargs["cwd"], self.repo.resolve())
         self.assertEqual(self.post({"op": "ping", "lane": "linux"})[0], 409)
+
+    def test_health_requires_auth_and_exact_lane_without_engine_calls(self):
+        # A latch whose reset time has passed: ping would recheck login and clear it.
+        self.service.ledger.mark_unavailable("mac", "usage limit reported", time.time() - 60)
+        self.service.ledger.data["turns"][ID1] = {
+            "id": ID1,
+            "lane": "mac",
+            "text": "queued behind the latch",
+            "reply": None,
+            "state": "pending",
+            "attempted": False,
+        }
+        self.service.ledger._save()
+        before = self.service.ledger.path.read_bytes()
+
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps({"op": "health", "lane": "mac"}).encode(),
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            urllib.request.urlopen(request, timeout=3)
+        self.assertEqual(missing.exception.code, 401)
+        missing.exception.close()
+        self.assertEqual(self.post({"op": "health", "lane": "mac"}, "wrong")[0], 401)
+        for body in (
+            {"op": "health"},
+            {"op": "health", "lane": None},
+            {"op": "health", "lane": 7},
+            {"op": "health", "lane": "../mac"},
+            {"op": "health", "lane": ""},
+        ):
+            self.assertEqual(self.post(body), (400, {"error": "invalid request"}), body)
+        self.assertEqual(self.post({"op": "health", "lane": "linux"})[0], 409)
+
+        expected = {
+            "ok": True,
+            "lane": "mac",
+            "protocol": 1,
+            "revision": "unknown",
+            "mode": "service",
+        }
+        self.assertEqual(self.post({"op": "health", "lane": "mac"}), (200, expected))
+        # Caller-supplied metadata never reaches the answer.
+        self.assertEqual(
+            self.post(
+                {
+                    "op": "health",
+                    "lane": "mac",
+                    "mode": "fixture",
+                    "revision": "f" * 40,
+                    "protocol": 9,
+                }
+            ),
+            (200, expected),
+        )
+
+        self.assertEqual(self.fake.calls, [])
+        self.assertTrue(self.service.ledger.unavailable("mac"))
+        self.assertEqual(self.service.ledger.path.read_bytes(), before)
+        self.assertEqual(self.service.jobs.qsize(), 0)
+        self.assertEqual(self.service.status(ID1)["state"], "pending")
+
+    def test_health_revision_comes_only_from_a_valid_install_manifest(self):
+        manifest = self.root / "install.json"
+        self.assertEqual(installed_revision(None), "unknown")
+        self.assertEqual(installed_revision(manifest), "unknown")
+        for value in ("main", "F" * 40, "a" * 39, 7):
+            manifest.write_text(json.dumps({"revision": value}))
+            self.assertEqual(installed_revision(manifest), "unknown")
+        manifest.write_text(json.dumps({"revision": "c" * 40}))
+        self.assertEqual(installed_revision(manifest), "c" * 40)
+        pinned = Orchestrator(
+            self.state, "mac", self.repo, self.codex_path, self.fake,
+            dispatch=False, revision="c" * 40, mode="fixture",
+        )
+        self.assertEqual(pinned.health()["revision"], "c" * 40)
+        self.assertEqual(pinned.health()["mode"], "fixture")
+        with self.assertRaises(AdapterError):
+            Orchestrator(self.state, "mac", self.repo, self.codex_path, self.fake,
+                         dispatch=False, mode="live")
 
     def test_send_is_idempotent_uses_stdin_and_resumes_only_its_lane_thread(self):
         first = {"op": "send", "lane": "mac", "id": ID1, "text": "first prompt"}

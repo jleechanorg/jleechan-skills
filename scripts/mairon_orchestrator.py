@@ -56,6 +56,9 @@ TASK_ID_STATES = ("accepted", "running", "succeeded", "failed", "interrupted", "
 OUTPUT_TAIL = 4000
 
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+PROTOCOL_VERSION = 1
+MODES = ("service", "fixture")
+REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
 # Owner request: support up to 20 attachments; this is the per-message ceiling.
@@ -142,6 +145,17 @@ class LaneUnavailable(AdapterError):
 
 class UnsupportedAttachment(AdapterError):
     pass
+
+
+def installed_revision(manifest):
+    """The source revision an install manifest pins, or "unknown"."""
+    if manifest is None:
+        return "unknown"
+    try:
+        value = json.loads(Path(manifest).read_text(encoding="utf-8")).get("revision")
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
+    return value if isinstance(value, str) and REVISION.fullmatch(value) else "unknown"
 
 
 def repository_identity(repo):
@@ -385,9 +399,18 @@ class Orchestrator:
         dispatch=True,
         engine="codex",
         clock=time.time,
+        mode="service",
+        revision="unknown",
     ):
         if engine not in ENGINES:
             raise AdapterError("engine is invalid")
+        if mode not in MODES:
+            raise AdapterError("mode is invalid")
+        # Startup metadata for health; never taken from a request.
+        self.mode = mode
+        self.revision = (
+            revision if isinstance(revision, str) and REVISION.fullmatch(revision) else "unknown"
+        )
         self.engine = engine
         self.clock = clock
         self.state_file = Path(state_file)
@@ -455,6 +478,16 @@ class Orchestrator:
 
     def response(self, item):
         return {key: item[key] for key in ("id", "text", "state", "reply", "lane")}
+
+    def health(self):
+        """Process liveness only: no engine, latch, queue or replay side effects."""
+        return {
+            "ok": True,
+            "lane": self.lane,
+            "protocol": PROTOCOL_VERSION,
+            "revision": self.revision,
+            "mode": self.mode,
+        }
 
     def recheck_expired_latch(self):
         """Clear a usage-limit latch whose reset time has passed, after a login recheck."""
@@ -1162,6 +1195,13 @@ def create_handler(orchestrator):
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                if op == "health":
+                    lane = body.get("lane")
+                    if not isinstance(lane, str) or not LANE.fullmatch(lane):
+                        raise ValueError
+                    if lane != orchestrator.lane:
+                        return self.respond(409, {"error": "lane mismatch"})
+                    return self.respond(200, orchestrator.health())
                 if op == "ping":
                     if body.get("lane", orchestrator.lane) != orchestrator.lane:
                         return self.respond(409, {"error": "lane mismatch"})
@@ -1271,6 +1311,12 @@ def main(argv=None):
         action="store_true",
         help="recheck login, clear the persisted unavailable latch, and exit",
     )
+    parser.add_argument(
+        "--install-manifest",
+        type=Path,
+        default=None,
+        help="install manifest whose revision health reports (default: unknown)",
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -1282,6 +1328,7 @@ def main(argv=None):
             args.codex or args.engine,
             dispatch=not args.clear_unavailable,
             engine=args.engine,
+            revision=installed_revision(args.install_manifest),
         )
         if args.clear_unavailable:
             if not orchestrator.clear_unavailable(requeue=False):
