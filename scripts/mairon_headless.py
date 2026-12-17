@@ -21,6 +21,7 @@ import re
 import secrets
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -31,6 +32,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 LANES = ("mac", "linux")
 REQUEST_TIMEOUT = 5
@@ -110,7 +112,7 @@ def _opener():
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
-def post(opener, origin, bearer, body):
+def post(opener, origin, bearer, body, timeout=REQUEST_TIMEOUT):
     """One request. Returns (status, decoded JSON or None)."""
     request = urllib.request.Request(
         origin + "/v1/chat",
@@ -119,7 +121,7 @@ def post(opener, origin, bearer, body):
         method="POST",
     )
     try:
-        with opener.open(request, timeout=REQUEST_TIMEOUT) as response:
+        with opener.open(request, timeout=timeout) as response:
             status, raw = response.status, response.read(65536)
     except urllib.error.HTTPError as error:
         with error:
@@ -130,17 +132,49 @@ def post(opener, origin, bearer, body):
         return status, None
 
 
-def health(lane, origin, bearer_file):
-    origin = approved_origin(origin)
-    bearer = read_bearer(bearer_file)
-    receipt = {"command": "health", "lane": lane, "origin": origin, "http_status": None}
+class HealthOutcome(NamedTuple):
+    """Typed result of one authenticated health request (no bearer, no body).
+
+    `result` is the receipt classification below. `error` names a transport
+    failure with no HTTP response: timeout, dns, connect or tls.
+    """
+
+    lane: str
+    origin: str
+    result: str
+    http_status: int | None
+    error: str | None
+    health: dict | None
+
+
+def _transport_error(exc):
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, (TimeoutError, socket.timeout)) or isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(reason, (ssl.SSLError, ssl.CertificateError)):
+        return "tls"
+    if isinstance(reason, socket.gaierror):
+        return "dns"
+    return "connect"
+
+
+def probe(lane, origin, bearer, *, opener=None, timeout=REQUEST_TIMEOUT):
+    """One health request to an already validated origin. Never retried."""
     try:
-        status, value = post(_opener(), origin, bearer, {"op": "health", "lane": lane})
-    except (TimeoutError, socket.timeout):
-        return {**receipt, "result": "uncertain"}
-    except (urllib.error.URLError, ConnectionError, OSError):
-        return {**receipt, "result": "offline"}
-    receipt["http_status"] = status
+        status, value = post(
+            opener or _opener(), origin, bearer, {"op": "health", "lane": lane}, timeout
+        )
+    except (urllib.error.URLError, OSError) as exc:
+        error = _transport_error(exc)
+        # Receipt results as before: a read timeout is uncertain, anything else
+        # without a response is offline, except a TLS failure, which is refused.
+        if error == "tls":
+            result = "tls_refused"
+        elif isinstance(exc, (TimeoutError, socket.timeout)):
+            result = "uncertain"
+        else:
+            result = "offline"
+        return HealthOutcome(lane, origin, result, None, error, None)
     if 300 <= status < 400:
         result = "redirect_refused"
     elif status == 401:
@@ -157,8 +191,22 @@ def health(lane, origin, bearer_file):
         result = "uncertain"
     else:
         result = "ok"
-        receipt["health"] = value
-    return {**receipt, "result": result}
+    return HealthOutcome(
+        lane, origin, result, status, None, value if isinstance(value, dict) else None
+    )
+
+
+def health(lane, origin, bearer_file):
+    origin = approved_origin(origin)
+    bearer = read_bearer(bearer_file)
+    outcome = probe(lane, origin, bearer)
+    receipt = {
+        "command": "health", "lane": lane, "origin": origin,
+        "http_status": outcome.http_status, "result": outcome.result,
+    }
+    if outcome.result == "ok":
+        receipt["health"] = outcome.health
+    return receipt
 
 
 # Fixture mode -------------------------------------------------------------
