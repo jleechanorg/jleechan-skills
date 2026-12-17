@@ -381,6 +381,123 @@ class ReaderTests(Fixture):
         self.assertFalse(newest["has_earlier"])
         self.assertIsNone(newest["prev_before"])
 
+    def test_before_pagination_adjacent_follower_matches_full_history_and_controls(self):
+        _, older_guid = self.chat.msg("earlier context", sender=PEER)
+        self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
+        _, header = self.header_row(T1)
+        follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
+        self.chat.attach(follower, "photo.png", size=42)
+        _, newer_guid = self.chat.msg("newer reply", sender=PEER)
+        self.serve()
+
+        full_items = self.thread()["items"]
+        full_guids = [i["guid"] for i in full_items]
+        full_attachments = {i["guid"]: [a["name"] for a in i["attachments"]] for i in full_items}
+        self.assertEqual(full_guids, [older_guid, header, newer_guid])
+        self.assertNotIn(follower_guid, full_guids)
+        self.assertEqual(full_attachments[header], ["photo.png"])
+
+        # Tight limit=1 traversal using real before= cursors from preceding newest page.
+        page0 = self.thread(limit=1)
+        self.assertEqual([i["guid"] for i in page0["items"]], [newer_guid])
+        self.assertTrue(page0["has_earlier"])
+        self.assertIsNotNone(page0["prev_before"])
+
+        page1 = self.thread(before=page0["prev_before"], limit=1)
+        self.assertEqual([i["guid"] for i in page1["items"]], [header])
+        self.assertNotIn(follower_guid, [i["guid"] for i in page1["items"]])
+        self.assertEqual(len(page1["items"][0]["attachments"]), 1)
+        self.assertEqual(page1["items"][0]["attachments"][0]["name"], "photo.png")
+        self.assertTrue(page1["has_earlier"])
+        self.assertIsNotNone(page1["prev_before"])
+
+        page2 = self.thread(before=page1["prev_before"], limit=1)
+        self.assertEqual([i["guid"] for i in page2["items"]], [older_guid])
+        self.assertFalse(page2["has_earlier"])
+        self.assertIsNone(page2["prev_before"])
+
+        paged_items = page2["items"] + page1["items"] + page0["items"]
+        paged_guids = [i["guid"] for i in paged_items]
+        self.assertEqual(paged_guids, full_guids)
+        self.assertEqual(len(paged_guids), len(set(paged_guids)))
+        self.assertEqual(paged_guids.count(header), 1)
+        self.assertEqual(
+            {i["guid"]: [a["name"] for a in i["attachments"]] for i in paged_items},
+            full_attachments,
+        )
+
+        # Consecutive-page control at limit=2 (splits follower from header at boundary).
+        c0 = self.thread(limit=2)
+        self.assertEqual([i["guid"] for i in c0["items"]], [header, newer_guid])
+        self.assertTrue(c0["has_earlier"])
+        c1 = self.thread(before=c0["prev_before"], limit=2)
+        self.assertEqual([i["guid"] for i in c1["items"]], [older_guid])
+        self.assertFalse(c1["has_earlier"])
+        c_items = c1["items"] + c0["items"]
+        self.assertEqual([i["guid"] for i in c_items], full_guids)
+        self.assertEqual(
+            {i["guid"]: [a["name"] for a in i["attachments"]] for i in c_items},
+            full_attachments,
+        )
+
+    def test_after_cursor_refreshes_delivered_header_when_follower_arrives_later(self):
+        _, older_guid = self.chat.msg("earlier context", sender=PEER)
+        self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
+        _, header = self.header_row(T1)
+        self.serve()
+
+        initial = self.thread()
+        self.assertEqual([i["guid"] for i in initial["items"]], [older_guid, header])
+        self.assertEqual(initial["items"][1]["attachments"], [])
+
+        # Follower row arrives after the header was already delivered.
+        follower, follower_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 500)
+        self.chat.attach(follower, "photo.png", size=42)
+        after_page = self.thread(after=initial["next_after"])
+        self.assertEqual([i["guid"] for i in after_page["items"]], [header])
+        self.assertNotIn(follower_guid, [i["guid"] for i in after_page["items"]])
+        self.assertEqual([a["name"] for a in after_page["items"][0]["attachments"]], ["photo.png"])
+        self.assertFalse(after_page["has_more"])
+
+        idle = self.thread(after=after_page["next_after"])
+        self.assertEqual(idle["items"], [])
+        self.assertFalse(idle["has_more"])
+
+    def test_non_adjacent_incoming_row_blocks_attachment_fold_across_before_pages(self):
+        self.turn(T1, "with file", upload=["photo.png", "image", "sha"])
+        _, header = self.header_row(T1)
+        _, incoming_guid = self.chat.msg("intervening message", sender=PEER, ms=self.chat.clock + 100)
+        photo, photo_guid = self.chat.msg(None, me=True, body=True, ms=self.chat.clock + 200)
+        self.chat.attach(photo, "photo.png", size=42)
+        self.serve()
+
+        full_items = self.thread()["items"]
+        full_guids = [i["guid"] for i in full_items]
+        full_attachments = {i["guid"]: [a["name"] for a in i["attachments"]] for i in full_items}
+        self.assertEqual(full_guids, [header, incoming_guid, photo_guid])
+        self.assertEqual(full_attachments[header], [])
+        self.assertEqual(full_attachments[incoming_guid], [])
+        self.assertEqual(full_attachments[photo_guid], ["photo.png"])
+
+        # Traverse real before= pages at limit=1; no fold may be invented.
+        seen_pages = []
+        page = self.thread(limit=1)
+        seen_pages.append(page["items"])
+        while page["has_earlier"]:
+            page = self.thread(before=page["prev_before"], limit=1)
+            seen_pages.append(page["items"])
+
+        paged_items = [item for group in reversed(seen_pages) for item in group]
+        paged_guids = [i["guid"] for i in paged_items]
+        self.assertEqual(len(seen_pages), 3)
+        self.assertEqual(paged_guids, full_guids)
+        self.assertEqual(len(paged_guids), len(set(paged_guids)))
+        self.assertEqual(paged_guids.count(header), 1)
+        self.assertEqual(
+            {i["guid"]: [a["name"] for a in i["attachments"]] for i in paged_items},
+            full_attachments,
+        )
+
     def test_no_handle_or_path_leaks_and_attachment_ids_are_opaque(self):
         rowid, guid = self.chat.msg("see file", sender=PEER)
         self.chat.attach(rowid, f"{PEER}-scan.png", filename=f"/private/{PEER}/scan.png")
