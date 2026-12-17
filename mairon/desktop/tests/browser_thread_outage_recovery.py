@@ -1,7 +1,9 @@
-"""Desktop Messages thread-only outage: stale snapshot, resume cursor, no sends.
+"""Desktop Messages thread-only loss and HTTP-200 stale-page fixtures.
 
 Run against a local desktop build / Vite preview; every API call is intercepted.
-This does not test the separate Saved Mairon history or a live relay.
+Default case is the transport-outage regression. --stale-envelope reproduces the
+known RED on an unchanged main: the relay reports a partial stale read under HTTP
+200, but the client labels it fresh. Neither scenario tests a live relay.
 """
 
 import argparse
@@ -20,12 +22,13 @@ def row(guid, ts, text):
             "origin": "external", "turn": None}
 
 
-def thread_page(items, cursor):
+def thread_page(items, cursor, *, stale=False, server_time=1765739000000):
     return {"items": items, "next_after": cursor, "prev_before": None, "has_earlier": False,
-            "has_more": False, "epoch": "fixture-thread-outage", "server_time": 1765739000000}
+            "has_more": False, "epoch": "fixture-thread-outage", "server_time": server_time,
+            "stale": stale, "reset": False}
 
 
-async def exercise(base):
+async def exercise(base, stale_envelope=False):
     location = urlsplit(base)
     if location.scheme != "http" or location.hostname not in ("127.0.0.1", "localhost"):
         raise ValueError("This test accepts only a loopback desktop URL")
@@ -36,6 +39,7 @@ async def exercise(base):
     cut = asyncio.Event()
     resume = asyncio.Event()
     ending = asyncio.Event()
+    processing_finished = asyncio.Event()
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(channel="chrome", args=["--disable-gpu"])
         page = await browser.new_page(service_workers="block")
@@ -67,9 +71,14 @@ async def exercise(base):
                     await route.fulfill(json=thread_page([row("old", 1765739000000, "Cached before outage")], FIRST))
                 elif len(calls) == 2:
                     await cut.wait()
-                    statuses.append(503)
-                    await route.fulfill(status=503, json={"error": "synthetic thread outage"})
+                    if stale_envelope:
+                        statuses.append(200)
+                        await route.fulfill(json=thread_page([], FIRST, stale=True, server_time=1765739010000))
+                    else:
+                        statuses.append(503)
+                        await route.fulfill(status=503, json={"error": "synthetic thread outage"})
                 elif len(calls) == 3:
+                    processing_finished.set()
                     await resume.wait()
                     statuses.append(200)
                     await route.fulfill(json=thread_page([row("recovered", 1765739001000, "New after outage")], NEXT))
@@ -92,7 +101,17 @@ async def exercise(base):
             await draft.fill("Unsent draft during outage")
             cut.set()
             stale = page.get_by_text("Showing the saved conversation as of", exact=False)
-            await stale.wait_for()
+            if stale_envelope:
+                await asyncio.wait_for(processing_finished.wait(), timeout=8)
+                snapshot = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))")
+                assert snapshot["after"] == FIRST, snapshot
+                assert await cached.count() == 1
+                assert await stale.is_visible() and snapshot["syncedAt"] == 1765739000000, (
+                    f"HTTP 200 stale:true was presented as fresh; stale banner visible={await stale.is_visible()}, "
+                    f"last verified timestamp={snapshot['syncedAt']} (expected 1765739000000)"
+                )
+            else:
+                await stale.wait_for()
             assert await cached.count() == 1
             assert await draft.input_value() == "Unsent draft during outage"
             assert not writes, writes
@@ -102,9 +121,9 @@ async def exercise(base):
             assert await cached.count() == 1
             assert await draft.input_value() == "Unsent draft during outage"
             assert [call.get("after") for call in calls[:3]] == [None, FIRST, FIRST], calls
-            assert statuses == [200, 503, 200], statuses
+            assert statuses == ([200, 200, 200] if stale_envelope else [200, 503, 200]), statuses
             assert not writes and not errors, (writes, errors)
-            print(f"PASS desktop Messages thread 200->503->200; cursor reused {FIRST}; cached row once; draft kept; zero writes")
+            print(f"PASS desktop Messages thread statuses={statuses}; cursor reused {FIRST}; cached row once; draft kept; zero writes")
         finally:
             cut.set()
             resume.set()
@@ -115,4 +134,6 @@ async def exercise(base):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("--base", default="http://127.0.0.1:18799/")
-    asyncio.run(exercise(cli.parse_args().base))
+    cli.add_argument("--stale-envelope", action="store_true")
+    args = cli.parse_args()
+    asyncio.run(exercise(args.base, args.stale_envelope))
