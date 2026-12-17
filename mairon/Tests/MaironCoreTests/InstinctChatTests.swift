@@ -544,6 +544,23 @@ final class ReceivedAttachmentNameTests: XCTestCase {
         XCTAssertEqual(ChatMedia(id: "4", kind: "file", name: "report.txt", mime: "application/octet-stream").previewFilename, "report.txt")
     }
 
+    func testPreviewUsesGeneratedASCIILeafWhileTilePreservesUnicode() {
+        let native = ChatMedia(id: "1", kind: "file", name: "résumé.md", mime: "text/markdown")
+        XCTAssertEqual(native.displayFilename, "résumé.md")
+        XCTAssertEqual(native.previewFilename, "Attachment.md")
+        let archive = ChatMedia(id: "2", kind: "file", name: "Quarterly.2026.zip", mime: "application/zip")
+        XCTAssertEqual(archive.displayFilename, "Quarterly.2026.zip")
+        XCTAssertEqual(archive.previewFilename, "Attachment.zip")
+        let text = ChatMedia(id: "3", kind: "file", name: "Team notes.txt", mime: "text/plain")
+        XCTAssertEqual(text.previewFilename, "Team notes.txt")
+        let root = URL(fileURLWithPath: "/tmp/preview-fixture", isDirectory: true)
+        for media in [native, archive, text] {
+            let file = root.appending(component: media.previewFilename)
+            XCTAssertEqual(file.deletingLastPathComponent(), root)
+            XCTAssertEqual(file.lastPathComponent, media.previewFilename)
+        }
+    }
+
     func testStoredTurnWithoutOptionalMetadataStillDecodes() throws {
         let old = Data(#"{"id":"old-media","kind":"file"}"#.utf8)
         let media = try JSONDecoder().decode(ChatMedia.self, from: old)

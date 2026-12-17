@@ -105,7 +105,8 @@ public struct ChatMedia: Codable, Identifiable, Sendable, Equatable, Hashable {
     }
 
     public var displayFilename: String {
-        let leaf = (name ?? "").split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? ""
+        let separators = CharacterSet(charactersIn: "/\\")
+        let leaf = (name ?? "").components(separatedBy: separators).last ?? ""
         let clean = leaf.unicodeScalars.filter {
             $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
         }
@@ -130,7 +131,11 @@ public struct ChatMedia: Codable, Identifiable, Sendable, Equatable, Hashable {
         let permitted = harmlessTypes[ext]?.contains(mediaType) == true || (generic && harmlessTypes[ext] != nil)
         let stem = (visible as NSString).deletingPathExtension.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         let bounded = String(stem.prefix(96))
-        let safeStem = bounded.isEmpty || bounded.utf8.count > 200 ? "Attachment" : bounded
+        // The sender-facing name can be Unicode; a native staging path cannot.
+        // Validate the FINAL stem as a reduced ASCII component, or generate one.
+        let ascii = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-")
+        let safeStem = !bounded.isEmpty && bounded.unicodeScalars.allSatisfy(ascii.contains)
+            ? bounded : "Attachment"
         return "\(safeStem).\(permitted ? ext : "bin")"
     }
 }
