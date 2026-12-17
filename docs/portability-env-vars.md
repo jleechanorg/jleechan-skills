@@ -152,6 +152,13 @@ boundary before execution.
 | `IMSG_CHAT_DB` | Path to the macOS Messages store read by `imsg-bridge.sh` | — | `$HOME/Library/Messages/chat.db` |
 | `INSTINCT_SEND_CONFIRM_SECS` | How long `imsg-bridge.sh send` polls for `is_delivered=1` before reporting exit 9 | — | `60` |
 
+## Mairon native lane
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MAIRON_NATIVE_LOCK` | Lock file that `scripts/mairon_native_lane.py` holds so only one native Mairon build, simulator test or device install runs at a time on the Mac | `$HOME/.cache/mairon-native/lane.lock` |
+| `MAIRON_NATIVE_LOG` | Log file where `scripts/mairon_native_lane.py` records each job's start, end, exit code and simulator shutdown | `$HOME/.cache/mairon-native/lane.log` |
+
 ## Values that are deleted, not parameterized
 
 Personal names, Firebase UIDs, campaign/document IDs, GCP project numbers, private
