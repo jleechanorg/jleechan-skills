@@ -75,6 +75,8 @@ async def run():
 
         page.on("pageerror", lambda error: page_errors.append(str(error)))
 
+        batch_names = [f"batch-{index:02}.png" for index in range(1, 21)]
+
         async def route(request):
             path = request.request.url.split("?", 1)[0]
             if path.endswith("/v1/cmux") and request.request.method == "GET":
@@ -148,6 +150,8 @@ async def run():
                         "second.png": (IMAGE, "image"),
                         "notes.txt": (b"synthetic file", "file"),
                     }.get(attachment["name"])
+                    if attachment["name"] in batch_names:
+                        expected = (IMAGE, "image")
                     if not expected or decoded != expected[0] or attachment["kind"] != expected[1]:
                         violations.append("outbound attachment bytes or kind mismatched")
                     if attachment["name"] == "notes.txt":
@@ -480,12 +484,13 @@ async def run():
         ]
         assert [item["kind"] for item in mixed["attachments"]] == ["image", "video"]
 
-        # Dragging outside the picker follows the same negotiated batch limits.
-        transfer = await page.evaluate_handle("""() => {
+        # Dragging and picking enforce one cap; the accepted batch makes one send.
+        transfer = await page.evaluate_handle("""({ names, png }) => {
             const files = new DataTransfer();
-            for (let i = 0; i < 20; i++) files.items.add(new File(["test"], `file-${i}.txt`, {type:"text/plain"}));
+            const bytes = Uint8Array.from(atob(png), letter => letter.charCodeAt(0));
+            for (const name of names) files.items.add(new File([bytes], name, {type:"image/png"}));
             return files;
-        }""")
+        }""", {"names": batch_names, "png": base64.b64encode(IMAGE).decode()})
         composer = page.locator(".chat-composer")
         await composer.dispatch_event("dragenter", {"dataTransfer": transfer})
         await page.get_by_test_id("chat-drop-hint").wait_for()
@@ -494,11 +499,19 @@ async def run():
         await page.locator("input[type=file]").set_input_files(photo_file)
         await page.get_by_text("A message can contain at most 20 attachments.", exact=True).wait_for()
         assert await page.locator(".chat-upload").count() == 20
-        await page.get_by_role("button", name="Clear unsent draft").click()
-        outbound = page.get_by_role("button", name="Preview portrait.png", exact=True)
+        await box.fill("Twenty-photo batch")
+        await page.get_by_role("button", name="Send message", exact=True).click()
+        await page.get_by_text("Reply to mac: Twenty-photo batch", exact=True).wait_for()
+        batches = [request for request in send_requests if request.get("text") == "Twenty-photo batch"]
+        assert len(batches) == 1
+        assert batches[0]["lane"] == "mac" and "attachment" not in batches[0]
+        assert [item["name"] for item in batches[0]["attachments"]] == batch_names
+        assert all(item["kind"] == "image" for item in batches[0]["attachments"])
+        outbound = page.get_by_role("button", name="Preview batch-20.png", exact=True)
+        await outbound.scroll_into_view_if_needed()
         await outbound.click()
         dialog = page.get_by_role("dialog", name="Image preview")
-        await dialog.get_by_role("img", name="portrait.png").wait_for()
+        await dialog.get_by_role("img", name="batch-20.png").wait_for()
         await page.keyboard.press("Escape")
         assert not await dialog.is_visible()
 
@@ -515,7 +528,7 @@ async def run():
         await page.locator(".chat-composer__send").click()
         await asyncio.wait_for(file_upload_sent.wait(), timeout=3)
         await page.get_by_text("Reply to instinct: notes.txt", exact=True).wait_for()
-        assert len(sent) == 4
+        assert len(sent) == 5
         assert {item["lane"] for item in sent.values()} == {"instinct", "mac"}
         file_note = next(item for item in sent.values() if item.get("attachment", {}).get("name") == "notes.txt")
         assert file_note["text"] == ""
@@ -550,7 +563,7 @@ async def run():
         )
         assert not violations, violations
         assert not page_errors, page_errors
-        assert len(sent) == 5
+        assert len(sent) == 6
         await browser.close()
 
 
