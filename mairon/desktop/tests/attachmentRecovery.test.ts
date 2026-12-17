@@ -47,7 +47,7 @@ test("relinking requires complete, accepted replacement bytes", () => {
   assert.equal(check([file()]), "");
   assert.match(check([]), /exactly one/);
   assert.match(check([file(), file()]), /exactly one/);
-  assert.match(check([file(0)]), /32 MB/);
+  assert.equal(check([file(0)]), "replacement.txt is empty. Choose the original file again. Nothing was attached.");
   assert.match(check([file(33 * 1024 * 1024)]), /32 MB/);
   assert.match(check([file()], { ...mac, attachments: false }), /no longer accepts/);
   assert.match(relinkProblem(turn(), undefined, [file()], 10, 32 * 1024 * 1024, kind), /no longer accepts/);

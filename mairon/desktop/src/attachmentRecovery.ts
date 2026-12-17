@@ -77,11 +77,12 @@ export function relinkProblem(
   const allowed = destination.attachment_kinds ?? ["image", "video", "file"];
   if (files.some((file) => !allowed.includes(kindOf(file))))
     return "This destination does not accept every selected attachment type.";
-  if (
-    files.some((file) => file.size <= 0) ||
-    files.reduce((total, file) => total + file.size, 0) > totalLimit
-  )
-    return "Attachments must total 32 MB or less.";
+  const empty = files.filter((file) => file.size <= 0);
+  if (empty.length)
+    return (empty.length === 1 ? empty[0].name + " is empty." : "Some selected files are empty.") +
+      " Choose the original file again. Nothing was attached.";
+  if (files.reduce((total, file) => total + file.size, 0) > totalLimit)
+    return "Attachments must total 32 MB or less. Nothing was attached.";
   return "";
 }
 

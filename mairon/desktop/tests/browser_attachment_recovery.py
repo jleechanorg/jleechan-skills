@@ -246,7 +246,7 @@ async def exercise(base):
                 {"name": "synthetic-empty.txt", "mimeType": "text/plain", "buffer": b""})
             await observe(page, "empty replacement refused, nothing sent", RETRY_TEXT,
                           placeholders=[RETRY_NAME], state="Queued", recovery=True,
-                          notice="Attachments must total 32 MB or less.",
+                          notice="synthetic-empty.txt is empty. Choose the original file again. Nothing was attached.",
                           buttons=["Reattach", "Retry (disabled)", "Restore to composer", "Remove"], writes=0)
 
             # 3. Safe no-send path: Remove drops the other stranded message.
