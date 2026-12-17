@@ -1,5 +1,8 @@
 import base64
 import json
+import os
+import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,7 @@ from scripts.mairon_orchestrator import (
 )
 
 TOKEN = "a" * 48
+ORCHESTRATOR = Path(__file__).resolve().parents[1] / "scripts" / "mairon_orchestrator.py"
 ID1 = "11111111-1111-4111-8111-111111111111"
 ID2 = "22222222-2222-4222-8222-222222222222"
 THREAD1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -938,6 +942,196 @@ class AgentLoopTests(unittest.TestCase):
             result["delivery"], {"ios_push": "unconfigured", "instinct_imessage": "unconfigured"}
         )
         self.assertEqual(len(result["pending"]), 1)
+
+
+FIXTURE_ENGINE = """#!{python}
+import json, sys
+args = sys.argv[1:]
+with open({log!r}, "a", encoding="utf-8") as stream:
+    stream.write(json.dumps(args) + "\\n")
+if args[:2] in (["login", "status"], ["exec", "--help"]):
+    sys.exit(0)
+if args[:1] == ["exec"]:
+    text = sys.stdin.read()
+    with open(args[args.index("-o") + 1], "w", encoding="utf-8") as stream:
+        stream.write("fixture reply: " + text)
+    print(json.dumps({{"type": "thread.started", "thread_id": {thread!r}}}))
+    sys.exit(0)
+sys.exit(3)
+"""
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class DaemonLifecycleTests(unittest.TestCase):
+    """Real orchestrator processes on loopback with a fixture engine and bearer."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.token = secrets.token_hex(24)
+        self.state = self.root / "bearer"
+        self.state.write_text(self.token)
+        self.state.chmod(0o600)
+        self.log = self.root / "engine.log"
+        self.log.touch()
+        self.exe = self.root / "engine"
+        self.exe.write_text(
+            FIXTURE_ENGINE.format(python=sys.executable, log=str(self.log), thread=THREAD1)
+        )
+        self.exe.chmod(0o700)
+        self.children = []
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.stop_all)
+
+    def stop_all(self):
+        for child in self.children:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(5)
+            for stream in (child.stdout, child.stderr):
+                if stream:
+                    stream.close()
+
+    def command(self, *extra):
+        return [
+            sys.executable, str(ORCHESTRATOR), "--state", str(self.state),
+            "--lane", "mac", "--repo", str(self.repo), "--codex", str(self.exe), *extra,
+        ]
+
+    def env(self):
+        return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.root)}
+
+    def start(self, port):
+        child = subprocess.Popen(
+            self.command("--port", str(port)), env=self.env(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.children.append(child)
+        return child
+
+    def wait_exit(self, child, timeout=10):
+        try:
+            return child.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self.fail("daemon kept running when it should have refused to start")
+
+    def post(self, port, body):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat", data=json.dumps(body).encode(),
+            headers={"Authorization": "Bearer " + self.token}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def wait_healthy(self, port, child):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if child.poll() is not None:
+                self.fail("daemon exited: " + child.stderr.read())
+            try:
+                if self.post(port, {"op": "health", "lane": "mac"})[0] == 200:
+                    return
+            except (urllib.error.URLError, ConnectionError, OSError):
+                pass
+            time.sleep(0.05)
+        self.fail("daemon did not become healthy")
+
+    def wait_turn(self, port, identifier, state):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            code, value = self.post(port, {"op": "status", "lane": "mac", "id": identifier})
+            if code == 200 and value["state"] == state:
+                return value
+            time.sleep(0.05)
+        self.fail(f"turn {identifier} did not reach {state}")
+
+    def engine_calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def refuses_connections(self, port):
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            return probe.connect_ex(("127.0.0.1", port)) != 0
+
+    def test_second_daemon_cannot_open_same_ledger(self):
+        first_port, second_port = free_port(), free_port()
+        first = self.start(first_port)
+        self.wait_healthy(first_port, first)
+        send = {"op": "send", "lane": "mac", "id": ID1, "text": "hello"}
+        self.assertEqual(self.post(first_port, send)[0], 200)
+        self.assertEqual(self.wait_turn(first_port, ID1, "replied")["reply"], "fixture reply: hello")
+        ledger = self.root / ".bearer.orchestrator" / "turns.json"
+        before, calls = ledger.read_bytes(), self.engine_calls()
+
+        second = self.start(second_port)
+        self.assertNotEqual(self.wait_exit(second), 0)
+        self.assertIn("owned by another process", second.stderr.read())
+        self.assertTrue(self.refuses_connections(second_port))
+
+        maintenance = subprocess.run(
+            self.command("--clear-unavailable"), env=self.env(), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(maintenance.returncode, 1)
+        self.assertIn("owned by another process", maintenance.stderr)
+        self.assertEqual(ledger.read_bytes(), before)
+        self.assertEqual(self.engine_calls(), calls)
+        self.assertEqual(self.post(first_port, {"op": "health", "lane": "mac"})[0], 200)
+
+        first.terminate()
+        self.assertIsNotNone(first.wait(10))
+        third = self.start(second_port)
+        self.wait_healthy(second_port, third)
+        self.assertEqual(self.post(second_port, send)[1]["state"], "replied")
+        self.assertEqual(self.wait_turn(second_port, ID1, "replied")["reply"], "fixture reply: hello")
+        self.assertEqual(len([c for c in self.engine_calls() if c[:1] == ["exec"]]), 1)
+
+    def test_busy_socket_cannot_start_workers_or_replay(self):
+        seed = Orchestrator(
+            self.state, "mac", self.repo, self.exe,
+            run=lambda *_a, **_k: self.fail("seed must not run the engine"), dispatch=False,
+        )
+        pending = {"lane": "mac", "reply": None, "state": "pending"}
+        seed.ledger.data["turns"] = {
+            ID1: {**pending, "id": ID1, "text": "queued", "attempted": False},
+            ID2: {**pending, "id": ID2, "text": "maybe sent", "attempted": True},
+        }
+        seed.ledger.data["unavailable"]["mac"] = "usage limit reported"
+        seed.ledger.data["unavailable_until"]["mac"] = int(time.time()) - 60
+        seed.ledger._save()
+        before = seed.ledger.path.read_bytes()
+
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            daemon = self.start(busy.getsockname()[1])
+            self.assertNotEqual(self.wait_exit(daemon), 0)
+        self.assertEqual(seed.ledger.path.read_bytes(), before)
+        self.assertEqual(self.engine_calls(), [])
+
+        # The failed start left the ledger unowned; a daemon that can bind replays it.
+        port = free_port()
+        owner = self.start(port)
+        self.wait_healthy(port, owner)
+        self.assertEqual(self.wait_turn(port, ID1, "replied")["reply"], "fixture reply: queued")
+        self.assertEqual(self.post(port, {"op": "status", "lane": "mac", "id": ID2})[1]["state"], "uncertain")
+        self.assertEqual(len([c for c in self.engine_calls() if c[:1] == ["exec"]]), 1)
 
 
 if __name__ == "__main__":
