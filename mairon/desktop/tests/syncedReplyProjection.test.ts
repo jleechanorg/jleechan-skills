@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseThreadPage } from "../src/chatState.ts";
-import { projectSyncedReplies } from "../src/syncedReplyProjection.ts";
+import { projectSyncedReplies } from "../src/syncedReplyReadback.ts";
 
 const parent = "00000000-0000-4000-8000-000000000001";
 const child = "00000000-0000-4000-8000-000000000002";
 const other = "00000000-0000-4000-8000-000000000003";
 const scope = { lane: "instinct", account: "fixture-account", conversation: "fixture-thread",
-  epoch: "epoch-a", revision: "revision-a", pairingGeneration: "pair-a", provenanceBinding: "a".repeat(64) } as const;
+  epoch: "epoch-a", revision: "f".repeat(64), pairingGeneration: "pair-a", provenanceBinding: "a".repeat(64) } as const;
 const receipt = { scope, request: "newest-2", mode: "newest" as const, transcriptContract: "scope-receipts-v1" };
 const edge = { child_id: child, parent_id: parent, parent_kind: "reply_id" };
 const row = (guid: string, id: string, answers: string | null, ts: number) => ({
@@ -43,10 +43,14 @@ function input(raw = page()) {
   return { scope, threadedReplies: true, newestRequest: receipt.request, receipt, rawPage: raw,
     rows: parseThreadPage(raw).items, bindings, withdrawnGUIDs: [] as string[] };
 }
-function expectFlat(candidate: ReturnType<typeof input>) {
+function expectNoNesting(candidate: ReturnType<typeof input>) {
   const result = projectSyncedReplies(candidate);
   assert.equal(result.childrenByParent.size, 0);
   assert.deepEqual(result.topLevel.map(r => r.guid), candidate.rows.map(r => r.guid));
+}
+function expectFlat(candidate: ReturnType<typeof input>) {
+  expectNoNesting(candidate);
+  assert.equal(projectSyncedReplies(candidate).replyTargets.size, 0);
 }
 test("fresh decoded page offers the exact rendered Reply target and projects one nested child", () => {
   const draft = input();
@@ -61,27 +65,27 @@ test("fresh decoded page offers the exact rendered Reply target and projects one
 test("placeholder or unverified stable identity cannot supply a target", () => {
   const draft = input();
   draft.bindings = bindings.filter(b => b.guid !== "row-parent");
-  expectFlat(draft);
+  expectNoNesting(draft);
   assert.equal(projectSyncedReplies(draft).replyTargets.has("row-parent"), false);
   const placeholder = input(page([{ ...parentRow, origin: "placeholder" }, otherRow, childRow].map(r =>
     r.origin === "placeholder" ? { ...r, guid: "placeholder:parent", origin: "mairon" } : r)));
-  expectFlat(placeholder);
+  expectNoNesting(placeholder);
 });
 test("a missing or duplicate rendered parent or child stays flat", () => {
-  expectFlat(input(page([otherRow, childRow])));
-  expectFlat(input(page([parentRow, otherRow])));
+  expectNoNesting(input(page([otherRow, childRow])));
+  expectNoNesting(input(page([parentRow, otherRow])));
   const draft = input();
   draft.rows = [...draft.rows, draft.rows[0]];
-  expectFlat(draft);
-  expectFlat({ ...input(), bindings: [...bindings, ...bindings.slice(0, 1)] });
-  expectFlat({ ...input(), bindings: [...bindings, ...bindings.slice(1, 2)] });
+  expectNoNesting(draft);
+  expectNoNesting({ ...input(), bindings: [...bindings, ...bindings.slice(0, 1)] });
+  expectNoNesting({ ...input(), bindings: [...bindings, ...bindings.slice(1, 2)] });
 });
 test("fresh request, scope, pairing generation, revision and epoch are all required", () => {
   for (const key of ["account", "conversation", "epoch", "revision", "pairingGeneration"] as const) {
     const draft = input();
     const changed = { ...scope, [key]: "changed" };
     expectFlat({ ...draft, scope: changed } as typeof draft);
-    expectFlat({ ...draft, bindings: draft.bindings.map((b, i) => i ? b : { ...b, scope: changed }) } as typeof draft);
+    expectNoNesting({ ...draft, bindings: draft.bindings.map((b, i) => i ? b : { ...b, scope: changed }) } as typeof draft);
   }
   const draft = input();
   expectFlat({ ...draft, newestRequest: "newest-3" } as typeof draft);
@@ -96,8 +100,8 @@ test("stale, reset, older pages and withdrawal leave no cached grouping", () => 
   }
   const draft = input();
   expectFlat({ ...draft, receipt: { ...receipt, mode: "before" } } as typeof draft);
-  expectFlat({ ...draft, withdrawnGUIDs: ["row-parent"] });
-  expectFlat(input(page([parentRow, otherRow, { ...childRow, retracted: true }])));
+  expectNoNesting({ ...draft, withdrawnGUIDs: ["row-parent"] });
+  expectNoNesting(input(page([parentRow, otherRow, { ...childRow, retracted: true }])));
 });
 test("unknown, duplicate, self and cyclic edges remain flat", () => {
   for (const edges of [[{ ...edge, parent_id: other, parent_kind: "native_quote" }],
@@ -105,7 +109,7 @@ test("unknown, duplicate, self and cyclic edges remain flat", () => {
     [{ ...edge, parent_id: child, parent_kind: "message_id" }],
     [{ ...edge, parent_id: other, parent_kind: "message_id" },
       { child_id: other, parent_id: child, parent_kind: "message_id" }]]) {
-    expectFlat(input(page(undefined, edges)));
+    expectNoNesting(input(page(undefined, edges)));
   }
 });
 test("after restart or reconnect only independently reacquired fresh evidence can nest", () => {
@@ -133,7 +137,7 @@ test("one fixture send stays flat, and only the authenticated readback nests its
   assert.deepEqual(fixtureSends, [{ text: "fixture reply", reply_to: {
     lane: "instinct", kind: "reply_id", id: parent + ":reply",
   } }]);
-  expectFlat(input(page(undefined, []))); // a physical quote alone is not an app receipt
+  expectNoNesting(input(page(undefined, []))); // a physical quote alone is not an app receipt
   const result = projectSyncedReplies(input());
   assert.deepEqual(result.childrenByParent.get("row-parent")?.map(r => r.guid), ["row-child"]);
   assert.equal(result.topLevel.some(r => r.guid === "row-child"), false);
@@ -160,19 +164,19 @@ test("each side requires one matching direction, GUID, logical ID and sealed rec
     const raw = page();
     Object.assign(raw.transcript_proof.same_row_receipts[index], mutation);
     const draft = input(raw);
-    expectFlat(draft);
+    expectNoNesting(draft);
     assert.equal(projectSyncedReplies(draft).replyTargets.has(index === 0 ? "row-parent" : "row-child"), false);
   }
   for (const index of [0, 1]) {
     const raw = page();
     raw.transcript_proof.same_row_receipts.splice(index, 1);
-    expectFlat(input(raw));
+    expectNoNesting(input(raw));
   }
   const raw = page();
   raw.transcript_proof.same_row_receipts.push({ ...raw.transcript_proof.same_row_receipts[0],
     canonical_guid: "forged-alias", receipt: "e".repeat(64) });
   const ambiguous = input(raw);
-  expectFlat(ambiguous);
+  expectNoNesting(ambiguous);
   assert.equal(projectSyncedReplies(ambiguous).replyTargets.has("row-parent"), false);
 });
 test("the authenticated provenance scope cannot be replaced by fields from a page", () => {
@@ -210,4 +214,23 @@ test("invalid final edge snapshot cannot return Reply targets from otherwise val
     assert.equal(result.childrenByParent.size, 0);
     assert.equal(result.replyTargets.size, 0);
   }
+});
+
+test("placeholder bindings are ignored before target collision counting", () => {
+  for (const alias of [`turn:${child}`, "placeholder:child"]) {
+    const raw = page();
+    raw.transcript_proof.same_row_receipts.push({ ...raw.transcript_proof.same_row_receipts[1],
+      canonical_guid: alias, receipt: "e".repeat(64) });
+    const candidate = input(raw);
+    candidate.bindings = [...bindings, proof(alias, child, "message_id")];
+    const result = projectSyncedReplies(candidate);
+    assert.deepEqual(result.childrenByParent.get("row-parent")?.map(row => row.guid), ["row-child"]);
+    assert.equal(result.replyTargets.has(alias), false);
+  }
+});
+
+test("proof uses canonical lowercase ledger UUIDs without case folding", () => {
+  const raw = page();
+  raw.transcript_proof.same_row_receipts[1].logical_id = "00000000-0000-4000-8000-0000000000AB";
+  expectFlat(input(raw));
 });

@@ -7,7 +7,7 @@ const parent = "00000000-0000-4000-8000-000000000011";
 const child = "00000000-0000-4000-8000-000000000012";
 const request = "newest-2";
 const scope = { lane: "instinct", account: "fixture-account", conversation: "fixture-thread",
-  epoch: "epoch-a", revision: "revision-a", pairingGeneration: "pair-a", provenanceBinding: "a".repeat(64) } as const;
+  epoch: "epoch-a", revision: "f".repeat(64), pairingGeneration: "pair-a", provenanceBinding: "a".repeat(64) } as const;
 const receipt = { scope, request, mode: "newest", transcriptContract: "scope-receipts-v1" } as const;
 const items = [
   { guid: "parent", ts: 1, from_me: false, text: "parent", origin: "mairon", turn: { id: null, answers: parent, state: "replied" } },
@@ -97,4 +97,23 @@ test("a returned envelope cannot be mutated after verification to replace the pa
   const verifiedPage = await readVerifiedReplyPage(receipt, async () => reply);
   reply.body = JSON.stringify(page());
   flat({ ...await input(), verifiedPage });
+});
+
+test("a placeholder alias does not shadow the canonical child on authenticated readback", async () => {
+  for (const alias of [`turn:${child}`, "placeholder:child"]) {
+    const p = page();
+    p.transcript_proof.same_row_receipts = [...claims,
+      { ...claims[1], canonical_guid: alias, receipt: "d".repeat(64) }];
+    const result = projectReadback(await input(p));
+    assert.deepEqual(result.childrenByParent.get("parent")?.map(row => row.guid), ["child"]);
+    assert.equal(result.replyTargets.has("child"), true);
+    assert.equal(result.replyTargets.has(alias), false);
+  }
+});
+
+test("a malformed revision is rejected before a transport fetch", async () => {
+  let calls = 0;
+  const malformed = { ...receipt, scope: { ...scope, revision: "x".repeat(129) } };
+  assert.equal(await readVerifiedReplyPage(malformed, async () => { calls++; return null; }), null);
+  assert.equal(calls, 0);
 });
