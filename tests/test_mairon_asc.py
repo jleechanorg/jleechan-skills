@@ -54,6 +54,22 @@ class ReleaseTest(unittest.TestCase):
             asc.main("upload")
         run.assert_not_called()
 
+    def test_upload_package_uses_verified_app_and_version(self):
+        self.reserve()
+        with patch.object(asc.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = f"Delivery UUID: {DELIVERY}\n".encode()
+            run.return_value.stderr = b""
+            asc.main("upload")
+        run.assert_called_once()
+        args = run.call_args.args[0]
+        self.assertEqual(args[:4], ["xcrun", "altool", "--upload-package", str(self.ipa)])
+        self.assertCountEqual(zip(args[4::2], args[5::2], strict=True), [
+            ("--type", "ios"), ("--apple-id", "123"), ("--bundle-id", "test.fixture"),
+            ("--bundle-version", "43"), ("--bundle-short-version-string", "1.0"),
+            ("--api-key", "fixture"), ("--api-issuer", "fixture"),
+            ("--p8-file-path", "nonexistent"), ("--output-format", "normal")])
+
     def test_uncertain_response_never_retries(self):
         self.reserve()
         with patch.object(asc.subprocess, "run", side_effect=TimeoutError()) as run:

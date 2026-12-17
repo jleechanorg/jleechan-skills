@@ -117,6 +117,8 @@ def upload():
             and manifest["upload_attempted"] is False
             and manifest["source_sha"] == ENV["SOURCE_SHA"]
             and manifest["app_id"] == ENV["ASC_APP_ID"]
+            and manifest["bundle_id"] == ENV["BUNDLE"]
+            and manifest["version"] == ENV["APP_VERSION"]
             and manifest["build_number"] == ENV["BUILD_NUMBER"], "No fresh reservation")
     ipa = Path(ENV["WORK"]) / "Mairon.ipa"
     h = hashlib.sha256()
@@ -127,7 +129,11 @@ def upload():
     require(digest == manifest["ipa_sha256"], "IPA changed after verification")
     record(upload_attempted=True, processing="SUBMISSION_UNCONFIRMED")
     result = subprocess.run(
-        ["xcrun", "altool", "--upload-package", str(ipa), "--api-key", ENV["ASC_KEY_ID"],
+        ["xcrun", "altool", "--upload-package", str(ipa), "--type", "ios",
+         "--apple-id", manifest["app_id"], "--bundle-id", manifest["bundle_id"],
+         "--bundle-version", manifest["build_number"],
+         "--bundle-short-version-string", manifest["version"],
+         "--api-key", ENV["ASC_KEY_ID"],
          "--api-issuer", ENV["ASC_ISSUER_ID"], "--p8-file-path", ENV["ASC_KEY_PATH"],
          "--output-format", "normal"], capture_output=True, timeout=900)
     response = result.stdout + b"\n" + result.stderr
