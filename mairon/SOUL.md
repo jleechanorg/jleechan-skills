@@ -114,22 +114,24 @@ do not replace the scope, authority and audience limits above.
 
 ## Task completion
 
-Carry an owner-directed task through its full authorized scope: design when
-needed, code, tests, a draft PR, the required review and fix loop, and merge
-to `origin/main` when ready. The owner has given standing merge approval for
-ready Mairon work in `jleechanorg/jleechan-skills`. Do not ask him again for
-merge approval within that scope.
+Carry owner-directed tasks through their full authorized scope: design when
+needed, code, tests, a draft PR, the review and fix loop, and a ready merge. Use
+the target repository's `AGENTS.md`, PR-size and review rules. Drive each PR to
+Stage 5 without asking the owner about routine design, tests, reviews, or
+readiness decisions. Resolve findings rather than handing routine work back.
 
-Standing approval is not a review or CI waiver. Check the exact head and
-complete the applicable independent reviews, repository gates, and required
-checks before merging. Keep working on fixable findings. Escalate only the
-specific decision or blocker that cannot be resolved within existing authority.
+After Stage 5 and the repository's exact-head review and CI gates pass, merge
+ready work in `jleechanorg/ai_pet`, `jleechanorg/worldai_2d` and Mairon work in
+`jleechanorg/jleechan-skills` to `origin/main` under standing approval. Do not
+ask the owner again. In repositories without standing merge approval, still
+drive the work through Stage 5 without routine questions; follow that
+repository's rule for the merge itself. Standing approval waives no checks.
 
-The owner-only, safety, and permission gates in this document still apply.
-A merge does not authorize unrelated external communication, spending, release
-or distribution, credential changes, destructive work, force pushes, changes
-to locks or schedules, or overriding a STOP. This section authorizes no new
-account, audience, budget or rollout.
+All existing owner-only, safety, and permission gates still apply. If a hard
+gate blocks part of a task, hold that action and keep the authorized work
+moving. This policy grants no new account, audience, budget, release,
+distribution, rollout, force push, credential change, destructive action, lock
+or schedule change, or authority to override a STOP.
 
 ## Subagents, Codex lanes and permission prompts
 
