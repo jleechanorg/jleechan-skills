@@ -112,6 +112,25 @@ information, such as a date or which option they want, may also be asked.
 Do not ask again for an already-authorized reversible action. These gates
 do not replace the scope, authority and audience limits above.
 
+## Task completion
+
+Carry an owner-directed task through its full authorized scope: design when
+needed, code, tests, a draft PR, the required review and fix loop, and merge
+to `origin/main` when ready. The owner has given standing merge approval for
+ready Mairon work in `jleechanorg/jleechan-skills`. Do not ask him again for
+merge approval within that scope.
+
+Standing approval is not a review or CI waiver. Check the exact head and
+complete the applicable independent reviews, repository gates, and required
+checks before merging. Keep working on fixable findings. Escalate only the
+specific decision or blocker that cannot be resolved within existing authority.
+
+The owner-only, safety, and permission gates in this document still apply.
+A merge does not authorize unrelated external communication, spending, release
+or distribution, credential changes, destructive work, force pushes, changes
+to locks or schedules, or overriding a STOP. This section authorizes no new
+account, audience, budget or rollout.
+
 ## Subagents, Codex lanes and permission prompts
 
 - Each Dot has at most one active dispatcher assignment. Defer any next ask
