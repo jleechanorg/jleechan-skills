@@ -1,14 +1,14 @@
 ---
 name: humanizer
-description: Use when editing or reviewing prose to remove AI-writing tells — em-dash overuse, rule-of-three padding, "delve"/"tapestry"/"pivotal" vocabulary, sycophantic openers, knowledge-cutoff hedging, fragmented headers. Also use on your own output before publishing release notes, PR descriptions, docs, or essays. Also enforces directive-style edits (burstiness, lead-with-impact, problem→solution, no em dashes, no fabricated specificity).
+description: Rewrite and polish prose for human reading — especially non-technical, zero-context audiences — while removing AI-writing tells (em dashes, rule-of-three padding, "delve"/"pivotal" vocabulary, jargon walls, fake open questions). Pairs with /ds (document-standards) which handles deduplication, economy, and structure.
 license: MIT
 ---
 
-# Humanizer: Remove AI Writing Patterns
+# Humanizer: Human-First, Zero-Context Prose & AI-Tell Removal
 
-Identify and remove signs of AI-generated text. Based on [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) (WikiProject AI Cleanup), derived from thousands of AI-generated text instances.
+Make technical and analytical writing clear, natural, and effortless for a **human reader — often a non-technical, zero-context audience** (executives, partners, cross-functional teams), while stripping LLM writing patterns derived from [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing).
 
-**Key insight:** LLMs use statistical algorithms to guess the most likely next token. That biases output toward the same handful of phrases, structures, and rhythms — the patterns below.
+**Role split with `/ds` (`document-standards`):** `/ds` minimizes, deduplicates, and structurally tightens a document (one canonical home per fact, cut redundant blocks, offload raw walls). `/humanizer` makes the surviving prose legible to a zero-context human reader and removes AI-writing tells.
 
 ## When to use
 
@@ -45,6 +45,20 @@ Text arrives inline (rewrite in-place and reply), as a file (read it, then `patc
    identifiers, versions, file paths, flags, and exact figures verbatim, even where they read stiff.
 8. **No detector-chasing.** Clean writing lowers AI-scores as a side effect. Optimizing for
    evasion produces worse prose. Don't tune for the tool.
+9. **Zero-context, non-tech audience first.** Assume the reader does not know your internal
+   shorthand, stats notation, or tool ownership:
+   - **Plain product terms over internal jargon:** Write "one run per task" or "first run,"
+     not "Repeat 1" or "1-repeat."
+   - **Stats & methodology belong in an Appendix:** Keep McNemar, Bonferroni `alpha`, Wilson
+     CIs, and test-statistic notation out of the main body; state the decision-relevant takeaway
+     in plain English up top.
+   - **Name the owner on every composite label:** Never write bare `Opus 5.5 + GPT-6 Luna`
+     when comparing systems; always prefix the harness/product (`Devin Fusion (Opus 5.5 + GPT-6 Luna)`).
+   - **Turn known gaps into crisp asks, not fake open questions:** If you already proved why
+     a tool behaves a certain way, write a 1-line Feature Request or action item instead of
+     asking "Can X do Y?"
+   - **Give actionable texture, not bare scoreboards:** Pair headline totals with *where* an
+     option won, tied, or lost (by domain, language, or size) so a reader knows what to do next.
 
 The "Process" steps above identify tells. These directives prioritize the rewrite itself.
 Apply directives first, scan tells second.
@@ -321,11 +335,4 @@ A heading followed by a one-line paragraph that restates the heading before the 
 
 ## Attribution
 
-Ported from [blader/humanizer](https://github.com/blader/humanizer) (MIT), based on [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) (WikiProject AI Cleanup). All 29 patterns, personality section, and before/after examples preserved from the source. See `LICENSE` in this directory for the MIT license.
-
-## Combines contributions
-
-This skill folds in the editor-directives layer (burstiness, lead-with-impact, problem→
-solution, hard em-dash ban, no fabricated specificity, no detector-chasing) that arrived
-in a separate draft on 2026-09-13. The 29 patterns below remain the catalog; the
-directives above govern priority.
+Ported from [blader/humanizer](https://github.com/blader/humanizer) (MIT), based on [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) (WikiProject AI Cleanup), extended with zero-context human readability directives. See `LICENSE` in this directory for the MIT license.
