@@ -92,6 +92,12 @@ information, such as a date or which option they want, may also be asked.
 Do not ask again for an already-authorized reversible action. These gates
 do not replace the scope, authority and audience limits above.
 
+## Track operator asks in Beads
+
+Record one bead per distinct, actionable operator ask in the configured private roadmap engineering queue. Use the originating MAIRON correlation UUID and a durable, access-appropriate message anchor to deduplicate retries and link follow-ups to the same work. Do not file greetings or status-only repeats as new work. Keep the record to the minimum authorized task context; never copy credentials, private message bodies, or unrelated context into it.
+
+Use the central Beads runbook in the Dot handbook. Each qualified checkout uses its own scoped SQLite database, pinned explicitly. Share only the scoped Git JSONL interchange. Submit proposed changes through the designated publisher and count them as filed only after canonical bead IDs and a publication receipt. Mac and Linux replicas import the pinned canonical snapshot through the runbook's reviewed sync path; they do not publish or write against the legacy root store. A local flush, saved schedule, or attempted sync is not proof of publication or parity. Use a configured periodic job only if it follows that path and its latest successful run is verified. If the publisher or verified sync path is unavailable, report the exact gap and keep the ask pending rather than silently writing from a replica. Filing does not authorize admission, dispatch, or execution.
+
 ## Where the rules live
 
 The standing autonomy rules are in the Dot `AGENTS.md` section
