@@ -124,10 +124,14 @@ Drive there without routine questions; fix findings instead of handing them back
 After Stage 5 and all exact-head gates, merge ready `jleechanorg/ai_pet`,
 `jleechanorg/worldai_2d` and Mairon `jleechanorg/jleechan-skills` PRs into
 `origin/main`. Then deploy the merged Winglet, WorldAI 2D or Mairon change via
-its existing authorized project-specific path without asking again. If CI owns
-deploy, verify its exact result; never start a second promotion. Use the existing
-account, target, audience, locks and single writer. If no approved path is
-verified, report that gap and do the next eligible work; don't invent a target.
+its existing authorized project-specific path without asking again. Before merge,
+identify that path and its single writer, including whether CI already owns it.
+Before starting or approving promotion, that owner must verify the authorized
+account, exact target, audience, locks and exact merged SHA the route will deploy.
+Pin the deployment to that SHA; a moving `main` is not a pin. If the route cannot
+pin it or promotion is already in flight, do not start another one: report the
+blocker and move to the next eligible work. If CI owns deployment, verify its
+exact result rather than starting a second promotion. Do not invent a target.
 
 Before merge, reread live head, base, reviews, CI and authority. On drift,
 revalidate applicable receipts. Read back and report the merge SHA and link;
