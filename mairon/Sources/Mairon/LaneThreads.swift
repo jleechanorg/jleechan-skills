@@ -279,9 +279,10 @@ struct LaneThreads: View {
         #if MAIRON_UI_TEST_FIXTURES
         if fixture == "mixed-local-layout" {
             return { request in
-                ThreadPage(items: request.kind == .newest ? [
+                if request.kind == .after { try await Task.sleep(for: .seconds(3)) }
+                return ThreadPage(items: request.kind == .newest ? [
                     ThreadItem(guid: "fx-layout-incoming", ts: 1_010_000, text: "Independent synced row")
-                ] : [], epoch: "layout-fixture")
+                ] : [], nextAfter: "v3:1:0000000000000000", epoch: "layout-fixture")
             }
         }
         if fixture == "relay-recovers" {
