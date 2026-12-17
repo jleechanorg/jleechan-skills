@@ -277,6 +277,13 @@ struct LaneThreads: View {
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
         #if MAIRON_UI_TEST_FIXTURES
+        if fixture == "mixed-local-layout" {
+            return { request in
+                ThreadPage(items: request.kind == .newest ? [
+                    ThreadItem(guid: "fx-layout-incoming", ts: 1_010_000, text: "Independent synced row")
+                ] : [], epoch: "layout-fixture")
+            }
+        }
         if fixture == "relay-recovers" {
             let relay = UIFixtureRecoveringThread()
             return { try await relay.serve($0) }
@@ -642,13 +649,13 @@ struct LaneThreads: View {
     private enum VisibleThreadRow: Identifiable {
         case relay(ThreadItem)
         case anchoredOutgoing(LaneMessage, answerTime: Int)
-        case local(ThreadEntry, outgoing: Bool, answer: Bool)
+        case local(root: ThreadEntry, descendants: [ThreadEntry])
 
         var id: String {
             switch self {
             case .relay(let item): return "relay:" + item.guid
             case .anchoredOutgoing(let message, _): return "local:" + message.id.uuidString
-            case .local(let entry, _, _): return "local:" + entry.message.id.uuidString
+            case .local(let root, _): return "local:" + root.message.id.uuidString
             }
         }
 
@@ -659,9 +666,9 @@ struct LaneThreads: View {
                 // Preserve the existing outgoing-before-linked-answer behavior even if
                 // the two devices' clocks disagree. No new correlation is inferred.
                 return min(message.createdAt.timeIntervalSince1970 * 1_000, Double(answerTime))
-            case .local(let entry, _, _):
-                // Legacy cached replies do not have their own timestamp.
-                return entry.message.createdAt.timeIntervalSince1970 * 1_000
+            case .local(let root, _):
+                // The legacy exchange stays intact; its root supplies its display time.
+                return root.message.createdAt.timeIntervalSince1970 * 1_000
             }
         }
     }
@@ -735,10 +742,17 @@ struct LaneThreads: View {
             return [.relay(item)]
         }
         let unanchored = visibleLocalTurns.filter { !anchoredIDs.contains($0.id) }
-        rows += threadLayout(unanchored).map { entry in
-            let visibility = Self.threadVisibility(entry.message, by: threadStore)
-            return .local(entry, outgoing: visibility.outgoing, answer: visibility.answer)
+        // Interleave at the top level only. Splitting depth-first entries would
+        // let an unrelated row separate a nested reply from its parent.
+        var groups: [(root: ThreadEntry, descendants: [ThreadEntry])] = []
+        for entry in threadLayout(unanchored) {
+            if entry.depth == 0 || groups.isEmpty {
+                groups.append((entry, []))
+            } else {
+                groups[groups.count - 1].descendants.append(entry)
+            }
         }
+        rows += groups.map { .local(root: $0.root, descendants: $0.descendants) }
         return rows.enumerated().sorted { a, b in
             a.element.timestamp == b.element.timestamp ? a.offset < b.offset : a.element.timestamp < b.element.timestamp
         }.map(\.element)
@@ -758,11 +772,14 @@ struct LaneThreads: View {
             .id(item.guid)
         case .anchoredOutgoing(let local, _):
             messageRow(local, showAnswer: false).id(local.id)
-        case .local(let entry, let outgoing, let answer):
-            let message = entry.message
-            threadedRow(entry, showOutgoing: outgoing, showAnswer: answer,
-                        showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
-                .id(message.id)
+        case .local(let root, let descendants):
+            ForEach([root] + descendants, id: \.message.id) { entry in
+                let message = entry.message
+                let visibility = Self.threadVisibility(message, by: threadStore)
+                threadedRow(entry, showOutgoing: visibility.outgoing, showAnswer: visibility.answer,
+                            showReplyQuote: message.outgoingRetracted != true && !threadStore.retractedOutgoing(turn: message.id))
+                    .id(message.id)
+            }
         }
     }
 

@@ -654,6 +654,26 @@ final class ConversationUITests: XCTestCase {
         snap("reply-rendered-as-thread")
     }
 
+    func testMixedChronologyKeepsNativeNestedReplyWithParent() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: [
+            "MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_THREAD": "mixed-local-layout"
+        ])
+        openTab(app, "Chat")
+        let parent = app.staticTexts["Parent question"].firstMatch
+        let kid = app.staticTexts["Child follow-up"].firstMatch
+        let synced = app.staticTexts["Independent synced row"].firstMatch
+        let other = app.staticTexts["Unrelated later message"].firstMatch
+        XCTAssertTrue(synced.waitForExistence(timeout: 8))
+        XCTAssertTrue(parent.exists && kid.exists && other.exists)
+        XCTAssertTrue(app.staticTexts["1 reply in thread"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["lane-thread-child"].firstMatch.exists)
+        let positions = [parent, kid, synced, other].map { $0.frame.midY }
+        print("Mixed order y(parent, child, synced, next root)=\(positions)")
+        XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { $0.0 < $0.1 },
+                      "keep the subtree intact while placing the synced row before the next root")
+        snap("ordering-hotfix-keeps-native-subtree")
+    }
+
     func testReplyActionSendsFlatAndKeepsAssociationOnLane() {
         let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_REPLY_THREAD": "1", "MAIRON_UI_FIXTURE_SEND": "accept"])
         openTab(app, "Chat")
