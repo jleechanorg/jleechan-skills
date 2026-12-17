@@ -1,18 +1,32 @@
 name: Mairon internal TestFlight
+run-name: Mairon ${{ inputs.operation }} ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Full reviewed commit SHA, reachable from the app repository's main branch
+        description: Full tested commit SHA reachable from main
         required: true
+        type: string
+      operation:
+        description: Check signing prerequisites, release once, or inspect an existing build
+        type: choice
+        options: [preflight, release, reconcile]
+        default: preflight
+        required: true
+      signing_verified:
+        description: Release only. Operator verified cloud distribution signing access for this team and key
+        type: boolean
+        default: false
+      existing_build:
+        description: Reconcile only. Exact marketing version and build from the upload receipt (version/build)
         type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  # No shared concurrency group with WorldAI's own releases.
   group: internal-testflight
   cancel-in-progress: false
 
@@ -20,27 +34,50 @@ jobs:
   internal-testflight:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'jleechanorg/jleechan-skills' && github.run_attempt == 1
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     environment: internal-testflight
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      PROJECT: mairon/Mairon.xcodeproj
+      BUNDLE: local.mairon.prototype
+      ASC_APP_ID: '6847416485'
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
         with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-          path: companion-source
-      - name: Prepare the exact reviewed source without signing credentials
-        working-directory: companion-source
+      - name: Pin the release controls and the candidate separately
         env:
-          SOURCE_SHA: ${{ inputs.sha }}
-          PROJECT: mairon/Mairon.xcodeproj
+          OPERATION: ${{ inputs.operation }}
+          EXISTING: ${{ inputs.existing_build }}
+          SIGNING_VERIFIED: ${{ inputs.signing_verified }}
+        shell: bash
         run: |
           set -euo pipefail
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo Supply a full lowercase Git SHA. >&2; exit 1; }
-          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          umask 077
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          work="$(mktemp -d "$RUNNER_TEMP/mairon.XXXXXXXX")"
+          mkdir "$work/receipts"
+          cp mairon/release/{asc,verify_ipa}.py "$work/"
+          {
+            echo "WORK=$work"
+            echo "RECEIPTS=$work/receipts"
+            echo "ASC_KEY_PATH=$work/signing.p8"
+          } >> "$GITHUB_ENV"
+          case "$OPERATION" in
+            preflight) ;;
+            release)
+              test "$SIGNING_VERIFIED" = true || { echo 'Verify cloud distribution access first.' >&2; exit 1; } ;;
+            reconcile)
+              [[ "$EXISTING" =~ ^([0-9]+(\.[0-9]+){0,2})/([1-9][0-9]*)$ ]]
+              echo "APP_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+              echo "BUILD_NUMBER=${BASH_REMATCH[3]}" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
           git checkout --detach "$SOURCE_SHA"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(uname -s)" = Darwin
           xcodebuild -version
           # The approved app projects are native-only. Do not hand the shared signing
           # credential to arbitrary user-authored build phases or remote dependencies.
@@ -56,59 +93,113 @@ jobs:
             echo 'Unexpected local Swift package reference; release review required.' >&2
             exit 1
           fi
-      - name: Archive, verify identity and upload internal-only
-        working-directory: companion-source
+      - name: Load this repository's protected Apple key
         env:
+          P8: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "${P8:?}" > "$ASC_KEY_PATH"
+
+      - name: Verify Apple app, team, distribution profile and available build number
+        if: inputs.operation != 'reconcile'
+        env: &apple
           APPLE_TEAM_ID: ${{ secrets.INTERNAL_TESTFLIGHT_TEAM_ID }}
           ASC_ISSUER_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.INTERNAL_TESTFLIGHT_ASC_KEY_P8 }}
-          SOURCE_SHA: ${{ inputs.sha }}
-          BUNDLE: local.mairon.prototype
-          PROJECT: mairon/Mairon.xcodeproj
-          SCHEME: Mairon
-          ASC_APP_ID: "6847416485"
+        run: python3 "$WORK/asc.py" preflight
+
+      - name: Reject a second upload reservation for the same source
+        if: inputs.operation == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mairon-upload-$SOURCE_SHA" --jq .total_count)"
+          test "$count" = 0 || { echo 'Upload already reserved. Reconcile the original receipt.' >&2; exit 1; }
+
+      - name: Archive tested source and export an internal-only IPA without uploading
+        if: inputs.operation == 'release'
+        env: *apple
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          : "${APPLE_TEAM_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_KEY_ID:?}" "${ASC_KEY_P8:?}"
-          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]+$ ]]
-          work="$(mktemp -d "$RUNNER_TEMP/companion-flight.XXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
-          key="$work/AuthKey_${ASC_KEY_ID}.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$key"
-          unset ASC_KEY_P8
-          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-          build_number="$GITHUB_RUN_ID"
-          archive="$work/companion.xcarchive"
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$work/derived" \
-            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$build_number" \
-            "${auth[@]}" -quiet archive
-          shopt -s nullglob
-          apps=("$archive/Products/Applications/"*.app)
-          test "${#apps[@]}" -eq 1
-          find_value() { /usr/libexec/PlistBuddy -c "Print :$1" "${apps[0]}/Info.plist"; }
-          test "$(find_value CFBundleIdentifier)" = "$BUNDLE"
-          test "$(find_value CFBundleVersion)" = "$build_number"
-          version="$(find_value CFBundleShortVersionString)"
-          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
-          {
-            # shellcheck disable=SC2016
-            printf '### Archive verified\n\n- App ID: %s\n- Bundle: `%s`\n- Version/build: `%s (%s)`\n- Source: `%s`\n' "$ASC_APP_ID" "$BUNDLE" "$version" "$build_number" "$SOURCE_SHA"
-          } >> "$GITHUB_STEP_SUMMARY"
-          export_options="$work/ExportOptions.plist"
-          python3 - "$export_options" "$APPLE_TEAM_ID" <<'PY'
-          import plistlib
-          import sys
-          with open(sys.argv[1], "wb") as stream:
-              plistlib.dump({"method": "app-store-connect", "destination": "upload",
-                              "signingStyle": "automatic", "teamID": sys.argv[2],
-                              "manageAppVersionAndBuildNumber": False,
-                              "testFlightInternalTestingOnly": True}, stream)
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          python3 - <<'PY'
+          import os, pathlib, plistlib
+          root = pathlib.Path(os.environ["WORK"])
+          (root / "Source.plist").write_bytes(plistlib.dumps({"MaironSourceSHA": os.environ["SOURCE_SHA"]}))
+          (root / "ExportOptions.plist").write_bytes(plistlib.dumps({
+              "method": "app-store-connect", "destination": "export",
+              "signingStyle": "automatic", "teamID": os.environ["APPLE_TEAM_ID"],
+              "manageAppVersionAndBuildNumber": False, "testFlightInternalTestingOnly": True}))
           PY
-          echo 'Upload attempt begins now. If outcome is uncertain, check the build in App Store Connect before a new dispatch.'
-          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$export_options" \
-            -exportPath "$work/export" "${auth[@]}" -quiet
-          printf '\nInternal-only upload accepted by Xcode. Confirm processing in App Store Connect.\n' >> "$GITHUB_STEP_SUMMARY"
+          archive="$WORK/mairon.xcarchive"
+          xcodebuild -project "$PROJECT" -scheme Mairon -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$WORK/derived" \
+            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            INFOPLIST_FILE="$WORK/Source.plist" "${auth[@]}" -quiet archive
+          info="$archive/Products/Applications/Mairon.app/Info.plist"
+          test "$(plutil -extract MaironSourceSHA raw "$info")" = "$SOURCE_SHA"
+          test "$(plutil -extract CFBundleIdentifier raw "$info")" = "$BUNDLE"
+          test "$(plutil -extract CFBundleVersion raw "$info")" = "$BUILD_NUMBER"
+          version="$(plutil -extract CFBundleShortVersionString raw "$info")"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$WORK/ExportOptions.plist" \
+            -exportPath "$WORK/export" "${auth[@]}" -quiet
+
+      - name: Verify exported signature, source, version and entitlements
+        if: inputs.operation == 'release'
+        env: *apple
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=("$WORK/export/"*.ipa)
+          test "${#packages[@]}" = 1
+          mv "${packages[0]}" "$WORK/Mairon.ipa"
+          python3 "$WORK/verify_ipa.py" "$WORK/Mairon.ipa" "$RECEIPTS/verified.json"
+          python3 "$WORK/asc.py" reserve
+
+      - name: Persist the upload reservation before submission
+        if: inputs.operation == 'release'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mairon-upload-${{ inputs.sha }}
+          path: ${{ env.RECEIPTS }}/manifest.json
+          if-no-files-found: error
+
+      - name: Submit the verified bytes once
+        id: upload
+        if: inputs.operation == 'release'
+        env: *apple
+        run: |
+          set -euo pipefail
+          python3 "$WORK/asc.py" upload
+
+      - name: Reconcile with App Store Connect even if the submission response was lost
+        if: always() && !cancelled() && (inputs.operation == 'reconcile' && success() || steps.upload.outcome == 'success' || steps.upload.outcome == 'failure')
+        env: *apple
+        run: python3 "$WORK/asc.py" reconcile
+
+      # Repository is public. Retain receipts, never the signing files or executable.
+      - name: Publish release identity, checksum and Apple processing receipt
+        if: always() && env.RECEIPTS != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mairon-receipts-${{ github.run_id }}
+          path: ${{ env.RECEIPTS }}/*.json
+          if-no-files-found: warn
+      - name: Remove the run-owned key
+        if: always() && env.ASC_KEY_PATH != ''
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          key = Path(os.environ["ASC_KEY_PATH"])
+          if key.parent.parent == Path(os.environ["RUNNER_TEMP"]) and key.parent.name.startswith("mairon.") and key.name == "signing.p8":
+              key.unlink(missing_ok=True)
+          PY

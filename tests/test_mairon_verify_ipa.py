@@ -1,0 +1,107 @@
+"""Executable behavior checks for the Mairon IPA identity verifier."""
+
+import hashlib
+import plistlib
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mairon.release import verify_ipa
+
+
+EXPECTED = {
+    "source_sha": "a" * 40,
+    "build_number": "12345",
+    "bundle": "local.mairon.prototype",
+    "team_id": "ABCDE12345",
+    "version": "0.1.0",
+}
+ORIENTATIONS = [
+    "UIInterfaceOrientationPortrait",
+    "UIInterfaceOrientationPortraitUpsideDown",
+    "UIInterfaceOrientationLandscapeLeft",
+    "UIInterfaceOrientationLandscapeRight",
+]
+
+
+class VerifyIpaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.ipa = self.root / "app.ipa"
+        with zipfile.ZipFile(self.ipa, "w") as archive:
+            archive.writestr("Payload/Mairon.app/Info.plist", b"synthetic")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def extracted_app(self, changed=None):
+        info = {
+            "CFBundleIdentifier": EXPECTED["bundle"],
+            "CFBundleVersion": EXPECTED["build_number"],
+            "CFBundleShortVersionString": EXPECTED["version"],
+            "MaironSourceSHA": EXPECTED["source_sha"],
+            "UISupportedInterfaceOrientations~ipad": ORIENTATIONS,
+        }
+        info.update(changed or {})
+
+        def run(args):
+            if Path(args[0]).name == "ditto":
+                app = Path(args[-1]) / "Payload" / "Mairon.app"
+                app.mkdir(parents=True)
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+            return b""
+
+        return run
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_valid_distribution_ipa_produces_bound_hash_receipt(self, run, entitlements):
+        run.side_effect = self.extracted_app()
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": False,
+        }
+        receipt = verify_ipa.verify(self.ipa, EXPECTED, self.root)
+        self.assertEqual(receipt["ipa_sha256"], hashlib.sha256(self.ipa.read_bytes()).hexdigest())
+        self.assertEqual(receipt["source_sha"], EXPECTED["source_sha"])
+        self.assertEqual(receipt["build_number"], EXPECTED["build_number"])
+        self.assertEqual(receipt["bundle_id"], EXPECTED["bundle"])
+        self.assertEqual(receipt["version"], EXPECTED["version"])
+        self.assertIs(receipt["get_task_allow"], False)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_wrong_source_sha_is_rejected(self, run, entitlements):
+        run.side_effect = self.extracted_app({"MaironSourceSHA": "b" * 40})
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": False,
+        }
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "MaironSourceSHA"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+    @patch.object(verify_ipa, "_signed_entitlements")
+    @patch.object(verify_ipa, "_run")
+    def test_debug_entitlement_is_rejected(self, run, entitlements):
+        run.side_effect = self.extracted_app()
+        entitlements.return_value = {
+            "application-identifier": f"{EXPECTED['team_id']}.{EXPECTED['bundle']}",
+            "com.apple.developer.team-identifier": EXPECTED["team_id"],
+            "get-task-allow": True,
+        }
+        with self.assertRaisesRegex(verify_ipa.VerificationError, "permits debugging"):
+            verify_ipa.verify(self.ipa, EXPECTED, self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()
