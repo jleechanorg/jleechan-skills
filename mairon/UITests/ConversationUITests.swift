@@ -134,6 +134,37 @@ final class ConversationUITests: XCTestCase {
         return app
     }
 
+    func testDotQuotaLabelsStayWithTheirOwnLane() {
+        let app = fixtureApp("populated", lanes: true, extraEnv: ["MAIRON_UI_FIXTURE_DOT_QUOTA": "1"])
+        openTab(app, "Chat")
+        let header = app.buttons["lane-recipient-header"]
+        let quota = app.staticTexts["lane-dot-quota"]
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        XCTAssertFalse(quota.exists)
+
+        func pick(_ name: String) {
+            header.tap()
+            let lane = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(lane.waitForExistence(timeout: 5))
+            lane.tap()
+            XCTAssertTrue(quota.waitForExistence(timeout: 5))
+        }
+        pick("WorldAI Fixture")
+        XCTAssertTrue(quota.label.contains("42% left"))
+        XCTAssertTrue(quota.label.contains("as of"))
+        XCTAssertFalse(quota.label.contains("stale"))
+        snap("dot-quota-fresh")
+        pick("TestDot Fixture")
+        XCTAssertTrue(quota.label.contains("18% left"))
+        XCTAssertTrue(quota.label.contains("stale"))
+        XCTAssertTrue(quota.label.contains("as of"))
+        snap("dot-quota-stale")
+        pick("jlc-mini Fixture")
+        XCTAssertEqual(quota.label, "No quota page · self-reported: fixture report")
+        XCTAssertTrue(app.buttons["lane-dot-quota-refresh"].isEnabled)
+        snap("dot-quota-self-reported")
+    }
+
     private func snap(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let shot = XCTAttachment(screenshot: screenshot)

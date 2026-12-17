@@ -1,5 +1,48 @@
 import Foundation
 
+/// Ephemeral account status. Never add this to the stored destination metadata.
+public struct ChatDotQuota: Decodable, Equatable, Sendable {
+    public let quota: Double?
+    public let quotaAsOf: Date?
+    public let stale: Bool
+    public let noReadablePage: Bool
+    public let selfReported: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case quota, stale
+        case quotaAsOf = "quota_as_of"
+        case blockedReason = "blocked_reason"
+        case selfReported = "self_reported_status"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let number = try? c.decode(Double.self, forKey: .quota)
+        quota = number.flatMap { (0...100).contains($0) ? $0 : nil }
+        let timestamp = try? c.decode(Double.self, forKey: .quotaAsOf)
+        quotaAsOf = timestamp.flatMap { (0...253_402_300_799).contains($0) && $0 > 0
+            ? Date(timeIntervalSince1970: $0) : nil }
+        stale = (try? c.decode(Bool.self, forKey: .stale)) != false || quotaAsOf == nil
+        noReadablePage = (try? c.decode(String.self, forKey: .blockedReason)) == "no readable quota page"
+        selfReported = (try? c.decode(String.self, forKey: .selfReported)).flatMap {
+            let value = String($0.prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+    }
+
+    public func markedStale() -> Self {
+        Self(quota: quota, quotaAsOf: quotaAsOf, stale: true, noReadablePage: noReadablePage, selfReported: selfReported)
+    }
+
+    private init(quota: Double?, quotaAsOf: Date?, stale: Bool, noReadablePage: Bool, selfReported: String?) {
+        self.quota = quota
+        self.quotaAsOf = quotaAsOf
+        self.stale = stale
+        self.noReadablePage = noReadablePage
+        self.selfReported = selfReported
+    }
+}
+
 public struct ChatLane: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let name: String
@@ -220,6 +263,12 @@ public struct InstinctChatClient: Sendable {
               let url = URL(string: origin),
               (try? KeychainCredentialStore(endpoint: url, service: service).read()) != nil else { return nil }
         return Self(endpoint: url, pairingNonce: defaults.string(forKey: "instinctChatPairingNonce"))
+    }
+
+    public func refreshDotQuota(lane: String, revision: String) async throws -> ChatDotQuota {
+        let request = try Self.jsonRequest(url: endpoint.appending(path: "v1/chat"),
+            body: ["op": "quota_refresh", "lane": lane, "revision": revision])
+        return try JSONDecoder().decode(ChatDotQuota.self, from: try await fetch(request))
     }
 
     public func lanes() async throws -> [ChatLane] {

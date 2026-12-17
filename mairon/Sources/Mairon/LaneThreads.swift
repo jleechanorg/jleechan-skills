@@ -165,6 +165,8 @@ struct LaneThreads: View {
     @State private var client: InstinctChatClient?
     @State private var lanes: [ChatLane] = []
     @State private var selectedLaneID = "instinct"
+    @State private var dotQuotas: [String: (revision: String, value: ChatDotQuota)] = [:]
+    @State private var dotQuotaRequests: [String: UUID] = [:]
     @State private var messagesByLane: [String: [LaneMessage]] = [:]
     @State private var attachmentsByDraftKey: [String: [ThreadAttachment]] = [:]
     @State private var uploadNoticeByLane: [String: String] = [:]
@@ -212,13 +214,29 @@ struct LaneThreads: View {
     /// UI-test only: fixed destinations, with no network and no delivery.
     private static var uiFixtureLanes: [ChatLane]? {
         guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_LANES"] != nil else { return nil }
-        return [
+        let base = [
             ChatLane(id: "instinct", name: "Instinct", kind: "assistant", online: true, attachments: true,
                      multipleAttachments: true, attachmentKinds: ["image", "video", "file"], threadedReplies: true),
             ChatLane(id: "mac", name: "Mac orchestrator", kind: "orchestrator", online: true, attachments: true,
                      multipleAttachments: false, attachmentKinds: ["image", "video", "file"]),
             ChatLane(id: "linux", name: "Linux orchestrator", kind: "orchestrator", online: false, attachments: false)
         ]
+        guard ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_DOT_QUOTA"] != nil else { return base }
+        return base + [
+            ChatLane(id: "worldai-fixture", name: "WorldAI Fixture", kind: "dot", online: true, revision: "fresh"),
+            ChatLane(id: "testdot-fixture", name: "TestDot Fixture", kind: "dot", online: true, revision: "stale"),
+            ChatLane(id: "mini-fixture", name: "jlc-mini Fixture", kind: "dot", online: true, revision: "missing"),
+        ]
+    }
+
+    private static func quotaFixture(_ revision: String) -> ChatDotQuota? {
+        let json: String
+        switch revision {
+        case "fresh": json = #"{"quota":42,"quota_as_of":1797421000,"stale":false}"#
+        case "stale": json = #"{"quota":18,"quota_as_of":1797420900,"stale":true}"#
+        default: json = #"{"blocked_reason":"no readable quota page","self_reported_status":"fixture report"}"#
+        }
+        return try? JSONDecoder().decode(ChatDotQuota.self, from: Data(json.utf8))
     }
 
     private var linkOpener: OpenURLAction {
@@ -404,6 +422,9 @@ struct LaneThreads: View {
         NavigationStack {
             VStack(spacing: 0) {
                 recipientHeader
+                if let lane = selectedLane, lane.kind == "dot" {
+                    dotQuotaRow(lane)
+                }
                 if let lane = selectedLane, !lane.online {
                     HStack(spacing: 8) {
                         Image(systemName: "wifi.slash")
@@ -468,7 +489,10 @@ struct LaneThreads: View {
             }
             .refreshable { await refreshLanes() }
             .task(id: threadSyncKey) { await syncThread() }
-            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
+            .onChange(of: observedPairingNonce) { _, _ in
+                replyLinkSession.bind(client?.currentReplyPairing)
+                clearDotQuota()
+            }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 recheckPendingMessages()
@@ -752,6 +776,59 @@ struct LaneThreads: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("lane-recipient-header")
+    }
+
+    private func dotQuotaRow(_ lane: ChatLane) -> some View {
+        let entry = dotQuotas[lane.id]
+        let status = entry?.revision == lane.revision ? entry?.value : nil
+        let title: String
+        if let status, let quota = status.quota {
+            let percent = quota.formatted(.number.precision(.fractionLength(0...1)))
+            let asOf = status.quotaAsOf.map {
+                " · as of " + $0.formatted(date: .abbreviated, time: .shortened)
+            } ?? ""
+            title = percent + "% left" + (status.stale ? " · stale" : "") + asOf
+        } else if let status, status.noReadablePage {
+            title = status.selfReported.map { "No quota page · self-reported: " + $0 } ?? "No quota page"
+        } else {
+            title = "Quota unknown"
+        }
+        return HStack {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("lane-dot-quota")
+            Spacer()
+            Button("Refresh quota") { Task { await refreshDotQuota(lane) } }
+                .font(.caption)
+                .disabled(dotQuotaRequests[lane.id] != nil || lane.revision == nil)
+                .accessibilityIdentifier("lane-dot-quota-refresh")
+        }.padding(.horizontal, 16).padding(.bottom, 6)
+    }
+
+    private func clearDotQuota() {
+        dotQuotas.removeAll()
+        dotQuotaRequests.removeAll()
+    }
+
+    private func refreshDotQuota(_ lane: ChatLane) async {
+        guard lane.kind == "dot", let revision = lane.revision else { return }
+        if Self.uiFixtureLanes != nil {
+            if let sample = Self.quotaFixture(revision) { dotQuotas[lane.id] = (revision, sample) }
+            return
+        }
+        guard let client, let pairing = client.currentReplyPairing,
+              dotQuotaRequests[lane.id] == nil else { return }
+        let request = UUID()
+        dotQuotaRequests[lane.id] = request
+        defer { if dotQuotaRequests[lane.id] == request { dotQuotaRequests[lane.id] = nil } }
+        let result = try? await client.refreshDotQuota(lane: lane.id, revision: revision)
+        guard !Task.isCancelled, dotQuotaRequests[lane.id] == request,
+              InstinctChatClient.paired()?.currentReplyPairing == pairing,
+              lanes.contains(where: { $0.id == lane.id && $0.revision == revision }) else { return }
+        if let result {
+            dotQuotas[lane.id] = (revision, result)
+        } else if let entry = dotQuotas[lane.id], entry.revision == revision {
+            dotQuotas[lane.id] = (revision, entry.value.markedStale())
+        }
     }
 
     private var transcript: some View {
@@ -1168,6 +1245,7 @@ struct LaneThreads: View {
         guard let next = InstinctChatClient.paired() else {
             client = nil
             replyLinkSession.bind(nil)
+            clearDotQuota()
             lanes = []
             connectionStatus = "Pair this device to see available assistants."
             return
@@ -1175,6 +1253,7 @@ struct LaneThreads: View {
         let nextOrigin = next.origin
         replyLinkSession.bind(next.currentReplyPairing)
         if origin != nextOrigin {
+            clearDotQuota()
             origin = nextOrigin
             messagesByLane = [:]
             threadStore = ThreadStore()
@@ -1229,10 +1308,11 @@ struct LaneThreads: View {
     }
 
     private func selectLane(_ laneID: String) {
-        guard lanes.contains(where: { $0.id == laneID }) else { return }
+        guard let lane = lanes.first(where: { $0.id == laneID }) else { return }
         UserDefaults.standard.set(draft, forKey: draftKey)
         selectedLaneID = laneID
         restoreLaneMessages()
+        if lane.kind == "dot" { Task { await refreshDotQuota(lane) } }
     }
 
     private func restoreLaneMessages() {

@@ -8,6 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import readline from 'readline';
+import { safeQuotaURL, remainingPercent } from './dot_quota.mjs';
 
 const require = createRequire(process.env.DOT_PW_MODULES || path.join(path.dirname(process.execPath), '../lib/node_modules/'));
 
@@ -819,32 +820,45 @@ if (isMainModule()) {
         console.log('DOT_SESSION_PROBE ' + JSON.stringify(await probeSession(arg)));
       }
     } else if (mode === 'quota') {
-      // Bounded read-only quota probe: navigates only to the account's configured
-      // quota_url, extracts one number, and prints DOT_QUOTA <json>. Exit 3 when
-      // the account has no readable quota page configured; exit 4 on parse miss.
+      // Read the configured usage page, with identity checked in the same context.
       const cfg = loadDotConfig();
-      const account = (cfg.accounts || {})[process.env.DOT_ACCOUNT || ''] || {};
-      if (typeof account.quota_url !== 'string' || !/^https:\/\//.test(account.quota_url)) {
+      const requested = process.env.DOT_ACCOUNT || cfg.default_account || '';
+      const canonical = cfg.aliases?.[requested.toLowerCase()] || requested;
+      const account = cfg.accounts?.[canonical];
+      const target = safeQuotaURL(account?.quota_url);
+      const identities = Object.entries(cfg.aliases || {})
+        .filter(([key, value]) => key.includes('@') && value === canonical);
+      if (!target) {
         console.error('dot_chrome.mjs: account has no readable quota page configured');
         code = 3;
+      } else if (identities.length !== 1) {
+        console.error('dot_chrome.mjs: quota account identity is unavailable');
+        code = 4;
       } else {
         let quota = null;
         try {
           await launchExistingProfileOnly(PROBE_LAUNCH_TIMEOUT_MS);
           const page = await ctx.newPage();
-          await page.goto(account.quota_url, { waitUntil: 'domcontentloaded', timeout: PROBE_DEADLINE_MS });
-          const text = await page.evaluate(() => (document.body ? document.body.innerText : '').slice(0, 20000));
-          const pattern = typeof account.quota_pattern === 'string' && account.quota_pattern
-            ? account.quota_pattern : '(\\d{1,3})\\s*%\\s*(?:remaining|left|available)';
-          const m = text.match(new RegExp(pattern, 'i')) || text.match(/(\d{1,3})\s*%/);
-          if (m) quota = Number(m[1]);
-        } catch (error) {
+          const response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: PROBE_DEADLINE_MS });
+          // Do not accept a login/consent redirect, a cached status page or another account.
+          if (response?.ok() && page.url() === target) {
+            const session = await checkAuthSession(page, PROBE_FETCH_TIMEOUT_MS);
+            if (session.status === 200 && session.email === identities[0][0] && page.url() === target) {
+              const text = await page.evaluate(() => (document.body ? document.body.innerText : '').slice(0, 20000));
+              if (page.url() === target) quota = remainingPercent(text);
+            }
+          }
+        } catch {
           quota = null;
         } finally {
-          if (ctx) { try { await ctx.close(); } catch {} ctx = null; }
+          if (ctx) {
+            try { if (await closeProbeContext(ctx) === 'unresolved') quota = null; }
+            catch { quota = null; }
+            ctx = null;
+          }
         }
-        if (quota === null || !Number.isFinite(quota)) {
-          console.error('dot_chrome.mjs: quota page parsed no value');
+        if (quota === null) {
+          console.error('dot_chrome.mjs: quota probe unavailable');
           code = 4;
         } else {
           console.log('DOT_QUOTA ' + JSON.stringify({ quota, as_of: Math.round(Date.now() / 1000) }));

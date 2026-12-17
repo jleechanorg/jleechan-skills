@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import itertools
 import json
+import math
 import mimetypes
 import os
 import re
@@ -192,24 +194,40 @@ DOT_QUOTA_KEYS = (
 )
 
 
-def dot_quota_cache_path(state, lane_id):
-    return Path(state) / ("dot-" + lane_id) / "quota-status.json"
+def dot_quota_cache_path(state, lane):
+    # Reassigning a lane must not carry the old account's quota or status.
+    account_key = hashlib.sha256(lane["account"].encode()).hexdigest()
+    return Path(state) / ("dot-" + lane["id"]) / ("quota-" + account_key + ".json")
 
 
-def read_dot_quota_status(state, lane_id):
+def valid_quota(value):
+    return type(value) in (int, float) and 0 <= value <= 100
+
+
+def valid_quota_time(value):
+    return type(value) in (int, float) and 0 < value <= 253402300799 and math.isfinite(value)
+
+
+def read_dot_quota_status(state, lane):
     """Latest known quota/status for a Dot lane; malformed or absent values are
     unknown (None), never zero."""
     try:
-        data = json.loads(dot_quota_cache_path(state, lane_id).read_text())
+        data = json.loads(dot_quota_cache_path(state, lane).read_text())
     except (OSError, ValueError):
         data = None
     if not isinstance(data, dict):
         data = {}
+    if not valid_quota(data.get("quota")):
+        data.pop("quota", None)
+        data.pop("quota_as_of", None)
+    elif not valid_quota_time(data.get("quota_as_of")):
+        data.pop("quota_as_of", None)
+        data["stale"] = True
     return {key: data.get(key) for key in DOT_QUOTA_KEYS}
 
 
-def write_dot_quota_status(state, lane_id, status):
-    path = dot_quota_cache_path(state, lane_id)
+def write_dot_quota_status(state, lane, status):
+    path = dot_quota_cache_path(state, lane)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload = {key: status.get(key) for key in DOT_QUOTA_KEYS}
     fd, tmp = tempfile.mkstemp(dir=str(path.parent))
@@ -232,9 +250,8 @@ def refresh_dot_quota(state, lane, runner=None):
     keeps the last good value labeled stale, never an error state. An account
     with no readable quota page keeps its last self-reported status instead.
     """
-    lane_id = lane["id"]
     account = lane["account"]
-    cache = read_dot_quota_status(state, lane_id)
+    cache = read_dot_quota_status(state, lane)
     now = round(time.time(), 3)
     dot = Path.home() / ".claude/skills/dot/scripts/dot.sh"
     try:
@@ -249,11 +266,12 @@ def refresh_dot_quota(state, lane, runner=None):
                 parsed = json.loads(line[len("DOT_QUOTA "):])
             except ValueError:
                 parsed = None
-    if isinstance(parsed, dict) and parsed.get("quota") is not None:
+    if code == 0 and isinstance(parsed, dict) and valid_quota(parsed.get("quota")):
+        as_of = parsed.get("as_of")
         status = {
             "last_read_at": now,
             "quota": parsed["quota"],
-            "quota_as_of": parsed.get("as_of", now),
+            "quota_as_of": as_of if valid_quota_time(as_of) else now,
             "self_reported_status": cache.get("self_reported_status"),
             "blocked_reason": None,
             "stale": False,
@@ -277,7 +295,7 @@ def refresh_dot_quota(state, lane, runner=None):
             "blocked_reason": "probe failed",
             "stale": cache.get("quota") is not None,
         }
-    write_dot_quota_status(state, lane_id, status)
+    write_dot_quota_status(state, lane, status)
     return status
 
 
@@ -1023,7 +1041,7 @@ def create_handler(
             "attachment_kinds": attachment_kinds,
             "threaded_replies": threaded_replies,
             **destinations.account_label(lane),
-            **(read_dot_quota_status(state, lane_id) if lane["kind"] == "dot" else {}),
+            **(read_dot_quota_status(state, lane) if lane["kind"] == "dot" else {}),
             **({"config_error": lane["config_error"]} if lane["kind"] == "invalid" else {}),
         }
 
@@ -1152,7 +1170,12 @@ def create_handler(
                     lane = destinations.lane(lane_id)
                     if lane["kind"] != "dot":
                         return self.respond(400, {"error": "invalid operation"})
-                    return self.respond(200, refresh_dot_quota(state, lane))
+                    if "revision" in body and body["revision"] != lane_revision(lane):
+                        return self.respond(409, {"error": "Destination changed. Select it again."})
+                    status = refresh_dot_quota(state, lane)
+                    if lane_revision(destinations.lane(lane_id)) != lane_revision(lane):
+                        return self.respond(409, {"error": "Destination changed. Select it again."})
+                    return self.respond(200, status)
                 lane_id = body.get("lane", "instinct")
                 if not isinstance(lane_id, str) or not DESTINATION_ID.fullmatch(
                     lane_id

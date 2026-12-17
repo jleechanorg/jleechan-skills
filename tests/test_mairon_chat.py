@@ -1585,6 +1585,34 @@ class DotQuotaTests(unittest.TestCase):
         self.assertIsNone(result["quota"])
         self.assertFalse(result["stale"])
 
+    def test_quota_cache_does_not_follow_lane_to_a_new_account(self):
+        state, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "first"}})
+        calls = []
+        def runner(dot, account):
+            calls.append(account)
+            return subprocess.CompletedProcess([str(dot)], 0, 'DOT_QUOTA {"quota": 42}\n', '')
+        self._with_runner(runner)
+        previous = self._lanes(url)["dotlane"]["revision"]
+        self.assertEqual(self._post(url, {"op": "quota_refresh", "lane": "dotlane"})[1]["quota"], 42)
+        (state / "destinations.json").write_text(json.dumps({"dotlane": {"kind": "dot", "name": "Dot", "account": "second"}}))
+        self.assertIsNone(self._lanes(url)["dotlane"]["quota"])
+        self.assertEqual(self._post(url, {"op": "quota_refresh", "lane": "dotlane", "revision": previous})[0], 409)
+        self.assertEqual(calls, ["first"])
+
+    def test_invalid_probe_numbers_never_erase_last_good(self):
+        _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
+        result = subprocess.CompletedProcess([], 0, 'DOT_QUOTA {"quota": 42}\n', '')
+        self._with_runner(lambda dot, account: result)
+        request = {"op": "quota_refresh", "lane": "dotlane"}
+        timestamp = self._post(url, request)[1]["quota_as_of"]
+        for raw in ("true", "101", "-1", "NaN", '"42"'):
+            with self.subTest(raw=raw):
+                result.stdout = 'DOT_QUOTA {"quota": ' + raw + '}\n'
+                status = self._post(url, request)[1]
+                self.assertEqual(status["quota"], 42)
+                self.assertTrue(status["stale"])
+                self.assertEqual(status["quota_as_of"], timestamp)
+
     def test_refresh_rejects_non_dot_lane(self):
         _, url = self._server({"dotlane": {"kind": "dot", "name": "Dot", "account": "example"}})
         code, _ = self._post(url, {"op": "quota_refresh", "lane": "instinct"})

@@ -334,6 +334,7 @@ function formatTime(timestamp: number): string {
 export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [selectedLane, setSelectedLane] = useState("instinct");
+  const quotaInFlight = useRef(new Set<string>());
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
@@ -566,6 +567,35 @@ export default function Chat({ icon }: { icon: string }) {
     }
     revisionRef.current = revision;
   }, [selectedLane, revision]);
+
+
+  const refreshQuota = async (item: Lane) => {
+    if (item.kind !== "dot" || !item.revision || quotaInFlight.current.has(item.id)) return;
+    quotaInFlight.current.add(item.id);
+    try {
+      const result = await chat<Pick<Lane,
+        "quota" | "quota_as_of" | "last_read_at" | "self_reported_status" | "blocked_reason" | "stale"
+      >>({ op: "quota_refresh", lane: item.id, revision: item.revision });
+      setLanes((current) => current.map((entry) =>
+        entry.id === item.id && entry.revision === item.revision ? {
+          ...entry,
+          quota: result.quota,
+          quota_as_of: result.quota_as_of,
+          last_read_at: result.last_read_at,
+          self_reported_status: result.self_reported_status,
+          blocked_reason: result.blocked_reason,
+          stale: result.stale,
+        } : entry,
+      ));
+    } catch {
+      setLanes((current) => current.map((entry) =>
+        entry.id === item.id && entry.revision === item.revision && entry.quota != null
+          ? { ...entry, stale: true } : entry,
+      ));
+    } finally {
+      quotaInFlight.current.delete(item.id);
+    }
+  };
 
   const refreshLanes = useCallback(async () => {
     try {
@@ -1022,6 +1052,15 @@ export default function Chat({ icon }: { icon: string }) {
           <Text className="chat-secure">
             <span className="chat-secure__dot" /> Private workspace
           </Text>
+          {lane?.kind === "dot" && lane.revision && (
+            <Pressable
+              className="chat-icon-button"
+              accessibilityLabel="Refresh quota"
+              onPress={() => void refreshQuota(lane)}
+            >
+              <Clock3 size={17} />
+            </Pressable>
+          )}
           <Pressable
             className="chat-icon-button"
             accessibilityLabel="Refresh destinations"
@@ -1046,13 +1085,7 @@ export default function Chat({ icon }: { icon: string }) {
               setSelectedLane(item.id);
               setSendError("");
               setAttachmentNotice("");
-              if (item.kind === "dot") {
-                // One bounded live probe per lane open (never polled); lanes
-                // refresh when it settles so fresh/stale labels stay honest.
-                void chat({ op: "quota_refresh", lane: item.id })
-                  .catch(() => {})
-                  .then(() => void refreshLanes());
-              }
+              if (item.kind === "dot") void refreshQuota(item);
             }}
             accessibilityRole="tab"
             accessibilityState={{ selected: selectedLane === item.id }}

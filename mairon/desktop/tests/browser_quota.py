@@ -33,12 +33,14 @@ async def run():
         page = await browser.new_page(service_workers="block", viewport={"width": 1280, "height": 900})
         page.set_default_timeout(12000)
 
+        quota_calls = []
         async def route(request):
             body = request.request.post_data_json or {}
             if body.get("op") == "lanes":
-                await request.fulfill(json={"lanes": LANES})
+                await request.fulfill(json={"lanes": [dict(lane, revision="fixture-" + lane["id"]) for lane in LANES]})
             elif body.get("op") == "quota_refresh":
-                await request.fulfill(json={"quota": 42})
+                quota_calls.append(body)
+                await request.fulfill(json={"quota": 41 - len(quota_calls), "quota_as_of": 1700000000, "stale": False})
             else:
                 await request.fulfill(json={})
 
@@ -50,6 +52,14 @@ async def run():
         stale = await page.get_by_test_id("quota-dot-stale").inner_text()
         none_ = await page.get_by_test_id("quota-dot-none").inner_text()
         never = await page.get_by_test_id("quota-dot-never").inner_text()
+        assert not quota_calls, "listing lanes must not invoke quota probe"
+        await page.get_by_test_id("quota-dot-fresh").click()
+        await page.get_by_text("40% left", exact=False).wait_for()
+        await page.get_by_role("button", name="Refresh quota", exact=True).click()
+        await page.get_by_text("39% left", exact=False).wait_for()
+        assert len(quota_calls) == 2, quota_calls
+        assert all(call == {"op": "quota_refresh", "lane": "dot-fresh", "revision": "fixture-dot-fresh"}
+                   for call in quota_calls), quota_calls
         await browser.close()
 
         failures = []
