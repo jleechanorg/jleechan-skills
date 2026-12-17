@@ -29,6 +29,21 @@ fn shape(v: &Value, names: &[&str]) -> Result<(), String> {
     }
 }
 
+/// Owner-only gates from the stall-fix design D1, plus a choice only the owner can make.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Gate {
+    Merge,
+    ForcePush,
+    Delete,
+    Credential,
+    Spend,
+    ProdDeploy,
+    StoreDistribution,
+    ExternalMessage,
+    OwnerChoice,
+}
+
 fn digest(v: &Value) -> String {
     format!("{:x}", Sha256::digest(v.to_string().as_bytes()))
 }
@@ -97,13 +112,20 @@ pub(super) fn apply(db: &mut Value, input: &Value, now: u64) -> Result<(Value, b
                     "target_ref",
                     "basis_ref",
                     "deadline",
+                    "gate",
                 ],
             )?;
-            if !matches!(
-                entry["kind"].as_str(),
-                Some("blocker" | "ask" | "human_decision")
-            ) {
-                return Err("invalid decision kind".into());
+            match entry["kind"].as_str() {
+                Some("blocker") => {
+                    if entry.get("gate").is_some() {
+                        return Err("blocker entries must not carry gate".into());
+                    }
+                }
+                Some("ask" | "human_decision") => {
+                    serde_json::from_value::<Gate>(entry["gate"].clone())
+                        .map_err(|e| format!("invalid gate: {e}"))?;
+                }
+                _ => return Err("invalid decision kind".into()),
             }
             for name in ["summary", "question", "no_response"] {
                 text(&entry[name], 300)?;
@@ -247,7 +269,7 @@ mod tests {
     use super::*;
 
     fn intake(event: &str, key: &str) -> Value {
-        json!({"op":"decision-intake","binding":{"route":"test-route","conversation":"example","instance":"example-assistant","correlation_id":"fixture-correlation"},"event_id":event,"key":key,"entry":{"kind":"ask","summary":"Example decision","question":"Use the fallback checkout?","no_response":"Wait","basis_ref":"revision-one","target_ref":"example-target","options":[{"id":"wait","label":"Wait","consequence":"No change"}]}})
+        json!({"op":"decision-intake","binding":{"route":"test-route","conversation":"example","instance":"example-assistant","correlation_id":"fixture-correlation"},"event_id":event,"key":key,"entry":{"kind":"ask","summary":"Example decision","question":"Use the fallback checkout?","no_response":"Wait","basis_ref":"revision-one","target_ref":"example-target","gate":"merge","options":[{"id":"wait","label":"Wait","consequence":"No change"}]}})
     }
 
     #[test]

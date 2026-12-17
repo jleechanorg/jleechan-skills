@@ -11,6 +11,7 @@ No deployed intake or owner endpoint, message send, notification, automatic appr
 ## Acceptance
 
 - A local adapter may identify a configured source by alias. The supervisor maps its route and correlation, rejects an unrecognized or disabled source, and refuses an event ID reused with different content.
+- An `ask` or `human_decision` entry names its owner-only `gate`: one of `merge`, `force_push`, `delete`, `credential`, `spend`, `prod_deploy`, `store_distribution`, `external_message` or `owner_choice`. The supervisor rejects a missing or unknown gate, and rejects a `blocker` that carries one.
 - Two choices requested for the same upstream request may produce two decision records. A repeated delivery does not add a second record.
 - An owner-side answer records a receipt once for the exact open decision, revision and basis. A decision receipt does not execute external work. The shared work bearer cannot operate the decision queue.
 - On explicit development fixtures, the existing Cards view shows a decision, its options and what happens if unanswered. Production builds do not load the fixture.

@@ -47,7 +47,7 @@ fn restart_and_concurrent_answers_keep_one_decision_without_executing_work() {
             .unwrap()
             .as_nanos()
     ));
-    let event = json!({"op":"decision-intake","source_alias":"fixture","correlation_id":"fixture-correlation","event_id":"fixture-event","key":"check","entry":{"kind":"ask","summary":"Confirm fixture","question":"Which fixture?","no_response":"Wait","target_ref":"fixture-target","basis_ref":"fixture-version","options":[]}});
+    let event = json!({"op":"decision-intake","source_alias":"fixture","correlation_id":"fixture-correlation","event_id":"fixture-event","key":"check","entry":{"kind":"ask","summary":"Confirm fixture","question":"Which fixture?","no_response":"Wait","target_ref":"fixture-target","basis_ref":"fixture-version","gate":"merge","options":[]}});
     assert!(!queue(&dir, &event).status.success());
     let registry = dir.join("decision-sources.json");
     fs::write(&registry, json!({"fixture":{"route":"fixture","conversation":"fixture-thread","instance":"fixture-assistant","intake_verified":true,"correlations":{"fixture-correlation":null}}}).to_string()).unwrap();
@@ -88,5 +88,84 @@ fn restart_and_concurrent_answers_keep_one_decision_without_executing_work() {
     fs::remove_file(registry).unwrap();
     assert!(!queue(&dir, &readback).status.success());
     assert!(!queue(&dir, &event).status.success());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn gate_fixture(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "mairon-gates-{name}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let registry = dir.join("decision-sources.json");
+    fs::write(&registry, json!({"fixture":{"route":"fixture","conversation":"fixture-thread","instance":"fixture-assistant","intake_verified":true,"correlations":{"fixture-correlation":null}}}).to_string()).unwrap();
+    fs::set_permissions(&registry, fs::Permissions::from_mode(0o600)).unwrap();
+    dir
+}
+
+fn gated(kind: &str, gate: Option<&str>) -> Value {
+    let mut event = json!({"op":"decision-intake","source_alias":"fixture","correlation_id":"fixture-correlation","event_id":"gate-event","key":"gate","entry":{"kind":kind,"summary":"Confirm fixture","question":"Which fixture?","no_response":"Wait","target_ref":"fixture-target","basis_ref":"fixture-version","options":[]}});
+    if let Some(gate) = gate {
+        event["entry"]["gate"] = json!(gate);
+    }
+    event
+}
+
+#[test]
+fn decision_with_valid_gate_is_accepted() {
+    let dir = gate_fixture("valid");
+    for (i, gate) in ["merge", "force_push", "store_distribution", "owner_choice"]
+        .iter()
+        .enumerate()
+    {
+        let mut event = gated("ask", Some(gate));
+        event["event_id"] = json!(format!("gate-event-{i}"));
+        event["key"] = json!(format!("gate-{i}"));
+        ok(&dir, &event);
+    }
+    let mut decision = gated("human_decision", Some("external_message"));
+    decision["event_id"] = json!("gate-event-human");
+    decision["key"] = json!("gate-human");
+    ok(&dir, &decision);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn decision_without_gate_is_rejected() {
+    let dir = gate_fixture("missing");
+    for kind in ["ask", "human_decision"] {
+        let output = queue(&dir, &gated(kind, None));
+        assert!(!output.status.success(), "{kind} without gate was accepted");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("gate"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn decision_with_unknown_gate_is_rejected() {
+    let dir = gate_fixture("unknown");
+    let output = queue(&dir, &gated("ask", Some("open_draft_pr")));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("gate"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn blocker_without_gate_is_accepted() {
+    let dir = gate_fixture("blocker");
+    ok(&dir, &gated("blocker", None));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn blocker_with_gate_is_rejected() {
+    let dir = gate_fixture("blocker-gated");
+    assert!(!queue(&dir, &gated("blocker", Some("merge")))
+        .status
+        .success());
     fs::remove_dir_all(dir).unwrap();
 }
