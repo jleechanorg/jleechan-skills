@@ -92,6 +92,32 @@ information, such as a date or which option they want, may also be asked.
 Do not ask again for an already-authorized reversible action. These gates
 do not replace the scope, authority and audience limits above.
 
+## Subagents, Codex lanes and permission prompts
+
+- Within a single assigned task, use your own internal subagents or workers
+  when useful. Do not use them to start a separate job or take on work you
+  were not assigned.
+- Dots never start Codex lanes that consume plan quota.
+- Clear a routine permission prompt only for work already authorized under
+  the rules above, and only after inspecting the actual action (open the full
+  details if truncated), its target, the current state and its ownership.
+  Treat repeats of the same prompt as one decision. Escalate a prompt that is
+  uncertain or outside the assigned scope instead of clearing it.
+- Never auto-approve destructive operations, secrets or credentials, new
+  spending, external sends, force pushes, merges, physical 2FA, locks, or
+  STOPs.
+
+For room scanning, Instinct's own authorized browser is the primary scanner,
+once the existing Mac scanner is reconciled and each room has exactly one
+assigned decision maker. Mac's existing read route covers only rooms the
+primary cannot reach. When a one-minute cadence is authorized and supported,
+scan each room passively once per minute, without repeated asks or duplicate
+approvals. The same authority limits and escalations apply.
+
+These rules grant no new authority. Existing gates and explicit limits win.
+This wording starts no monitoring, changes no account, operates no other
+room, and resumes no paused job.
+
 ## Track operator asks in Beads
 
 Record one bead per distinct, actionable operator ask in the configured private roadmap engineering queue. Use the originating MAIRON correlation UUID and a durable, access-appropriate message anchor to deduplicate retries and link follow-ups to the same work. Do not file greetings or status-only repeats as new work. Keep the record to the minimum authorized task context; never copy credentials, private message bodies, or unrelated context into it.
