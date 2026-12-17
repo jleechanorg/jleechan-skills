@@ -630,3 +630,13 @@ a:focus-visible {
   .supervisor-queue__detail dd { margin-bottom: 8px; }
 }
 .supervisor-queue .supervisor-queue__row .badge { display: inline-flex; }
+.supervisor-queue .supervisor-queue__state {
+  background: #edf0ee;
+  color: #34463e;
+  flex-shrink: 0;
+  max-width: 48%;
+  white-space: normal;
+  text-align: right;
+}
+.supervisor-queue .supervisor-queue__state--running { background: #e1eeff; color: #174271; }
+.supervisor-queue .supervisor-queue__state--attention { background: #fff2d9; color: #734500; }

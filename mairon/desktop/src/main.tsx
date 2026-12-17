@@ -109,7 +109,11 @@ function SupervisorQueue({ jobs, state }: {
                     {job.kind !== "agent" && <small>{job.payload}</small>}
                     <small>{job.host} · {when(job.updated_at)}</small>
                   </span>
-                  <span className="badge">{job.status}</span>
+                  <span className={"badge supervisor-queue__state" +
+                    (state === "ready" && job.status === "running" ? " supervisor-queue__state--running" : "") +
+                    (state === "ready" && job.status === "reconcile" ? " supervisor-queue__state--attention" : "")}>
+                    {state === "stale" ? "Last known: " : ""}{job.status === "reconcile" ? "Needs attention" : job.status}
+                  </span>
                 </button>
               )) : <p className="empty">
                 {state === "loading" ? "Loading supervisor-tracked jobs…" : state === "ready" ? "Supervisor confirms no tracked jobs are running." : state === "stale" ? "No running jobs in the last verified snapshot." : "Running jobs could not be checked."}
