@@ -12,7 +12,7 @@ from pathlib import Path
 import socket
 import stat
 
-from mairon_room import Binding, Incoming, Outgoing, RoomError, RoomLane
+from mairon_room import Binding, Incoming, Outgoing, RoomError
 
 
 MAX_PACKET = 262144
@@ -93,11 +93,3 @@ class GeminiRoomRunner(RoomRunner):
         if binding.provider != 'gemini':
             raise RoomError("Expected a Gemini room binding")
         super().__init__(socket_path, binding)
-
-
-def room_lane(state, config):
-    binding = Binding(**config['binding'])
-    lane = config['id']
-    root = state / ('room-' + lane)
-    runner_cls = {'muse': MuseRoomRunner, 'gemini': GeminiRoomRunner}[binding.provider]
-    return RoomLane(root, lane, binding, runner_cls(root / 'runner.sock', binding))

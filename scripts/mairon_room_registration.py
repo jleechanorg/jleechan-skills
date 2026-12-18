@@ -6,25 +6,14 @@ browser credential, a socket supplied by a remote caller, or a new grant.
 """
 from contextlib import closing
 from dataclasses import dataclass
-import os
 from pathlib import Path
 import sqlite3
-import stat
 from uuid import uuid4
 
 try:
-    from .mairon_room import Binding, ID, RoomError, RoomLane, _remote_id, binding_scope
+    from .mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id, binding_scope
 except ImportError:
-    from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id, binding_scope
-
-
-def _private_owner(path):
-    try:
-        info = path.lstat()
-    except OSError as exc:
-        raise RoomError('Private worker directory is missing') from exc
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RoomError('Worker directory must be private and owned')
+    from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id, binding_scope
 
 
 def _check(lane, binding):
@@ -64,15 +53,7 @@ class RoomRegistration:
                 c.execute('ALTER TABLE registrations ADD COLUMN incarnation TEXT')
 
     def _connect(self):
-        _private_owner(self.state)
-        try:
-            with os.fdopen(os.open(self.db, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'rb') as f:
-                info = os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise RoomError('Registration database must be private and owned')
-            return sqlite3.connect(self.db, timeout=2)
-        except (OSError, sqlite3.Error) as exc:
-            raise RoomError('Registration database is unavailable') from exc
+        return _private_sqlite(self.state, self.db.name)
 
     def _verified(self, lane, binding, driver_factory):
         _check(lane, binding)
@@ -129,17 +110,11 @@ def read_directory_registrations(state: Path) -> dict[str, DirectoryRegistration
     """Read previously verified registrations, not live presence. Never opens a worker."""
     state = Path(state)
     _private_owner(state)
-    db = state / 'room-registration.sqlite3'
     try:
-        info = db.lstat()
-    except FileNotFoundError:
-        return {}
-    except OSError as exc:
-        raise RoomError('Registration database is unavailable') from exc
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RoomError('Registration database must be private and owned')
-    try:
-        with closing(sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True, timeout=2)) as connection:
+        connection = _private_sqlite(state, 'room-registration.sqlite3', read_only=True)
+        if connection is None:
+            return {}
+        with closing(connection):
             migrated = 'incarnation' in {column[1] for column in connection.execute('PRAGMA table_info(registrations)')}
             if migrated:
                 rows = connection.execute('SELECT lane,provider,account,room,generation,incarnation FROM registrations ORDER BY lane LIMIT 513').fetchall()
@@ -166,11 +141,10 @@ def read_directory_handoffs(state: Path, lane: str, registration: DirectoryRegis
     try:
         root = Path(state) / ('room-' + lane)
         _private_owner(root)
-        db = root / 'room-ledger.sqlite3'
-        info = db.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        connection = _private_sqlite(root, 'room-ledger.sqlite3', read_only=True)
+        if connection is None:
             return None
-        with closing(sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True, timeout=1)) as connection:
+        with closing(connection):
             results = connection.execute('''SELECT
                 COUNT(CASE WHEN turns.id IS NOT NULL AND mid IS NULL THEN 1 END),
                 COUNT(CASE WHEN mid IS NOT NULL AND rid IS NULL THEN 1 END),

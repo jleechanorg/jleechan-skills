@@ -317,10 +317,30 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("handoffs", roster_row(), "old counts must not attach to the new registration")
         fresh_room = fresh.resolve("muse-board", factory)
         self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 0, "replyRecorded": 0})
-        self.assertEqual(fresh_room.handle({"op": "send", "id": "old", "text": "synthetic handoff"})["state"], "uncertain")
+        hidden = fresh_room.handle({"op": "status", "id": "old"})
+        self.assertEqual((hidden["state"], hidden["text"], hidden["message_id"], hidden["reply_id"]),
+                         ("uncertain", "", None, None))
+        self.assertEqual(fresh_room.handle({"op": "send", "id": "old", "text": "synthetic handoff"}), hidden)
         self.assertEqual(len(driver.calls), 1, "a reset never replays an old send ID")
         fresh_room.handle({"op": "send", "id": "fresh", "text": "new synthetic handoff"})
         self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 1, "replyRecorded": 0})
+
+    def test_readonly_roster_refuses_group_readable_and_symlink_ledgers(self):
+        from mairon_room_registration import RoomRegistration
+        state = Path(self.tmp.name)
+        request = {"op": "assistant_directory"}
+        db = RoomRegistration(state).db
+        db.chmod(0o640)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        db.chmod(0o600)
+        moved = state / "readonly-test-original.sqlite3"
+        db.rename(moved)
+        db.symlink_to(moved)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        self.assertTrue(db.is_symlink())
+        db.unlink()
+        self.assertEqual(self.post(request), (200, {"assistants": []}))
+        self.assertFalse(db.exists())
 
     def test_transient_history_read_preserves_provider_acceptance(self):
         def runner(command, **kwargs):
