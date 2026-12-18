@@ -1,0 +1,12 @@
+OK       exactly the durable reservation failed before any relay send {"failed": 1, "requests": 0}
+OK       the thread editor retains the only retry draft "Synthetic thread reply at the durable reservation boundary"
+MISMATCH dismissal exposes no ordinary Send now 1
+OK       same mounted editor is the only retry owner "Synthetic thread reply at the durable reservation boundary"
+MISMATCH reload does not restore a failed reservation as a sendable queue row 1
+MISMATCH storage does not contain the failed draft as a turn [{"id": "ef65c3ba-04a1-4257-b017-33d1bd039c34", "lane": "instinct", "text": "Synthetic thread reply at the durable reservation boundary", "state": "queued", "revision": "rev-instinct-1", "createdAt": 1797577615837, "replyTo": {"lane": "instinct", "kind": "message_id", "id": "m-root"}, "replyRevision": "rev-instinct-1", "replyText": "Synthetic original: should the demo move to Friday?", "threadRootGuid": "g-root"}]
+OK       reload has no persisted thread editor draft ""
+OK       explicit thread retry sends exactly once to the original target {"count": 1, "reply_to": {"lane": "instinct", "kind": "message_id", "id": "m-root"}}
+MISMATCH successful retry leaves no other sendable route 1
+OK       fixture made no off-loopback request and no page error [[], []]
+RESULT RECORDED-MISMATCH: 10 observations, 4 mismatches ['dismissal exposes no ordinary Send now', 'reload does not restore a failed reservation as a sendable queue row', 'storage does not contain the failed draft as a turn', 'successful retry leaves no other sendable route']; writes attempted 1 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-clipping-queue-red
