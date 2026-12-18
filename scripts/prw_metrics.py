@@ -1035,7 +1035,7 @@ def _heartbeat_due(old, new):
     try:
         return (parse_iso_utc(json.loads(new)["generated_at"]) - parse_iso_utc(json.loads(old)["generated_at"])
                 ).total_seconds() >= HEARTBEAT_SEC
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return False
 
 
