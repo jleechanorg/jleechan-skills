@@ -402,6 +402,14 @@ final class ConversationUITests: XCTestCase {
         waitForMarker(dir, "applied-last-m\(120 + n)")
     }
 
+    // On the fixture simulator the largest settled jitter was 0 pt and the largest
+    // valid anchor delta was 0 pt. Keep one point of margin, with a 2 pt floor.
+    private let readingAnchorTolerance: CGFloat = 2
+
+    private func assertReadingAnchor(_ before: CGFloat, _ after: CGFloat, _ context: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(before, after, accuracy: readingAnchorTolerance, context, file: file, line: line)
+    }
+
     /// Waits until an element's frame stops moving (three equal reads 150ms apart).
     private func settledMinY(_ element: XCUIElement) -> CGFloat {
         var last = element.frame.minY, stable = 0, reads = 0
@@ -428,7 +436,7 @@ final class ConversationUITests: XCTestCase {
         let after = settledMinY(anchor)
         snap("scroll-away-after")
         XCTAssertTrue(anchor.exists, "reading anchor m104 left the screen when a new row arrived")
-        XCTAssertEqual(after, before, accuracy: 44, "view jumped away from the reading anchor")
+        assertReadingAnchor(after, before, "view jumped away from the reading anchor")
         // The new row must still be reachable exactly once at the bottom.
         var down = 0
         while !syntheticRow(app, "m121").exists && down < 30 { app.swipeUp(); down += 1 }
@@ -454,7 +462,12 @@ final class ConversationUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row m101")).count, 1,
                        "overlap row m101 duplicated")
         XCTAssertTrue(top.exists, "previously visible oldest row m101 left the screen after prepend")
-        XCTAssertEqual(after, before, accuracy: 44, "prepend moved the reading position")
+        assertReadingAnchor(before, after, "prepend moved the reading position")
+        // Feed the real settled baseline plus a deliberate former-limit drift through the same assertion.
+        // The expected failure is strict: if this check stops rejecting 44 pt, the test itself fails.
+        XCTExpectFailure("deliberate 44 pt reading-anchor drift must fail") {
+            assertReadingAnchor(before, before + 44, "deliberate 44 pt reading-anchor drift")
+        }
         // Earlier rows are reachable by ordinary navigation.
         var up = 0
         while !syntheticRow(app, "m95").exists && up < 20 { app.swipeDown(); up += 1 }
@@ -562,7 +575,7 @@ final class ConversationUITests: XCTestCase {
             return
         }
         let afterPrepend = settledMinY(target)
-        XCTAssertEqual(afterQuote, afterPrepend, accuracy: 44, "late page moved away from the explicit quote jump")
+        assertReadingAnchor(afterQuote, afterPrepend, "late page moved away from the explicit quote jump")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m91"), "the superseded request must not advance paging")
         snap("held-earlier-quote-navigation-preserved")
         var returns = 0
@@ -594,7 +607,7 @@ final class ConversationUITests: XCTestCase {
         let after = settledMinY(anchor)
         snap("promote-local-parked")
         XCTAssertTrue(anchor.exists)
-        XCTAssertEqual(after, before, accuracy: 44, "relay promotion of the local fallback moved the parked reader")
+        assertReadingAnchor(after, before, "relay promotion of the local fallback moved the parked reader")
         // And the send is shown exactly once at the bottom.
         var down = 0
         while !sent.firstMatch.isHittable && down < 30 { app.swipeUp(); down += 1 }

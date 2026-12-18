@@ -1155,7 +1155,9 @@ struct LaneThreads: View {
             // has not interacted with since it was requested.
             .onChange(of: restoreTick) { _, _ in
                 guard let pending = readerAnchor.takePending() else { return }
-                let room = readerAnchor.viewportHeight - pending.height
+                // Restore the captured fraction of the old free viewport. Using the new
+                // height changes that fraction when a resize or rotation lands mid-prepend.
+                let room = pending.viewportHeight - pending.height
                 let unit = room > 1 ? min(max(pending.minY / room, 0), 1) : 0
                 DispatchQueue.main.async {
                     // One-shot ownership: any drag, send, lane/origin change, view disappearance or newer
@@ -2278,7 +2280,7 @@ private extension View {
 /// Viewport bookkeeping for the Messages transcript. Not observed state: reading it never re-renders.
 private final class ReaderAnchor {
     enum Navigation { case bottom }
-    struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let generation: Int }
+    struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let viewportHeight: CGFloat; let generation: Int }
     var frames: [String: CGRect] = [:]
     var viewportHeight: CGFloat = 0
     /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
@@ -2295,7 +2297,7 @@ private final class ReaderAnchor {
         invalidate()
         let usable = frames.filter { $0.value.minY >= 0 && $0.value.maxY <= viewportHeight && $0.value.height < viewportHeight }
         guard let top = usable.min(by: { $0.value.minY < $1.value.minY }) else { pending = nil; return }
-        pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, generation: generation)
+        pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, viewportHeight: viewportHeight, generation: generation)
     }
 
     func invalidate() { generation += 1; pending = nil; navigation = nil }
