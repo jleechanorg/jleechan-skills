@@ -1,0 +1,16 @@
+.assistant-directory { color: var(--fg, #20232c); padding: 1.25rem; }
+.assistant-directory header { margin-bottom: 1rem; }
+.assistant-directory h2, .assistant-directory h3, .assistant-directory p { margin: 0; }
+.assistant-directory header p { margin-top: .35rem; }
+.assistant-directory__roster { margin: 0; padding: 0; list-style: none; display: grid; gap: .6rem; }
+.assistant-directory__row { padding: .8rem; border: 1px solid #858a97; border-radius: .65rem; display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 4fr) auto; align-items: start; gap: .8rem; }
+.assistant-directory__row dl { margin: 0; display: grid; grid-template-columns: 1fr 1.5fr 1.5fr; gap: .65rem; }
+.assistant-directory__row dt { font-size: .8rem; }
+.assistant-directory__row dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.assistant-directory__row button { min-height: 2.25rem; cursor: pointer; }
+.assistant-directory__row button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (max-width: 620px) {
+  .assistant-directory__row { grid-template-columns: 1fr; }
+  .assistant-directory__row dl { grid-template-columns: 1fr; }
+  .assistant-directory__row button { justify-self: start; }
+}
