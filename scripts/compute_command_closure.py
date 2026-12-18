@@ -150,6 +150,25 @@ def closure_to_json(result: dict) -> str:
     return json.dumps(result, indent=2, sort_keys=True)
 
 
+def _load_seed_snapshot(path: Path) -> list[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read seed snapshot {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Seed snapshot must be a JSON object")
+    fields = ("union",) if "union" in data else ("top20_human", "top20_agent")
+    seeds: list[str] = []
+    for field in fields:
+        values = data.get(field, [])
+        if not isinstance(values, list) or not all(
+            isinstance(value, str) and value.strip() for value in values
+        ):
+            raise ValueError(f"Seed snapshot {field} must be a list of nonblank command names")
+        seeds.extend(values)
+    return list(dict.fromkeys(seeds))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compute fixed-point command dependency closure."
@@ -181,21 +200,10 @@ def main() -> None:
     if args.seed:
         seeds.extend(args.seed)
     if args.seed_from:
-        seed_path = Path(args.seed_from)
-        if not seed_path.is_file():
-            sys.exit(f"Error: seed file not found: {seed_path}")
-        with open(seed_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if "union" in data and isinstance(data["union"], list):
-            seeds.extend(data["union"])
-        else:
-            top_human = data.get("top20_human", [])
-            top_agent = data.get("top20_agent", [])
-            seen: set[str] = set()
-            for s in top_human + top_agent:
-                if s not in seen:
-                    seen.add(s)
-                    seeds.append(s)
+        try:
+            seeds.extend(_load_seed_snapshot(Path(args.seed_from)))
+        except ValueError as exc:
+            parser.error(str(exc))
 
     repo_root = Path(__file__).resolve().parent.parent
     result = compute_closure(repo_root, seeds)
