@@ -474,7 +474,7 @@ def _valid_session(s):
                 and _count(s["active_sec"]) and isinstance(s["models"], dict)
                 and all(isinstance(m, dict) and all(_count(m.get(t)) for t in _TOKENS) for m in s["models"].values())
                 and parse_iso_utc(s["first_at"]) <= parse_iso_utc(s["last_at"]))
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, OverflowError):
         return False
 
 
@@ -490,7 +490,7 @@ def _read_feed(path, problems):
             problems.append("%s: missing or invalid %s" % (name, ", ".join(missing) or "sessions"))
             return None
         parse_iso_utc(doc["generated_at"])
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError) as exc:
         problems.append("%s: unreadable (%s)" % (name, type(exc).__name__))
         return None
     good = [s for s in doc["sessions"] if _valid_session(s)]
