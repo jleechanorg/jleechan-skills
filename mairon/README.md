@@ -56,6 +56,12 @@ python3 scripts/mairon_orchestrator.py --state "$bearer_file" \
   --lane build-host --repo "$checkout" --port 18798
 ```
 
+`--engine` selects the agent CLI: `codex` (default), `claude`, `agy`, or
+`pi`. The `pi` engine runs a pi CLI agent on opencode-go
+(`--provider opencode-go --model deepseek-v4.1-flash`, `-p --mode json`) and
+resumes its own session id on later turns. `--codex` points at the engine
+executable (for example `~/.local/bin/pi`).
+
 After a failed attempt, check the account and service before restarting
 with `--clear-unavailable`. This checks login, which cannot confirm
 remaining usage. An interrupted send is uncertain. Dot requires a matching

@@ -545,6 +545,7 @@ class OrchestratorTests(unittest.TestCase):
 
 
 CLAUDE_SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+PI_SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 
 
 class LatchAndEngineTests(unittest.TestCase):
@@ -645,6 +646,66 @@ class LatchAndEngineTests(unittest.TestCase):
             time.sleep(0.01)
         resumed = next(c for c in self.calls if "--conversation" in c)
         self.assertEqual(resumed[resumed.index("--conversation") + 1], AGY_CONVERSATION)
+
+    def pi_run(self, command, **kwargs):
+        self.calls.append(list(command))
+        if command[1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, 0, "0.178.0\n", "")
+        if self.limit_text:
+            lines = [
+                json.dumps({"type": "session", "id": PI_SESSION, "cwd": str(self.repo)}),
+                json.dumps({"type": "message_end", "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": self.limit_text}],
+                }}),
+            ]
+            return subprocess.CompletedProcess(command, 1, "\n".join(lines), "")
+        lines = [
+            json.dumps({"type": "session", "id": PI_SESSION, "cwd": str(self.repo)}),
+            json.dumps({"type": "message_start", "message": {"role": "assistant", "content": []}}),
+            json.dumps({"type": "message_end", "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "thinking text"},
+                    {"type": "text", "text": "pi says hi"},
+                ],
+            }}),
+            json.dumps({"type": "agent_settled", "aborted": False}),
+        ]
+        return subprocess.CompletedProcess(command, 0, "\n".join(lines), "")
+
+    def test_pi_engine_runs_opencode_go_deepseek_and_resumes_its_session(self):
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.pi_run, engine="pi",
+            clock=lambda: self.now,
+        )
+        self.assertTrue(service.ping()["ok"])
+        service.submit(ID1, "linux", "hello")
+        self.assertEqual(self.wait(service, "replied")["reply"], "pi says hi")
+        run = next(c for c in self.calls if "--provider" in c)
+        self.assertEqual(run[run.index("--provider") + 1], "opencode-go")
+        self.assertEqual(run[run.index("--model") + 1], "deepseek-v4.1-flash")
+        self.assertIn("-p", run)
+        self.assertEqual(run[run.index("--mode") + 1], "json")
+        self.assertNotIn("--session-id", run)
+        self.assertEqual(service.ledger.thread("linux"), PI_SESSION)
+        service.submit(ID2, "linux", "again")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any("--session-id" in c for c in self.calls):
+            time.sleep(0.01)
+        resumed = next(c for c in self.calls if "--session-id" in c)
+        self.assertEqual(resumed[resumed.index("--session-id") + 1], PI_SESSION)
+
+    def test_pi_engine_quota_error_latches_lane(self):
+        self.limit_text = "You have reached your usage limit. Try again later."
+        service = Orchestrator(
+            self.state, "linux", self.repo, self.exe, self.pi_run, engine="pi",
+            clock=lambda: self.now,
+        )
+        service.submit(ID1, "linux", "hello")
+        self.wait(service, "uncertain")
+        self.assertEqual(service.ledger.data["unavailable"]["linux"], "usage limit reported")
+        self.assertFalse(service.ping())
 
     def test_agy_quota_error_latches_lane_with_iso_reset_time(self):
         self.limit_text = "Gemini Models Five Hour Limit Remaining 0% resets 2026-12-14T23:14:56Z"
