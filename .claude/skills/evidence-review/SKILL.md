@@ -71,6 +71,8 @@ handles fixes and publication; a review invocation does not authorize them.
 
 ### Claim and artifact preflight
 
+Apply [the `/es` claim-to-proof table](../evidence-standards/SKILL.md#choose-proof-by-claim) to each changed claim. Check baseline and candidate identity, served code, and any substituted boundary before crediting the comparison.
+
 Inventory claimed artifacts and reconcile raw bytes, provenance, and checksum
 coverage with existing utilities. Map canonical producer files to `/es` duties;
 do not demand duplicate logs. Independently verify coverage and bytes, and

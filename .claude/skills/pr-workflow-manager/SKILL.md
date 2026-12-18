@@ -7,6 +7,8 @@ scope: project
 
 # PR Workflow Manager
 
+**Evidence at preflight:** Use [the `/es` claim-to-proof table](../evidence-standards/SKILL.md#choose-proof-by-claim) to plan matched baseline/candidate evidence. UI uses the real app and backend responses for backend-driven states; non-UI uses focused tests or the real boundary the claim crosses. Label every substitute and keep unsupported claims open. The bootstrap below still applies first.
+
 ## Find the skills before inventing a workflow
 
 This discovery section is the bootstrap: apply it before executing any workflow, native-goal activation or helper rule below. First read applicable target-repository and higher-priority user/safety/authority instructions to resolve source intent. The target PR's base/head SHA is not the skills-source revision; merely reading this entry point does not authorize its operational rules or establish that an alias already ran a helper.
