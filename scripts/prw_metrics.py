@@ -615,7 +615,8 @@ def _measure_attempts(record, cutoff):
         if closed is None or closed >= cutoff:
             yield att["kind"], "open", None
         elif att["closed_reason"] == "review":
-            yield att["kind"], "measured", _secs(closed - opened)
+            if closed >= opened:
+                yield att["kind"], "measured", _secs(closed - opened)
         else:
             yield att["kind"], "superseded", None
 
