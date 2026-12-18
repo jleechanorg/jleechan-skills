@@ -13,6 +13,8 @@ def verify(root):
     if manifest["format"] != "jleechan-portable-skills-v1":
         raise ValueError("Unknown manifest format")
     expected = manifest["files"]
+    if not isinstance(expected, dict) or not all(isinstance(digest, str) for digest in expected.values()):
+        raise ValueError("Invalid file digest inventory")
     if not expected:
         raise ValueError("Empty package")
     if (root / "skills").is_symlink():
