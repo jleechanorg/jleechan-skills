@@ -1006,6 +1006,11 @@ struct LaneThreads: View {
         readerAnchor.remember()
         let token = readerAnchor.generation
         let anchorGuid = readerAnchor.pendingGuid
+        #if MAIRON_UI_TEST_FIXTURES
+        if let pending = readerAnchor.fixturePending {
+            recordHeldResizeFixture("captured", "\(pending.guid) \(pending.minY) \(pending.height) \(pending.viewportHeight)")
+        }
+        #endif
         Task {
             defer {
                 threadLoadingEarlier = false
@@ -1114,7 +1119,14 @@ struct LaneThreads: View {
             .background(GeometryReader { geometry in
                 Color.clear
                     .onAppear { readerAnchor.viewportHeight = geometry.size.height }
-                    .onChange(of: geometry.size.height) { _, height in readerAnchor.viewportHeight = height }
+                    .onChange(of: geometry.size.height) { _, height in
+                        readerAnchor.viewportHeight = height
+                        #if MAIRON_UI_TEST_FIXTURES
+                        if readerAnchor.pendingGuid != nil {
+                            recordHeldResizeFixture("resized", "\(height)")
+                        }
+                        #endif
+                    }
             })
             .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
@@ -1165,10 +1177,22 @@ struct LaneThreads: View {
                     guard readerAnchor.generation == pending.generation else { return }
                     var transaction = Transaction(); transaction.disablesAnimations = true
                     withTransaction(transaction) { proxy.scrollTo(pending.guid, anchor: UnitPoint(x: 0.5, y: unit)) }
+                    #if MAIRON_UI_TEST_FIXTURES
+                    recordHeldResizeFixture("restored", "\(pending.guid) \(readerAnchor.viewportHeight) \(unit)")
+                    #endif
                 }
             }
         }
     }
+
+    #if MAIRON_UI_TEST_FIXTURES
+    // Opt-in simulator observations only; the production restore does not read them.
+    private func recordHeldResizeFixture(_ step: String, _ values: String) {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MAIRON_UI_FIXTURE_HELD_RESIZE"] == "1", let dir = env["MAIRON_UI_FIXTURE_RELEASE_DIR"] else { return }
+        try? values.write(to: URL(fileURLWithPath: dir).appendingPathComponent("held-resize-\(step)"), atomically: true, encoding: .utf8)
+    }
+    #endif
 
     private func scrollToTranscriptBottom(_ proxy: ScrollViewProxy) {
         withAnimation(.easeOut(duration: 0.2)) {
@@ -2289,6 +2313,9 @@ private final class ReaderAnchor {
     private var pending: Pending?
     private(set) var navigation: Navigation?
     var pendingGuid: String? { pending?.guid }
+    #if MAIRON_UI_TEST_FIXTURES
+    var fixturePending: Pending? { pending }
+    #endif
 
     /// Anchor on the topmost row that is fully inside the viewport and shorter than it, so the restore never
     /// has to place a clipped or taller-than-viewport row. If no row qualifies, there is no anchor and the

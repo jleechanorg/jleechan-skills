@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class ConversationUITests: XCTestCase {
     func testOperatingWorkspace() {
@@ -365,7 +366,7 @@ final class ConversationUITests: XCTestCase {
     // MARK: scroll position while reading older history (synthetic fixture, no relay, no device)
 
     private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false,
-                                  restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false) -> (XCUIApplication, String) {
+                                  restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false, heldResize: Bool = false) -> (XCUIApplication, String) {
         let dir = "/tmp/mairon-scroll-fixture-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let app = XCUIApplication()
@@ -374,6 +375,7 @@ final class ConversationUITests: XCTestCase {
         app.launchEnvironment["MAIRON_UI_FIXTURE_THREAD"] = "scroll-away"
         app.launchEnvironment["MAIRON_UI_FIXTURE_RELEASE_DIR"] = dir
         if holdBefore { app.launchEnvironment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] = "1" }
+        if heldResize { app.launchEnvironment["MAIRON_UI_FIXTURE_HELD_RESIZE"] = "1" }
         if restartWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] = "1" }
         if quoteWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] = "1" }
         if promoteLocal { app.launchEnvironment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] = "1" }
@@ -472,6 +474,65 @@ final class ConversationUITests: XCTestCase {
         var up = 0
         while !syntheticRow(app, "m95").exists && up < 20 { app.swipeDown(); up += 1 }
         XCTAssertTrue(syntheticRow(app, "m95").exists, "earlier rows not reachable")
+    }
+
+    /// No synthetic frame injection: rotate an iPad while the fixture holds the older response.
+    func testHeldPrependRestoresCapturedFractionAfterViewportResize() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires an iPad simulator with landscape support")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let (app, dir) = scrollFixtureApp(holdBefore: true, heldResize: true)
+        defer { app.terminate(); try? FileManager.default.removeItem(atPath: dir) }
+        if !app.buttons["lane-recipient-header"].waitForExistence(timeout: 5) {
+            let chat = app.buttons["Chat"].firstMatch
+            XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+            chat.tap()
+        }
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        var swipes = 0
+        while !(earlier.exists && earlier.isHittable) && swipes < 30 { app.swipeDown(); swipes += 1 }
+        XCTAssertTrue(earlier.exists && earlier.isHittable)
+        let top = syntheticRow(app, "m101")
+        XCTAssertTrue(top.waitForExistence(timeout: 5))
+        _ = settledMinY(top)
+        earlier.tap()
+        func fixtureValues(_ step: String) throws -> [String] {
+            let name = "held-resize-\(step)"
+            waitForMarker(dir, name)
+            return try String(contentsOfFile: dir + "/" + name, encoding: .utf8).split(separator: " ").map(String.init)
+        }
+        let capture = try fixtureValues("captured")
+        XCTAssertEqual(capture.count, 4)
+        let minY = try XCTUnwrap(Double(capture[1]))
+        let rowHeight = try XCTUnwrap(Double(capture[2]))
+        let oldViewport = try XCTUnwrap(Double(capture[3]))
+        snap("held-resize-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let resized = try fixtureValues("resized")
+        let resizedViewport = try XCTUnwrap(Double(resized.first ?? ""))
+        XCTAssertGreaterThan(abs(resizedViewport - oldViewport), 100, "the transcript must resize while the older page is held")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m91"), "the prepend must still be held after the resize")
+        FileManager.default.createFile(atPath: dir + "/release-before", contents: Data())
+        waitForMarker(dir, "applied-first-m91")
+        let restored = try fixtureValues("restored")
+        XCTAssertEqual(restored.count, 3)
+        XCTAssertEqual(restored[0], capture[0], "restore must retain the captured row")
+        let newViewport = try XCTUnwrap(Double(restored[1]))
+        let appliedFraction = try XCTUnwrap(Double(restored[2]))
+        XCTAssertGreaterThan(abs(newViewport - oldViewport), 100)
+        XCTAssertGreaterThan(min(oldViewport, newViewport), rowHeight + 1)
+        let expected = minY / (oldViewport - rowHeight)
+        let wrong = minY / (newViewport - rowHeight)
+        print("HELD_RESIZE old=\(oldViewport) new=\(newViewport) row=\(capture[0]) y=\(minY) height=\(rowHeight) expected=\(expected) wrong=\(wrong) applied=\(appliedFraction)")
+        XCTAssertGreaterThan(abs(expected - wrong), 0.008, "fixture must distinguish the old and new viewport calculations")
+        let anchor = syntheticRow(app, capture[0])
+        _ = settledMinY(anchor)
+        XCTAssertTrue(anchor.exists && anchor.isHittable, "the captured row must still be visible after the prepend")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row m101")).count, 1)
+        snap("held-resize-landscape-after-prepend")
+        XCTAssertEqual(appliedFraction, expected, accuracy: 0.002, "restore must use the captured viewport, not the resized viewport")
     }
 
     /// A reader who drags after asking for earlier rows must not be pulled back to the position captured at the tap.
