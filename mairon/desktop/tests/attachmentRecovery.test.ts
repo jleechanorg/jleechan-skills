@@ -5,8 +5,10 @@ import {
   isRecoverable,
   needsRecovery,
   relinkProblem,
+  requiredDraftFiles,
   requiredFileCount,
   restoreBlock,
+  restoredFilesBlock,
   restoredQuote,
   retryBlock,
 } from "../src/attachmentRecovery.ts";
@@ -77,4 +79,17 @@ test("restore never overwrites a newer draft or retargets a stale binding", () =
     restoredQuote(turn({ replyTo: { lane: "mac", kind: "message_id", id: "m1" }, replyText: "q", replyRevision: "rev-mac-1" })),
     { lane: "mac", kind: "message_id", id: "m1", text: "q", revision: "rev-mac-1" },
   );
+});
+
+test("a restored draft keeps its file requirement until files are chosen or dropped", () => {
+  assert.equal(restoredFilesBlock(undefined, 0), "");
+  assert.equal(restoredFilesBlock([], 0), "");
+  assert.equal(restoredFilesBlock(["a.txt"], 1), "");
+  assert.equal(restoredFilesBlock(["a.txt"], 0),
+    "This message needs its file again: a.txt. Choose it, or drop the files to send text only.");
+  assert.match(restoredFilesBlock(["a.txt", "b.txt"], 1), /needs its 2 files again: a\.txt, b\.txt\. Choose them/);
+  assert.match(restoredFilesBlock(["a.txt"], 2), /Remove the extra files/);
+  assert.deepEqual(requiredDraftFiles(["a", 3, "", null, "b"]), ["a", "b"]);
+  assert.deepEqual(requiredDraftFiles("a"), []);
+  assert.equal(restoredFilesBlock("not-a-list", 0), "", "malformed storage never blocks forever");
 });

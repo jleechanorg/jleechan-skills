@@ -52,6 +52,9 @@ export type LaneDraft = {
   // Set when a stranded queued message is restored here: the draft may only be
   // sent to the destination revision it was originally queued for.
   revision?: string;
+  // File names a restored message still needs. Until that many files are
+  // chosen, or the person drops them, the draft cannot be sent or queued.
+  requiredAttachments?: string[];
 };
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";

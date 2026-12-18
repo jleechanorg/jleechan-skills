@@ -260,6 +260,10 @@ async def exercise(base):
             record("composer still holds the earlier restored draft", RESTORE_TEXT, await composer.input_value())
 
             # 6. The draft restored before the change is refused at Send, with a readable reason.
+            # It was restored without its file, so Send stays disabled until the files are dropped.
+            record("restored draft without its file cannot be sent", True,
+                   await page.locator(".chat-composer__send").is_disabled())
+            await page.get_by_test_id("chat-required-files").get_by_role("button", name="Drop the files").click()
             await page.locator(".chat-composer__send").click()
             reason = page.get_by_text("The destination changed after this draft was restored. Nothing was sent.",
                                       exact=False)

@@ -122,3 +122,22 @@ export function restoredQuote(turn: ChatTurn): ReplyQuote | null {
     ? { ...turn.replyTo, text: turn.replyText, revision: turn.replyRevision }
     : null;
 }
+
+// A message restored without its file bytes still needs its files. The
+// requirement is stored with the restored draft and survives a reload.
+export function requiredDraftFiles(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((name): name is string => typeof name === "string" && name.length > 0)
+    : [];
+}
+
+export function restoredFilesBlock(required: unknown, uploads: number): string {
+  const names = requiredDraftFiles(required);
+  if (!names.length || uploads === names.length) return "";
+  return (names.length === 1
+    ? "This message needs its file again: " + names[0] + "."
+    : "This message needs its " + names.length + " files again: " + names.join(", ") + ".") +
+    (uploads > names.length
+      ? " Remove the extra files, or drop the files to send text only."
+      : " Choose " + (names.length === 1 ? "it" : "them") + ", or drop the files to send text only.");
+}

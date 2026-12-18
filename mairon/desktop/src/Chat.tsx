@@ -56,6 +56,7 @@ import {
   relinkProblem,
   requiredFileCount,
   restoreBlock,
+  restoredFilesBlock,
   restoredQuote,
   retryBlock,
 } from "./attachmentRecovery";
@@ -463,8 +464,12 @@ export default function Chat({ icon }: { icon: string }) {
           : null
     : null;
   const canCompose = Boolean(messageText || hasUpload);
+  const missingFilesError = restoredFilesBlock(
+    drafts[selectedLane]?.requiredAttachments,
+    laneUploads.length,
+  );
   const canSend =
-    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
+    canCompose && !uploadLimitError && !replyLimitError && !missingFilesError && Boolean(lane);
   const queuedFiles = useRef(new Map<string, File[]>());
   // Turns whose files were chosen again after their bytes were lost.
   const [reattached, setReattached] = useState<Record<string, true>>({});
@@ -783,8 +788,10 @@ export default function Chat({ icon }: { icon: string }) {
       [selectedLane]: {
         text: value,
         replyTo: all[selectedLane]?.replyTo ?? null,
-        // Clearing the composer drops a restored draft's destination binding.
+        // Clearing the composer drops a restored draft's destination binding
+        // and its file requirement.
         revision: value ? all[selectedLane]?.revision : undefined,
+        requiredAttachments: value ? all[selectedLane]?.requiredAttachments : undefined,
       },
     }));
 
@@ -920,7 +927,14 @@ export default function Chat({ icon }: { icon: string }) {
     const quote = restoredQuote(current);
     const nextDrafts = {
       ...drafts,
-      [current.lane]: { text: current.text, replyTo: quote, revision: current.revision },
+      [current.lane]: {
+        text: current.text,
+        replyTo: quote,
+        revision: current.revision,
+        ...(localFileCount(current) === requiredFileCount(current)
+          ? {}
+          : { requiredAttachments: current.attachmentNames ?? (current.attachmentName ? [current.attachmentName] : []) }),
+      },
     };
     const nextQuotes = { ...quotes, [current.lane]: quote };
     if (!saveComposer({ drafts: nextDrafts, quotes: nextQuotes })) {
@@ -944,10 +958,6 @@ export default function Chat({ icon }: { icon: string }) {
           return { file, preview };
         }),
       }));
-    else {
-      const names = current.attachmentNames ?? (current.attachmentName ? [current.attachmentName] : []);
-      setAttachmentNotice("Choose the file again before sending: " + names.join(", "));
-    }
     removeStranded(current);
     window.setTimeout(
       () =>
@@ -1120,6 +1130,10 @@ export default function Chat({ icon }: { icon: string }) {
     }
     if (replyLimitError) {
       setSendError(replyLimitError);
+      return;
+    }
+    if (missingFilesError) {
+      setSendError("Nothing was sent. " + missingFilesError);
       return;
     }
     const pinned = drafts[lane.id]?.revision;
@@ -1769,6 +1783,22 @@ export default function Chat({ icon }: { icon: string }) {
         )}
         {attachmentNotice && (
           <Text className="chat-composer__notice">{attachmentNotice}</Text>
+        )}
+        {missingFilesError && (
+          <div className="chat-composer__notice chat-composer__required" role="status" data-testid="chat-required-files">
+            <span>{missingFilesError}</span>
+            <button
+              type="button"
+              onClick={() =>
+                setDrafts((all) => ({
+                  ...all,
+                  [selectedLane]: { ...all[selectedLane], text: all[selectedLane]?.text ?? "", requiredAttachments: undefined },
+                }))
+              }
+            >
+              Drop the files
+            </button>
+          </div>
         )}
         {attachmentCapabilityNotice && (
           <Text className="chat-composer__capability" role="status" data-testid="chat-attachment-capability">

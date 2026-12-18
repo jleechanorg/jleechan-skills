@@ -970,3 +970,5 @@
   overscroll-behavior: contain;
 }
 .chat-attachment-gallery .chat-photo img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.chat-composer__required { align-items: baseline; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.chat-composer__required button { background: none; border: 0; color: var(--chat-teal); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
