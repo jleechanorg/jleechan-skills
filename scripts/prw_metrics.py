@@ -591,7 +591,7 @@ def _stage_intervals(record, cutoff):
     for ev in events:
         at = parse_iso_utc(ev["at"])
         label = ev.get("label") or ""
-        if at >= cutoff or not label.startswith("stage:"):
+        if at >= end or not label.startswith("stage:"):
             continue
         if ev["type"] == "labeled" and label not in opened:
             opened[label] = at
