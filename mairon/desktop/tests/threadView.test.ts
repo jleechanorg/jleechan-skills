@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { replyCountLabel, selectThread, threadNotice } from "../src/threadView.ts";
+import { replyCountLabel, selectThread, threadNotice } from "../src/threadSelection.ts";
 import type { ThreadItem } from "../src/chatState.ts";
 
 const row = (guid: string, ts: number, parent: string | null = null): ThreadItem => ({

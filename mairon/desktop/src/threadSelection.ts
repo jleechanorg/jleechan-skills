@@ -1,4 +1,4 @@
-import type { ThreadItem } from "./chatState.ts";
+import type { ChatTurn, ReplyQuote, ThreadItem } from "./chatState.ts";
 
 // An isolated view of one reply thread, built only from rows already loaded
 // in the chat. It never fetches, and it never decides where a reply goes.
@@ -63,3 +63,30 @@ export function threadNotice(selection: ThreadSelection): string {
 
 export const NO_TARGET =
   "Replies to this thread can't be sent from here. Nothing will be sent.";
+
+// The only reply target a thread may use: the existing flat-transport target of
+// its original, i.e. a local turn's message_id (or, for an answer row, its
+// reply_id) on this lane, sent at the lane's current revision. Anything else,
+// including a thread whose original isn't loaded, has no target.
+export function threadReplyTarget(
+  selection: ThreadSelection | null,
+  lane: { id: string; revision?: string; threaded_replies?: boolean } | undefined,
+  turns: ChatTurn[],
+): ReplyQuote | null {
+  const root = selection?.status === "complete" ? selection.root : null;
+  if (!root || root.reply_to || root.retracted || !root.turn) return null;
+  if (!lane || lane.threaded_replies !== true || !lane.revision) return null;
+  const answered = root.turn.answers ?? null;
+  const local = turns.find((turn) => turn.id === (answered ?? root.turn?.id));
+  if (!local || local.lane !== lane.id || local.revision !== lane.revision) return null;
+  const id = answered ? local.replyId : local.messageId;
+  const quoted = (answered ? local.reply : local.text)?.trim();
+  if (!id || !quoted) return null;
+  return {
+    lane: lane.id,
+    kind: answered ? "reply_id" : "message_id",
+    id,
+    text: quoted.slice(0, 700),
+    revision: lane.revision,
+  };
+}

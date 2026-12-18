@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FocusEvent, FormEvent, KeyboardEvent } from "react";
 import { ChatLinkText } from "./ChatLinkText";
 import type { ReplyQuote, ThreadItem } from "./chatState";
-import { NO_TARGET, replyCountLabel, threadNotice } from "./threadView";
-import type { ThreadSelection } from "./threadView";
+import { NO_TARGET, replyCountLabel, threadNotice } from "./threadSelection";
+import type { ThreadSelection } from "./threadSelection";
 import "./threadView.css";
 
 function formatTime(ts: number): string {
@@ -55,7 +55,9 @@ export function ThreadView({
   selection: ThreadSelection;
   laneName: string;
   target: ReplyQuote | null;
-  onSend: (text: string, target: ReplyQuote) => Promise<void>;
+  // Resolves when the owner has handled the reply; a returned string replaces
+  // the default status (for example when the reply was only saved).
+  onSend: (text: string, target: ReplyQuote) => Promise<string | void>;
   onClose: () => void;
   onShowInChat?: (guid: string) => void;
 }) {
@@ -81,6 +83,8 @@ export function ThreadView({
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
+      // The view consumes this Escape; the page's own Escape handling stays out.
+      event.stopPropagation();
       close.current();
     };
     document.addEventListener("keydown", escape);
@@ -142,9 +146,9 @@ export function ThreadView({
     setSending(true);
     setStatus("Sending reply…");
     try {
-      await onSend(text, target);
+      const note = await onSend(text, target);
       setDraft("");
-      setStatus("Reply sent to the thread.");
+      setStatus(note || "Reply sent to the thread.");
     } catch (error) {
       setStatus((error as Error)?.message || "The reply wasn't sent. Your text is still here.");
     } finally {

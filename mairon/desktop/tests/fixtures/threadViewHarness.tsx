@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ThreadView } from "../../src/ThreadView";
-import { selectThread } from "../../src/threadView";
+import { selectThread } from "../../src/threadSelection";
 import type { ReplyQuote, ThreadItem } from "../../src/chatState";
 
 declare global {
