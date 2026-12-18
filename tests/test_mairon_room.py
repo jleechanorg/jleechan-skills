@@ -141,6 +141,55 @@ class RoomContract(unittest.TestCase):
         self.assertEqual(self.muse.handle(self.send)['message_id'], 'sent-turn-1')
         self.assertEqual(len(self.room.calls), 1)
 
+    def test_opening_another_connection_cannot_release_live_sqlite_process_locks(self):
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+        from mairon_room import _private_sqlite
+
+        writer = """import sqlite3,sys
+with sqlite3.connect(sys.argv[1], timeout=0) as db:
+    try:
+        db.execute('BEGIN IMMEDIATE')
+    except sqlite3.OperationalError as exc:
+        assert 'locked' in str(exc)
+        print('blocked')
+    else:
+        print('acquired')
+"""
+        def external_writer():
+            return subprocess.run([sys.executable, '-c', writer, str(self.muse.db)],
+                                  capture_output=True, text=True, check=True, timeout=5).stdout.strip()
+
+        with closing(self.muse._connect()) as active:
+            active.execute('BEGIN IMMEDIATE')
+            self.assertEqual(external_writer(), 'blocked')
+            with closing(_private_sqlite(self.root, self.muse.db.name)) as reopened:
+                self.assertEqual(external_writer(), 'blocked')
+                self.assertIsNotNone(reopened)
+            self.assertEqual(external_writer(), 'blocked')
+            with closing(_private_sqlite(self.root, self.muse.db.name, read_only=True)) as reader:
+                reader.execute('SELECT COUNT(*) FROM turns').fetchone()
+                self.assertEqual(external_writer(), 'blocked')
+            self.assertEqual(external_writer(), 'blocked')
+            active.rollback()
+        self.assertEqual(external_writer(), 'acquired')
+
+    def test_read_only_missing_db_is_not_created(self):
+        from mairon_room import _private_sqlite
+        self.assertIsNone(_private_sqlite(self.root, 'missing.sqlite3', read_only=True))
+        self.assertFalse((self.root / 'missing.sqlite3').exists())
+
+    def test_ledger_refuses_a_symlink_even_when_target_is_owner_private(self):
+        target = self.root / 'actual.sqlite3'
+        self.muse.db.rename(target)
+        self.muse.db.symlink_to(target)
+        with self.assertRaises(RoomError):
+            self.muse.handle(self.status)
+        self.assertTrue(self.muse.db.is_symlink())
+        self.assertEqual(self.room.calls, [])
+
     def test_after_send_sqlite_lock_returns_uncertain_and_retry_does_not_post(self):
         import sqlite3
         from contextlib import closing
