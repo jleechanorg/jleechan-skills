@@ -1,0 +1,65 @@
+{
+  "side": "prior",
+  "start_utc": "2026-12-18T08:03:32.830259+00:00",
+  "end_utc": "2026-12-18T08:03:36.877031+00:00",
+  "browser_driver_sha256": "0eb56a3b0ea37459dbf068fec240521cfae01a897bf8195c1cab11504970db54",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-revision-server.py",
+    "/tmp/mairon-task/1056-revision-before",
+    "/tmp/mairon-task/1056-revision-final-prior"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-revision-final-prior/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "62a32c077239b925745347d12449c3ff59dfee5cd24480c3605e44f931854fd7",
+  "assertions": [
+    "real relay reports changed destination revision; view state: {\"visible_draft\": \"\", \"read_only\": false, \"selectable\": false, \"send_disabled\": true, \"sink_records\": 1}",
+    "Escape leaves main editor unchanged, exactly one real loopback send request for setup (no thread send)"
+  ],
+  "observed_chat_operations": [
+    "thread",
+    "lanes",
+    "reviews",
+    "thread",
+    "send",
+    "thread",
+    "status",
+    "status",
+    "status",
+    "lanes",
+    "status",
+    "status"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {
+    "thread opened": 0.876,
+    "isolated actual relay destination changed": 0.889,
+    "surviving draft state checked": 1.307,
+    "Escape returns to main draft": 2.569
+  },
+  "terminal_sink_records": 1
+}

@@ -1,0 +1,41 @@
+{
+  "started_at_utc": "2026-12-18T08:03:31.011432+00:00",
+  "product_head": "5219ccbe799e099640308e835fa16a78b51a3f3b",
+  "launcher_sha256": "7886e76cd7b24ed8e8f46fa63bccef046e83af9cd45bcf9222432b2796c8f9bc",
+  "source_desktop_server_sha256": "b71647e624f24f22b3c834ae733560ed416dd6a93369c3317812e132e6761cfc",
+  "source_bridge_sha256": "8f07315f9aeda245bc00b95a55af2ebf693b53b366c321180b7bcf2e579136d3",
+  "served_assets": {
+    "assets/index-CEbdqj7e.js": {
+      "sha256": "c60f6d8c69e833381b542753ffc2bb711b0741035708be22598670819b0271ff",
+      "bytes": 388096
+    },
+    "assets/index-D2UCFJEF.css": {
+      "sha256": "6bc44efb38b83e0f50434621c3f324dded8bafd4fcfba0618a5ebcf3e5edc998",
+      "bytes": 27361
+    },
+    "icons/forge.png": {
+      "sha256": "30b9a6e99581ac8409e81c228927493e0b44146d23f7e3ced6691447c66b1be8",
+      "bytes": 352952
+    },
+    "icons/ribbon.png": {
+      "sha256": "b2a575112d800679bc609a1835f83e1a6d68e798fb29a532a7a8f476d9499b8a",
+      "bytes": 193168
+    },
+    "icons/stack.png": {
+      "sha256": "0dca64186057bbbe897e90b840d0338b7fd2e8f746b248308b9bb54265cd6782",
+      "bytes": 248464
+    },
+    "index.html": {
+      "sha256": "720aecd547fde3529dd0a767190a976b49c5f33681a272a0fa8faebf19768f68",
+      "bytes": 451
+    },
+    "portrait.png": {
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907
+    }
+  },
+  "web_port": 43883,
+  "real_database": "disposable SQLite matching ThreadReader schema, actual backend query and clipping; no real Inbox",
+  "terminal_transport": "allowlisted isolated sink only, backed by local transcript inserts, no actual Messages or peer",
+  "bound_host": "127.0.0.1"
+}

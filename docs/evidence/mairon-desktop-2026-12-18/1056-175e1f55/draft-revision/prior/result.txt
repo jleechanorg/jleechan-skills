@@ -1,0 +1,2 @@
+{"visible_draft": "", "read_only": false, "selectable": false, "send_disabled": true, "sink_records": 1}
+prior ['real relay reports changed destination revision; view state: {"visible_draft": "", "read_only": false, "selectable": false, "send_disabled": true, "sink_records": 1}', 'Escape leaves main editor unchanged, exactly one real loopback send request for setup (no thread send)']
