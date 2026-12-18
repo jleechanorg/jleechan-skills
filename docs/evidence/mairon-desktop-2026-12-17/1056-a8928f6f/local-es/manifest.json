@@ -1,0 +1,137 @@
+{
+  "head": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+  "base": "0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a",
+  "attachment_anchor": "9b13a8ea5ebea15b73cce11bd435b231bb81c409",
+  "git_diff_check_exit_code": 0,
+  "files": {
+    "closing-regression-prior.txt": {
+      "command_or_workload": "New browser regression on previous installed build, not exact PR base: clipping one expected RED",
+      "implementation_revision": "133c0e04fc0fc4400199ad9d7887ee5ddcb37346",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "ed22a212bf615f970602c70b33c77b5ffa6216e36413ab9fe84848f057570b02",
+      "sha256_raw": "30518035752c808a06defddb67cb5b6ccff3baa284453898fc3702c24d48dee2",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT RECORDED-MISMATCH: 35 observations, 1 mismatches ['relay-clipped reply shows an ellipsis and does not parse a link']; writes attempted 2 (explicit thread replies only, mocked)"
+      ]
+    },
+    "build.txt": {
+      "command_or_workload": "npm run build",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "5ecd22117ed5a0221f9cc581a3bdc019d5564cb6bb486c7adaa1032173bcd752",
+      "sha256_raw": "5ecd22117ed5a0221f9cc581a3bdc019d5564cb6bb486c7adaa1032173bcd752",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": []
+    },
+    "unit.txt": {
+      "command_or_workload": "npm test",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "e2dde4a9452819dc6c9bd71ad42d45a9a74297cfa2d2dbe6b104706191ff8266",
+      "sha256_raw": "e2dde4a9452819dc6c9bd71ad42d45a9a74297cfa2d2dbe6b104706191ff8266",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "# tests 42",
+        "# pass 42"
+      ]
+    },
+    "ambig-a.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option ambig-a",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "81b49a592f8bcf6ad180e291d033b8b202e6fe566ed3f01ac2f4c48b56330918",
+      "sha256_raw": "6ee1fa7bb40811faa964e43c980dbbcecb685645cec77a79e43cd551deb7e861",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 4 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    },
+    "ambig-b.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option ambig-b",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "59cadd15791629868bc3f2211227ed29962d6a39ada4da979ea29cbb6058447d",
+      "sha256_raw": "3d87b84d7a249f6468a11998d4f4de6eff5c0f00bf19bd79779c9ac71b1eb796",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 4 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    },
+    "capability.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option capability",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "56bb08f26c424e6fbd5c8de4eab567ef7113af75659144628ad90d9170df13f4",
+      "sha256_raw": "fc030882dc568e3086fa13f252bce67188e1aa81129c0bb8d36eff2cb463115d",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 3 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    },
+    "full.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option full",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "cb408f32210b8e7d6944ed88d8dd83127f9520cd002c0e1f46f4bab21369cfd7",
+      "sha256_raw": "58b20b561672d4001fad130cba49d5b9a4f343e58e8056ce933cfffd8e48e479",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 35 observations, 0 mismatches []; writes attempted 2 (explicit thread replies only, mocked)"
+      ]
+    },
+    "offline.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option offline",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "00edd5fc81ff3f5c3d39820d0756ed6dbc404f8c8ec979343aa85b261e296812",
+      "sha256_raw": "f95e6cb858889f0e6ce61ed7e895defab28da827f29cd20ac80c98b60176a73e",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 3 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    },
+    "partial.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option partial",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "5aa22de0a111e276e01b71073820e7d1a9f13806ab2d75c3554388eed38ebfdf",
+      "sha256_raw": "c1b2f64ec3bde6330416db9385d5dc5f055fb577eaf7eb227f1a837eafc8b556",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 4 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    },
+    "stale-queued.txt": {
+      "command_or_workload": "pinned browser_chat_thread_view.py against candidate Vite build on loopback; case option stale-queued",
+      "implementation_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "test_fixture_revision": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+      "sha256_share_safe": "fdba17af23fda354e994f93102397b8b021f9d10c809776aeb3a96f384dd33cd",
+      "sha256_raw": "df502da340a7b38a3b3e6d50f790e613a87beac376c0a10f1437e746c455269f",
+      "content_scope": "Synthetic fixture; build/test host paths replaced only, substantive output unchanged",
+      "summary": [
+        "RESULT PASS: 2 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)"
+      ]
+    }
+  },
+  "video": {
+    "before": {
+      "MP4_sha256": "c7f57557bc3d121ba9617cabe176594bf8013f8087cb3eb7ca595ddc9a342c08",
+      "gif_sha256": "a798c15aafa6ee599e2b18d1f96092226a8a910c3fec8cdc50e818785a1299c4",
+      "decoded_count": 84,
+      "all_adjacent_frames_differ": true,
+      "frame_md5_sha256": "a06404d305de181b5e950a94c5b19741d1dd23f3803cd0de22a17b54b76a79a2",
+      "pts_sha256": "79635cb30fb8d129ac4c8b4e33ae434c9080b323e9ddbd8cb75902a4031e1e2c",
+      "note": "Mechanical evidence only, not a visual inspection or a reviewer vote."
+    },
+    "after": {
+      "MP4_sha256": "c6dbaa7d1f56f7104a98f3ea6388cd525610acab890e7ab29dadee7c5202c3ff",
+      "gif_sha256": "d26168bcfefa728578e5f07ee660ed5dde10bc15e3170ef1b9af00cb709fddad",
+      "decoded_count": 80,
+      "all_adjacent_frames_differ": true,
+      "frame_md5_sha256": "88a77762ba15c21ea71bc30da8a2a23a3ba1311734dd08867eff8f93551f1de2",
+      "pts_sha256": "b39990956c2f0a9a83acf4d4663864ecf416ae1c77f6d431a60cf6c68f752544",
+      "note": "Mechanical evidence only, not a visual inspection or a reviewer vote."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+OK       flat chat resumes tail following after losing thread support true
+Flat scroll metrics: parked={'top': 130, 'gap': 4620}, after={'top': 4868, 'gap': 0}
+OK       fallback and passive reply sent nothing 0
+OK       fallback made no external request []
+RESULT PASS: 3 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-es-a8928f6f/capability

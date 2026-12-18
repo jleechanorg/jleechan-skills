@@ -1,0 +1,4 @@
+OK       queued thread target is revalidated after its root is retracted 0
+OK       retracted root test made no external request []
+RESULT PASS: 2 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-es-a8928f6f/stale-queued

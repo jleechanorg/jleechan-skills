@@ -1,0 +1,266 @@
+
+> mairon-desktop@0.1.0 test
+> node --experimental-strip-types --test tests/*.test.ts
+
+TAP version 13
+# Subtest: a destination change refused before dispatch is not sent and says why
+ok 1 - a destination change refused before dispatch is not sent and says why
+  ---
+  duration_ms: 16.607881
+  type: 'test'
+  ...
+# Subtest: a 409 without a matching not_sent receipt stays unconfirmed
+ok 2 - a 409 without a matching not_sent receipt stays unconfirmed
+  ---
+  duration_ms: 0.630725
+  type: 'test'
+  ...
+# Subtest: a work-API 409 keeps the review revision wording
+ok 3 - a work-API 409 keeps the review revision wording
+  ---
+  duration_ms: 0.387312
+  type: 'test'
+  ...
+# Subtest: chat requests outwait the desktop proxy; work requests keep their short bound
+ok 4 - chat requests outwait the desktop proxy; work requests keep their short bound
+  ---
+  duration_ms: 0.507497
+  type: 'test'
+  ...
+# Subtest: a non-OK response whose body is JSON null still fails cleanly
+ok 5 - a non-OK response whose body is JSON null still fails cleanly
+  ---
+  duration_ms: 0.400855
+  type: 'test'
+  ...
+# Subtest: shared attention scenarios remain scoped and silent on replay
+ok 6 - shared attention scenarios remain scoped and silent on replay
+  ---
+  duration_ms: 1.671951
+  type: 'test'
+  ...
+# Subtest: ChatLinkText renders only explicit HTTPS anchors and preserves visible punctuation
+ok 7 - ChatLinkText renders only explicit HTTPS anchors and preserves visible punctuation
+  ---
+  duration_ms: 15.400623
+  type: 'test'
+  ...
+# Subtest: chat HTTPS links preserve labels, punctuation and line breaks
+ok 8 - chat HTTPS links preserve labels, punctuation and line breaks
+  ---
+  duration_ms: 2.532274
+  type: 'test'
+  ...
+# Subtest: non-HTTPS, malformed, credentialed and nested destinations stay plain
+ok 9 - non-HTTPS, malformed, credentialed and nested destinations stay plain
+  ---
+  duration_ms: 0.239719
+  type: 'test'
+  ...
+# Subtest: a 409 on a submitted reply is not_sent only with a matching not_sent receipt
+ok 10 - a 409 on a submitted reply is not_sent only with a matching not_sent receipt
+  ---
+  duration_ms: 0.568988
+  type: 'test'
+  ...
+# Subtest: canceling a turn on a lane with no stored turns does not throw
+ok 11 - canceling a turn on a lane with no stored turns does not throw
+  ---
+  duration_ms: 0.536403
+  type: 'test'
+  ...
+# Subtest: approval retains the full displayed revision
+ok 12 - approval retains the full displayed revision
+  ---
+  duration_ms: 1.445813
+  type: 'test'
+  ...
+# Subtest: Queue counts only current explicit human decisions that this repo enables
+ok 13 - Queue counts only current explicit human decisions that this repo enables
+  ---
+  duration_ms: 0.163738
+  type: 'test'
+  ...
+# Subtest: golden page parses and renders in (ts, guid) order with no tapback items
+ok 14 - golden page parses and renders in (ts, guid) order with no tapback items
+  ---
+  duration_ms: 1.780024
+  type: 'test'
+  ...
+# Subtest: two stores with different page sizes produce identical full items
+ok 15 - two stores with different page sizes produce identical full items
+  ---
+  duration_ms: 55.14254
+  type: 'test'
+  ...
+# Subtest: before paging from the newest page reaches the oldest with no gap or repeat
+ok 16 - before paging from the newest page reaches the oldest with no gap or repeat
+  ---
+  duration_ms: 19.703887
+  type: 'test'
+  ...
+# Subtest: after pages loop while has_more and deliver a late edit and late row
+ok 17 - after pages loop while has_more and deliver a late edit and late row
+  ---
+  duration_ms: 1.333984
+  type: 'test'
+  ...
+# Subtest: restart converges: cached state caught up equals a fresh store
+ok 18 - restart converges: cached state caught up equals a fresh store
+  ---
+  duration_ms: 1.554132
+  type: 'test'
+  ...
+# Subtest: a placeholder turn is replaced in place by the real row, keyed by turn id
+ok 19 - a placeholder turn is replaced in place by the real row, keyed by turn id
+  ---
+  duration_ms: 0.220579
+  type: 'test'
+  ...
+# Subtest: the same guid delivered twice is one item, and a turn row and its answer stay two
+ok 20 - the same guid delivered twice is one item, and a turn row and its answer stay two
+  ---
+  duration_ms: 0.266587
+  type: 'test'
+  ...
+# Subtest: an epoch change drops the cache and an incremental page forces a newest reload
+ok 21 - an epoch change drops the cache and an incremental page forces a newest reload
+  ---
+  duration_ms: 0.160698
+  type: 'test'
+  ...
+# Subtest: an edit and an unsend replace the item and a retracted item has no text
+ok 22 - an edit and an unsend replace the item and a retracted item has no text
+  ---
+  duration_ms: 0.307714
+  type: 'test'
+  ...
+# Subtest: relay overlap tombstone clears only its exact native quote in loaded disk cache
+ok 23 - relay overlap tombstone clears only its exact native quote in loaded disk cache
+  ---
+  duration_ms: 1.143113
+  type: 'test'
+  ...
+# Subtest: incremental native retraction scrubs cached quotes and survives reload and late pages
+ok 24 - incremental native retraction scrubs cached quotes and survives reload and late pages
+  ---
+  duration_ms: 0.337764
+  type: 'test'
+  ...
+# Subtest: local turns are hidden only once a thread item carries their turn id
+ok 25 - local turns are hidden only once a thread item carries their turn id
+  ---
+  duration_ms: 0.197565
+  type: 'test'
+  ...
+# Subtest: a page that breaks the contract is rejected
+ok 26 - a page that breaks the contract is rejected
+  ---
+  duration_ms: 0.427607
+  type: 'test'
+  ...
+# Subtest: the desktop parser accepts the relay's own golden thread page
+ok 27 - the desktop parser accepts the relay's own golden thread page
+  ---
+  duration_ms: 0.612224
+  type: 'test'
+  ...
+# Subtest: app history orders exact ids, keeps an orphan, and caps visual indentation
+ok 28 - app history orders exact ids, keeps an orphan, and caps visual indentation
+  ---
+  duration_ms: 2.338133
+  type: 'test'
+  ...
+# Subtest: app history rejects an intervening deletion or superseded same-origin read
+ok 29 - app history rejects an intervening deletion or superseded same-origin read
+  ---
+  duration_ms: 0.664045
+  type: 'test'
+  ...
+# Subtest: only a live Instinct answer with a tracking id gets a Tracked caption
+ok 30 - only a live Instinct answer with a tracking id gets a Tracked caption
+  ---
+  duration_ms: 0.334271
+  type: 'test'
+  ...
+# Subtest: visible relay and unresolved local rows are chronologically interleaved without dropping either
+ok 31 - visible relay and unresolved local rows are chronologically interleaved without dropping either
+  ---
+  duration_ms: 0.160633
+  type: 'test'
+  ...
+# Subtest: a thread replies only through its original's existing local target
+ok 32 - a thread replies only through its original's existing local target
+  ---
+  duration_ms: 1.222545
+  type: 'test'
+  ...
+# Subtest: a thread fails closed without a valid existing target
+ok 33 - a thread fails closed without a valid existing target
+  ---
+  duration_ms: 0.375794
+  type: 'test'
+  ...
+# Subtest: duplicate current local IDs have no target in either order, for originals or answers
+ok 34 - duplicate current local IDs have no target in either order, for originals or answers
+  ---
+  duration_ms: 0.269107
+  type: 'test'
+  ...
+# Subtest: a thread is the top loaded ancestor plus every nested reply, by time
+ok 35 - a thread is the top loaded ancestor plus every nested reply, by time
+  ---
+  duration_ms: 1.307209
+  type: 'test'
+  ...
+# Subtest: missing and partial threads say so and never invent rows
+ok 36 - missing and partial threads say so and never invent rows
+  ---
+  duration_ms: 0.247971
+  type: 'test'
+  ...
+# Subtest: partial selection includes loaded sibling branches sharing the same missing parent
+ok 37 - partial selection includes loaded sibling branches sharing the same missing parent
+  ---
+  duration_ms: 0.240634
+  type: 'test'
+  ...
+# Subtest: a reply cycle in relay data cannot loop
+ok 38 - a reply cycle in relay data cannot loop
+  ---
+  duration_ms: 0.181077
+  type: 'test'
+  ...
+# Subtest: browser shortcuts preserve exact routes, persist locally and can be removed
+ok 39 - browser shortcuts preserve exact routes, persist locally and can be removed
+  ---
+  duration_ms: 2.117191
+  type: 'test'
+  ...
+# Subtest: browser shortcuts reject unsafe or ambiguous links
+ok 40 - browser shortcuts reject unsafe or ambiguous links
+  ---
+  duration_ms: 0.372117
+  type: 'test'
+  ...
+# Subtest: saved records are revalidated and duplicates filtered at read time
+ok 41 - saved records are revalidated and duplicates filtered at read time
+  ---
+  duration_ms: 0.350885
+  type: 'test'
+  ...
+# Subtest: loading saved shortcuts does not drop entries beyond the first twenty
+ok 42 - loading saved shortcuts does not drop entries beyond the first twenty
+  ---
+  duration_ms: 0.459275
+  type: 'test'
+  ...
+1..42
+# tests 42
+# suites 0
+# pass 42
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 868.367031

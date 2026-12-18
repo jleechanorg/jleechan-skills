@@ -1,0 +1,37 @@
+OK       main composer starts with its own selected quote {"visible": "Synthetic answer", "saved": {"lane": "instinct", "kind": "reply_id", "id": "r-root", "text": "Synthetic answer", "revision": "rev-instinct-1"}}
+OK       quote opens the thread view true
+OK       focus moves to Back {"inDialog": true, "label": "Back", "quoteOf": ""}
+OK       thread shows the original then its replies in time order [["thread-view-root", "g-root"], ["thread-view-reply", "g-r1"], ["thread-view-reply", "g-r2"], ["thread-view-reply", "g-r3"]]
+OK       relay-clipped reply shows an ellipsis and does not parse a link {"text": "Synthetic clipped reply https://fixture.invalid/cut\u2026", "links": 0}
+OK       an unclipped reply still parses its whole link "https://fixture.invalid/full"
+OK       unrelated rows stay out of the thread false
+OK       thread composer is available for a valid target {"box": false, "count": "3 replies"}
+OK       Escape returns focus to the tapped quote "g-r1"
+OK       chat scroll is kept after Escape 3183
+OK       opening, typing and closing made no request 0
+OK       Escape preserves the selected main quote {"visible": "Synthetic answer", "saved": {"lane": "instinct", "kind": "reply_id", "id": "r-root", "text": "Synthetic answer", "revision": "rev-instinct-1"}}
+OK       Escape preserves the main draft "Main composer draft stays put"
+OK       Back returns focus to the tapped quote "g-r1"
+OK       Back preserves the selected main quote {"visible": "Synthetic answer", "saved": {"lane": "instinct", "kind": "reply_id", "id": "r-root", "text": "Synthetic answer", "revision": "rev-instinct-1"}}
+OK       Back preserves the main draft "Main composer draft stays put"
+OK       Escape cannot discard a pending thread reply 1
+OK       Back cannot discard a pending thread reply 1
+OK       refused reply: one request with the original's target and revision {"count": 1, "op": "send", "lane": "instinct", "revision": "rev-instinct-1", "text": "Synthetic thread reply", "reply_to": {"lane": "instinct", "kind": "message_id", "id": "m-root"}}
+OK       refused reply keeps its text and focus stays in the thread {"text": "Synthetic thread reply", "inDialog": true}
+OK       accepted reply: second request, same target and revision {"count": 2, "lane": "instinct", "revision": "rev-instinct-1", "text": "Synthetic thread reply two", "reply_to": {"lane": "instinct", "kind": "message_id", "id": "m-root"}}
+OK       after the reply focus is in the thread composer and the draft is cleared {"inDialog": true, "label": "Reply in thread", "text": ""}
+OK       Escape after replying returns focus to the quote "g-r1"
+OK       chat scroll is kept after replying 3183
+OK       main composer still untouched {"draft": "Main composer draft stays put", "quote": 1}
+OK       thread sends keep the same main quote {"visible": "Synthetic answer", "saved": {"lane": "instinct", "kind": "reply_id", "id": "r-root", "text": "Synthetic answer", "revision": "rev-instinct-1"}}
+OK       no target: external original {"box": true, "send": true, "status": "Replies to this thread can't be sent from here. Nothing will be sent.", "notice": null}
+OK       no target: original sent at an older revision {"box": true, "send": true, "status": "Replies to this thread can't be sent from here. Nothing will be sent.", "notice": null}
+OK       no target: original not loaded {"box": true, "send": true, "status": "Replies to this thread can't be sent from here. Nothing will be sent.", "notice": "The start of this thread isn't loaded here. Load earlier messages in the chat to see it."}
+OK       partial thread includes siblings sharing the unloaded original [["thread-view-root", "g-orph"], ["thread-view-reply", "g-o1"], ["thread-view-reply", "g-o2"]]
+OK       no request from targetless threads 2
+OK       revision change: thread composer closed, nothing sent {"send": true, "status": "Replies to this thread can't be sent from here. Nothing will be sent.", "writes": 2}
+OK       total requests: the two explicit thread replies 2
+OK       no request left the loopback app []
+OK       no page errors []
+RESULT PASS: 35 observations, 0 mismatches []; writes attempted 2 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-es-a8928f6f/full

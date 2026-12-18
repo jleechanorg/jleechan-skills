@@ -1,0 +1,5 @@
+OK       offline reply draft remains editable "Synthetic offline thread draft stays local"
+OK       offline thread draft did not create a queued row 0
+OK       offline thread made no outgoing request 0
+RESULT PASS: 3 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-es-a8928f6f/offline

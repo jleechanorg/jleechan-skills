@@ -1,0 +1,6 @@
+OK       partial thread includes siblings sharing the unloaded original [["thread-view-root", "g-orph"], ["thread-view-reply", "g-o1"], ["thread-view-reply", "g-o2"]]
+OK       partial count includes the first loaded reply shown as the anchor "3 loaded replies"
+OK       partial thread cannot send true
+OK       partial thread made no outgoing request 0
+RESULT PASS: 4 observations, 0 mismatches []; writes attempted 0 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-es-a8928f6f/partial
