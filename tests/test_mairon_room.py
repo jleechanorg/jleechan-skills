@@ -141,6 +141,39 @@ class RoomContract(unittest.TestCase):
         self.assertEqual(self.muse.handle(self.send)['message_id'], 'sent-turn-1')
         self.assertEqual(len(self.room.calls), 1)
 
+    def test_after_send_sqlite_lock_returns_uncertain_and_retry_does_not_post(self):
+        import sqlite3
+        from contextlib import closing
+
+        dispatch = self.room.send
+        open_ledger = self.muse._connect
+
+        def fast_ledger():
+            connection = open_ledger()
+            connection.execute("PRAGMA busy_timeout=25")
+            return connection
+
+        with closing(sqlite3.connect(self.muse.db, timeout=0)) as lock:
+            def send_then_lock(binding, work_id, text):
+                result = dispatch(binding, work_id, text)
+                lock.execute("BEGIN IMMEDIATE")
+                return result
+
+            self.muse._connect = fast_ledger
+            self.room.send = send_then_lock
+            try:
+                result = self.muse.handle(self.send)
+            finally:
+                lock.rollback()
+
+        self.assertEqual(result, dict(id="turn-1", lane="muse", text="", state="uncertain",
+                                      message_id=None, reply_id=None, reply=None))
+        self.room.send = dispatch
+        reopened = RoomLane(self.root, "muse", MUSE, self.room)
+        self.assertEqual(reopened.handle(self.send), result)
+        self.assertEqual(reopened.handle(self.status), result)
+        self.assertEqual(len(self.room.calls), 1)
+
     def test_history_not_disclosed_or_compared_without_binding_and_remote_receipt(self):
         self.assertEqual(self.muse.handle(self.send)['state'], 'pending')
         changed = Binding(MUSE.provider, MUSE.account_id, MUSE.room_id, 'another-generation')

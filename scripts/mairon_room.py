@@ -223,6 +223,8 @@ class RoomLane:
                 with c:
                     c.execute("UPDATE turns SET mid=? WHERE lane=? AND id=? AND binding=? AND mid IS NULL",
                               (sent.message_id, self.lane, ident, self.scope))
-            except sqlite3.IntegrityError:
+                return self._status(c, ident, self._row(c, ident), check=False)
+            except sqlite3.Error:
+                # The browser action already ran. A storage failure is not
+                # evidence of non-delivery; keep the reservation and expose no text.
                 return self._response(ident, "")
-            return self._status(c, ident, self._row(c, ident), check=False)
