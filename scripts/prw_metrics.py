@@ -630,7 +630,8 @@ def _usage_metrics(feeds, problems, records, cutoff):
     start = cutoff - timedelta(days=14)
     by_branch = {}
     for rec in records:
-        if rec.get("branch") and rec["branch"] not in TRIVIAL_BRANCHES:
+        if (rec.get("branch") and rec["branch"] not in TRIVIAL_BRANCHES
+                and parse_iso_utc(rec["created_at"]) < cutoff):
             by_branch.setdefault(rec["branch"], []).append(rec)
     machines, per_repo, per_pr = {}, {}, {}
     loose = {"sessions": 0, "active_sec": 0, "output": 0}
