@@ -509,7 +509,7 @@ def _token(value, limit: int) -> bool:
 
 def _validate_chat(body: dict) -> tuple[str, int]:
     op = body.get("op")
-    if op == "lanes" or op == "reviews":
+    if op in ("lanes", "reviews", "assistant_directory"):
         if set(body) != {"op"}:
             raise ValueError
         return op, 200

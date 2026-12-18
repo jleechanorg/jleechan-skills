@@ -251,6 +251,56 @@ class BridgeTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.headers.get_content_type(), error.read()
 
+    def test_assistant_directory_reads_verified_registration_without_worker_or_secrets(self):
+        from mairon_room import Binding
+        from mairon_room_registration import RoomRegistration
+        from test_mairon_room import SyntheticRoom
+
+        state = Path(self.tmp.name)
+        (state / "room-muse-board").mkdir(mode=0o700)
+        binding = Binding("muse", "synthetic-private-account", "synthetic-private-room", "test-generation")
+        driver = SyntheticRoom(binding)
+        RoomRegistration(state).register("muse-board", binding, lambda *_: driver)
+        (state / "destinations.json").write_text(json.dumps({
+            "testdot": {"name": "Test Dot", "kind": "dot", "account": "synthetic-dot-profile"},
+            "host": {"name": "Host", "kind": "https", "endpoint": "https://example.invalid", "credential": "fixture-key"},
+        }))
+        request = {"op": "assistant_directory"}
+        with mock.patch("mairon_chat.Imessage.chat_id", side_effect=AssertionError("unexpected worker probe")):
+            self.assertEqual(self.post(request), (200, {"assistants": [
+                {"id": "muse-board", "name": "Muse", "registered": True},
+                {"id": "testdot", "name": "Test Dot", "registered": False},
+            ]}))
+        self.assertEqual(driver.calls, [])
+        self.assertEqual(self.post(request, token="wrong")[0], 401)
+        self.assertEqual(self.post({**request, "lane": "testdot"})[0], 400)
+
+    def test_assistant_directory_does_not_create_registration_db_or_mask_bad_state(self):
+        db = Path(self.tmp.name) / "room-registration.sqlite3"
+        request = {"op": "assistant_directory"}
+        self.assertEqual(self.post(request), (200, {"assistants": []}))
+        self.assertFalse(db.exists())
+        db.write_text("not a database")
+        db.chmod(0o600)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+
+    def test_readonly_roster_refuses_group_readable_and_symlink_ledgers(self):
+        from mairon_room_registration import RoomRegistration
+        state = Path(self.tmp.name)
+        request = {"op": "assistant_directory"}
+        db = RoomRegistration(state).db
+        db.chmod(0o640)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        db.chmod(0o600)
+        moved = state / "readonly-test-original.sqlite3"
+        db.rename(moved)
+        db.symlink_to(moved)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        self.assertTrue(db.is_symlink())
+        db.unlink()
+        self.assertEqual(self.post(request), (200, {"assistants": []}))
+        self.assertFalse(db.exists())
+
     def test_transient_history_read_preserves_provider_acceptance(self):
         def runner(command, **kwargs):
             if command[1] == "history" and not self.runner.reply_ready:

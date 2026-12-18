@@ -1346,6 +1346,26 @@ def create_handler(
                     return self.respond(*handle(store.state, body))
                 if op == "thread":
                     return self.respond(*thread_response(body))
+                if op == "assistant_directory":
+                    if set(body) != {"op"}:
+                        raise ValueError
+                    try:
+                        try:
+                            from .mairon_room_registration import read_directory_registrations
+                        except ImportError:
+                            from mairon_room_registration import read_directory_registrations
+                        registered = read_directory_registrations(destinations.state)
+                        configured = destinations.load()
+                    except (OSError, ValueError, BridgeError, ImportError):
+                        return self.respond(503, {"error": "Assistant directory is unavailable"})
+                    roster = []
+                    # HTTPS also carries orchestrators; it is not evidence that a seat is an assistant.
+                    candidates = sorted(set(registered) | {key for key, lane in configured.items() if lane["kind"] == "dot"})
+                    for key in candidates:
+                        lane = configured.get(key)
+                        name = lane["name"] if lane else registered[key].title()
+                        roster.append({"id": key, "name": name, "registered": key in registered})
+                    return self.respond(200, {"assistants": roster})
                 if op == "lanes":
                     configured = destinations.load()
                     lane_ids = ["instinct", *configured]

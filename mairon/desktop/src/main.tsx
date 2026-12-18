@@ -4,6 +4,7 @@ import { View, Text } from "react-native-web";
 import {
   Layers3,
   MessageCircle,
+  UsersRound,
   History,
   Inbox,
   ArrowUpRight,
@@ -40,10 +41,12 @@ import {
 } from "./model";
 import type { CmuxWorkspace, CmuxWorkspaceSnapshot } from "./api";
 import Chat from "./Chat";
+import { PairedAssistantDirectory } from "./AssistantDirectory";
 import "./style.css";
 
 const nav = [
   { name: "Chat", icon: MessageCircle },
+  { name: "Assistants", icon: UsersRound },
   { name: "Queue", icon: Inbox },
   { name: "Cards", icon: Layers3 },
   { name: "History", icon: History },
@@ -903,7 +906,8 @@ function App() {
         <div className="chatMount" hidden={page !== "Chat"}>
           <Chat icon={icon.src} />
         </div>
-        {page !== "Chat" && (
+        {page === "Assistants" && <div className="scroll"><div className="content"><PairedAssistantDirectory /></div></div>}
+        {page !== "Chat" && page !== "Assistants" && (
           <div className="scroll">
             <div className="content">
               <div className="topbar">

@@ -1,4 +1,6 @@
-import type { AssistantDirectoryRow } from "./assistantDirectory";
+import { useEffect, useState } from "react";
+import { chat } from "./api";
+import { parsePairedAssistantDirectory, type AssistantDirectoryRow } from "./assistantDirectory";
 import "./assistantDirectory.css";
 
 function workLabel(work: AssistantDirectoryRow["work"]): string {
@@ -10,16 +12,18 @@ function workLabel(work: AssistantDirectoryRow["work"]): string {
   }
 }
 
-export default function AssistantDirectory({ rows, state, openRoom }: {
+export default function AssistantDirectory({ rows, state, openRoom, refresh }: {
   readonly rows: readonly AssistantDirectoryRow[];
   readonly state: "loading" | "ready" | "unavailable";
   /** The paired client revalidates the room binding before navigating. */
-  readonly openRoom: (assistantId: string) => void;
+  readonly openRoom?: (assistantId: string) => void;
+  readonly refresh?: () => void;
 }) {
   return <section className="assistant-directory" aria-labelledby="assistant-directory-title">
     <header>
       <h2 id="assistant-directory-title">Assistants</h2>
-      <p>Registration and last verified work.</p>
+      <p>Registration and last verified work. A configured route is not a verified room.</p>
+      {refresh && <button type="button" className="neutral" onClick={refresh} disabled={state === "loading"}>Refresh assistants</button>}
     </header>
     {state !== "ready" ? <p role="status">{state === "loading" ? "Loading assistants…" : "Assistant status could not be verified."}</p>
       : rows.length === 0 ? <p role="status">No assistants configured.</p>
@@ -33,9 +37,27 @@ export default function AssistantDirectory({ rows, state, openRoom }: {
               <time dateTime={new Date(row.lastVerifiedAt).toISOString()}>{new Date(row.lastVerifiedAt).toLocaleString()}</time>
             )}</dd></div>
           </dl>
-          {row.room && row.registration === "registered" && <button type="button" onClick={() => openRoom(row.id)}
+          {openRoom && row.room && row.registration === "registered" && <button type="button" onClick={() => openRoom(row.id)}
             aria-label={`Open room for ${row.name}`}>Open room</button>}
         </li>)}
       </ul>}
   </section>;
+}
+
+
+export function PairedAssistantDirectory() {
+  const [generation, setGeneration] = useState(0);
+  const [snapshot, setSnapshot] = useState<{ generation: number; state: "ready" | "unavailable"; rows: AssistantDirectoryRow[] }>();
+  useEffect(() => {
+    const client = new AbortController();
+    const signal = client.signal;
+    void chat<unknown>({ op: "assistant_directory" }, signal).then(parsePairedAssistantDirectory).then(rows => {
+      if (!signal.aborted) setSnapshot({ generation, state: "ready", rows });
+    }).catch(() => {
+      if (!signal.aborted) setSnapshot({ generation, state: "unavailable", rows: [] });
+    });
+    return () => client.abort();
+  }, [generation]);
+  const current = snapshot?.generation === generation ? snapshot : undefined;
+  return <AssistantDirectory rows={current?.rows ?? []} state={current?.state ?? "loading"} refresh={() => setGeneration(n => n + 1)} />;
 }

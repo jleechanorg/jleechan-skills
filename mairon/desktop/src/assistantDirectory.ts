@@ -93,3 +93,19 @@ export function projectAssistantDirectory({ roster, workReceipts, roomReceipts, 
     };
   });
 }
+
+/** V1 paired relay snapshot. It has no verified workload or room-link source. */
+export function parsePairedAssistantDirectory(input: unknown): AssistantDirectoryRow[] {
+  if (typeof input !== "object" || input === null || !("assistants" in input) || !Array.isArray(input.assistants)
+    || input.assistants.length > 1024) throw new Error("Invalid assistant directory");
+  const ids = new Set<string>();
+  return input.assistants.map((row: unknown): AssistantDirectoryRow => {
+    if (typeof row !== "object" || row === null || !("id" in row) || typeof row.id !== "string"
+      || !/^[a-zA-Z0-9_-]{1,128}$/.test(row.id) || ids.has(row.id)
+      || !("name" in row) || typeof row.name !== "string" || !row.name.trim() || row.name.length > 512
+      || !("registered" in row) || typeof row.registered !== "boolean") throw new Error("Invalid assistant row");
+    ids.add(row.id);
+    return { id: row.id, name: row.name, registration: row.registered ? "registered" : "not-registered",
+      work: { state: "unknown" }, lastVerifiedAt: null, room: null };
+  });
+}
