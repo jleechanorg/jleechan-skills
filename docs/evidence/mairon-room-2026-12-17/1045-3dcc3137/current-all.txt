@@ -1,0 +1,40 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <python environment>/bin/python
+rootdir: <synthetic test checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 24 items
+
+tests/test_mairon_room.py::RoomContract::test_after_send_sqlite_lock_returns_uncertain_and_retry_does_not_post PASSED
+tests/test_mairon_room.py::RoomContract::test_concurrent_duplicate_never_reposts_a_reserved_send PASSED
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt 
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt PASSED
+tests/test_mairon_room.py::RoomContract::test_gemini_separate_driver_and_binding_change_is_fail_closed PASSED
+tests/test_mairon_room.py::RoomContract::test_history_not_disclosed_or_compared_without_binding_and_remote_receipt PASSED
+tests/test_mairon_room.py::RoomContract::test_ledger_refuses_a_symlink_even_when_target_is_owner_private PASSED
+tests/test_mairon_room.py::RoomContract::test_no_attachment_or_reply_capability PASSED
+tests/test_mairon_room.py::RoomContract::test_opening_another_connection_cannot_release_live_sqlite_process_locks PASSED
+tests/test_mairon_room.py::RoomContract::test_ping_no_send_and_wrong_binding_offline PASSED
+tests/test_mairon_room.py::RoomContract::test_read_only_missing_db_is_not_created PASSED
+tests/test_mairon_room.py::RoomContract::test_reply_may_exceed_prompt_limit_with_exact_parent_receipt PASSED
+tests/test_mairon_room.py::RoomContract::test_room_ledger_must_remain_owner_private PASSED
+tests/test_mairon_room.py::RoomContract::test_send_probe_holds_no_sqlite_write_transaction PASSED
+tests/test_mairon_room.py::RoomContract::test_send_status_restart_duplicate_and_direct_correlation PASSED
+tests/test_mairon_room.py::RoomContract::test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure PASSED
+tests/test_mairon_room.py::RoomContract::test_timeout_never_replays_or_leaks_and_lane_mismatch_errors PASSED
+tests/test_mairon_room.py::RoomContract::test_wrong_parent_foreign_room_and_ambiguous_reply_cannot_settle 
+tests/test_mairon_room.py::RoomContract::test_wrong_parent_foreign_room_and_ambiguous_reply_cannot_settle PASSED
+tests/test_mairon_room.py::RunnerWire::test_absent_socket_is_offline_and_never_creates_a_fake_lane PASSED
+tests/test_mairon_room.py::RunnerWire::test_exact_live_socket_envelope_with_synthetic_workers 
+tests/test_mairon_room.py::RunnerWire::test_exact_live_socket_envelope_with_synthetic_workers PASSED
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_private_owned_root_and_preprovisioned_worker_required PASSED
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_redirected_or_unverified_room_stays_unregistered PASSED
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_repeated_exact_registration_idempotent_but_no_alias_or_silent_rebind PASSED
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_stale_binding_after_reopen_cannot_send PASSED
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_verified_registration_persists_and_reaches_exact_room_after_restart PASSED
+
+==================== 24 passed, 8 subtests passed in 0.28s =====================
+<python environment>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

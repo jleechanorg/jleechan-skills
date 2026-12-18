@@ -1,0 +1,81 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <python environment>/bin/python
+rootdir: <synthetic test checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 24 items / 22 deselected / 2 selected
+
+tests/test_mairon_room.py::RoomContract::test_reply_may_exceed_prompt_limit_with_exact_parent_receipt FAILED
+tests/test_mairon_room.py::RoomContract::test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure FAILED
+
+=================================== FAILURES ===================================
+__ RoomContract.test_reply_may_exceed_prompt_limit_with_exact_parent_receipt ___
+
+self = <test_mairon_room.RoomContract testMethod=test_reply_may_exceed_prompt_limit_with_exact_parent_receipt>
+
+    def test_reply_may_exceed_prompt_limit_with_exact_parent_receipt(self):
+        self.muse.handle(self.send)
+        text = 'a' * 16_001
+        self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', text),)
+>       self.assertEqual(self.muse.handle(self.status)['reply'], text)
+E       AssertionError: None != 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[15957 chars]aaaa'
+
+tests/test_mairon_room.py:314: AssertionError
+_ RoomContract.test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure _
+
+self = <test_mairon_room.RoomContract testMethod=test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure>
+
+    def test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure(self):
+        import sqlite3
+        from contextlib import closing
+    
+        open_ledger = self.muse._connect
+        def fast_ledger():
+            c = open_ledger()
+            c.execute('PRAGMA busy_timeout=25')
+            return c
+    
+        self.muse._connect = fast_ledger
+        with closing(sqlite3.connect(self.muse.db, timeout=0)) as lock:
+            lock.execute('BEGIN IMMEDIATE')
+            try:
+                with self.assertRaisesRegex(RoomError, 'ledger'):
+>                   self.muse.handle(self.send)
+
+tests/test_mairon_room.py:289: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def handle(self, request):
+        if not isinstance(request, dict) or request.get("lane", self.lane) != self.lane:
+            raise RoomError("Wrong lane")
+        op = request.get("op")
+        if op == "ping":
+            return {"ok": self._probe(), "capabilities": {"attachments": False, "threaded_replies": False}}
+        ident = request.get("id")
+        if op not in ("send", "status") or not isinstance(ident, str) or not ID.fullmatch(ident):
+            raise RoomError("Expected ping or send/status with a valid ID")
+        with closing(self._connect()) as c:
+            if op == "status":
+                return self._status(c, ident, self._row(c, ident))
+            text = request.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or any(
+                request.get(key) for key in ("reply_to", "attachments", "attachment", "media")
+            ):
+                raise RoomError("Only flat, bounded text is supported")
+            # Probe before the write transaction. Under the lock, reread the
+            # ID and reserve only if absent. The driver rechecks the binding
+            # atomically at send time; a successful probe is not a write grant.
+            if not self._probe():
+                return self._response(ident, "")
+>           c.execute("BEGIN IMMEDIATE")
+E           sqlite3.OperationalError: database is locked
+
+scripts/mairon_room.py:226: OperationalError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room.py::RoomContract::test_reply_may_exceed_prompt_limit_with_exact_parent_receipt - AssertionError: None != 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[15957 chars]aaaa'
+FAILED tests/test_mairon_room.py::RoomContract::test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure - sqlite3.OperationalError: database is locked
+======================= 2 failed, 22 deselected in 0.07s =======================
+<python environment>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

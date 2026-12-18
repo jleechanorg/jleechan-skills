@@ -1,0 +1,54 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <python environment>/bin/python
+rootdir: <synthetic test checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 24 items / 23 deselected / 1 selected
+
+tests/test_mairon_room.py::RoomContract::test_opening_another_connection_cannot_release_live_sqlite_process_locks FAILED
+
+=================================== FAILURES ===================================
+_ RoomContract.test_opening_another_connection_cannot_release_live_sqlite_process_locks _
+
+self = <test_mairon_room.RoomContract testMethod=test_opening_another_connection_cannot_release_live_sqlite_process_locks>
+
+        def test_opening_another_connection_cannot_release_live_sqlite_process_locks(self):
+            import sqlite3
+            import subprocess
+            import sys
+            from contextlib import closing
+            from mairon_room import _private_sqlite
+    
+            writer = """import sqlite3,sys
+    with sqlite3.connect(sys.argv[1], timeout=0) as db:
+        try:
+            db.execute('BEGIN IMMEDIATE')
+        except sqlite3.OperationalError as exc:
+            assert 'locked' in str(exc)
+            print('blocked')
+        else:
+            print('acquired')
+    """
+            def external_writer():
+                return subprocess.run([sys.executable, '-c', writer, str(self.muse.db)],
+                                      capture_output=True, text=True, check=True, timeout=5).stdout.strip()
+    
+            with closing(self.muse._connect()) as active:
+                active.execute('BEGIN IMMEDIATE')
+                self.assertEqual(external_writer(), 'blocked')
+                with closing(_private_sqlite(self.root, self.muse.db.name)) as reopened:
+>                   self.assertEqual(external_writer(), 'blocked')
+E                   AssertionError: 'acquired' != 'blocked'
+E                   - acquired
+E                   + blocked
+
+tests/test_mairon_room.py:169: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room.py::RoomContract::test_opening_another_connection_cannot_release_live_sqlite_process_locks - AssertionError: 'acquired' != 'blocked'
+- acquired
++ blocked
+======================= 1 failed, 23 deselected in 0.07s =======================
+<python environment>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

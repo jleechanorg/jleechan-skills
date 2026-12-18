@@ -1,0 +1,227 @@
+{
+  "evidence_layer": "synthetic local Unix sockets, SQLite, and a real independent lock process; no real provider or outer relay mount",
+  "environment": {
+    "system": "Linux",
+    "machine": "x86_64"
+  },
+  "runs": [
+    {
+      "run": "process-lock-prior",
+      "scope": "Closing a second connection released the first connection\u2019s independent process lock",
+      "current_spec_candidate": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "implementation_revision": "e271110bdc1d26f855ef2d0644e472c9799af7f7",
+      "fixture_test_revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-o",
+        "console_output_style=classic",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "-k",
+        "opening_another_connection"
+      ],
+      "exit_code": 1,
+      "output": "process-lock-prior.txt",
+      "sha256_redacted_output": "8e94bca81da0bb3568d3c5efcc7e233894116275dc81df170fe781ef5baaeece",
+      "sha256_raw_output": "c1f4cab2af019d96720b99ee0f096640326ec9af6303eb48db281c6d6f52f9d5",
+      "sanitization": "Only absolute test checkout and Python environment paths, where present. Failure text and counts unchanged.",
+      "source_and_fixture_paths": {
+        "tests/test_mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "c403da81491783ef14e5b31245cf91767ac2ca5e329955bcaedd8af6ec71dd38",
+          "blob": "c7c25e1bd501a567376eba399fe83bedb067e661"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "9e3e7fa33beadbbc04abce5c18129835864493467fcadcfbad56c6811d64d5ac",
+          "blob": "9f0e8f7bc19b8168a1b1ce2b8ca9012ceeaa0947"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "e271110bdc1d26f855ef2d0644e472c9799af7f7",
+          "raw_sha256": "19124f0b8d946efc827872b4db8459def5e05a690d6df331fc918462e16d6831",
+          "blob": "8e442e2f28baf71c3d11a2c11b76156ce0d1f84d"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "e271110bdc1d26f855ef2d0644e472c9799af7f7",
+          "raw_sha256": "b392d995e50f716cf3209ca00befc6853a1cda7ff946df6375a2767c345ad3b7",
+          "blob": "d57f270e180d892e3805382ae67e1b217dfeb062"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "e271110bdc1d26f855ef2d0644e472c9799af7f7",
+          "raw_sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff"
+        }
+      }
+    },
+    {
+      "run": "binding-prior",
+      "scope": "A stored duplicate can expose or compare history after exact binding has changed",
+      "current_spec_candidate": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "implementation_revision": "fe58a6bd77514a9c004a6582e101f6aab51143c4",
+      "fixture_test_revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-o",
+        "console_output_style=classic",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "-k",
+        "duplicate_revalidates_room"
+      ],
+      "exit_code": 1,
+      "output": "binding-prior.txt",
+      "sha256_redacted_output": "b2187dbdb8a2c9f3f11b20e7305f239175d29307830331a6b34b89d7d751606f",
+      "sha256_raw_output": "22c925218fd2ab4a6a449d93759e161370bc711033c40c274eb6aab64060c6e6",
+      "sanitization": "Only absolute test checkout and Python environment paths, where present. Failure text and counts unchanged.",
+      "source_and_fixture_paths": {
+        "tests/test_mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "c403da81491783ef14e5b31245cf91767ac2ca5e329955bcaedd8af6ec71dd38",
+          "blob": "c7c25e1bd501a567376eba399fe83bedb067e661"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "9e3e7fa33beadbbc04abce5c18129835864493467fcadcfbad56c6811d64d5ac",
+          "blob": "9f0e8f7bc19b8168a1b1ce2b8ca9012ceeaa0947"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "fe58a6bd77514a9c004a6582e101f6aab51143c4",
+          "raw_sha256": "5c13d41da6ab46de86469bfd3a5207e56b88a079bf44b23c715c6bd30ebdcfd2",
+          "blob": "16548a0ab3cd7cdc427280e05ed0caf919089567"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "fe58a6bd77514a9c004a6582e101f6aab51143c4",
+          "raw_sha256": "b392d995e50f716cf3209ca00befc6853a1cda7ff946df6375a2767c345ad3b7",
+          "blob": "d57f270e180d892e3805382ae67e1b217dfeb062"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "fe58a6bd77514a9c004a6582e101f6aab51143c4",
+          "raw_sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff"
+        }
+      }
+    },
+    {
+      "run": "reply-contention-prior",
+      "scope": "Valid long reply lost and busy BEGIN escaped as a raw error",
+      "current_spec_candidate": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "implementation_revision": "bd14095220b0d5d9670c8ff50190233ae220321d",
+      "fixture_test_revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-o",
+        "console_output_style=classic",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "-k",
+        "sqlite_contention_maps or reply_may_exceed"
+      ],
+      "exit_code": 1,
+      "output": "reply-contention-prior.txt",
+      "sha256_redacted_output": "100af4b20317d0eb1e6e38363071b2d84969def6659a17b0cf54d7d45427063a",
+      "sha256_raw_output": "78e3d093de2a632bfee876c0d071abd279d774d526c2828cabb1efa47c2f7fa4",
+      "sanitization": "Only absolute test checkout and Python environment paths, where present. Failure text and counts unchanged.",
+      "source_and_fixture_paths": {
+        "tests/test_mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "c403da81491783ef14e5b31245cf91767ac2ca5e329955bcaedd8af6ec71dd38",
+          "blob": "c7c25e1bd501a567376eba399fe83bedb067e661"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "9e3e7fa33beadbbc04abce5c18129835864493467fcadcfbad56c6811d64d5ac",
+          "blob": "9f0e8f7bc19b8168a1b1ce2b8ca9012ceeaa0947"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "bd14095220b0d5d9670c8ff50190233ae220321d",
+          "raw_sha256": "bae5866c0de7f4b95d1e2b9b623338bea61ca1b99d5e0166fd9c833c3cdcbb61",
+          "blob": "a8919144363a8983bc1e33bc855b90a12156aecb"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "bd14095220b0d5d9670c8ff50190233ae220321d",
+          "raw_sha256": "b392d995e50f716cf3209ca00befc6853a1cda7ff946df6375a2767c345ad3b7",
+          "blob": "d57f270e180d892e3805382ae67e1b217dfeb062"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "bd14095220b0d5d9670c8ff50190233ae220321d",
+          "raw_sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff"
+        }
+      }
+    },
+    {
+      "run": "current-all",
+      "scope": "All current adapter cases, including independent process lock, stale binding, status/write contention, and direct-parent reply",
+      "current_spec_candidate": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "implementation_revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "fixture_test_revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-o",
+        "console_output_style=classic",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py"
+      ],
+      "exit_code": 0,
+      "output": "current-all.txt",
+      "sha256_redacted_output": "3e0454e5a78ff6635b2faeabc0ba0c14fef0af300f8dcb36343f85f763084c4d",
+      "sha256_raw_output": "1dc444b22e6e2174bd1bba1af5c92ae759e0185fe87e55bd74acf7eefbcccaf7",
+      "sanitization": "Only absolute test checkout and Python environment paths, where present. Failure text and counts unchanged.",
+      "source_and_fixture_paths": {
+        "tests/test_mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "c403da81491783ef14e5b31245cf91767ac2ca5e329955bcaedd8af6ec71dd38",
+          "blob": "c7c25e1bd501a567376eba399fe83bedb067e661"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "9e3e7fa33beadbbc04abce5c18129835864493467fcadcfbad56c6811d64d5ac",
+          "blob": "9f0e8f7bc19b8168a1b1ce2b8ca9012ceeaa0947"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "9f07bc6143f9860d1af509d04359688c55ff86fe040f9c059d06a2e35ccd9455",
+          "blob": "4ae9ba22f5eed439582a678f596a0074fbef12f7"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "d5c476914f0122d0333aacd683f6b8730128da54e1de8b9a4e1de96c438b914c",
+          "blob": "04b44ad85db60dc907a96f744782dca42fdf1e71"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "raw_sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,161 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <python environment>/bin/python
+rootdir: <synthetic test checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 24 items / 23 deselected / 1 selected
+
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt 
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt PASSED
+
+=================================== FAILURES ===================================
+_ RoomContract.test_duplicate_revalidates_room_after_reading_cached_receipt (payload={'op': 'send', 'id': 'turn-1', 'text': 'fixture prompt', 'lane': 'muse'}) _
+
+self = <test_mairon_room.RoomContract testMethod=test_duplicate_revalidates_room_after_reading_cached_receipt>
+
+    def test_duplicate_revalidates_room_after_reading_cached_receipt(self):
+        self.muse.handle(self.send)
+        self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', 'fixture reply'),)
+        self.assertEqual(self.muse.handle(self.status)['state'], 'replied')
+        read_row = self.muse._row
+        transaction = None
+    
+        def row_then_change(connection, ident):
+            nonlocal transaction
+            transaction = connection
+            row = read_row(connection, ident)
+            self.room.binding = GEMINI
+            return row
+    
+        def probe(expected):
+            if transaction is not None:
+                self.assertFalse(transaction.in_transaction)
+            return self.room.binding
+    
+        def no_reply_read(*_):
+            self.fail('cached duplicate must not poll a different room')
+    
+        self.muse._row = row_then_change
+        self.room.probe = probe
+        self.room.read_replies = no_reply_read
+        expected = dict(id='turn-1', lane='muse', text='', state='uncertain',
+                        message_id=None, reply_id=None, reply=None)
+        for payload in (self.send, self.send | {'text': 'different template'}):
+            with self.subTest(payload=payload):
+                self.room.binding = MUSE
+                transaction = None
+>               self.assertEqual(self.muse.handle(payload), expected)
+E               AssertionError: {'id'[32 chars]t': 'fixture prompt', 'state': 'replied', 'mes[68 chars]ply'} != {'id'[32 chars]t': '', 'state': 'uncertain', 'message_id': No[31 chars]None}
+E                 {'id': 'turn-1',
+E                  'lane': 'muse',
+E               -  'message_id': 'sent-turn-1',
+E               -  'reply': 'fixture reply',
+E               -  'reply_id': 'reply-1',
+E               -  'state': 'replied',
+E               -  'text': 'fixture prompt'}
+E               +  'message_id': None,
+E               +  'reply': None,
+E               +  'reply_id': None,
+E               +  'state': 'uncertain',
+E               +  'text': ''}
+
+tests/test_mairon_room.py:271: AssertionError
+_ RoomContract.test_duplicate_revalidates_room_after_reading_cached_receipt (payload={'op': 'send', 'id': 'turn-1', 'text': 'different template', 'lane': 'muse'}) _
+
+self = <test_mairon_room.RoomContract testMethod=test_duplicate_revalidates_room_after_reading_cached_receipt>
+
+    def test_duplicate_revalidates_room_after_reading_cached_receipt(self):
+        self.muse.handle(self.send)
+        self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', 'fixture reply'),)
+        self.assertEqual(self.muse.handle(self.status)['state'], 'replied')
+        read_row = self.muse._row
+        transaction = None
+    
+        def row_then_change(connection, ident):
+            nonlocal transaction
+            transaction = connection
+            row = read_row(connection, ident)
+            self.room.binding = GEMINI
+            return row
+    
+        def probe(expected):
+            if transaction is not None:
+                self.assertFalse(transaction.in_transaction)
+            return self.room.binding
+    
+        def no_reply_read(*_):
+            self.fail('cached duplicate must not poll a different room')
+    
+        self.muse._row = row_then_change
+        self.room.probe = probe
+        self.room.read_replies = no_reply_read
+        expected = dict(id='turn-1', lane='muse', text='', state='uncertain',
+                        message_id=None, reply_id=None, reply=None)
+        for payload in (self.send, self.send | {'text': 'different template'}):
+            with self.subTest(payload=payload):
+                self.room.binding = MUSE
+                transaction = None
+>               self.assertEqual(self.muse.handle(payload), expected)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_mairon_room.py:271: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <mairon_room.RoomLane object at 0x7f1857552cf0>
+request = {'op': 'send', 'id': 'turn-1', 'text': 'different template', 'lane': 'muse'}
+
+    def handle(self, request):
+        if not isinstance(request, dict) or request.get("lane", self.lane) != self.lane:
+            raise RoomError("Wrong lane")
+        op = request.get("op")
+        if op == "ping":
+            return {"ok": self._probe(), "capabilities": {"attachments": False, "threaded_replies": False}}
+        ident = request.get("id")
+        if op not in ("send", "status") or not isinstance(ident, str) or not ID.fullmatch(ident):
+            raise RoomError("Expected ping or send/status with a valid ID")
+        with closing(self._connect()) as c:
+            if op == "status":
+                return self._status(c, ident, self._row(c, ident))
+            text = request.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or any(
+                request.get(key) for key in ("reply_to", "attachments", "attachment", "media")
+            ):
+                raise RoomError("Only flat, bounded text is supported")
+            # Probe before the write transaction. Under the lock, reread the
+            # ID and reserve only if absent. The driver rechecks the binding
+            # atomically at send time; a successful probe is not a write grant.
+            if not self._probe():
+                return self._response(ident, "")
+            c.execute("BEGIN IMMEDIATE")
+            row = self._row(c, ident)
+            if row is not None:
+                c.commit()
+                # An equal or different text must have the same outcome until
+                # scope and a real remote message ID have been verified.
+                if not self._attested(row):
+                    return self._response(ident, "")
+                if row[1] != text:
+>                   raise RoomError("Work ID already belongs to another payload")
+E                   mairon_room.RoomError: Work ID already belongs to another payload
+
+scripts/mairon_room.py:235: RoomError
+=========================== short test summary info ============================
+SUBFAILED(payload={'op': 'send', 'id': 'turn-1', 'text': 'fixture prompt', 'lane': 'muse'}) tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt - AssertionError: {'id'[32 chars]t': 'fixture prompt', 'state': 'replied', 'mes[68 chars]ply'} != {'id'[32 chars]t': '', 'state': 'uncertain', 'message_id': No[31 chars]None}
+  {'id': 'turn-1',
+   'lane': 'muse',
+-  'message_id': 'sent-turn-1',
+-  'reply': 'fixture reply',
+-  'reply_id': 'reply-1',
+-  'state': 'replied',
+-  'text': 'fixture prompt'}
++  'message_id': None,
++  'reply': None,
++  'reply_id': None,
++  'state': 'uncertain',
++  'text': ''}
+SUBFAILED(payload={'op': 'send', 'id': 'turn-1', 'text': 'different template', 'lane': 'muse'}) tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt - mairon_room.RoomError: Work ID already belongs to another payload
+================== 2 failed, 1 passed, 23 deselected in 0.05s ==================
+<python environment>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
