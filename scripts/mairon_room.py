@@ -62,12 +62,13 @@ def _remote_id(value):
     return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and value.isprintable()
 
 
-def binding_scope(binding: Binding) -> str:
-    return hashlib.sha256(repr(binding).encode()).hexdigest()
+def binding_scope(binding: Binding, incarnation: str | None = None) -> str:
+    material = repr(binding) if incarnation is None else repr(binding) + "\0" + incarnation
+    return hashlib.sha256(material.encode()).hexdigest()
 
 
 class RoomLane:
-    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver):
+    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver, *, incarnation: str | None = None):
         if not ID.fullmatch(lane) or not all(_remote_id(x) for x in (
             binding.provider, binding.account_id, binding.room_id, binding.generation,
         )):
@@ -76,13 +77,18 @@ class RoomLane:
             raise RoomError("Room ledger needs a private state directory")
         self.db = state / "room-ledger.sqlite3"
         self.lane, self.binding, self.driver = lane, binding, driver
-        self.scope = binding_scope(binding)
+        self.scope = binding_scope(binding, incarnation)
         with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("""CREATE TABLE IF NOT EXISTS turns (
                 lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,
                 mid TEXT, rid TEXT, reply TEXT, PRIMARY KEY (lane,id),
                 UNIQUE (lane,binding,mid), UNIQUE (lane,binding,rid)
             )""")
+            if incarnation is not None:
+                c.execute("""CREATE TABLE IF NOT EXISTS verified_registration_scopes (
+                    lane TEXT NOT NULL, binding TEXT NOT NULL, PRIMARY KEY (lane,binding)
+                )""")
+                c.execute("INSERT OR IGNORE INTO verified_registration_scopes VALUES (?,?)", (lane, self.scope))
 
     def _probe(self):
         try:

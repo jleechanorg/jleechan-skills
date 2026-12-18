@@ -284,6 +284,44 @@ class BridgeTests(unittest.TestCase):
         db.chmod(0o600)
         self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
 
+    def test_workload_reset_does_not_resurrect_identical_room_history(self):
+        from mairon_room import Binding, Incoming
+        from mairon_room_registration import RoomRegistration
+        from test_mairon_room import SyntheticRoom
+
+        state = Path(self.tmp.name)
+        (state / "room-muse-board").mkdir(mode=0o700)
+        binding = Binding("muse", "synthetic-account", "synthetic-room", "same-generation")
+        driver = SyntheticRoom(binding)
+        factory = lambda *_: driver
+        store = RoomRegistration(state)
+        store.register("muse-board", binding, factory)
+        room = store.resolve("muse-board", factory)
+        room.handle({"op": "send", "id": "old", "text": "synthetic handoff"})
+        driver.replies = (Incoming(binding, "assistant", "sent-old", "old-reply", "fixture"),)
+        room.handle({"op": "status", "id": "old"})
+
+        def roster_row():
+            status, body = self.post({"op": "assistant_directory"})
+            self.assertEqual(status, 200)
+            return body["assistants"][0]
+
+        self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 0, "replyRecorded": 1})
+        store.register("muse-board", binding, factory)
+        self.assertEqual(roster_row()["handoffs"]["replyRecorded"], 1, "a retry is not a reset")
+        # Synthetic owner reset: forget only the registration, never erase evidence or replay a send.
+        (state / "room-registration.sqlite3").rename(state / "previous-registration.sqlite3")
+        fresh = RoomRegistration(state)
+        fresh.register("muse-board", binding, factory)
+        self.assertTrue(roster_row()["registered"])
+        self.assertNotIn("handoffs", roster_row(), "old counts must not attach to the new registration")
+        fresh_room = fresh.resolve("muse-board", factory)
+        self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 0, "replyRecorded": 0})
+        self.assertEqual(fresh_room.handle({"op": "send", "id": "old", "text": "synthetic handoff"})["state"], "uncertain")
+        self.assertEqual(len(driver.calls), 1, "a reset never replays an old send ID")
+        fresh_room.handle({"op": "send", "id": "fresh", "text": "new synthetic handoff"})
+        self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 1, "replyRecorded": 0})
+
     def test_transient_history_read_preserves_provider_acceptance(self):
         def runner(command, **kwargs):
             if command[1] == "history" and not self.runner.reply_ready:

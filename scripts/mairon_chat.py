@@ -1363,10 +1363,10 @@ def create_handler(
                     candidates = sorted(set(registered) | {key for key, lane in configured.items() if lane["kind"] == "dot"})
                     for key in candidates:
                         lane = configured.get(key)
-                        binding = registered.get(key)
-                        name = lane["name"] if lane else binding.provider.title()
-                        handoffs = read_directory_handoffs(destinations.state, key, binding) if binding else None
-                        row = {"id": key, "name": name, "registered": binding is not None}
+                        registration = registered.get(key)
+                        name = lane["name"] if lane else registration.binding.provider.title()
+                        handoffs = read_directory_handoffs(destinations.state, key, registration) if registration else None
+                        row = {"id": key, "name": name, "registered": registration is not None}
                         if handoffs is not None:
                             row["handoffs"] = handoffs
                         roster.append(row)

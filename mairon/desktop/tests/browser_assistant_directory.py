@@ -132,8 +132,22 @@ def main(shots):
             if shots:
                 shots.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=shots / "paired-assistant-workload.png", full_page=True)
+            # Simulate an owner reset of only the fixture registration store; keep the old ledger.
+            (state / "room-registration.sqlite3").rename(state / "previous-registration.sqlite3")
+            new_store = RoomRegistration(state)
+            same = Binding("muse", *private)
+            new_store.register("seat-0", same, lambda _path, bound: ExactFixtureRoom(bound))
+            page.get_by_role("button", name="Refresh assistants").click()
+            counts.get_by_text("No verified handoff data.", exact=True).first.wait_for()
+            assert counts.get_by_text("No verified handoff data.", exact=True).count() == 8
+            assert len(calls) == 3
+            new_store.resolve("seat-0", lambda _path, bound: ExactFixtureRoom(bound))
+            page.get_by_role("button", name="Refresh assistants").click()
+            counts.locator("li").first.locator("dd").last.wait_for()
+            assert counts.locator("li").first.locator("dd").all_inner_texts() == ["0", "0", "0"]
+            assert not external and len(calls) == 4
             browser.close()
-    print("PASS: paired desktop → relay → room DB, eight rows, two registered, one read per explicit refresh, no room fields, workload exposes only exact aggregate handoffs, no external requests")
+    print("PASS: paired desktop → relay → room DB, eight rows, two registered, one read per explicit refresh, no room fields, workload hides pre-reset counts and recognizes fresh verified zero, no external requests")
 
 
 if __name__ == "__main__":
