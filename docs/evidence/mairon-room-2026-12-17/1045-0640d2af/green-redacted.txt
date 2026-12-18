@@ -1,0 +1,45 @@
+<proof-output>/scene144-backend-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <proof-output>/scene144-backend-venv/bin/python
+rootdir: <isolated checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 29 items
+
+tests/test_mairon_room.py::RoomContract::test_after_send_sqlite_lock_returns_uncertain_and_retry_does_not_post PASSED [  3%]
+tests/test_mairon_room.py::RoomContract::test_concurrent_duplicate_never_reposts_a_reserved_send PASSED [  6%]
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt 
+tests/test_mairon_room.py::RoomContract::test_duplicate_revalidates_room_after_reading_cached_receipt PASSED [ 10%]
+tests/test_mairon_room.py::RoomContract::test_gemini_separate_driver_and_binding_change_is_fail_closed PASSED [ 13%]
+tests/test_mairon_room.py::RoomContract::test_history_not_disclosed_or_compared_without_binding_and_remote_receipt PASSED [ 17%]
+tests/test_mairon_room.py::RoomContract::test_ledger_refuses_a_symlink_even_when_target_is_owner_private PASSED [ 20%]
+tests/test_mairon_room.py::RoomContract::test_no_attachment_or_reply_capability PASSED [ 24%]
+tests/test_mairon_room.py::RoomContract::test_opening_another_connection_cannot_release_live_sqlite_process_locks PASSED [ 27%]
+tests/test_mairon_room.py::RoomContract::test_ping_no_send_and_wrong_binding_offline PASSED [ 31%]
+tests/test_mairon_room.py::RoomContract::test_read_only_missing_db_is_not_created PASSED [ 34%]
+tests/test_mairon_room.py::RoomContract::test_reply_may_exceed_prompt_limit_with_exact_parent_receipt PASSED [ 37%]
+tests/test_mairon_room.py::RoomContract::test_room_ledger_must_remain_owner_private PASSED [ 41%]
+tests/test_mairon_room.py::RoomContract::test_send_probe_holds_no_sqlite_write_transaction PASSED [ 44%]
+tests/test_mairon_room.py::RoomContract::test_send_status_restart_duplicate_and_direct_correlation PASSED [ 48%]
+tests/test_mairon_room.py::RoomContract::test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure PASSED [ 51%]
+tests/test_mairon_room.py::RoomContract::test_timeout_never_replays_or_leaks_and_lane_mismatch_errors PASSED [ 55%]
+tests/test_mairon_room.py::RoomContract::test_wrong_parent_foreign_room_and_ambiguous_reply_cannot_settle 
+tests/test_mairon_room.py::RoomContract::test_wrong_parent_foreign_room_and_ambiguous_reply_cannot_settle PASSED [ 58%]
+tests/test_mairon_room.py::RunnerWire::test_absent_socket_is_offline_and_never_creates_a_fake_lane PASSED [ 62%]
+tests/test_mairon_room.py::RunnerWire::test_exact_live_socket_envelope_with_synthetic_workers 
+tests/test_mairon_room.py::RunnerWire::test_exact_live_socket_envelope_with_synthetic_workers PASSED [ 65%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_ledger_with_missing_schema_is_not_reinitialized PASSED [ 68%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_missing_registered_ledger_cannot_reopen_or_reregister PASSED [ 72%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_private_owned_root_and_preprovisioned_worker_required PASSED [ 75%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_redirected_or_unverified_room_stays_unregistered PASSED [ 79%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_registry_only_loss_cannot_open_an_alias_or_repost PASSED [ 82%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_repeated_exact_registration_idempotent_but_no_alias_or_silent_rebind PASSED [ 86%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_ledger_cannot_reopen_or_repost PASSED [ 89%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias PASSED [ 93%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_stale_binding_after_reopen_cannot_send PASSED [ 96%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_verified_registration_persists_and_reaches_exact_room_after_restart PASSED [100%]
+
+==================== 29 passed, 8 subtests passed in 0.42s =====================

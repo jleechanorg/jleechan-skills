@@ -1,0 +1,79 @@
+<proof-output>/scene144-backend-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <proof-output>/scene144-backend-venv/bin/python
+rootdir: <isolated checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 29 items / 26 deselected / 3 selected
+
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_registry_only_loss_cannot_open_an_alias_or_repost FAILED [ 33%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_ledger_cannot_reopen_or_repost FAILED [ 66%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias FAILED [100%]
+
+=================================== FAILURES ===================================
+_ RoomRegistrationContract.test_registry_only_loss_cannot_open_an_alias_or_repost _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_registry_only_loss_cannot_open_an_alias_or_repost>
+
+    def test_registry_only_loss_cannot_open_an_alias_or_repost(self):
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        self.assertEqual(active.handle(request)['message_id'], 'sent-prior-send')
+        self.assertTrue(active.db.exists())
+        store.db.unlink()
+>       with self.assertRaisesRegex(RoomError, 'registry'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:43: AssertionError
+_ RoomRegistrationContract.test_schema_valid_old_ledger_cannot_reopen_or_repost _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_schema_valid_old_ledger_cannot_reopen_or_repost>
+
+    def test_schema_valid_old_ledger_cannot_reopen_or_repost(self):
+        import shutil
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        pristine = self.state / 'schema-valid-old.sqlite3'
+        shutil.copyfile(active.db, pristine)
+        original = active.handle(request)
+        self.assertEqual(original['message_id'], 'sent-prior-send')
+        self.assertEqual(RoomRegistration(self.state).resolve('muse', self.factory).handle(request), original)
+        # Overwrite in place: inode-only detection would miss this rollback.
+        shutil.copyfile(pristine, active.db)
+>       with self.assertRaisesRegex(RoomError, 'ledger'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:83: AssertionError
+_ RoomRegistrationContract.test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias>
+
+    def test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias(self):
+        import shutil
+        store = RoomRegistration(self.state)
+        pristine = self.state / 'schema-valid-old-registry.sqlite3'
+        shutil.copyfile(store.db, pristine)
+        store.register('muse', MUSE, self.factory)
+        original = store.resolve('muse', self.factory)
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        self.assertEqual(original.handle(request)['message_id'], 'sent-prior-send')
+        shutil.copyfile(pristine, store.db)
+>       with self.assertRaisesRegex(RoomError, 'registry'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:64: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_registry_only_loss_cannot_open_an_alias_or_repost - AssertionError: RoomError not raised
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_ledger_cannot_reopen_or_repost - AssertionError: RoomError not raised
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias - AssertionError: RoomError not raised
+======================= 3 failed, 26 deselected in 0.07s =======================
