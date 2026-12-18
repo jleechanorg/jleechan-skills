@@ -394,8 +394,16 @@ def _complete_timeline(node, runner):
             page = runner(["-f", "query=" + _NODE_QUERY, "-f", "id=" + node["id"],
                            "-f", "cursor=" + timeline["pageInfo"]["endCursor"]])
             more = page["data"]["node"]["timelineItems"]
-            timeline["nodes"] += more["nodes"]
-            timeline["pageInfo"] = more["pageInfo"]
+            nodes, page_info = more["nodes"], more["pageInfo"]
+            if not isinstance(nodes, list) or not isinstance(page_info, dict):
+                return
+            has_next = page_info.get("hasNextPage")
+            if not isinstance(has_next, bool):
+                return
+            if has_next and not isinstance(page_info.get("endCursor"), str):
+                return
+            timeline["nodes"] += nodes
+            timeline["pageInfo"] = page_info
         except Exception:
             return
 
