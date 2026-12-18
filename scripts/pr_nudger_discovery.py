@@ -66,9 +66,16 @@ def discover_owners(paths, strict=False, surfaces=None, cmux="cmux"):
 
 
 def _surface_owners(roots, ws, sf, info):
+    def optional_object(value):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("cmux session binding metadata is not an object")
+        return value
+
     claims = {}
     for record_key, cwd_key in (("restore_record", "working_directory"), ("resume_binding", "cwd")):
-        record = info.get(record_key) or {}
+        record = optional_object(info.get(record_key))
         cli, session, cwd = (record.get(key) for key in ("kind", "checkpoint_id", cwd_key))
         if not all(isinstance(value, str) and value for value in (cli, session, cwd)):
             continue
@@ -79,9 +86,10 @@ def _surface_owners(roots, ws, sf, info):
         owner = claims.setdefault(key, dict(cwd=str(path), cli=cli, session=session,
                                             workspace=ws, surface=sf, cmux_discovered=True))
         env_key = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(cli)
-        launch = record.get("launch_command") or {}
-        profile = ((launch.get("environment") or {}).get(env_key)
-                   or (record.get("environment") or {}).get(env_key))
+        launch = optional_object(record.get("launch_command"))
+        launch_env = optional_object(launch.get("environment"))
+        record_env = optional_object(record.get("environment"))
+        profile = launch_env.get(env_key) or record_env.get(env_key)
         if isinstance(profile, str) and Path(profile).is_absolute():
             if owner.get("profile_dir", profile) == profile:
                 owner["profile_dir"] = profile
