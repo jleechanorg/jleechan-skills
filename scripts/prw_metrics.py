@@ -691,7 +691,7 @@ def aggregate(records, health, annotations, cutoff, usage=None, usage_problems=(
             created = parse_iso_utc(rec["created_at"])
             merged = parse_iso_utc(rec["merged_at"]) if rec["merged_at"] else None
             window = _window_of(merged, cutoff_dt)
-            if window:
+            if window and merged is not None and merged >= created:
                 took = _secs(merged - created)
                 kind = "comparable" if took <= 7 * _DAY else "backlog"
                 for win in (window, "horizon"):
