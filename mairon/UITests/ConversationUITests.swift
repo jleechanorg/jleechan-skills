@@ -366,7 +366,8 @@ final class ConversationUITests: XCTestCase {
     // MARK: scroll position while reading older history (synthetic fixture, no relay, no device)
 
     private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false,
-                                  restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false, heldResize: Bool = false) -> (XCUIApplication, String) {
+                                  restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false, heldResize: Bool = false,
+                                  visitPrepend: String? = nil) -> (XCUIApplication, String) {
         let dir = "/tmp/mairon-scroll-fixture-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let app = XCUIApplication()
@@ -376,6 +377,7 @@ final class ConversationUITests: XCTestCase {
         app.launchEnvironment["MAIRON_UI_FIXTURE_RELEASE_DIR"] = dir
         if holdBefore { app.launchEnvironment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] = "1" }
         if heldResize { app.launchEnvironment["MAIRON_UI_FIXTURE_HELD_RESIZE"] = "1" }
+        if let visitPrepend { app.launchEnvironment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] = visitPrepend }
         if restartWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] = "1" }
         if quoteWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] = "1" }
         if promoteLocal { app.launchEnvironment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] = "1" }
@@ -611,6 +613,73 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m91"))
         XCTAssertTrue(fresh.exists)
         snap("held-earlier-new-epoch-preserved")
+    }
+
+    func testHeldPrependCannotMutateReturnVisitAndRetryUsesOriginalCursor() throws {
+        try verifySuspendedPrependAcrossLaneVisits("success")
+    }
+
+    func testHeldPrependFailureDoesNotSurfaceOnReturnVisit() throws {
+        try verifySuspendedPrependAcrossLaneVisits("error")
+    }
+
+    func testOldPrependCannotClearCurrentVisitLoading() throws {
+        try verifySuspendedPrependAcrossLaneVisits("success", retryBeforeRelease: true)
+    }
+
+    private func verifySuspendedPrependAcrossLaneVisits(_ outcome: String, retryBeforeRelease: Bool = false) throws {
+        continueAfterFailure = false
+        let (app, dir) = scrollFixtureApp(visitPrepend: outcome)
+        defer { app.terminate(); try? FileManager.default.removeItem(atPath: dir) }
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let earlier = app.buttons["thread-load-earlier"]
+        func earlierButton() {
+            for _ in 0..<30 where !earlier.isHittable { app.swipeDown() }
+            XCTAssertTrue(earlier.isHittable, "Load Earlier must be reachable")
+        }
+        func release(_ n: Int) {
+            FileManager.default.createFile(atPath: dir + "/release-visit-before-\(n)", contents: Data())
+        }
+        func cursor(_ n: Int) throws -> String {
+            let marker = "visit-before-\(n)"
+            waitForMarker(dir, marker)
+            return try String(contentsOfFile: dir + "/" + marker, encoding: .utf8)
+        }
+        earlierButton()
+        earlier.tap()
+        let oldCursor = try cursor(1)
+        XCTAssertNotEqual(oldCursor, "missing")
+        chooseLane(app, "Mac orchestrator")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForNonExistence(timeout: 6), "Mac must leave the Instinct transcript")
+        chooseLane(app, "Instinct")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 10))
+        if retryBeforeRelease {
+            earlierButton()
+            XCTAssertTrue(earlier.isEnabled, "the new visit must not inherit an old loading lock")
+            earlier.tap()
+            let newCursor = try cursor(2)
+            XCTAssertEqual(newCursor, oldCursor)
+        }
+        release(1)
+        waitForMarker(dir, "earlier-finished-m120")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m81"),
+                       "obsolete prepend consumed the returned visit's cursor")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/visit-obsolete-notice"),
+                       "obsolete failure surfaced in the returned visit")
+        earlierButton()
+        if retryBeforeRelease {
+            XCTAssertFalse(earlier.isEnabled, "old completion cleared the current visit's loading lock")
+        } else {
+            XCTAssertTrue(earlier.isEnabled, "quietly discarded response must leave an explicit retry available")
+            earlier.tap()
+            let newCursor = try cursor(2)
+            XCTAssertEqual(newCursor, oldCursor, "explicit retry must request the same cursor")
+        }
+        release(2)
+        waitForMarker(dir, "applied-first-m91")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/applied-first-m81"))
+        snap("fresh-visit-prepend-applied")
     }
 
     func testQuoteJumpWinsWhileEarlierPageIsHeld() {

@@ -213,6 +213,7 @@ struct LaneThreads: View {
     @State private var restoreTick = 0
     @State private var earlierNavigationTick = 0
     @State private var earlierIntentGeneration: UInt64 = 0
+    @State private var earlierVisitGeneration: UInt64 = 0
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
@@ -282,6 +283,11 @@ struct LaneThreads: View {
         uiFixtureLanes != nil && ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1"
     }
 
+    #if MAIRON_UI_TEST_FIXTURES
+    // The indexed before fixture needs one request sequence across fetcher lookups.
+    private static let uiVisitPrependRelay = UIFixtureScrollThread()
+    #endif
+
     /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
@@ -299,7 +305,8 @@ struct LaneThreads: View {
             return { try await relay.serve($0) }
         }
         if fixture == "scroll-away" {
-            let relay = UIFixtureScrollThread()
+            let relay = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] == nil
+                ? UIFixtureScrollThread() : uiVisitPrependRelay
             return { try await relay.serve($0) }
         }
         if fixture == "relay-downgrade" {
@@ -996,9 +1003,10 @@ struct LaneThreads: View {
         let pairing = client?.currentReplyPairing
         let generation = threadStoreGeneration
         let earlierIntent = earlierIntentGeneration
+        let visit = earlierVisitGeneration
         let epoch = threadStore.epoch
         func isCurrent() -> Bool {
-            !Task.isCancelled && threadSyncKey == scope && client?.currentReplyPairing == pairing
+            !Task.isCancelled && earlierVisitGeneration == visit && threadSyncKey == scope && client?.currentReplyPairing == pairing
                 && threadStoreGeneration == generation && threadStore.epoch == epoch
                 && earlierIntentGeneration == earlierIntent
                 && threadStore.earlierRequest() == request
@@ -1013,7 +1021,7 @@ struct LaneThreads: View {
         #endif
         Task {
             defer {
-                threadLoadingEarlier = false
+                if earlierVisitGeneration == visit { threadLoadingEarlier = false }
                 #if MAIRON_UI_TEST_FIXTURES
                 if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
                     let tail = threadStore.items.last?.guid ?? "empty"
@@ -1023,6 +1031,8 @@ struct LaneThreads: View {
             }
             do {
                 let page = try await fetch(request)
+                // An older visit cannot mutate the store, clear a fresh loading lock, or touch its anchor.
+                guard earlierVisitGeneration == visit else { return }
                 // An older page is not authority to reset a newer or different transcript.
                 guard isCurrent(), let epoch, page.epoch == epoch, !page.reset else {
                     if readerAnchor.generation == token { readerAnchor.invalidate() }
@@ -1044,9 +1054,16 @@ struct LaneThreads: View {
                     earlierNavigationTick += 1
                 } else { readerAnchor.invalidate() }
             } catch {
+                guard earlierVisitGeneration == visit else { return }
                 if readerAnchor.generation == token { readerAnchor.invalidate() }
                 guard isCurrent() else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
+                #if MAIRON_UI_TEST_FIXTURES
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] == "error",
+                   let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] {
+                    FileManager.default.createFile(atPath: dir + "/visit-obsolete-notice", contents: Data())
+                }
+                #endif
             }
         }
     }
@@ -1629,6 +1646,14 @@ struct LaneThreads: View {
     private func selectLane(_ laneID: String) {
         guard lanes.contains(where: { $0.id == laneID }) else { return }
         UserDefaults.standard.set(draft, forKey: draftKey)
+        if selectedLaneID != laneID {
+            // An A→B→A navigation can recreate the same lane/revision/cursor. Invalidate
+            // ownership at selection time, before SwiftUI's onChange callbacks or a response.
+            earlierVisitGeneration &+= 1
+            threadLoadingEarlier = false
+            threadNotice = nil
+            readerAnchor.invalidate()
+        }
         selectedLaneID = laneID
         restoreLaneMessages()
     }
@@ -2217,6 +2242,8 @@ private actor UIFixtureRecoveringThread {
 /// UI-test only: synthetic rows m101...m120, then one forward row per release file the XCUITest writes.
 private actor UIFixtureScrollThread {
     private var forwardRequests = 0
+    private var visitPrependRequests = 0
+    private let visitPrepend = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"]
     private let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] ?? ""
     private let base = 1_700_100_000_000
     private let epoch = "scroll-fixture"
@@ -2245,6 +2272,18 @@ private actor UIFixtureScrollThread {
             return ThreadPage(items: (101...120).map(row), nextAfter: "v3:20:0000000000000000",
                               prevBefore: "v3:10:0000000000000000", hasEarlier: true, epoch: epoch)
         case .before:
+            if let visitPrepend, !dir.isEmpty {
+                visitPrependRequests += 1
+                let n = visitPrependRequests
+                let cursor = request.before ?? "missing"
+                try cursor.write(to: URL(fileURLWithPath: dir).appendingPathComponent("visit-before-\(n)"), atomically: true, encoding: .utf8)
+                while !FileManager.default.fileExists(atPath: dir + "/release-visit-before-\(n)") {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                if n == 1 && visitPrepend == "error" { throw InstinctClientError.threadInvalid }
+                let lo = n == 1 ? 81 : 91
+                return ThreadPage(items: (lo...101).map(row), hasEarlier: false, epoch: epoch)
+            }
             if restart && !dir.isEmpty {
                 FileManager.default.createFile(atPath: dir + "/started-before", contents: Data())
             }
