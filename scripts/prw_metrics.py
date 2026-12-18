@@ -1023,7 +1023,7 @@ def _stable(markdown):
         doc = json.loads(markdown)
     except ValueError:
         doc = None
-    if isinstance(doc, dict) and "generated_at" in doc:
+    if isinstance(doc, dict) and doc.get("schema") == _USAGE_SCHEMA and "generated_at" in doc:
         doc.pop("generated_at")
         doc.pop("window", None)  # a rolling window moves every run; the sessions are the content
         return json.dumps(doc, sort_keys=True)
