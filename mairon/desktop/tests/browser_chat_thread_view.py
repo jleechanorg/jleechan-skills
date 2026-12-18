@@ -39,9 +39,14 @@ EPOCH = "e7" * 32
 NOW = int(time.time() * 1000)
 SEED_PATH = "/__fixture_blank__"
 HISTORY_KEY = "mairon.desktop.chat.v1"
+COMPOSER_KEY = "mairon.desktop.composer.v1"
 REVISION = "rev-instinct-1"
 ROOT_TEXT = "Synthetic original: should the demo move to Friday?"
 MAIN_DRAFT = "Main composer draft stays put"
+MAIN_QUOTE = {"lane": "instinct", "kind": "reply_id", "id": "r-root",
+              "text": "Synthetic answer", "revision": REVISION}
+CLIPPED_URL = "https://fixture.invalid/cut"
+COMPLETE_URL = "https://fixture.invalid/full"
 MOCK_NOT_SENT = "Fixture mock: not sent"
 NO_TARGET = "Replies to this thread can't be sent from here. Nothing will be sent."
 PARTIAL = "The start of this thread isn't loaded here. Load earlier messages in the chat to see it."
@@ -60,10 +65,10 @@ def lanes(revision, online=True):
     ]
 
 
-def item(guid, minute, text, *, parent=None, from_me=False, turn=None):
+def item(guid, minute, text, *, parent=None, from_me=False, turn=None, truncated=False):
     return {"guid": guid, "ts": NOW - 3_600_000 + minute * 60_000, "from_me": from_me, "text": text,
             "reply_to": {"guid": parent, "excerpt": "Synthetic quote of " + parent} if parent else None,
-            "reactions": [], "attachments": [], "edited": False, "retracted": False,
+            "reactions": [], "attachments": [], "edited": False, "retracted": False, "truncated": truncated,
             "origin": "mairon" if turn else "external", "turn": turn}
 
 
@@ -74,8 +79,8 @@ ITEMS = (
         item("g-other", 26, "Synthetic unrelated message in the main chat"),
         item("g-r1", 27, "Synthetic reply one: Friday works", parent="g-root"),
         item("g-ext", 28, "Synthetic external-only original"),
-        item("g-r2", 29, "Synthetic reply two: the room is free", parent="g-root", from_me=True),
-        item("g-r3", 30, "Synthetic nested reply to reply one", parent="g-r1"),
+        item("g-r2", 29, "Synthetic clipped reply " + CLIPPED_URL, parent="g-root", from_me=True, truncated=True),
+        item("g-r3", 30, "Synthetic nested reply to reply one " + COMPLETE_URL, parent="g-r1"),
         item("g-e1", 31, "Synthetic reply to the external-only original", parent="g-ext"),
         item("g-stale", 32, "Synthetic original sent at an older revision", from_me=True,
              turn={"id": "t-stale", "state": "replied", "answers": None}),
@@ -251,6 +256,11 @@ async def exercise(base, shots):
             if stored != 0:
                 raise Preflight("profile was not fresh: %d local storage keys before the app loaded" % stored)
             await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [HISTORY_KEY, json.dumps(seeded_turns)])
+            full_probe = not any((ambiguous_probe, partial_thread_probe,
+                                  capability_loss_probe, offline_guard_probe, stale_queued_probe))
+            if full_probe:
+                await page.evaluate("([key, value]) => localStorage.setItem(key, value)",
+                                    [COMPOSER_KEY, json.dumps({"quotes": {"instinct": MAIN_QUOTE}})])
             await page.goto(base)
             await page.get_by_role("button", name="Chat", exact=True).click()
             chat_row = lambda guid: page.locator('[data-testid="thread-item"][data-guid="%s"]' % guid)
@@ -266,6 +276,17 @@ async def exercise(base, shots):
             async def main_state():
                 return {"draft": await main.input_value(),
                         "quote": await page.locator(".chat-composer .chat-quote").count()}
+
+            async def selected_main_quote():
+                label = page.locator(".chat-composer .chat-quote__text")
+                saved = await page.evaluate(
+                    "key => JSON.parse(localStorage.getItem(key) || '{}').quotes?.instinct ?? null",
+                    COMPOSER_KEY,
+                )
+                return {"visible": await label.inner_text() if await label.count() else None,
+                        "saved": saved}
+
+            expected_main_quote = {"visible": MAIN_QUOTE["text"], "saved": MAIN_QUOTE}
 
             if ambiguous_probe:
                 await quote("g-r1").scroll_into_view_if_needed()
@@ -339,7 +360,11 @@ async def exercise(base, shots):
                 record("fallback made no external request", [], external)
                 return finish()
 
-            # 1. Entry from the existing quote, by keyboard; nothing is requested.
+            # 1. The already-selected main quote must exist before opening the thread.
+            if not record("main composer starts with its own selected quote", expected_main_quote,
+                          await selected_main_quote()):
+                return finish()
+            # Enter from the existing transcript quote by keyboard; nothing is requested.
             await quote("g-r1").scroll_into_view_if_needed()
             scroll_before = await page.evaluate(SCROLLER)
             await quote("g-r1").focus()
@@ -356,6 +381,13 @@ async def exercise(base, shots):
             record("thread shows the original then its replies in time order",
                    [["thread-view-root", "g-root"], ["thread-view-reply", "g-r1"],
                     ["thread-view-reply", "g-r2"], ["thread-view-reply", "g-r3"]], await page.evaluate(ROWS))
+            clipped = dialog.locator('[data-guid="g-r2"] .thread-view__text')
+            complete = dialog.locator('[data-guid="g-r3"] .thread-view__text')
+            record("relay-clipped reply shows an ellipsis and does not parse a link",
+                   {"text": "Synthetic clipped reply " + CLIPPED_URL + "…", "links": 0},
+                   {"text": await clipped.inner_text(), "links": await clipped.locator("a").count()})
+            record("an unclipped reply still parses its whole link", COMPLETE_URL,
+                   await complete.locator("a").get_attribute("href"))
             text = await dialog.inner_text()
             record("unrelated rows stay out of the thread", False,
                    any(word in text for word in ("unrelated", "external-only", "filler", "later message")))
@@ -372,7 +404,9 @@ async def exercise(base, shots):
             record("Escape returns focus to the tapped quote", "g-r1", (await page.evaluate(FOCUS))["quoteOf"])
             record("chat scroll is kept after Escape", scroll_before, await page.evaluate(SCROLLER))
             record("opening, typing and closing made no request", 0, len(writes))
-            record("main composer untouched", {"draft": MAIN_DRAFT, "quote": 0}, await main_state())
+            record("Escape preserves the selected main quote", expected_main_quote,
+                   await selected_main_quote())
+            record("Escape preserves the main draft", MAIN_DRAFT, await main.input_value())
 
             # 3. Back closes it the same way.
             # A dispatched click need not give the quote ambient focus.
@@ -382,6 +416,9 @@ async def exercise(base, shots):
             await dialog.get_by_role("button", name="Back").click()
             await dialog.wait_for(state="detached")
             record("Back returns focus to the tapped quote", "g-r1", (await page.evaluate(FOCUS))["quoteOf"])
+            record("Back preserves the selected main quote", expected_main_quote,
+                   await selected_main_quote())
+            record("Back preserves the main draft", MAIN_DRAFT, await main.input_value())
 
             # 4. An explicit reply, refused by the mock: one intercepted request, bound to the original.
             await quote("g-r1").click()
@@ -433,7 +470,8 @@ async def exercise(base, shots):
             await dialog.wait_for(state="detached")
             record("Escape after replying returns focus to the quote", "g-r1", (await page.evaluate(FOCUS))["quoteOf"])
             record("chat scroll is kept after replying", scroll_before, await page.evaluate(SCROLLER))
-            record("main composer still untouched", {"draft": MAIN_DRAFT, "quote": 0}, await main_state())
+            record("main composer still untouched", {"draft": MAIN_DRAFT, "quote": 1}, await main_state())
+            record("thread sends keep the same main quote", expected_main_quote, await selected_main_quote())
 
             # 6. Threads without a valid existing target fail closed.
             for guid, step, notice in (

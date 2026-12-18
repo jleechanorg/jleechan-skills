@@ -26,7 +26,11 @@ function Row({ item, laneName, role }: { item: ThreadItem; laneName: string; rol
       {item.retracted ? (
         <span className="thread-view__text thread-view__text--unsent">Message unsent</span>
       ) : (
-        item.text && <span className="thread-view__text"><ChatLinkText text={item.text} /></span>
+        item.text && (
+          <span className="thread-view__text">
+            {item.truncated ? item.text + "…" : <ChatLinkText text={item.text} />}
+          </span>
+        )
       )}
       {!item.retracted && item.attachments.length > 0 && (
         <span className="thread-view__files">
