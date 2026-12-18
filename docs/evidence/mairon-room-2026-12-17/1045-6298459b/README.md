@@ -1,0 +1,7 @@
+# Local evidence: an existing registered room cannot recreate missing work history
+
+Exact candidate `6298459bf4c71a74c0e026f5cfeade1ef713a65c` / base `0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a`. [Per-path run manifest](manifest.json), [hashes](SHA256SUMS), [exact prior code + fixture / current code + fixture and logs](mairon-1045-6298459b-red-green-source-and-logs.zip).
+
+[Prior implementation RED](prior-ledger-red.txt): two expected failures on historical implementation `3dcc3137` after overlay of only the new registration tests. [Exact current GREEN](current-green.txt): 26 tests plus eight subtests, including the independent SQLite process-lock proof, native local Unix socket envelopes, stale binding, long verified reply, and deleted/empty room ledgers. Verification checks whether reopening, repeat registration and original active adapter leave the failed lane unavailable without creating a new database or reposting a work ID. Actual SQLite and local process/socket boundaries, synthetic room and driver observations. The current fixture ZIP includes the actual specified Git source bytes; the earlier 3dcc3137 log ZIP remains historical and contains logs and manifest, not old source bytes.
+
+No actual provisioned browser worker, production relay mount, real external send, provider reset, or no-replay across a real reset is asserted. This is authored `/es`, not independent `/er`, source approval, canonical stamp or merge authority.

@@ -1,0 +1,52 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <proof-output>/scene144-backend-venv/bin/python
+rootdir: <isolated checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 26 items / 24 deselected / 2 selected
+
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_ledger_with_missing_schema_is_not_reinitialized FAILED [ 50%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_missing_registered_ledger_cannot_reopen_or_reregister FAILED [100%]
+
+=================================== FAILURES ===================================
+_ RoomRegistrationContract.test_ledger_with_missing_schema_is_not_reinitialized _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_ledger_with_missing_schema_is_not_reinitialized>
+
+    def test_ledger_with_missing_schema_is_not_reinitialized(self):
+        import sqlite3
+        from contextlib import closing
+    
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        active.db.unlink()
+        active.db.touch(mode=0o600, exist_ok=False)
+>       with self.assertRaisesRegex(RoomError, 'ledger'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:62: AssertionError
+_ RoomRegistrationContract.test_missing_registered_ledger_cannot_reopen_or_reregister _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_missing_registered_ledger_cannot_reopen_or_reregister>
+
+    def test_missing_registered_ledger_cannot_reopen_or_reregister(self):
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        registration = RoomRegistration(self.state)
+        registration.register('muse', MUSE, self.factory)
+        active = registration.resolve('muse', self.factory)
+        self.assertEqual(active.handle(request)['message_id'], 'sent-prior-send')
+        active.db.unlink()
+>       self.assertFalse(active.handle(dict(op='ping'))['ok'])
+E       AssertionError: True is not false
+
+tests/test_mairon_room_registration.py:42: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_ledger_with_missing_schema_is_not_reinitialized - AssertionError: RoomError not raised
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_missing_registered_ledger_cannot_reopen_or_reregister - AssertionError: True is not false
+======================= 2 failed, 24 deselected in 0.05s =======================
+<proof-output>/scene144-backend-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))

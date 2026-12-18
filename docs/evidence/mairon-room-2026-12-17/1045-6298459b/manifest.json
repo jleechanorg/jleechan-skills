@@ -1,0 +1,105 @@
+{
+  "head": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+  "base": "0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a",
+  "test_boundary": "Synthetic local Unix socket and SQLite/independent process; no live worker, no reset, no real external call",
+  "cases": [
+    {
+      "id": "prior-ledger-red",
+      "primary_source": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+      "per_path_revision_and_digests": {
+        "tests/test_mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "git_blob": "c7c25e1bd501a567376eba399fe83bedb067e661",
+          "sha256": "c403da81491783ef14e5b31245cf91767ac2ca5e329955bcaedd8af6ec71dd38"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "9f772f5b0314c0a1c335e03e0a1ad71432bf4296",
+          "sha256": "8c231304d099f2cd9357e04f91a6200e337e5ccb8d66223adad09011d4cdf65c"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "git_blob": "4ae9ba22f5eed439582a678f596a0074fbef12f7",
+          "sha256": "9f07bc6143f9860d1af509d04359688c55ff86fe040f9c059d06a2e35ccd9455"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "git_blob": "04b44ad85db60dc907a96f744782dca42fdf1e71",
+          "sha256": "d5c476914f0122d0333aacd683f6b8730128da54e1de8b9a4e1de96c438b914c"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "3dcc3137925a57ddb44cde78e69020c1ac33ddf4",
+          "git_blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff",
+          "sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c"
+        }
+      },
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "-k",
+        "missing_registered_ledger or missing_schema"
+      ],
+      "raw_stdout_sha256": "9d8a1908852f0186c2dfcc673ecffe5630d6aee338947d016517f8c86d5a8070",
+      "published_stdout_sha256": "80e65ed7da4620275bbcb1b90ce7018d7ca23bb155fda9a58ebf86f462080255",
+      "exit_status": 1,
+      "sanitization": "Absolute fixture checkout or tooling paths only",
+      "output": "prior-ledger-red.txt"
+    },
+    {
+      "id": "current-green",
+      "primary_source": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+      "per_path_revision_and_digests": {
+        "tests/test_mairon_room.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "d0d8fe5c4844fe3e3b33257b1bb9d5620a49bd90",
+          "sha256": "088fc88139094546ba64119679979e3521169d7a2ec857f87e6968b11f00549a"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "9f772f5b0314c0a1c335e03e0a1ad71432bf4296",
+          "sha256": "8c231304d099f2cd9357e04f91a6200e337e5ccb8d66223adad09011d4cdf65c"
+        },
+        "scripts/mairon_room.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "f17887b6345352d843d715cbf52dab501cf2c4c7",
+          "sha256": "613c0cde2768413d59ece44efbdc7ab4c859c2b8e88029ac49a8e5ee147abd0d"
+        },
+        "scripts/mairon_room_registration.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "8e7a66f0219cf7c912da5e87b1deccae15c477e6",
+          "sha256": "527b73272688bd6e04e790ff38f5219682f9304885fe4667885c7729f93fd720"
+        },
+        "scripts/mairon_room_runner.py": {
+          "revision": "6298459bf4c71a74c0e026f5cfeade1ef713a65c",
+          "git_blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff",
+          "sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c"
+        }
+      },
+      "command": [
+        "PYTHONPATH=scripts",
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py"
+      ],
+      "raw_stdout_sha256": "25c3071047455a919d38704860ca210d3db7a0cad027b7cafb1ad99d8f954d64",
+      "published_stdout_sha256": "e2c41e32e43cb80be1a4041dee495b2b9e87a54bbad42a535167a684ed4b3d9f",
+      "exit_status": 0,
+      "sanitization": "Absolute fixture checkout or tooling paths only",
+      "output": "current-green.txt"
+    }
+  ]
+}
