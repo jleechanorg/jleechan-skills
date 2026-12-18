@@ -1,0 +1,30 @@
+{
+  "assets/index-CFBI0_f5.js": {
+    "sha256": "5ce97bfc31b2e3d20591a15ea45ea9fddcc9aea216d07bc9b9b4027a937794e1",
+    "bytes": 388126
+  },
+  "assets/index-D2UCFJEF.css": {
+    "sha256": "6bc44efb38b83e0f50434621c3f324dded8bafd4fcfba0618a5ebcf3e5edc998",
+    "bytes": 27361
+  },
+  "icons/forge.png": {
+    "sha256": "30b9a6e99581ac8409e81c228927493e0b44146d23f7e3ced6691447c66b1be8",
+    "bytes": 352952
+  },
+  "icons/ribbon.png": {
+    "sha256": "b2a575112d800679bc609a1835f83e1a6d68e798fb29a532a7a8f476d9499b8a",
+    "bytes": 193168
+  },
+  "icons/stack.png": {
+    "sha256": "0dca64186057bbbe897e90b840d0338b7fd2e8f746b248308b9bb54265cd6782",
+    "bytes": 248464
+  },
+  "index.html": {
+    "sha256": "6bd8dca3db06bb2eade692fc5d27c6a8388912eb5a462edafb0dd07bde57a84c",
+    "bytes": 451
+  },
+  "portrait.png": {
+    "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+    "bytes": 134907
+  }
+}

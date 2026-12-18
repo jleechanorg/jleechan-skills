@@ -1,0 +1,82 @@
+{
+  "product_head_before_and_after": "a8928f6f27b8a19d622e87e5da338af2ca89de13",
+  "base": "0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a",
+  "product_tree_sha": "387763ba567de3445044d97a6ee200295b544c91",
+  "tracked_source_diff_before_and_after": "empty",
+  "candidate_desktop_tree_listing_sha256": "d01f048164da8a693ef342bf0e6e2644f316ae1d36283bc2e9894628fe081093",
+  "package_lock_sha256": "e9e6805a41a047a49bf8cfd4bcd2ad8947481a692b03efd97217f8aedd82b1af",
+  "npm_node_version": "v22.24.0",
+  "source_build_command": "npm run build",
+  "build_exit": 0,
+  "build_output_sha256": "7385859721f16de77a64fa62eb4955fa49aa5d0a719fa81112c2b618d9f30b86",
+  "dist_build_manifest_sha256": "2fabc489808369cf7b2757899a0097ada449ceefca3017625a090a3748d8a36b",
+  "dist_canonical_content_sha256": "b6dead9ccb2c2c96fa5d1e0b1dcf17a91db7bfefdba7e169568a3e3951c845ba",
+  "fixture_original_sha256": "bd1dba3620c92d6ead437e081703dc6cb4acc43eb15e91f147789faacf653801",
+  "actual_supplement_driver_sha256": "695ca2fd2705c7fd4aafb93a8e2fdc1e1e76a923fa4cf59ab513302db9485b73",
+  "supplement_driver_diff_sha256": "fd29f6edd49f9feb700b3ffa0c2d049321953e8cc1e233340484ea25b6bc3e0a",
+  "driver_arguments": [
+    "--base",
+    "127.0.0.1 loopback",
+    "--shots",
+    "local fixture storage"
+  ],
+  "chrome_served_response_trace": [
+    {
+      "path": "index.html",
+      "sha256": "6bd8dca3db06bb2eade692fc5d27c6a8388912eb5a462edafb0dd07bde57a84c",
+      "bytes": 451,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-CFBI0_f5.js",
+      "sha256": "5ce97bfc31b2e3d20591a15ea45ea9fddcc9aea216d07bc9b9b4027a937794e1",
+      "bytes": 388126,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-D2UCFJEF.css",
+      "sha256": "6bc44efb38b83e0f50434621c3f324dded8bafd4fcfba0618a5ebcf3e5edc998",
+      "bytes": 27361,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    }
+  ],
+  "observations_stdout_stderr_sha256": "fd12c91805f97969cba26b4425321895acffc71ca5c5fcb703caab24abd8e4b9",
+  "test_exit": 0,
+  "after_run_dist_recheck": "same all artifacts",
+  "assertions": [
+    "OK       Back preserves the underlying reading position 3183",
+    "OK       two same-draft submit events reach the same form 2",
+    "OK       two rapid submits of the same draft reach the relay exactly once 1",
+    "OK       no request left the loopback app []",
+    "RESULT PASS: 38 observations, 0 mismatches []; writes attempted 2 (explicit thread replies only, mocked)"
+  ],
+  "published_sha_mapping": {
+    "observations-bound.txt": {
+      "raw_sha256": "fd12c91805f97969cba26b4425321895acffc71ca5c5fcb703caab24abd8e4b9",
+      "published_sha256": "0f7dd5d879dd52cefb4181df4b796671f718dc0c879a70835af4bed5ffa9d42e",
+      "redaction": "Local absolute capture path only"
+    },
+    "exact-build-output.txt": {
+      "raw_sha256": "7385859721f16de77a64fa62eb4955fa49aa5d0a719fa81112c2b618d9f30b86",
+      "published_sha256": "7385859721f16de77a64fa62eb4955fa49aa5d0a719fa81112c2b618d9f30b86",
+      "redaction": "Local absolute capture path only"
+    }
+  }
+}
