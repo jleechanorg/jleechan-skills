@@ -12,6 +12,8 @@ from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _priva
 
 
 def _check(lane, binding):
+    # mairon/SOUL.md:147-155 requires an exact authorized account and target;
+    # registration cannot assign the built-in Instinct route to a room worker.
     if not isinstance(lane, str) or not ID.fullmatch(lane) or lane == 'instinct':
         raise RoomError('Invalid or reserved room lane')
     if not isinstance(binding, Binding) or binding.provider not in ('muse', 'gemini') or not all(
@@ -23,6 +25,7 @@ def _check(lane, binding):
 class RoomRegistration:
     def __init__(self, state: Path):
         self.state = state
+        # mairon/SOUL.md:173-175 requires private scoped stores, not shared legacy state.
         _private_owner(state)
         self.db = state / 'room-registration.sqlite3'
         with closing(self._connect()) as c, c:
@@ -36,6 +39,8 @@ class RoomRegistration:
     def _verified(self, lane, binding, driver_factory):
         _check(lane, binding)
         root = self.state / ('room-' + lane)
+        # mairon/SOUL.md:153-159 forbids access expansion or account changes.
+        # Only an owner-private worker that proves this binding may be used.
         _private_owner(root)
         try:
             driver = driver_factory(root, binding)
@@ -54,6 +59,8 @@ class RoomRegistration:
                 before = c.execute('SELECT provider,account,room,generation FROM registrations WHERE lane=?', (lane,)).fetchone()
                 if before == row:
                     return binding
+                # mairon/SOUL.md:144-145,161-166: unchanged target/account only,
+                # with one decision maker per room. The UNIQUE key rejects aliases.
                 if before is not None:
                     raise RoomError('Existing room cannot be silently rebound')
                 c.execute('INSERT INTO registrations VALUES (?,?,?,?,?)', (lane, *row))
@@ -64,6 +71,7 @@ class RoomRegistration:
         return binding
 
     def resolve(self, lane, driver_factory):
+        # mairon/SOUL.md:168-169: a read is not a new room grant.
         if not isinstance(lane, str) or not ID.fullmatch(lane) or lane == 'instinct':
             raise RoomError('Invalid or reserved room lane')
         try:

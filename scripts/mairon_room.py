@@ -184,19 +184,20 @@ class RoomLane:
             return self._response(ident, text, "pending", mid)
         # Multiple distinct children, foreign observations, or incomplete evidence
         # cannot settle this message. Exact repeated evidence is safe to dedup.
+        # The room runner bounds the full response frame; the prompt cap is not a reply cap.
         if any(not isinstance(r, Incoming) or r.binding != self.binding or
                r.role != "assistant" or r.parent_id != mid or not _remote_id(r.reply_id) or
-               r.reply_id == mid or not isinstance(r.text, str) or not r.text.strip() or
-               len(r.text) > MAX_TEXT for r in replies) or len(set(replies)) != 1:
+               r.reply_id == mid or not isinstance(r.text, str) or not r.text.strip()
+               for r in replies) or len(set(replies)) != 1:
             return self._response(ident, "")
         r = replies[0]
         try:
             with c:
                 c.execute("UPDATE turns SET rid=?,reply=? WHERE lane=? AND id=? AND binding=? AND rid IS NULL",
                           (r.reply_id, r.text, self.lane, ident, self.scope))
-        except sqlite3.IntegrityError:
+            bound = self._row(c, ident)
+        except sqlite3.Error:
             return self._response(ident, "")
-        bound = self._row(c, ident)
         if bound is None or bound[3:] != (r.reply_id, r.text):
             return self._response(ident, "")
         return self._response(ident, text, "replied", mid, r.reply_id, r.text)
@@ -212,7 +213,11 @@ class RoomLane:
             raise RoomError("Expected ping or send/status with a valid ID")
         with closing(self._connect()) as c:
             if op == "status":
-                return self._status(c, ident, self._row(c, ident))
+                try:
+                    row = self._row(c, ident)
+                except sqlite3.Error:
+                    return self._response(ident, "")
+                return self._status(c, ident, row)
             text = request.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or any(
                 request.get(key) for key in ("reply_to", "attachments", "attachment", "media")
@@ -223,10 +228,17 @@ class RoomLane:
             # atomically at send time; a successful probe is not a write grant.
             if not self._probe():
                 return self._response(ident, "")
-            c.execute("BEGIN IMMEDIATE")
-            row = self._row(c, ident)
+            try:
+                with c:
+                    c.execute("BEGIN IMMEDIATE")
+                    row = self._row(c, ident)
+                    # Reserve durably before calling the worker; never repost an uncertain ID.
+                    if row is None:
+                        c.execute("INSERT INTO turns (lane,id,binding,text) VALUES (?,?,?,?)",
+                                  (self.lane, ident, self.scope, text))
+            except sqlite3.Error as exc:
+                raise RoomError("Room ledger could not verify or reserve the work ID") from exc
             if row is not None:
-                c.commit()
                 # Lock acquisition may have waited after the first probe.
                 # Recheck outside the transaction before comparing or showing history.
                 if not self._attested(row) or not self._probe():
@@ -234,10 +246,6 @@ class RoomLane:
                 if row[1] != text:
                     raise RoomError("Work ID already belongs to another payload")
                 return self._status(c, ident, row, attested=True)
-            # The durable reservation comes before the browser action. An action
-            # with an unknown outcome never gets sent again under the same ID.
-            c.execute("INSERT INTO turns (lane,id,binding,text) VALUES (?,?,?,?)", (self.lane, ident, self.scope, text))
-            c.commit()
             try:
                 sent = self.driver.send(self.binding, ident, text)
             except (OSError, RoomError, TimeoutError):

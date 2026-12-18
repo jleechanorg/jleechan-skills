@@ -271,6 +271,50 @@ with sqlite3.connect(sys.argv[1], timeout=0) as db:
                 self.assertEqual(self.muse.handle(payload), expected)
         self.assertEqual(len(self.room.calls), 1)
 
+    def test_sqlite_contention_maps_to_contract_without_dispatch_or_disclosure(self):
+        import sqlite3
+        from contextlib import closing
+
+        open_ledger = self.muse._connect
+        def fast_ledger():
+            c = open_ledger()
+            c.execute('PRAGMA busy_timeout=25')
+            return c
+
+        self.muse._connect = fast_ledger
+        with closing(sqlite3.connect(self.muse.db, timeout=0)) as lock:
+            lock.execute('BEGIN IMMEDIATE')
+            try:
+                with self.assertRaisesRegex(RoomError, 'ledger'):
+                    self.muse.handle(self.send)
+            finally:
+                lock.rollback()
+            self.assertEqual(self.room.calls, [])
+            self.assertEqual(self.muse.handle(self.send)['state'], 'pending')
+            self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', 'fixture reply'),)
+            lock.execute('BEGIN IMMEDIATE')
+            try:
+                result = self.muse.handle(self.status)
+            finally:
+                lock.rollback()
+            lock.execute('BEGIN EXCLUSIVE')
+            try:
+                self.assertEqual(self.muse.handle(self.status), result)
+            finally:
+                lock.rollback()
+        self.assertEqual(result, dict(id='turn-1', lane='muse', text='', state='uncertain',
+                                      message_id=None, reply_id=None, reply=None))
+        self.assertEqual(self.muse.handle(self.status)['reply'], 'fixture reply')
+        self.assertEqual(len(self.room.calls), 1)
+
+    def test_reply_may_exceed_prompt_limit_with_exact_parent_receipt(self):
+        self.muse.handle(self.send)
+        text = 'a' * 16_001
+        self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', text),)
+        self.assertEqual(self.muse.handle(self.status)['reply'], text)
+        self.assertEqual(self.muse.handle(self.status)['reply'], text)
+        self.assertEqual(len(self.room.calls), 1)
+
     def test_no_attachment_or_reply_capability(self):
         self.assertEqual(self.muse.handle(dict(op='ping'))['capabilities'],{'attachments':False,'threaded_replies':False})
         for field in ('attachments','reply_to'):
