@@ -21,12 +21,12 @@ export function selectThread(items: ThreadItem[], requested: string): ThreadSele
   if (!start) return { requested, root: null, replies: [], status: "missing" };
   // Walk up to the top-most loaded ancestor, guarding against a cycle.
   let root = start;
-  let partial = false;
+  let missingParent: string | null = null;
   const seen = new Set([root.guid]);
   while (root.reply_to) {
     const parent = byGuid.get(root.reply_to.guid);
     if (!parent) {
-      partial = true;
+      missingParent = root.reply_to.guid;
       break;
     }
     if (seen.has(parent.guid)) break;
@@ -34,20 +34,27 @@ export function selectThread(items: ThreadItem[], requested: string): ThreadSele
     root = parent;
   }
   // Every loaded row whose reply chain reaches the root, at any depth.
-  const memo = new Map<string, boolean>([[root.guid, true]]);
+  const memo = new Map<string, boolean>([[missingParent ?? root.guid, true]]);
   const reaches = (item: ThreadItem, path: Set<string>): boolean => {
     const known = memo.get(item.guid);
     if (known !== undefined) return known;
-    const parent = item.reply_to ? byGuid.get(item.reply_to.guid) : undefined;
-    const result = !!parent && !path.has(parent.guid) &&
-      reaches(parent, new Set([...path, item.guid]));
+    const parentGuid = item.reply_to?.guid;
+    const parent = parentGuid ? byGuid.get(parentGuid) : undefined;
+    const result = (missingParent !== null && parentGuid === missingParent) ||
+      (!!parent && !path.has(parent.guid) && reaches(parent, new Set([...path, item.guid])));
     memo.set(item.guid, result);
     return result;
   };
+  if (missingParent !== null) {
+    // Use the earliest loaded direct child as the partial anchor, regardless
+    // of which sibling was pressed. Never use the missing GUID as a send target.
+    const anchor = items.filter(item => item.reply_to?.guid === missingParent).sort(byTime)[0];
+    if (anchor) root = anchor;
+  }
   const replies = items
     .filter((item) => item.guid !== root.guid && item.reply_to && reaches(item, new Set()))
     .sort(byTime);
-  return { requested, root, replies, status: partial ? "partial" : "complete" };
+  return { requested, root, replies, status: missingParent !== null ? "partial" : "complete" };
 }
 
 export function replyCountLabel(count: number): string {

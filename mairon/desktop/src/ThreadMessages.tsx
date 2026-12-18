@@ -142,7 +142,7 @@ export function ThreadMessages({
 }: {
   items: ThreadItem[];
   // When given, a reply's quote opens that reply's thread instead of jumping.
-  onOpenThread?: (guid: string) => void;
+  onOpenThread?: (guid: string, opener: HTMLButtonElement) => void;
   visibleTurns: ChatTurn[];
   renderTurn: (turn: ChatTurn) => ReactNode;
   retractedGUIDs?: readonly string[];
@@ -183,7 +183,7 @@ export function ThreadMessages({
                 data-testid="thread-quote"
                 aria-haspopup={onOpenThread ? "dialog" : undefined}
                 disabled={!onOpenThread && !loaded.has(item.reply_to.guid)}
-                onClick={() => (onOpenThread ? onOpenThread(item.guid) : jump(item.reply_to!.guid))}
+                onClick={(event) => (onOpenThread ? onOpenThread(item.guid, event.currentTarget) : jump(item.reply_to!.guid))}
               >
                 <span>
                   <Reply size={11} /> Replying to

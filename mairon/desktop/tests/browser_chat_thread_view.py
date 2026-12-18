@@ -26,6 +26,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import pathlib
 import re
 import sys
@@ -49,9 +50,9 @@ TARGET = {"lane": "instinct", "kind": "message_id", "id": "m-root"}
 SAFE_READS = {"recent", "history", "backlog", "app_history"}
 
 
-def lanes(revision):
+def lanes(revision, online=True):
     return [
-        {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": True, "attachments": True,
+        {"id": "instinct", "name": "Instinct", "kind": "imessage", "online": online, "attachments": True,
          "multiple_attachments": False, "attachment_kinds": ["image", "video", "file"],
          "threaded_replies": True, "revision": revision},
         {"id": "mac", "name": "Mac", "kind": "https", "online": True, "attachments": True,
@@ -82,6 +83,7 @@ ITEMS = (
         item("g-s1", 33, "Synthetic reply to the older-revision original", parent="g-stale"),
         item("g-orph", 34, "Synthetic reply whose original is not loaded", parent="g-gone"),
         item("g-o1", 35, "Synthetic reply to that reply", parent="g-orph"),
+        item("g-o2", 36, "Synthetic sibling whose original is not loaded", parent="g-gone"),
     ]
     + [item("g-tail-%d" % i, 40 + i, "Synthetic later message %d" % (i + 1)) for i in range(12)]
 )
@@ -122,6 +124,27 @@ async def exercise(base, shots):
         raise ValueError("This test accepts only a loopback desktop URL")
     writes, external, errors, observations = [], [], [], []
     state = {"revision": REVISION, "mock": "refuse"}
+    capability_loss_probe = os.environ.get("MAIRON_TEST_THREAD_CAPABILITY_LOSS") == "1"
+    offline_guard_probe = os.environ.get("MAIRON_TEST_THREAD_OFFLINE_GUARD") == "1"
+    stale_queued_probe = os.environ.get("MAIRON_TEST_THREAD_STALE_QUEUE") == "1"
+    partial_thread_probe = os.environ.get("MAIRON_TEST_THREAD_PARTIAL_SIBLINGS") == "1"
+    release_refusal = asyncio.Event()
+    hold_refusal = False
+    pending_text = "Synthetic pending flat turn"
+    flat_reply = "Synthetic flat reply after capability loss"
+    state.update(thread_unsupported=False, release_flat_reply=False)
+    seeded_turns = SEEDED_TURNS
+    if capability_loss_probe:
+        seeded_turns = {"instinct": SEEDED_TURNS["instinct"] + [
+            {"id": f"flat-{n}", "lane": "instinct", "text": f"Synthetic flat history {n}",
+             "state": "replied", "reply": f"Synthetic flat reply {n}", "createdAt": NOW - 1500 + n,
+             "revision": REVISION} for n in range(22)
+        ] + [{"id": "flat-pending", "lane": "instinct", "text": pending_text, "state": "pending",
+              "createdAt": NOW - 900, "revision": REVISION}]}
+    if stale_queued_probe:
+        seeded_turns = {"instinct": SEEDED_TURNS["instinct"] + [{"id": "stale-queued-thread", "lane": "instinct",
+            "text": "Synthetic queued reply to retracted original", "state": "queued", "createdAt": NOW,
+            "revision": REVISION, "replyRevision": REVISION, "replyTo": TARGET, "threadRootGuid": "g-root"}]}
     ending = asyncio.Event()
 
     async def hold():
@@ -148,23 +171,30 @@ async def exercise(base, shots):
             if url.path == "/v1/work" and op == "list":
                 return await route.fulfill(json={"jobs": []})
             if url.path == "/v1/chat" and op == "lanes":
-                return await route.fulfill(json={"lanes": lanes(state["revision"])})
+                return await route.fulfill(json={"lanes": lanes(state["revision"], not offline_guard_probe)})
             if url.path == "/v1/chat" and op == "reviews":
                 return await route.fulfill(json={"cards": [], "history": [], "errors": []})
             if url.path == "/v1/chat" and op == "thread":
                 if body.get("after"):
                     if await hold():
                         return await route.abort()
+                    if state["thread_unsupported"]:
+                        return await route.fulfill(status=400, json={"error": "invalid operation"})
                     return await route.fulfill(json={"items": [], "next_after": body["after"], "prev_before": None,
                                                      "has_earlier": False, "has_more": False, "epoch": EPOCH,
                                                      "server_time": NOW})
-                return await route.fulfill(json={"items": ITEMS, "next_after": "v3:1:0a", "prev_before": None,
+                thread_rows = [{**row, "retracted": True} if stale_queued_probe and row["guid"] == "g-root" else row for row in ITEMS]
+                return await route.fulfill(json={"items": thread_rows, "next_after": "v3:1:0a", "prev_before": None,
                                                  "has_earlier": False, "has_more": False, "epoch": EPOCH,
                                                  "server_time": NOW})
             if url.path == "/v1/chat" and op == "status":
                 sent = next((w for w in writes if w["id"] == body.get("id")), None)
                 if await hold():
                     return await route.abort()
+                if body.get("id") == "flat-pending":
+                    return await route.fulfill(json={"id": "flat-pending", "lane": "instinct", "text": pending_text,
+                        "reply": flat_reply if state["release_flat_reply"] else None,
+                        "state": "replied" if state["release_flat_reply"] else "pending", "media": []})
                 return await route.fulfill(json={"id": body.get("id"), "lane": body.get("lane"),
                                                  "text": sent["text"] if sent else "", "reply": None,
                                                  "state": "pending", "media": []})
@@ -178,6 +208,8 @@ async def exercise(base, shots):
                 return await route.fulfill(json={"id": body.get("id"), "lane": body.get("lane"), "text": body.get("text"),
                                                  "reply": None, "state": "pending", "media": [],
                                                  "message_id": "m-mock-reply"})
+            if hold_refusal:
+                await asyncio.wait_for(release_refusal.wait(), timeout=8)
             return await route.fulfill(status=409, json={"error": MOCK_NOT_SENT, "not_sent": True,
                                                          "id": body.get("id"), "lane": body.get("lane")})
         except Exception as error:
@@ -214,7 +246,7 @@ async def exercise(base, shots):
             stored = await page.evaluate("() => localStorage.length")
             if stored != 0:
                 raise Preflight("profile was not fresh: %d local storage keys before the app loaded" % stored)
-            await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [HISTORY_KEY, json.dumps(SEEDED_TURNS)])
+            await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [HISTORY_KEY, json.dumps(seeded_turns)])
             await page.goto(base)
             await page.get_by_role("button", name="Chat", exact=True).click()
             chat_row = lambda guid: page.locator('[data-testid="thread-item"][data-guid="%s"]' % guid)
@@ -230,6 +262,61 @@ async def exercise(base, shots):
             async def main_state():
                 return {"draft": await main.input_value(),
                         "quote": await page.locator(".chat-composer .chat-quote").count()}
+
+            if partial_thread_probe:
+                await quote("g-o1").click()
+                await dialog.wait_for()
+                record("partial thread includes siblings sharing the unloaded original",
+                       [["thread-view-root", "g-orph"], ["thread-view-reply", "g-o1"],
+                        ["thread-view-reply", "g-o2"]], await page.evaluate(ROWS))
+                record("partial thread cannot send", True,
+                    await dialog.get_by_role("button", name="Send reply").is_disabled())
+                record("partial thread made no outgoing request", 0, len(writes))
+                await page.screenshot(path=str(shots / "partial-siblings.png"))
+                return finish()
+            if stale_queued_probe:
+                await page.get_by_text("Message unsent", exact=True).wait_for()
+                await page.get_by_role("button", name="Send now", exact=True).click()
+                await page.wait_for_function("""() => !Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "Send now")""")
+                record("queued thread target is revalidated after its root is retracted", 0, len(writes))
+                record("retracted root test made no external request", [], external)
+                return finish()
+            if offline_guard_probe:
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                probe_text = "Synthetic offline thread draft stays local"
+                await dialog.get_by_label("Reply in thread").fill(probe_text)
+                await dialog.get_by_role("button", name="Send reply").click()
+                await dialog.get_by_role("status").filter(has_text=re.compile("offline|queued", re.IGNORECASE)).wait_for()
+                record("offline reply draft remains editable", probe_text,
+                    await dialog.get_by_label("Reply in thread").input_value())
+                record("offline thread draft did not create a queued row", 0,
+                    await page.get_by_role("button", name="Cancel", exact=True).count())
+                record("offline thread made no outgoing request", 0, len(writes))
+                return finish()
+            if capability_loss_probe:
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                state["thread_unsupported"] = True
+                await dialog.wait_for(state="detached", timeout=8000)
+                await page.get_by_text("Synthetic flat history 0", exact=True).wait_for()
+                measure = """() => {
+                  const scroller = document.querySelector('.chat-thread__scroll');
+                  return {top: scroller.scrollTop, gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop};
+                }"""
+                await page.locator(".chat-thread__scroll").evaluate("el => { el.scrollTop = 130; }")
+                parked = await page.evaluate(measure)
+                if parked["gap"] < 250 or parked["top"] < 100:
+                    raise Preflight(f"flat chat did not overflow or couldn't park: {parked}")
+                state["release_flat_reply"] = True
+                await page.get_by_text(flat_reply, exact=True).wait_for(timeout=10000)
+                await page.wait_for_timeout(350)
+                after = await page.evaluate(measure)
+                record("flat chat resumes tail following after losing thread support", True, after["gap"] <= 2)
+                print(f"Flat scroll metrics: parked={parked}, after={after}", flush=True)
+                record("fallback and passive reply sent nothing", 0, len(writes))
+                record("fallback made no external request", [], external)
+                return finish()
 
             # 1. Entry from the existing quote, by keyboard; nothing is requested.
             await quote("g-r1").scroll_into_view_if_needed()
@@ -267,7 +354,9 @@ async def exercise(base, shots):
             record("main composer untouched", {"draft": MAIN_DRAFT, "quote": 0}, await main_state())
 
             # 3. Back closes it the same way.
-            await quote("g-r1").click()
+            # A dispatched click need not give the quote ambient focus.
+            await main.focus()
+            await quote("g-r1").dispatch_event("click")
             await dialog.wait_for()
             await dialog.get_by_role("button", name="Back").click()
             await dialog.wait_for(state="detached")
@@ -280,7 +369,19 @@ async def exercise(base, shots):
             status = dialog.locator(".thread-view__status")
             await box.fill("Synthetic thread reply")
             await page.screenshot(path=str(shots / "03-chat-thread-composer.png"))
+            hold_refusal = True
             await dialog.get_by_role("button", name="Send reply").click()
+            await status.filter(has_text="Sending reply").wait_for()
+            await page.keyboard.press("Escape")
+            still_open = await dialog.count()
+            record("Escape cannot discard a pending thread reply", 1, still_open)
+            if not still_open:
+                release_refusal.set()
+                return finish()
+            await dialog.get_by_role("button", name="Back").dispatch_event("click")
+            record("Back cannot discard a pending thread reply", 1, await dialog.count())
+            hold_refusal = False
+            release_refusal.set()
             await status.filter(has_text=MOCK_NOT_SENT).wait_for()
             first = writes[0] if writes else {}
             record("refused reply: one request with the original's target and revision",
@@ -330,6 +431,9 @@ async def exercise(base, shots):
                         "notice": (await dialog.locator(".thread-view__notice").inner_text())
                         if await dialog.locator(".thread-view__notice").count() else None})
                 if guid == "g-o1":
+                    record("partial thread includes siblings sharing the unloaded original",
+                           [["thread-view-root", "g-orph"], ["thread-view-reply", "g-o1"],
+                            ["thread-view-reply", "g-o2"]], await page.evaluate(ROWS))
                     await page.screenshot(path=str(shots / "04-chat-thread-partial.png"))
                 await page.keyboard.press("Escape")
                 await dialog.wait_for(state="detached")

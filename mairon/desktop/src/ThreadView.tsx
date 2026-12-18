@@ -51,8 +51,14 @@ export function ThreadView({
   onSend,
   onClose,
   onShowInChat,
+  openingControl,
+  draft,
+  setDraft,
 }: {
   selection: ThreadSelection;
+  openingControl?: HTMLElement;
+  draft: string;
+  setDraft: (value: string, expected?: string) => void;
   laneName: string;
   target: ReplyQuote | null;
   // Resolves when the owner has handled the reply; a returned string replaces
@@ -63,19 +69,17 @@ export function ThreadView({
 }) {
   const panel = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const opener = useRef<Element | null>(null);
+  const opener = useRef<Element | null>(openingControl ?? null);
   const box = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const open = useRef(true);
   const close = useRef(onClose);
   close.current = onClose;
-  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
     open.current = true;
-    opener.current = document.activeElement;
     back.current?.focus();
     panel.current?.querySelector(".thread-view__rows")?.scrollTo({ top: 0 });
     // Escape closes the view wherever focus is, even if the browser dropped it
@@ -85,7 +89,7 @@ export function ThreadView({
       event.preventDefault();
       // The view consumes this Escape; the page's own Escape handling stays out.
       event.stopPropagation();
-      close.current();
+      if (!pending.current) close.current();
     };
     document.addEventListener("keydown", escape);
     return () => {
@@ -140,14 +144,15 @@ export function ThreadView({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const text = draft.trim();
+    const written = draft;
+    const text = written.trim();
     if (!target || !text || pending.current) return;
     pending.current = true;
     setSending(true);
     setStatus("Sending reply…");
     try {
       const note = await onSend(text, target);
-      setDraft("");
+      setDraft("", written);
       setStatus(note || "Reply sent to the thread.");
     } catch (error) {
       setStatus((error as Error)?.message || "The reply wasn't sent. Your text is still here.");
@@ -163,7 +168,7 @@ export function ThreadView({
   const { root, replies } = selection;
   return (
     <div className="thread-view__layer">
-      <div className="thread-view__backdrop" aria-hidden="true" onClick={onClose} />
+      <div className="thread-view__backdrop" aria-hidden="true" onClick={() => { if (!pending.current) onClose(); }} />
       <section
         ref={panel}
         className="thread-view"
@@ -175,7 +180,8 @@ export function ThreadView({
         onBlur={keepFocus}
       >
         <header className="thread-view__header">
-          <button ref={back} type="button" className="thread-view__back" onClick={onClose}>
+          <button ref={back} type="button" className="thread-view__back" aria-disabled={sending || undefined}
+            onClick={() => { if (!pending.current) onClose(); }}>
             Back
           </button>
           <h2 id="thread-view-title">Thread</h2>
@@ -187,7 +193,8 @@ export function ThreadView({
           {replies.map((item) => <Row key={item.guid} item={item} laneName={laneName} role="reply" />)}
         </ol>
         {root && onShowInChat && (
-          <button type="button" className="thread-view__link" onClick={() => onShowInChat(root.guid)}>
+          <button type="button" className="thread-view__link" aria-disabled={sending || undefined}
+            onClick={() => { if (!pending.current) onShowInChat(root.guid); }}>
             Show in chat
           </button>
         )}

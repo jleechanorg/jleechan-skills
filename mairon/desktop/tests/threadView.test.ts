@@ -34,6 +34,18 @@ test("missing and partial threads say so and never invent rows", () => {
   assert.match(threadNotice(partial), /start of this thread/);
 });
 
+test("partial selection includes loaded sibling branches sharing the same missing parent", () => {
+  const items = [row("branch-late", 5, "gone"), row("nested-late", 8, "branch-late"),
+    row("branch-early", 2, "gone"), row("nested-early", 4, "branch-early"),
+    row("unrelated-partial", 1, "other-missing")];
+  for (const clicked of ["branch-late", "nested-late", "branch-early"]) {
+    const result = selectThread(items, clicked);
+    assert.equal(result.status, "partial");
+    assert.equal(result.root?.guid, "branch-early");
+    assert.deepEqual(result.replies.map(item => item.guid), ["nested-early", "branch-late", "nested-late"]);
+  }
+});
+
 test("a reply cycle in relay data cannot loop", () => {
   const items = [row("a", 1, "b"), row("b", 2, "a")];
   const selection = selectThread(items, "a");

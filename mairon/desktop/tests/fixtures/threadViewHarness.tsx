@@ -39,9 +39,10 @@ const TARGETS: Record<string, ReplyQuote> = {
 };
 
 function Harness() {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<{guid: string; opener: HTMLButtonElement} | null>(null);
+  const [threadDraft, setThreadDraft] = useState("");
   const [main, setMain] = useState("Main composer draft stays put");
-  const selection = open ? selectThread(ITEMS, open) : null;
+  const selection = open ? selectThread(ITEMS, open.guid) : null;
   const target = selection?.root && !selection.root.reply_to ? TARGETS[selection.root.guid] ?? null : null;
   return (
     <div className="mairon-chat harness">
@@ -50,7 +51,7 @@ function Harness() {
           <li key={item.guid} className="harness__row" data-guid={item.guid}>
             {item.reply_to && (
               <button type="button" className="chat-message__quoted--link" data-testid="thread-quote"
-                onClick={() => setOpen(item.guid)}>
+                onClick={(event) => { setThreadDraft(""); setOpen({guid: item.guid, opener: event.currentTarget}); }}>
                 Replying to {item.reply_to.excerpt}
               </button>
             )}
@@ -63,6 +64,9 @@ function Harness() {
       {selection && (
         <ThreadView
           selection={selection}
+          openingControl={open?.opener}
+          draft={threadDraft}
+          setDraft={(value, expected) => setThreadDraft(old => expected !== undefined && old !== expected ? old : value)}
           laneName="Mac"
           target={target}
           onClose={() => setOpen(null)}

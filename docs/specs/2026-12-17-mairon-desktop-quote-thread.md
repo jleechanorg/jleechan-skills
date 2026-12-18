@@ -12,7 +12,7 @@ No mobile layout change, offscreen history fetch, native Messages threading, pro
 ## Acceptance
 - Enter on an actionable quote opens the thread and moves keyboard focus inside. Show loaded replies in order, excluding unrelated turns. Explain partial history where the root is missing.
 - Back and Escape restore focus to the exact quote without moving the underlying chat. Draft text and the quote in the main composer are untouched.
-- A send requires an explicit action and a still-current, verified reply target on the same lane. A missing, ambiguous, or old-revision target disables the thread send. A confirmed refusal preserves the thread draft.
+- A send requires an explicit action and a still-current, verified reply target on the same lane. A missing, ambiguous, or old-revision target disables the thread send. A confirmed refusal preserves the thread draft. Offline thread text stays in the unsent editor, not in the chat’s general send queue.
 
 ## Proof plan
 Build the exact desktop candidate, run desktop unit tests, and exercise the wired app in Chrome with a synthetic relay. Verify entry, close/focus, ordering, disabled controls, separate drafts, refused/accepted replies, and the count of outgoing attempts. Inspect the baseline and candidate at the same viewport. All test replies must be intercepted; nothing goes to a live sender.

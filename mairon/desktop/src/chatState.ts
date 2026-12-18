@@ -28,6 +28,7 @@ export type ChatTurn = {
   attachmentNames?: string[];
   replyTo?: ChatReplyTarget;
   replyRevision?: string;
+  threadRootGuid?: string; // local binding, never included in a relay payload
   replyText?: string;
   messageId?: string;
   replyId?: string;
