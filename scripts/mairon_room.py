@@ -62,6 +62,10 @@ def _remote_id(value):
     return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and value.isprintable()
 
 
+def binding_scope(binding: Binding) -> str:
+    return hashlib.sha256(repr(binding).encode()).hexdigest()
+
+
 class RoomLane:
     def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver):
         if not ID.fullmatch(lane) or not all(_remote_id(x) for x in (
@@ -72,7 +76,7 @@ class RoomLane:
             raise RoomError("Room ledger needs a private state directory")
         self.db = state / "room-ledger.sqlite3"
         self.lane, self.binding, self.driver = lane, binding, driver
-        self.scope = hashlib.sha256(repr(binding).encode()).hexdigest()
+        self.scope = binding_scope(binding)
         with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("""CREATE TABLE IF NOT EXISTS turns (
                 lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,

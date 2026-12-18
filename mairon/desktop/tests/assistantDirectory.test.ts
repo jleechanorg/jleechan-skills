@@ -80,3 +80,15 @@ test("V1 relay read preserves registered/unregistered while discarding unsupport
   const repeat = { id: "first", name: "Twin", registered: true };
   assert.throws(() => parsePairedAssistantDirectory({ assistants: [repeat, repeat] }));
 });
+
+
+test("accepts only nonnegative exact registered handoff counts and never infers live work", () => {
+  const handoffs = { unconfirmed: 0, awaitingReply: 5, replyRecorded: 7 };
+  const make = (registered: boolean, value: unknown) => parsePairedAssistantDirectory({ assistants: [
+    { id: "seat", name: "Fixture", registered, handoffs: value },
+  ] })[0];
+  assert.deepEqual(make(true, handoffs).handoffs, handoffs);
+  assert.deepEqual(make(true, handoffs).work, { state: "unknown" });
+  assert.equal(make(false, handoffs).handoffs, undefined);
+  assert.equal(make(true, { ...handoffs, replyRecorded: -1 }).handoffs, undefined);
+});

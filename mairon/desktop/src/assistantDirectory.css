@@ -15,3 +15,7 @@
   .assistant-directory__row button { justify-self: start; }
 }
 .assistant-directory header button { margin-top: .6rem; }
+
+.assistant-directory__views { display: flex; gap: .5rem; margin-bottom: .8rem; }
+.assistant-directory__views [aria-pressed="true"] { border-color: currentColor; }
+.assistant-directory p.assistant-directory__explain { margin-bottom: .8rem; }

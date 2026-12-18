@@ -23,6 +23,8 @@ export type AssistantWorkReceipt = Verification & {
 };
 export type AssistantRoomReceipt = Verification & { readonly url: string };
 
+export type AssistantHandoffs = { unconfirmed: number; awaitingReply: number; replyRecorded: number };
+
 export interface AssistantDirectoryRow {
   readonly id: string;
   readonly name: string;
@@ -32,6 +34,7 @@ export interface AssistantDirectoryRow {
     | { readonly state: "idle" | "stale" | "unknown" };
   readonly lastVerifiedAt: number | null;
   readonly room: string | null;
+  readonly handoffs?: AssistantHandoffs;
 }
 
 function matches(receipt: Verification, entry: AssistantRosterEntry, now: number): boolean {
@@ -94,7 +97,7 @@ export function projectAssistantDirectory({ roster, workReceipts, roomReceipts, 
   });
 }
 
-/** V1 paired relay snapshot. It has no verified workload or room-link source. */
+/** Paired roster and exact-room handoffs. It has no verified active-task or room-link source. */
 export function parsePairedAssistantDirectory(input: unknown): AssistantDirectoryRow[] {
   if (typeof input !== "object" || input === null || !("assistants" in input) || !Array.isArray(input.assistants)
     || input.assistants.length > 1024) throw new Error("Invalid assistant directory");
@@ -105,7 +108,14 @@ export function parsePairedAssistantDirectory(input: unknown): AssistantDirector
       || !("name" in row) || typeof row.name !== "string" || !row.name.trim() || row.name.length > 512
       || !("registered" in row) || typeof row.registered !== "boolean") throw new Error("Invalid assistant row");
     ids.add(row.id);
+    let handoffs: AssistantHandoffs | undefined;
+    if (row.registered && "handoffs" in row && typeof row.handoffs === "object" && row.handoffs !== null) {
+      const counts = row.handoffs as Record<string, unknown>;
+      const { unconfirmed, awaitingReply, replyRecorded } = counts;
+      const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+      if (count(unconfirmed) && count(awaitingReply) && count(replyRecorded)) handoffs = { unconfirmed, awaitingReply, replyRecorded };
+    }
     return { id: row.id, name: row.name, registration: row.registered ? "registered" : "not-registered",
-      work: { state: "unknown" }, lastVerifiedAt: null, room: null };
+      work: { state: "unknown" }, lastVerifiedAt: null, room: null, ...(handoffs ? { handoffs } : {}) };
   });
 }

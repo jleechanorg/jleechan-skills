@@ -1,8 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from mairon_room import Binding, RoomError
-from mairon_room_registration import RoomRegistration
+from mairon_room import Binding, Incoming, RoomError, RoomLane
+from mairon_room_registration import RoomRegistration, read_directory_handoffs
 from test_mairon_room import SyntheticRoom
 
 MUSE = Binding('muse','fixture-account','room-a','generation-1')
@@ -63,3 +63,25 @@ class RoomRegistrationContract(unittest.TestCase):
         with self.assertRaises(RoomError): RoomRegistration(self.state).register('../muse', MUSE, self.factory)
         with self.assertRaises(RoomError): RoomRegistration(self.state).register('missing', MUSE, self.factory)
         self.assertEqual(self.driver.calls, [])
+
+
+    def test_workload_counts_only_exact_bound_handoffs_without_probing(self):
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        self.assertIsNone(read_directory_handoffs(self.state, 'muse', MUSE))
+        lane = store.resolve('muse', self.factory)
+        self.assertEqual(read_directory_handoffs(self.state, 'muse', MUSE),
+                         {'unconfirmed': 0, 'awaitingReply': 0, 'replyRecorded': 0})
+        for ident in ('first', 'second', 'third'):
+            self.driver.raise_send = ident == 'third'
+            lane.handle(dict(op='send', id=ident, text='synthetic room work'))
+        self.driver.replies = (Incoming(MUSE, 'assistant', 'sent-second', 'reply-second', 'fixture reply'),)
+        lane.handle(dict(op='status', id='second'))
+        other = Binding(MUSE.provider, MUSE.account_id, MUSE.room_id, 'new-generation')
+        RoomLane(self.state / 'room-muse', 'muse', other, SyntheticRoom(other)).handle(
+            dict(op='send', id='foreign', text='different generation'))
+        self.assertEqual(read_directory_handoffs(self.state, 'muse', MUSE),
+                         {'unconfirmed': 1, 'awaitingReply': 1, 'replyRecorded': 1})
+        self.assertEqual(len(self.driver.calls), 3)
+        self.assertEqual(read_directory_handoffs(self.state, 'muse', other),
+                         {'unconfirmed': 0, 'awaitingReply': 1, 'replyRecorded': 0})

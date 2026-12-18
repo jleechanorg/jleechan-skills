@@ -11,9 +11,9 @@ import sqlite3
 import stat
 
 try:
-    from .mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
+    from .mairon_room import Binding, ID, RoomError, RoomLane, _remote_id, binding_scope
 except ImportError:
-    from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
+    from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id, binding_scope
 
 
 def _private_owner(path):
@@ -100,7 +100,7 @@ class RoomRegistration:
         return RoomLane(root, lane, binding, driver)
 
 
-def read_directory_registrations(state: Path) -> dict[str, str]:
+def read_directory_registrations(state: Path) -> dict[str, Binding]:
     """Read previously verified registrations, not live presence. Never opens a worker."""
     state = Path(state)
     _private_owner(state)
@@ -122,6 +122,28 @@ def read_directory_registrations(state: Path) -> dict[str, str]:
         raise RoomError('Registration directory exceeds its supported size')
     result = {}
     for lane, provider, account, room, generation in rows:
-        _check(lane, Binding(provider, account, room, generation))
-        result[lane] = provider
+        binding = Binding(provider, account, room, generation)
+        _check(lane, binding)
+        result[lane] = binding
     return result
+
+
+def read_directory_handoffs(state: Path, lane: str, binding: Binding) -> dict[str, int] | None:
+    """Aggregate locally recorded handoffs for this exact registration. None is not zero."""
+    _check(lane, binding)
+    try:
+        root = Path(state) / ('room-' + lane)
+        _private_owner(root)
+        db = root / 'room-ledger.sqlite3'
+        info = db.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            return None
+        with closing(sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True, timeout=1)) as connection:
+            results = connection.execute('''SELECT
+                COUNT(CASE WHEN mid IS NULL THEN 1 END),
+                COUNT(CASE WHEN mid IS NOT NULL AND rid IS NULL THEN 1 END),
+                COUNT(CASE WHEN mid IS NOT NULL AND rid IS NOT NULL THEN 1 END)
+                FROM turns WHERE lane=? AND binding=?''', (lane, binding_scope(binding))).fetchone()
+    except (OSError, RoomError, sqlite3.Error):
+        return None
+    return dict(zip(('unconfirmed', 'awaitingReply', 'replyRecorded'), results))
