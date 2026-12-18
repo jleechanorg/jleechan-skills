@@ -32,6 +32,39 @@ class RoomRegistrationContract(unittest.TestCase):
         self.assertEqual(result['message_id'], 'sent-test-1')
         self.assertEqual(self.driver.calls, [(MUSE,'test-1','synthetic request')])
 
+    def test_missing_registered_ledger_cannot_reopen_or_reregister(self):
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        registration = RoomRegistration(self.state)
+        registration.register('muse', MUSE, self.factory)
+        active = registration.resolve('muse', self.factory)
+        self.assertEqual(active.handle(request)['message_id'], 'sent-prior-send')
+        active.db.unlink()
+        self.assertFalse(active.handle(dict(op='ping'))['ok'])
+        reopened = RoomRegistration(self.state)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            reopened.resolve('muse', self.factory)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            reopened.register('muse', MUSE, self.factory)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            active.handle(request)
+        self.assertFalse(active.db.exists(), 'loss must not create a new history file')
+        self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
+
+    def test_ledger_with_missing_schema_is_not_reinitialized(self):
+        import sqlite3
+        from contextlib import closing
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        active.db.unlink()
+        active.db.touch(mode=0o600, exist_ok=False)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            RoomRegistration(self.state).resolve('muse', self.factory)
+        with closing(sqlite3.connect(active.db)) as c:
+            self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='turns'").fetchone())
+        self.assertEqual(self.driver.calls, [])
+
     def test_redirected_or_unverified_room_stays_unregistered(self):
         self.driver.binding = OTHER_ROOM
         store = RoomRegistration(self.state)

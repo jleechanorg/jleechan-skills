@@ -52,19 +52,23 @@ class RoomRegistration:
         return root, driver
 
     def register(self, lane, binding, driver_factory):
-        self._verified(lane, binding, driver_factory)
+        root, driver = self._verified(lane, binding, driver_factory)
         row = (binding.provider, binding.account_id, binding.room_id, binding.generation)
         try:
             with closing(self._connect()) as c, c:
                 c.execute('BEGIN IMMEDIATE')
                 before = c.execute('SELECT provider,account,room,generation FROM registrations WHERE lane=?', (lane,)).fetchone()
                 if before == row:
+                    RoomLane(root, lane, binding, driver)
                     return binding
                 # mairon/SOUL.md:161-169 requires one designated decision maker
                 # per room and no expansion. The UNIQUE key rejects aliases.
                 if before is not None:
                     raise RoomError('Existing room cannot be silently rebound')
                 c.execute('INSERT INTO registrations VALUES (?,?,?,?,?)', (lane, *row))
+                # Only a first registration provisions the ledger, before the
+                # registry commit can make that lane visible to resolve().
+                RoomLane(root, lane, binding, driver, provision=True)
         except sqlite3.IntegrityError as exc:
             raise RoomError('This account and room are already registered to another lane') from exc
         except sqlite3.Error as exc:

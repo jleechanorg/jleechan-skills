@@ -34,7 +34,7 @@ class RoomContract(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.room = SyntheticRoom(MUSE)
-        self.muse = RoomLane(self.root, 'muse', MUSE, self.room)
+        self.muse = RoomLane(self.root, 'muse', MUSE, self.room, provision=True)
         self.send = dict(op='send', id='turn-1', text='fixture prompt', lane='muse')
         self.status = dict(op='status', id='turn-1', lane='muse')
 
@@ -346,7 +346,7 @@ class RunnerWire(unittest.TestCase):
                 with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
                     server.bind(str(sock));sock.chmod(0o600);server.listen();server.settimeout(5)
                     t=threading.Thread(target=service,args=(server,),daemon=True);t.start()
-                    client=RoomLane(Path(d),binding.provider,binding,cls(sock,binding))
+                    client=RoomLane(Path(d),binding.provider,binding,cls(sock,binding), provision=True)
                     self.assertTrue(client.handle(dict(op='ping'))['ok'])
                     self.assertEqual(client.handle(dict(op='send',id='one',text='synthetic question'))['state'],'pending')
                     self.assertEqual(client.handle(dict(op='status',id='one'))['reply_id'],'fixture-answer')
@@ -357,7 +357,7 @@ class RunnerWire(unittest.TestCase):
     def test_absent_socket_is_offline_and_never_creates_a_fake_lane(self):
         from mairon_room_runner import MuseRoomRunner
         with tempfile.TemporaryDirectory() as d:
-            client=RoomLane(Path(d),'muse',MUSE,MuseRoomRunner(Path(d)/'runner.sock',MUSE))
+            client=RoomLane(Path(d),'muse',MUSE,MuseRoomRunner(Path(d)/'runner.sock',MUSE), provision=True)
             self.assertFalse(client.handle(dict(op='ping'))['ok'])
             self.assertEqual(client.handle(dict(op='send',id='one',text='synthetic only'))['state'],'uncertain')
             self.assertEqual(client.handle(dict(op='status',id='one'))['text'],'')

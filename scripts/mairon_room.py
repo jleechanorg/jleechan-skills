@@ -93,7 +93,7 @@ def _install_empty_private_db(directory, leaf):
         os.unlink(temporary, dir_fd=directory)
 
 
-def _private_sqlite(state, leaf, *, read_only=False):
+def _private_sqlite(state, leaf, *, read_only=False, create=True):
     # Don't independently open/close an existing DB inode: on Unix, closing
     # even an unrelated fd for that inode can release SQLite's POSIX locks
     # for other live connections in this process. Use no-follow metadata
@@ -111,6 +111,8 @@ def _private_sqlite(state, leaf, *, read_only=False):
             except FileNotFoundError:
                 if read_only:
                     return None
+                if not create:
+                    raise RoomError("Existing room ledger is missing") from None
                 _install_empty_private_db(directory, leaf)
                 info = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -133,7 +135,7 @@ def _private_sqlite(state, leaf, *, read_only=False):
 
 
 class RoomLane:
-    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver):
+    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver, *, provision=False):
         if not ID.fullmatch(lane) or not all(_remote_id(x) for x in (
             binding.provider, binding.account_id, binding.room_id, binding.generation,
         )):
@@ -142,15 +144,27 @@ class RoomLane:
         self.db = self.state / "room-ledger.sqlite3"
         self.lane, self.binding, self.driver = lane, binding, driver
         self.scope = hashlib.sha256(repr(binding).encode()).hexdigest()
-        with closing(self._connect()) as c, c:
-            c.execute("""CREATE TABLE IF NOT EXISTS turns (
-                lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,
-                mid TEXT, rid TEXT, reply TEXT, PRIMARY KEY (lane,id),
-                UNIQUE (lane,binding,mid), UNIQUE (lane,binding,rid)
-            )""")
+        # A registered route has durable no-replay history by contract. Only
+        # the initial provisioning transaction may create its history schema.
+        # mairon/SOUL.md:161-169 gives no authority to silently reset that route.
+        if provision:
+            with closing(_private_sqlite(self.state, self.db.name)) as c, c:
+                c.execute("""CREATE TABLE IF NOT EXISTS turns (
+                    lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,
+                    mid TEXT, rid TEXT, reply TEXT, PRIMARY KEY (lane,id),
+                    UNIQUE (lane,binding,mid), UNIQUE (lane,binding,rid)
+                )""")
+        self._require_ledger()
 
     def _connect(self):
-        return _private_sqlite(self.state, self.db.name)
+        return _private_sqlite(self.state, self.db.name, create=False)
+
+    def _require_ledger(self):
+        try:
+            with closing(self._connect()) as c:
+                c.execute("SELECT lane,id,binding,text,mid,rid,reply FROM turns LIMIT 0")
+        except sqlite3.Error as exc:
+            raise RoomError("Existing room ledger schema is unavailable") from exc
 
     def _probe(self):
         try:
@@ -207,6 +221,10 @@ class RoomLane:
             raise RoomError("Wrong lane")
         op = request.get("op")
         if op == "ping":
+            try:
+                self._require_ledger()
+            except RoomError:
+                return {"ok": False, "capabilities": {"attachments": False, "threaded_replies": False}}
             return {"ok": self._probe(), "capabilities": {"attachments": False, "threaded_replies": False}}
         ident = request.get("id")
         if op not in ("send", "status") or not isinstance(ident, str) or not ID.fullmatch(ident):
