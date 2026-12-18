@@ -237,6 +237,40 @@ with sqlite3.connect(sys.argv[1], timeout=0) as db:
         self.assertEqual(lane.driver.calls, [])
         self.assertEqual(len(self.room.calls), 1)
 
+    def test_duplicate_revalidates_room_after_reading_cached_receipt(self):
+        self.muse.handle(self.send)
+        self.room.replies = (Incoming(MUSE, 'assistant', 'sent-turn-1', 'reply-1', 'fixture reply'),)
+        self.assertEqual(self.muse.handle(self.status)['state'], 'replied')
+        read_row = self.muse._row
+        transaction = None
+
+        def row_then_change(connection, ident):
+            nonlocal transaction
+            transaction = connection
+            row = read_row(connection, ident)
+            self.room.binding = GEMINI
+            return row
+
+        def probe(expected):
+            if transaction is not None:
+                self.assertFalse(transaction.in_transaction)
+            return self.room.binding
+
+        def no_reply_read(*_):
+            self.fail('cached duplicate must not poll a different room')
+
+        self.muse._row = row_then_change
+        self.room.probe = probe
+        self.room.read_replies = no_reply_read
+        expected = dict(id='turn-1', lane='muse', text='', state='uncertain',
+                        message_id=None, reply_id=None, reply=None)
+        for payload in (self.send, self.send | {'text': 'different template'}):
+            with self.subTest(payload=payload):
+                self.room.binding = MUSE
+                transaction = None
+                self.assertEqual(self.muse.handle(payload), expected)
+        self.assertEqual(len(self.room.calls), 1)
+
     def test_no_attachment_or_reply_capability(self):
         self.assertEqual(self.muse.handle(dict(op='ping'))['capabilities'],{'attachments':False,'threaded_replies':False})
         for field in ('attachments','reply_to'):

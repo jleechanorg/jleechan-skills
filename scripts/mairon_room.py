@@ -227,9 +227,9 @@ class RoomLane:
             row = self._row(c, ident)
             if row is not None:
                 c.commit()
-                # An equal or different text must have the same outcome until
-                # scope and a real remote message ID have been verified.
-                if not self._attested(row):
+                # Lock acquisition may have waited after the first probe.
+                # Recheck outside the transaction before comparing or showing history.
+                if not self._attested(row) or not self._probe():
                     return self._response(ident, "")
                 if row[1] != text:
                     raise RoomError("Work ID already belongs to another payload")
