@@ -27,7 +27,7 @@ import { BrowserShortcuts } from "./BrowserShortcuts";
 import { ChatLinkText } from "./ChatLinkText";
 import { ImagePreview, ThreadMessages } from "./ThreadMessages";
 import { ThreadView } from "./ThreadView";
-import { selectThread, threadReplyTarget } from "./threadSelection";
+import { publishThreadLanes, selectThread, threadReplyTarget } from "./threadSelection";
 import {
   ChatReplyTarget,
   ChatMedia,
@@ -378,7 +378,7 @@ export default function Chat({ icon }: { icon: string }) {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const threadRef = useRef(thread);
   // The isolated thread view, opened from one loaded reply on one lane.
-  const [openThread, setOpenThread] = useState<{ lane: string; guid: string; opener: HTMLButtonElement } | null>(null);
+  const [openThread, setOpenThread] = useState<{ lane: string; guid: string; opener: HTMLButtonElement; revision?: string; rootGuid: string } | null>(null);
   const threadPanelOpenRef = useRef(false);
   const [threadDrafts, setThreadDrafts] = useState<Record<string, string>>({});
 
@@ -402,9 +402,6 @@ export default function Chat({ icon }: { icon: string }) {
 
   const lane = lanes.find((item) => item.id === selectedLane);
   const threadSendScopeRef = useRef({lanes, supported: threadSupported});
-  useLayoutEffect(() => {
-    threadSendScopeRef.current = {lanes, supported: threadSupported};
-  }, [lanes, threadSupported]);
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
@@ -621,11 +618,14 @@ export default function Chat({ icon }: { icon: string }) {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
-      setLanes(result.lanes);
+      publishThreadLanes(threadSendScopeRef, result.lanes, setLanes);
       setRelayReachable(true);
       setLaneError("");
     } catch {
       if (read !== laneRead.current) return;
+      // Do not authorize a thread send on a failed or invalid refresh, even
+      // while the flat UI still displays its last known destinations.
+      threadSendScopeRef.current = {...threadSendScopeRef.current, lanes: []};
       setRelayReachable(false);
       setLaneError("Destinations are unavailable. Drafts stay on this computer.");
     } finally {
@@ -883,6 +883,7 @@ export default function Chat({ icon }: { icon: string }) {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
     if (!threadBindingStillMatches(turn)) {
+      if (reserveFromThreadEditor) throw Error(noLongerCurrent);
       updateTurn(laneId, id, {state: "not_sent", error: noLongerCurrent});
       return;
     }
@@ -1099,8 +1100,12 @@ export default function Chat({ icon }: { icon: string }) {
   // existing flat-transport target: a local turn's message_id or reply_id on
   // this lane at its current revision. Anything else has no target.
   useEffect(() => setOpenThread(null), [selectedLane]);
-  const threadTarget = threadReplyTarget(threadSelection, lane, laneTurns);
-  const threadDraftKey = JSON.stringify([selectedLane, lane?.revision, threadSelection?.root?.guid ?? openThread?.guid]);
+  // Bind a mounted editor to the revision/root it opened on, not whichever
+  // current target a subsequent render happens to load under the same quote.
+  const editorBindingMatches = Boolean(openThread && openThread.revision === lane?.revision &&
+    threadSelection?.root?.guid === openThread.rootGuid);
+  const threadTarget = editorBindingMatches ? threadReplyTarget(threadSelection, lane, laneTurns) : null;
+  const threadDraftKey = JSON.stringify([openThread?.lane, openThread?.revision, openThread?.rootGuid]);
   const setThreadDraft = (value: string, expected?: string) => setThreadDrafts(all => {
     if (expected !== undefined && (all[threadDraftKey] ?? "") !== expected) return all;
     if (value) return {...all, [threadDraftKey]: value};
@@ -1537,7 +1542,10 @@ export default function Chat({ icon }: { icon: string }) {
                   laneName={lane?.name ?? "Instinct"}
                   visibleTurns={visibleTurns}
                   renderTurn={renderLocalTurn}
-                  onOpenThread={(guid, opener) => setOpenThread({ lane: selectedLane, guid, opener })}
+                  onOpenThread={(guid, opener) => {
+                    const rootGuid = selectThread(threadItems, guid).root?.guid ?? guid;
+                    setOpenThread({ lane: selectedLane, guid, opener, revision: lane?.revision, rootGuid });
+                  }}
                 />
               ) : visibleTurns.map(renderLocalTurn)}
             </View>

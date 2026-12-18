@@ -16,6 +16,8 @@ No mobile layout change, offscreen history fetch, native Messages threading, pro
 
 - If the durable send reservation fails, the open thread is the only retry path. It retains the in-memory draft while the page stays open; a full reload must not resurrect an ordinary sendable row. No request is made before durable reservation.
 
+- An accepted destination refresh invalidates the send guard before the UI update. If an already-open draft loses its root or destination revision, its original text remains visible and copyable in that view, but cannot be sent to a newly loaded target.
+
 ## Proof plan
 Build the exact desktop candidate, run desktop unit tests, and exercise the wired app in Chrome with a synthetic relay. Verify entry, close/focus, ordering, disabled controls, separate drafts, refused/accepted replies, and the count of outgoing attempts. Inspect the baseline and candidate at the same viewport. All test replies must be intercepted; nothing goes to a live sender.
 

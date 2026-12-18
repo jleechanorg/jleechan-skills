@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { selectThread, threadReplyTarget } from "../src/threadSelection.ts";
+import { publishThreadLanes, selectThread, threadReplyTarget } from "../src/threadSelection.ts";
 import type { ChatTurn, ThreadItem } from "../src/chatState.ts";
 
 const LANE = { id: "instinct", revision: "rev-1", threaded_replies: true };
@@ -82,4 +82,22 @@ test("duplicate current local IDs have no target in either order, for originals 
         threadReplyTarget(selection, LANE, [original]));
     }
   }
+});
+
+
+test("an accepted lane refresh closes the stale thread grant before the UI can render", () => {
+  const old = {...LANE, online: true};
+  const next = {...LANE, revision: "rev-2", threaded_replies: false, online: false};
+  const guard = {current: {lanes: [old], supported: true}};
+  const items = [item("g-root",1,{turn:{id:"t-root", state:"replied",answers:null}}), reply("g-r1",2,"g-root")];
+  const selection = selectThread(items, "g-r1");
+  let submissions = 0;
+  const guardSend = () => {
+    const lane = guard.current.lanes[0];
+    if (lane?.online && threadReplyTarget(selection,lane,[turn("t-root")])) submissions++;
+  };
+  assert.notEqual(threadReplyTarget(selection,old,[turn("t-root")]),null);
+  publishThreadLanes(guard,[next], () => guardSend());
+  assert.equal(submissions,0);
+  assert.deepEqual(guard.current,{lanes:[next],supported:true});
 });

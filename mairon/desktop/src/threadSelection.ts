@@ -110,3 +110,15 @@ export function threadReplyTarget(
     revision: lane.revision,
   };
 }
+
+
+// A freshly accepted destination response governs send admission immediately;
+// React's visual update can be deferred after the network continuation.
+export function publishThreadLanes<T>(
+  guard: { current: { lanes: T[]; supported: boolean } },
+  lanes: T[],
+  render: (lanes: T[]) => void,
+): void {
+  guard.current = { ...guard.current, lanes };
+  render(lanes);
+}

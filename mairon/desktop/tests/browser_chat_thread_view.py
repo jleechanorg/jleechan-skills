@@ -588,11 +588,15 @@ async def exercise(base, shots):
             state["revision"] = "rev-instinct-2"
             # The app re-reads destinations every 15 seconds.
             await page.wait_for_function(
-                "() => document.querySelector('[data-testid=thread-view] textarea')?.disabled === true", timeout=20000)
-            record("revision change: thread composer closed, nothing sent",
-                   {"send": True, "status": NO_TARGET, "writes": 2},
-                   {"send": await dialog.get_by_role("button", name="Send reply").is_disabled(),
-                    "status": await dialog.locator(".thread-view__status").inner_text(), "writes": len(writes)})
+                "() => document.querySelector('[data-testid=thread-view] button[type=submit]')?.disabled === true", timeout=20000)
+            await page.wait_for_timeout(100)
+            record("revision change: old draft stays visible, copyable, and non-sendable",
+                   {"draft": "Typed before the destination changed", "read_only": True,
+                    "selectable": True, "send": True, "writes": 2},
+                   {"draft": await dialog.get_by_label("Reply in thread").input_value(),
+                    "read_only": await dialog.get_by_label("Reply in thread").evaluate("node => node.readOnly"),
+                    "selectable": await dialog.get_by_label("Reply in thread").is_enabled(),
+                    "send": await dialog.get_by_role("button", name="Send reply").is_disabled(), "writes": len(writes)})
             await page.keyboard.press("Escape")
             await dialog.wait_for(state="detached")
 

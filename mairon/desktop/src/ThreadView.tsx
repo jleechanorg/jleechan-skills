@@ -170,6 +170,7 @@ export function ThreadView({
 
   const notice = threadNotice(selection);
   const { root, replies } = selection;
+  const retainedDraft = !target && Boolean(draft);
   return (
     <div className="thread-view__layer">
       <div className="thread-view__backdrop" aria-hidden="true" onClick={() => { if (!pending.current) onClose(); }} />
@@ -210,15 +211,17 @@ export function ThreadView({
             aria-label="Reply in thread"
             placeholder={target ? "Reply to " + excerpt(root) : "Replies can't be sent here"}
             value={draft}
-            disabled={!target}
-            readOnly={sending}
+            disabled={!target && !retainedDraft}
+            readOnly={sending || retainedDraft}
             maxLength={12000}
             onChange={(event) => setDraft(event.currentTarget.value)}
           />
           <button type="submit" disabled={!target || (!sending && !draft.trim())} aria-disabled={sending || undefined}>
             Send reply
           </button>
-          <span className="thread-view__status" role="status">{target ? status : NO_TARGET}</span>
+          <span className="thread-view__status" role="status">{target ? status : retainedDraft
+            ? "This reply can’t be sent from this thread. Your draft is here to copy."
+            : NO_TARGET}</span>
         </form>
       </section>
     </div>
