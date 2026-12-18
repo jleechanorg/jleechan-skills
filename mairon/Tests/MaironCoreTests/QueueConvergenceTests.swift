@@ -361,6 +361,41 @@ final class QueueConvergenceTests: XCTestCase {
         SavedHistoryEntry(id: id, acceptedAt: at, state: state, text: "row \(at)", answer: answer)
     }
 
+    func testSavedReadFreshnessSurvivesAnOlderCompletionAfterNewerFailure() {
+        let firstRow = entry(UUID(), 1), delayedRow = entry(UUID(), 2), freshRow = entry(UUID(), 3)
+        var view = SavedHistoryView()
+        XCTAssertTrue(view.accept([firstRow], read: view.begin()))
+        let delayed = view.begin(), failed = view.begin()
+        view.fail(read: failed)
+        XCTAssertTrue(view.showingStaleCopy)
+        XCTAssertEqual(view.entries, [firstRow])
+        XCTAssertTrue(view.accept([delayedRow], read: delayed), "retain the newest complete snapshot")
+        XCTAssertEqual(view.entries, [delayedRow])
+        XCTAssertTrue(view.showingStaleCopy, "A delayed older success must not erase the latest failure")
+        XCTAssertTrue(view.accept([freshRow], read: view.begin()))
+        XCTAssertFalse(view.showingStaleCopy, "only a fresh completed read clears the warning")
+        view.fail(read: failed)
+        XCTAssertFalse(view.showingStaleCopy, "an older failure cannot make a fresh copy stale")
+        XCTAssertEqual(view.entries, [freshRow])
+    }
+
+    func testSavedReadFreshnessLabelsDelayedFirstSnapshotStaleAndClearsOnTeardown() {
+        let row = entry(UUID(), 1)
+        var view = SavedHistoryView()
+        let delayed = view.begin(), failed = view.begin()
+        view.fail(read: failed)
+        XCTAssertTrue(view.needsConnection)
+        XCTAssertTrue(view.accept([row], read: delayed))
+        XCTAssertFalse(view.needsConnection)
+        XCTAssertTrue(view.showingStaleCopy, "The delayed first snapshot must still be labeled stale")
+        let inFlight = view.begin()
+        view.clear()
+        XCTAssertTrue(view.needsConnection)
+        XCTAssertFalse(view.showingStaleCopy)
+        XCTAssertFalse(view.accept([row], read: inFlight))
+        XCTAssertTrue(view.entries.isEmpty)
+    }
+
     func testSavedViewTakesOnlyTheNewestCompleteSnapshotWithoutACap() {
         let older = UUID(), removed = UUID(), replacement = UUID(), added = UUID()
         var view = SavedHistoryView()

@@ -2488,7 +2488,6 @@ private struct SavedMaironConversation: View {
     @State private var pendingDraft: String?
     @State private var busy = false
     @State private var reading = false
-    @State private var offline = false
     @State private var blocked = false
     @State private var requestGeneration = 0
     @State private var notice = ""
@@ -2514,7 +2513,8 @@ private struct SavedMaironConversation: View {
                     Button("Refresh Mairon history") { Task { await refresh(); await reconcile() } }
                     if reading { ProgressView().controlSize(.small) }
                 }.disabled(busy)
-                if offline { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if history.needsConnection { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if history.showingStaleCopy { Text(Self.staleCopy).font(.callout) }
                 if !notice.isEmpty { Text(notice).font(.callout) }
                 if pending != nil {
                     HStack {
@@ -2585,7 +2585,7 @@ private struct SavedMaironConversation: View {
     }
 
     private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
-    private func clearHistory() { requestGeneration &+= 1; history.clear(); offline = true; confirm = nil; reading = false }
+    private func clearHistory() { requestGeneration &+= 1; history.clear(); confirm = nil; reading = false }
     private func current(_ generation: Int) -> Bool {
         requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
     }
@@ -2619,7 +2619,6 @@ private struct SavedMaironConversation: View {
                                               text: "Saved synthetic parent", answer: "Saved synthetic answer"),
                             SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
                                               text: "Saved synthetic nested child")], read: read)
-            offline = false
             return
         }
         #endif
@@ -2636,14 +2635,12 @@ private struct SavedMaironConversation: View {
                     cursor = try assembly.add(page)
                 } while cursor != nil
                 guard current(generation), history.accept(assembly.complete, read: read) else { return }
-                offline = false
-                if notice == Self.staleCopy { notice = "" }
                 if reply != nil && excerpt == nil { reply = nil; blocked = true }
                 return
             } catch {
                 guard current(generation) else { return }
                 if attempt == 0, case InstinctClientError.server(409) = error { continue }
-                if history.isLatest(read) { offline = !ready; if ready { notice = Self.staleCopy } }
+                history.fail(read: read)
                 return
             }
         }

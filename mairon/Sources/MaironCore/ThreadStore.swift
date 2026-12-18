@@ -830,6 +830,9 @@ public struct SavedHistoryView: Sendable, Equatable {
     public private(set) var ready = false
     private var started = 0
     private var shown = 0
+    private var latestFailed = false
+    public var needsConnection: Bool { latestFailed && !ready }
+    public var showingStaleCopy: Bool { latestFailed && ready }
     public init() {}
     /// Call when a read starts; pass the number back with its result.
     public mutating func begin() -> Int { started &+= 1; return started }
@@ -837,9 +840,16 @@ public struct SavedHistoryView: Sendable, Equatable {
     public mutating func accept(_ snapshot: [SavedHistoryEntry]?, read: Int) -> Bool {
         guard let snapshot, read > shown, read <= started else { return false }
         entries = snapshot; ready = true; shown = read
+        // Older data can still be the newest complete snapshot, but it cannot
+        // claim the latest refresh succeeded or remove its failure warning.
+        if isLatest(read) { latestFailed = false }
         return true
     }
-    public mutating func clear() { entries = []; ready = false; shown = started }
+    public mutating func fail(read: Int) {
+        guard isLatest(read), read > shown else { return }
+        latestFailed = true
+    }
+    public mutating func clear() { entries = []; ready = false; shown = started; latestFailed = true }
     /// No read started after this one.
     public func isLatest(_ read: Int) -> Bool { read == started }
 }
