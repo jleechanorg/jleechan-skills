@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
@@ -350,6 +351,76 @@ function formatTime(timestamp: number): string {
   }).format(timestamp);
 }
 
+// Keep draft keystrokes in the composer. The send transaction reads the same
+// store synchronously, so it cannot queue an older render's text.
+function createDraftStore(initial: Record<string, LaneDraft>) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    replace(next: Record<string, LaneDraft>) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function DraftControls({ store, laneId, lane, hasUpload, hasQuote, blocked, setDraft, send, cancel }: {
+  store: ReturnType<typeof createDraftStore>;
+  laneId: string;
+  lane: Lane | undefined;
+  hasUpload: boolean;
+  hasQuote: boolean;
+  blocked: boolean;
+  setDraft: (value: string) => void;
+  send: () => void;
+  cancel: () => void;
+}) {
+  const text = useSyncExternalStore(store.subscribe, () => store.read()[laneId]?.text ?? "");
+  const canCompose = Boolean(text.trim() || hasUpload);
+  const canSend = canCompose && !blocked && Boolean(lane);
+  return (<>
+    <TextInput
+      className="chat-composer__input"
+      value={text}
+      onChangeText={setDraft}
+      onSubmitEditing={send}
+      placeholder={
+        lane?.online
+          ? "Message " + lane.name + "…"
+          : "Draft for " + (lane?.name ?? "this lane") + " while offline…"
+      }
+      multiline
+      maxLength={12000}
+      accessibilityLabel="Write a message"
+    />
+    {(canCompose || hasQuote) && (
+      <Pressable
+        className="chat-composer__cancel"
+        accessibilityLabel="Clear unsent draft"
+        onPress={cancel}
+      >
+        <X size={17} />
+      </Pressable>
+    )}
+    <Pressable
+      className={
+        "chat-composer__send " +
+        (canSend ? "chat-composer__send--ready" : "")
+      }
+      accessibilityLabel="Send message"
+      disabled={!canSend}
+      onPress={send}
+    >
+      <Send size={17} />
+    </Pressable>
+  </>);
+}
+
 export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [selectedLane, setSelectedLane] = useState("instinct");
@@ -360,9 +431,7 @@ export default function Chat({ icon }: { icon: string }) {
   const [turns, setTurns] = useState<Record<string, ChatTurn[]>>(() =>
     loadTurns(),
   );
-  const [drafts, setDrafts] = useState<Record<string, LaneDraft>>(
-    () => loadComposer(turns).drafts,
-  );
+  const [drafts] = useState(() => createDraftStore(loadComposer(turns).drafts));
   const [quotes, setQuotes] = useState<Record<string, ReplyQuote | null>>(
     () => loadComposer(turns).quotes,
   );
@@ -374,6 +443,13 @@ export default function Chat({ icon }: { icon: string }) {
   const [laneError, setLaneError] = useState("");
   const [sendError, setSendError] = useState("");
   const [composerSaveFailed, setComposerSaveFailed] = useState(false);
+  const saveFailureRef = useRef(false);
+  const reportSaveFailure = useCallback((failed: boolean) => {
+    // A successful keystroke must not enqueue even a same-value parent update.
+    if (saveFailureRef.current === failed) return;
+    saveFailureRef.current = failed;
+    setComposerSaveFailed(failed);
+  }, []);
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [dropping, setDropping] = useState(false);
   const dropDepth = useRef(0);
@@ -430,7 +506,6 @@ export default function Chat({ icon }: { icon: string }) {
     lastScrollLane.current = selectedLane;
     scrollRef.current.scrollToEnd({ onlyIfFollowing: sameLane });
   }, [selectedLane, savedOpen, lastReply, laneTurns.length, lastThreadGuid]);
-  const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
   const limit = attachmentLimit(lane);
@@ -440,7 +515,6 @@ export default function Chat({ icon }: { icon: string }) {
     setAttachmentNotice("");
   }, [selectedLane]);
   const hasUpload = laneUploads.length > 0;
-  const messageText = text.trim();
   const uploadKinds = lane?.attachment_kinds ??
     (lane?.attachments ? ["image", "video", "file"] : []);
   const uploadLimitError = laneUploads.some(
@@ -474,9 +548,6 @@ export default function Chat({ icon }: { icon: string }) {
           ? "The destination changed. Refresh this conversation and choose the reply again."
           : null
     : null;
-  const canCompose = Boolean(messageText || hasUpload);
-  const canSend =
-    canCompose && !uploadLimitError && !replyLimitError && Boolean(lane);
   const queuedFiles = useRef(new Map<string, File[]>());
   const dispatching = useRef(new Set<string>());
   const pollState = useRef(new Map<string, number>());
@@ -528,8 +599,8 @@ export default function Chat({ icon }: { icon: string }) {
     saveTurns(turns);
   }, [turns]);
   useEffect(() => {
-    setComposerSaveFailed(!saveComposer({ drafts, quotes }));
-  }, [drafts, quotes]);
+    reportSaveFailure(!saveComposer({ drafts: drafts.read(), quotes }));
+  }, [drafts, quotes, reportSaveFailure]);
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
     const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
@@ -784,14 +855,15 @@ export default function Chat({ icon }: { icon: string }) {
     };
   }, []);
 
-  const setDraft = (value: string) =>
-    setDrafts((all) => ({
-      ...all,
-      [selectedLane]: {
-        text: value,
-        replyTo: all[selectedLane]?.replyTo ?? null,
-      },
-    }));
+  const setDraft = (value: string) => {
+    const current = drafts.read();
+    const next = {
+      ...current,
+      [selectedLane]: { text: value, replyTo: current[selectedLane]?.replyTo ?? null },
+    };
+    drafts.replace(next);
+    reportSaveFailure(!saveComposer({ drafts: next, quotes }));
+  };
 
   const addFiles = (files: File[]) => {
     if (!files.length) return;
@@ -966,7 +1038,10 @@ export default function Chat({ icon }: { icon: string }) {
     }
   };
   const send = async () => {
-    if (!lane || !canCompose) return;
+    const currentDrafts = drafts.read();
+    const text = currentDrafts[selectedLane]?.text ?? "";
+    const messageText = text.trim();
+    if (!lane || (!messageText && !hasUpload)) return;
     if (!lane.attachments && hasUpload) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
       return;
@@ -997,10 +1072,10 @@ export default function Chat({ icon }: { icon: string }) {
     // Mark the persisted draft before recording its turn or contacting the
     // relay. On reload only the matching durable turn consumes this draft.
     if (!saveComposer({
-      drafts: { ...drafts, [lane.id]: { ...drafts[lane.id], text, sendingTurnId: turn.id } },
+      drafts: { ...currentDrafts, [lane.id]: { ...currentDrafts[lane.id], text, sendingTurnId: turn.id } },
       quotes,
     })) {
-      setComposerSaveFailed(true);
+      reportSaveFailure(true);
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
@@ -1028,10 +1103,7 @@ export default function Chat({ icon }: { icon: string }) {
   const cancelDraft = (keepPreviews = false) => {
     if (!keepPreviews) laneUploads.forEach((item) => releasePreview(item.preview));
     setAttachmentNotice("");
-    setDrafts((all) => ({
-      ...all,
-      [selectedLane]: { text: "", replyTo: null },
-    }));
+    drafts.replace({ ...drafts.read(), [selectedLane]: { text: "", replyTo: null } });
     setQuotes((all) => ({ ...all, [selectedLane]: null }));
     setUploads((all) => ({ ...all, [selectedLane]: [] }));
     setSendError("");
@@ -1662,40 +1734,17 @@ export default function Chat({ icon }: { icon: string }) {
             onChange={selectFile}
             aria-label="Choose a photo, video or file"
           />
-          <TextInput
-            className="chat-composer__input"
-            value={text}
-            onChangeText={setDraft}
-            onSubmitEditing={() => void send()}
-            placeholder={
-              lane?.online
-                ? "Message " + lane.name + "…"
-                : "Draft for " + (lane?.name ?? "this lane") + " while offline…"
-            }
-            multiline
-            maxLength={12000}
-            accessibilityLabel="Write a message"
+          <DraftControls
+            store={drafts}
+            laneId={selectedLane}
+            lane={lane}
+            hasUpload={hasUpload}
+            hasQuote={Boolean(quote)}
+            blocked={Boolean(uploadLimitError || replyLimitError)}
+            setDraft={setDraft}
+            send={() => void send()}
+            cancel={() => cancelDraft()}
           />
-          {(canCompose || quote) && (
-            <Pressable
-              className="chat-composer__cancel"
-              accessibilityLabel="Clear unsent draft"
-              onPress={() => cancelDraft()}
-            >
-              <X size={17} />
-            </Pressable>
-          )}
-          <Pressable
-            className={
-              "chat-composer__send " +
-              (canSend ? "chat-composer__send--ready" : "")
-            }
-            accessibilityLabel="Send message"
-            disabled={!canSend}
-            onPress={() => void send()}
-          >
-            <Send size={17} />
-          </Pressable>
         </View>
         <View className="chat-composer__bottom">
           <Text className="chat-composer__hint">
