@@ -312,7 +312,9 @@ def _event(item):
     actor, actor_type = _actor(who)
     event = {"type": etype, "at": at, "actor": actor, "actor_type": actor_type}
     if kind in ("LabeledEvent", "UnlabeledEvent"):
-        event["label"] = (item.get("label") or {}).get("name")
+        label = item.get("label")
+        name = label.get("name") if isinstance(label, dict) else None
+        event["label"] = name if isinstance(name, str) else None
     elif kind == "ReviewRequestedEvent":
         target = item.get("requestedReviewer") or {}
         event["reviewer"] = target.get("login") or target.get("name")
