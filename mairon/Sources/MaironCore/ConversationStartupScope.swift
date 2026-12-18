@@ -25,3 +25,17 @@ public struct ConversationStartupScope: Equatable, Sendable {
         return (thread, defaults.string(forKey: draftKey) ?? "")
     }
 }
+
+/// Accept only the latest destination discovery, including across a pairing reset.
+public struct ConversationLaneDiscovery: Sendable {
+    private var generation: UInt64 = 0
+
+    public init() {}
+
+    public mutating func begin() -> UInt64 {
+        generation &+= 1
+        return generation
+    }
+
+    public func isCurrent(_ request: UInt64) -> Bool { request == generation }
+}

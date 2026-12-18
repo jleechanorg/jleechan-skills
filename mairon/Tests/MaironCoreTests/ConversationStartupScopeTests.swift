@@ -30,4 +30,33 @@ final class ConversationStartupScopeTests: XCTestCase {
         XCTAssertNil(ConversationStartupScope(origin: origin, pairing: nil, revision: revision))
         XCTAssertNil(ConversationStartupScope(origin: origin, pairing: nonce, revision: nil))
     }
+
+    func testOldDestinationResponsesCannotReplaceNewerDiscovery() {
+        var discovery = ConversationLaneDiscovery()
+        let initial = discovery.begin()
+        let newer = discovery.begin()
+        XCTAssertTrue(discovery.isCurrent(newer))
+        XCTAssertFalse(discovery.isCurrent(initial))
+
+        // Clearing a pairing starts a new generation even without making a request.
+        let reset = discovery.begin()
+        XCTAssertTrue(discovery.isCurrent(reset))
+        XCTAssertFalse(discovery.isCurrent(newer))
+        let reconnected = discovery.begin()
+        XCTAssertTrue(discovery.isCurrent(reconnected))
+        XCTAssertFalse(discovery.isCurrent(initial))
+    }
+
+    func testDamagedThreadCacheDoesNotDiscardValidDraft() throws {
+        let suite = "test.startup-scope.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scope = try XCTUnwrap(ConversationStartupScope(origin: origin, pairing: nonce, revision: revision))
+        defaults.set(Data([0xff]), forKey: scope.threadKey)
+        defaults.set("draft survives", forKey: scope.draftKey)
+        let restored = scope.restore(from: defaults)
+        XCTAssertTrue(restored.thread.items.isEmpty)
+        XCTAssertEqual(restored.draft, "draft survives")
+    }
+
 }

@@ -208,6 +208,7 @@ struct LaneThreads: View {
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedKey: String?
     @State private var launchPairing: String?
+    @State private var laneDiscovery = ConversationLaneDiscovery()
     @State private var startupScope: ConversationStartupScope?
     @State private var threadSyncFailing = false
     @State private var readerAnchor = ReaderAnchor()
@@ -1631,6 +1632,7 @@ struct LaneThreads: View {
             connectionStatus = "Fixture destinations · local only"
             return
         }
+        let discovery = laneDiscovery.begin()
         guard let next = InstinctChatClient.paired() else {
             client = nil
             launchPairing = nil
@@ -1666,7 +1668,9 @@ struct LaneThreads: View {
         }
         do {
             let available = try await next.lanes()
-            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
+            guard !Task.isCancelled, laneDiscovery.isCurrent(discovery),
+                  InstinctChatClient.paired()?.origin == nextOrigin,
+                  next.currentReplyPairing == requestedPairing else { return }
             let revision = available.first { $0.id == "instinct" }?.revision
             setStartupScope(ConversationStartupScope(origin: nextOrigin, pairing: requestedPairing, revision: revision))
             client = next
@@ -1682,7 +1686,9 @@ struct LaneThreads: View {
             recheckPendingMessages()
             flushQueuedMessages()
         } catch {
-            guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
+            guard !Task.isCancelled, laneDiscovery.isCurrent(discovery),
+                  InstinctChatClient.paired()?.origin == nextOrigin,
+                  next.currentReplyPairing == requestedPairing else { return }
             // A cold cached read must not grant a network writer. An already validated client may stay offline.
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
