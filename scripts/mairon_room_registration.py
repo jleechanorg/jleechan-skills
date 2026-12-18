@@ -10,7 +10,10 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
+try:
+    from .mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
+except ImportError:
+    from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
 
 
 def _private_owner(path):
@@ -95,3 +98,30 @@ class RoomRegistration:
         binding = Binding(*row)
         root, driver = self._verified(lane, binding, driver_factory)
         return RoomLane(root, lane, binding, driver)
+
+
+def read_directory_registrations(state: Path) -> dict[str, str]:
+    """Read previously verified registrations, not live presence. Never opens a worker."""
+    state = Path(state)
+    _private_owner(state)
+    db = state / 'room-registration.sqlite3'
+    try:
+        info = db.lstat()
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise RoomError('Registration database is unavailable') from exc
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RoomError('Registration database must be private and owned')
+    try:
+        with closing(sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True, timeout=2)) as connection:
+            rows = connection.execute('SELECT lane,provider,account,room,generation FROM registrations ORDER BY lane LIMIT 513').fetchall()
+    except sqlite3.Error as exc:
+        raise RoomError('Registration database could not be read') from exc
+    if len(rows) > 512:
+        raise RoomError('Registration directory exceeds its supported size')
+    result = {}
+    for lane, provider, account, room, generation in rows:
+        _check(lane, Binding(provider, account, room, generation))
+        result[lane] = provider
+    return result

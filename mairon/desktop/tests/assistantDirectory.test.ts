@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectAssistantDirectory } from "../src/assistantDirectory.ts";
+import { parsePairedAssistantDirectory, projectAssistantDirectory } from "../src/assistantDirectory.ts";
 import type { AssistantRoomReceipt, AssistantRosterEntry, AssistantWorkReceipt } from "../src/assistantDirectory.ts";
 
 const registration = { revision: "r1", accountBinding: "synthetic-binding" };
@@ -65,4 +65,18 @@ test("only a fresh, exact room binding to an allowed HTTPS origin is exposed", (
   ]) assert.equal(project([], [noRoom])[0].room, null);
   assert.equal(project([], [room, { ...room, url: "https://rooms.example.invalid/c/other" }])[0].room, null);
   assert.equal(project([], [{ ...room, assistantId: "assistant-2" }])[2].room, null);
+});
+
+
+test("V1 relay read preserves registered/unregistered while discarding unsupported data", () => {
+  const rows = parsePairedAssistantDirectory({ assistants: [
+    { id: "first", name: "Twin", registered: true, room: "https://fake.invalid", work: { state: "idle" } },
+    { id: "second", name: "Twin", registered: false },
+  ] });
+  assert.deepEqual(rows.map(row => [row.id, row.registration, row.work.state, row.room]), [
+    ["first", "registered", "unknown", null], ["second", "not-registered", "unknown", null],
+  ]);
+  assert.throws(() => parsePairedAssistantDirectory({ assistants: [{ id: "first", name: "Bad", registered: "yes" }] }));
+  const repeat = { id: "first", name: "Twin", registered: true };
+  assert.throws(() => parsePairedAssistantDirectory({ assistants: [repeat, repeat] }));
 });

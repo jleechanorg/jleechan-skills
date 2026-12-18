@@ -14,3 +14,4 @@
   .assistant-directory__row dl { grid-template-columns: 1fr; }
   .assistant-directory__row button { justify-self: start; }
 }
+.assistant-directory header button { margin-top: .6rem; }

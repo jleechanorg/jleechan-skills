@@ -175,6 +175,14 @@ class MaironDesktopServerTests(unittest.TestCase):
         connection.close()
         return status, headers, result
 
+    def test_paired_assistant_directory_forwards_only_exact_read_shape(self):
+        request = {"op": "assistant_directory"}
+        headers = {"X-Mairon-Client": "desktop"}
+        self.assertEqual(self.request("POST", "/v1/chat", json.dumps(request), headers=headers)[0], 200)
+        self.assertEqual([r[2] for r in FakeChat.requests], [request])
+        self.assertEqual(self.request("POST", "/v1/chat", json.dumps({**request, "lane": "other"}), headers=headers)[0], 400)
+        self.assertEqual(len(FakeChat.requests), 1)
+
     def test_fresh_health_challenge_is_bound_to_the_server_and_port(self):
         for nonce in [
             "4FDBE4C3-E2AE-43D6-9749-EBE37E56CB1D",
