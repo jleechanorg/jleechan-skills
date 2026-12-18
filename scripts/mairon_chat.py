@@ -1351,9 +1351,9 @@ def create_handler(
                         raise ValueError
                     try:
                         try:
-                            from .mairon_room_registration import read_directory_registrations
+                            from .mairon_room_registration import read_directory_handoffs, read_directory_registrations
                         except ImportError:
-                            from mairon_room_registration import read_directory_registrations
+                            from mairon_room_registration import read_directory_handoffs, read_directory_registrations
                         registered = read_directory_registrations(destinations.state)
                         configured = destinations.load()
                     except (OSError, ValueError, BridgeError, ImportError):
@@ -1363,8 +1363,13 @@ def create_handler(
                     candidates = sorted(set(registered) | {key for key, lane in configured.items() if lane["kind"] == "dot"})
                     for key in candidates:
                         lane = configured.get(key)
-                        name = lane["name"] if lane else registered[key].title()
-                        roster.append({"id": key, "name": name, "registered": key in registered})
+                        registration = registered.get(key)
+                        name = lane["name"] if lane else registration.binding.provider.title()
+                        handoffs = read_directory_handoffs(destinations.state, key, registration) if registration else None
+                        row = {"id": key, "name": name, "registered": registration is not None}
+                        if handoffs is not None:
+                            row["handoffs"] = handoffs
+                        roster.append(row)
                     return self.respond(200, {"assistants": roster})
                 if op == "lanes":
                     configured = destinations.load()

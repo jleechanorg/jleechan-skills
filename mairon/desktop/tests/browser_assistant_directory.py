@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from mairon.desktop.server import create_handler as desktop_handler
 from scripts.mairon_chat import create_handler as relay_handler
-from scripts.mairon_room import Binding
+from scripts.mairon_room import Binding, Incoming, Outgoing
 from scripts.mairon_room_registration import RoomRegistration
 
 
@@ -31,6 +31,14 @@ class ExactFixtureRoom:
     def probe(self, binding):
         assert binding == self.binding
         return self.binding
+
+    def send(self, binding, work, _text):
+        if work == "unconfirmed":
+            raise TimeoutError()
+        return Outgoing(binding, work, "message-" + work)
+
+    def read_replies(self, binding, parent):
+        return (Incoming(binding, "assistant", parent, "reply-fixture", "synthetic acknowledgement"),)
 
 
 def fixture_server(handler, stack):
@@ -58,6 +66,11 @@ def main(shots):
             (state / ("room-" + lane)).mkdir(mode=0o700)
             binding = Binding(provider, *private)
             db.register(lane, binding, lambda _path, bound: ExactFixtureRoom(bound))
+
+        room = db.resolve("seat-0", lambda _path, bound: ExactFixtureRoom(bound))
+        for work in ("unconfirmed", "awaiting", "acknowledged"):
+            room.handle({"op": "send", "id": work, "text": "synthetic handoff"})
+        room.handle({"op": "status", "id": "acknowledged"})
 
         def no_messages(*_args, **_kwargs):
             raise AssertionError("directory must not invoke Messages or a worker")
@@ -109,11 +122,32 @@ def main(shots):
             rows.last.wait_for()
             assert len(calls) == 2
             assert not external
+            page.get_by_role("button", name="Workload", exact=True).click()
+            counts = page.get_by_role("list", name="Recorded handoffs by assistant")
+            counts.wait_for()
+            assert counts.locator("li").first.locator("dd").all_inner_texts() == ["1", "1", "1"]
+            assert counts.get_by_text("No verified handoff data.", exact=True).count() == 7
+            assert counts.get_by_text("synthetic handoff", exact=False).count() == 0
+            assert len(calls) == 2
             if shots:
                 shots.mkdir(parents=True, exist_ok=True)
-                page.screenshot(path=shots / "paired-assistants.png", full_page=True)
+                page.screenshot(path=shots / "paired-assistant-workload.png", full_page=True)
+            # Simulate an owner reset of only the fixture registration store; keep the old ledger.
+            (state / "room-registration.sqlite3").rename(state / "previous-registration.sqlite3")
+            new_store = RoomRegistration(state)
+            same = Binding("muse", *private)
+            new_store.register("seat-0", same, lambda _path, bound: ExactFixtureRoom(bound))
+            page.get_by_role("button", name="Refresh assistants").click()
+            counts.get_by_text("No verified handoff data.", exact=True).first.wait_for()
+            assert counts.get_by_text("No verified handoff data.", exact=True).count() == 8
+            assert len(calls) == 3
+            new_store.resolve("seat-0", lambda _path, bound: ExactFixtureRoom(bound))
+            page.get_by_role("button", name="Refresh assistants").click()
+            counts.locator("li").first.locator("dd").last.wait_for()
+            assert counts.locator("li").first.locator("dd").all_inner_texts() == ["0", "0", "0"]
+            assert not external and len(calls) == 4
             browser.close()
-    print("PASS: paired desktop → relay → room DB, eight rows, two registered, one read per explicit refresh, no room fields, no external requests")
+    print("PASS: paired desktop → relay → room DB, eight rows, two registered, one read per explicit refresh, no room fields, workload hides pre-reset counts and recognizes fresh verified zero, no external requests")
 
 
 if __name__ == "__main__":
