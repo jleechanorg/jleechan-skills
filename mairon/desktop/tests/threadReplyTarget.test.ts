@@ -59,3 +59,27 @@ test("a thread fails closed without a valid existing target", () => {
   assert.equal(threadReplyTarget(null, LANE, turns), null);
   assert.equal(threadReplyTarget(selectThread([], "g-r1"), LANE, turns), null);
 });
+
+
+test("duplicate current local IDs have no target in either order, for originals or answers", () => {
+  const rows = [
+    item("g-root", 1, { origin: "mairon", turn: { id: "t-root", state: "replied", answers: null } }),
+    reply("g-r1", 2, "g-root"),
+    item("g-answer", 3, { origin: "mairon", turn: { id: null, state: "replied", answers: "t-root" } }),
+    reply("g-a1", 4, "g-answer"),
+  ];
+  const original = turn("t-root");
+  const competing = turn("t-root", { messageId: "m-other", replyId: "r-other" });
+  const malformed = turn("t-root", { messageId: undefined, replyId: undefined });
+  for (const guid of ["g-r1", "g-a1"]) {
+    const selection = selectThread(rows, guid);
+    for (const duplicate of [competing, malformed, { ...original }]) {
+      assert.equal(threadReplyTarget(selection, LANE, [original, duplicate]), null);
+      assert.equal(threadReplyTarget(selection, LANE, [duplicate, original]), null);
+    }
+    for (const unrelated of [turn("t-root", { lane: "mac" }), turn("t-root", { revision: "rev-old" })]) {
+      assert.deepEqual(threadReplyTarget(selection, LANE, [unrelated, original]),
+        threadReplyTarget(selection, LANE, [original]));
+    }
+  }
+});

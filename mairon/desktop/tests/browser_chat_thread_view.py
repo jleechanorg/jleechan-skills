@@ -26,7 +26,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import pathlib
 import re
 import sys
@@ -127,6 +126,7 @@ async def exercise(base, shots):
     capability_loss_probe = os.environ.get("MAIRON_TEST_THREAD_CAPABILITY_LOSS") == "1"
     offline_guard_probe = os.environ.get("MAIRON_TEST_THREAD_OFFLINE_GUARD") == "1"
     stale_queued_probe = os.environ.get("MAIRON_TEST_THREAD_STALE_QUEUE") == "1"
+    ambiguous_probe = os.environ.get("MAIRON_TEST_THREAD_AMBIGUOUS_ORIGINAL", "")
     partial_thread_probe = os.environ.get("MAIRON_TEST_THREAD_PARTIAL_SIBLINGS") == "1"
     release_refusal = asyncio.Event()
     hold_refusal = False
@@ -141,6 +141,10 @@ async def exercise(base, shots):
              "revision": REVISION} for n in range(22)
         ] + [{"id": "flat-pending", "lane": "instinct", "text": pending_text, "state": "pending",
               "createdAt": NOW - 900, "revision": REVISION}]}
+    if ambiguous_probe:
+        seed = SEEDED_TURNS["instinct"]
+        duplicate = {**seed[0], "messageId": "m-conflicting-original", "replyId": "r-conflicting-original"}
+        seeded_turns = {"instinct": [duplicate, *seed] if ambiguous_probe == "before" else [*seed, duplicate]}
     if stale_queued_probe:
         seeded_turns = {"instinct": SEEDED_TURNS["instinct"] + [{"id": "stale-queued-thread", "lane": "instinct",
             "text": "Synthetic queued reply to retracted original", "state": "queued", "createdAt": NOW,
@@ -263,6 +267,21 @@ async def exercise(base, shots):
                 return {"draft": await main.input_value(),
                         "quote": await page.locator(".chat-composer .chat-quote").count()}
 
+            if ambiguous_probe:
+                await quote("g-r1").scroll_into_view_if_needed()
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                reply_input = dialog.get_by_label("Reply in thread")
+                record("ambiguous restored targets keep the thread visible but reply input disabled", True,
+                       await reply_input.is_disabled())
+                if not await reply_input.is_disabled():
+                    await reply_input.fill("Synthetic unsent reply")
+                record("ambiguous restored targets cannot enable Send", True,
+                       await dialog.get_by_role("button", name="Send reply").is_disabled())
+                record("ambiguous restored targets made no outgoing request", [], writes)
+                record("the main draft remains untouched", {"draft": MAIN_DRAFT, "quote": 0}, await main_state())
+                await page.screenshot(path=str(shots / ("ambiguous-" + ambiguous_probe + ".png")))
+                return finish()
             if partial_thread_probe:
                 await quote("g-o1").click()
                 await dialog.wait_for()

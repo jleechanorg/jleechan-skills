@@ -91,8 +91,14 @@ export function threadReplyTarget(
   if (!root || root.reply_to || root.retracted || !root.turn) return null;
   if (!lane || lane.threaded_replies !== true || !lane.revision) return null;
   const answered = root.turn.answers ?? null;
-  const local = turns.find((turn) => turn.id === (answered ?? root.turn?.id));
-  if (!local || local.lane !== lane.id || local.revision !== lane.revision) return null;
+  const localId = answered ?? root.turn.id;
+  if (!localId) return null;
+  // Restored turns can contain duplicate IDs. Treat a second current mapping
+  // as ambiguous even if one copy is malformed or happens to agree today.
+  const matches = turns.filter((turn) => turn.id === localId
+    && turn.lane === lane.id && turn.revision === lane.revision);
+  if (matches.length !== 1) return null;
+  const local = matches[0]!;
   const id = answered ? local.replyId : local.messageId;
   const quoted = (answered ? local.reply : local.text)?.trim();
   if (!id || !quoted) return null;
