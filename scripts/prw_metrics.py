@@ -172,7 +172,9 @@ def load_annotations(path):
     if not isinstance(data, dict):
         return invalid
     for key, entry in data.items():
-        if not isinstance(key, str) or not key.rpartition("#")[2].isdigit():
+        if not isinstance(key, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*", key
+        ):
             return invalid
         if not isinstance(entry, dict) or entry.get("label") not in _LABELS:
             return invalid
