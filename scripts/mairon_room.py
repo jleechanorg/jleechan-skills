@@ -5,6 +5,7 @@ This module does not create browser sessions, inspect cookies, or choose rooms.
 """
 from dataclasses import dataclass
 import hashlib
+import json
 from contextlib import closing
 import os
 from pathlib import Path
@@ -175,6 +176,20 @@ def _write_continuity(path, value, *, first=False):
             pass
 
 
+def _content_witness(kind, identity, rows=()):
+    # Format/column changes require a distinct format version. Canonical JSON
+    # arrays preserve field boundaries, nulls, and exact text without exposing
+    # payloads in the witness. The caller supplies a stable row order.
+    digest = hashlib.sha256()
+    digest.update(f"room-{kind}-v1\n".encode("ascii"))
+    for row in rows:
+        if any(value is not None and not isinstance(value, str) for value in row):
+            raise RoomError("Unexpected private SQLite row value")
+        digest.update(json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode("ascii"))
+        digest.update(b"\n")
+    return f"v1:{identity}:{digest.hexdigest()}"
+
+
 class RoomLane:
     def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver, *, provision=False, registration_guard=None):
         if not ID.fullmatch(lane) or not all(_remote_id(x) for x in (
@@ -191,7 +206,7 @@ class RoomLane:
         if provision and not os.path.lexists(self.checkpoint) and not os.path.lexists(self.db):
             _private_owner(self.state)
             instance = secrets.token_hex(24)
-            _write_continuity(self.checkpoint, instance + ":0", first=True)
+            _write_continuity(self.checkpoint, _content_witness("ledger", instance), first=True)
             with closing(_private_sqlite(self.state, self.db.name)) as c, c:
                 c.execute("""CREATE TABLE turns (
                     lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,
@@ -205,23 +220,30 @@ class RoomLane:
     def _connect(self):
         return _private_sqlite(self.state, self.db.name, create=False)
 
+    def _ledger_witness(self, c, instance):
+        return _content_witness("ledger", instance, c.execute(
+            "SELECT lane,id,binding,text,mid,rid,reply FROM turns ORDER BY lane,id"
+        ))
+
     def _ledger_continuity(self, c):
         try:
             identity = c.execute("SELECT identity FROM ledger_instance").fetchall()
             if len(identity) != 1 or not isinstance(identity[0][0], str) or not re.fullmatch(r"[a-f0-9]{48}", identity[0][0]):
                 raise RoomError("Existing room ledger identity is unavailable")
             instance = identity[0][0]
-            c.execute("SELECT lane,id,binding,text,mid,rid,reply FROM turns LIMIT 0")
-            count = c.execute("SELECT COUNT(*) FROM turns").fetchone()[0]
-            if _read_continuity(self.checkpoint) != f"{instance}:{count}":
-                raise RoomError("Existing room ledger lost reservation continuity")
-            return instance, count
+            if _read_continuity(self.checkpoint) != self._ledger_witness(c, instance):
+                raise RoomError("Existing room ledger lost content continuity")
+            return instance
         except (sqlite3.Error, RoomError) as exc:
             raise RoomError("Existing room ledger continuity is unavailable") from exc
 
     def _require_ledger(self):
-        with closing(self._connect()) as c:
-            self._ledger_continuity(c)
+        try:
+            with closing(self._connect()) as c:
+                c.execute("BEGIN")
+                self._ledger_continuity(c)
+        except sqlite3.Error as exc:
+            raise RoomError("Existing room ledger continuity is unavailable") from exc
 
     def _probe(self):
         try:
@@ -264,10 +286,14 @@ class RoomLane:
         r = replies[0]
         try:
             with c:
-                c.execute("UPDATE turns SET rid=?,reply=? WHERE lane=? AND id=? AND binding=? AND rid IS NULL",
-                          (r.reply_id, r.text, self.lane, ident, self.scope))
-            bound = self._row(c, ident)
-        except sqlite3.Error:
+                c.execute("BEGIN IMMEDIATE")
+                instance = self._ledger_continuity(c)
+                changed = c.execute("UPDATE turns SET rid=?,reply=? WHERE lane=? AND id=? AND binding=? AND mid=? AND rid IS NULL",
+                                    (r.reply_id, r.text, self.lane, ident, self.scope, mid)).rowcount
+                if changed:
+                    _write_continuity(self.checkpoint, self._ledger_witness(c, instance))
+                bound = self._row(c, ident)
+        except (sqlite3.Error, OSError, RoomError):
             return self._response(ident, "")
         if bound is None or bound[3:] != (r.reply_id, r.text):
             return self._response(ident, "")
@@ -313,13 +339,13 @@ class RoomLane:
             try:
                 with c:
                     c.execute("BEGIN IMMEDIATE")
-                    instance, count = self._ledger_continuity(c)
+                    instance = self._ledger_continuity(c)
                     row = self._row(c, ident)
                     # Reserve durably before calling the worker; never repost an uncertain ID.
                     if row is None:
                         c.execute("INSERT INTO turns (lane,id,binding,text) VALUES (?,?,?,?)",
                                   (self.lane, ident, self.scope, text))
-                        _write_continuity(self.checkpoint, f"{instance}:{count + 1}")
+                        _write_continuity(self.checkpoint, self._ledger_witness(c, instance))
             except (sqlite3.Error, OSError) as exc:
                 raise RoomError("Room ledger could not verify or reserve the work ID") from exc
             if row is not None:
@@ -338,10 +364,16 @@ class RoomLane:
                 return self._response(ident, "")
             try:
                 with c:
-                    c.execute("UPDATE turns SET mid=? WHERE lane=? AND id=? AND binding=? AND mid IS NULL",
-                              (sent.message_id, self.lane, ident, self.scope))
-                return self._status(c, ident, self._row(c, ident), check=False)
-            except sqlite3.Error:
+                    c.execute("BEGIN IMMEDIATE")
+                    instance = self._ledger_continuity(c)
+                    changed = c.execute("UPDATE turns SET mid=? WHERE lane=? AND id=? AND binding=? AND mid IS NULL",
+                                        (sent.message_id, self.lane, ident, self.scope)).rowcount
+                    if changed != 1:
+                        return self._response(ident, "")
+                    _write_continuity(self.checkpoint, self._ledger_witness(c, instance))
+                    bound = self._row(c, ident)
+                return self._status(c, ident, bound, check=False)
+            except (sqlite3.Error, OSError, RoomError):
                 # The browser action already ran. A storage failure is not
                 # evidence of non-delivery; keep the reservation and expose no text.
                 return self._response(ident, "")

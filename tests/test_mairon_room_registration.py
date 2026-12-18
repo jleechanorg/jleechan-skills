@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from mairon_room import Binding, RoomError
+from mairon_room import Binding, Incoming, RoomError
 from mairon_room_registration import RoomRegistration
 from test_mairon_room import SyntheticRoom
 
@@ -86,6 +86,91 @@ class RoomRegistrationContract(unittest.TestCase):
         with self.assertRaisesRegex(RoomError, 'ledger'):
             active.handle(request)
         self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
+
+    def test_same_count_older_ledger_losing_reply_receipt_fails_closed(self):
+        import shutil
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        send = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        status = dict(op='status', lane='muse', id='receipt-turn')
+        pending = active.handle(send)
+        self.assertEqual(pending['message_id'], 'sent-receipt-turn')
+        older = self.state / 'fixture-pending.sqlite3'
+        shutil.copyfile(active.db, older)  # Both snapshots contain exactly one turn.
+        self.driver.replies = (Incoming(MUSE, 'assistant', pending['message_id'], 'fixture-reply', 'synthetic answer'),)
+        settled = active.handle(status)
+        self.assertEqual(settled['reply_id'], 'fixture-reply')
+        self.driver.replies = ()
+        self.assertEqual(store.resolve('muse', self.factory).handle(status), settled)
+        shutil.copyfile(older, active.db)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            store.resolve('muse', self.factory)
+        self.assertFalse(active.handle(dict(op='ping'))['ok'])
+        self.assertEqual(active.handle(status)['text'], '')
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            active.handle(send)
+        self.assertEqual(self.driver.calls, [(MUSE, 'receipt-turn', 'synthetic request')])
+
+    def test_same_count_older_ledger_losing_send_receipt_fails_closed(self):
+        import shutil
+        from unittest.mock import patch
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        req = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        older = self.state / 'fixture-reserved.sqlite3'
+        original_send = self.driver.send
+
+        def fixture_send(*args):
+            # A legitimate snapshot between committing the reserve and
+            # storing the send receipt. Exactly one row in both snapshots.
+            shutil.copyfile(active.db, older)
+            return original_send(*args)
+
+        with patch.object(self.driver, 'send', side_effect=fixture_send):
+            sent = active.handle(req)
+        self.assertEqual(sent['message_id'], 'sent-receipt-turn')
+        self.assertEqual(store.resolve('muse', self.factory).handle(req), sent)
+        shutil.copyfile(older, active.db)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            store.resolve('muse', self.factory)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            active.handle(req)
+        self.assertEqual(self.driver.calls, [(MUSE, 'receipt-turn', 'synthetic request')])
+
+    def test_interruption_after_reply_witness_exposes_no_receipt_or_payload(self):
+        from unittest.mock import patch
+        import mairon_room
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        send = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        status = dict(op='status', lane='muse', id='receipt-turn')
+        pending = active.handle(send)
+        self.driver.replies = (Incoming(MUSE, 'assistant', pending['message_id'], 'fixture-reply', 'synthetic answer'),)
+        before = mairon_room._read_continuity(active.checkpoint)
+        original = mairon_room._write_continuity
+
+        def persist_then_interrupt(path, value, **options):
+            original(path, value, **options)
+            self.assertEqual(mairon_room._read_continuity(path), value)
+            self.assertNotEqual(before, value)
+            raise OSError('synthetic interruption after receipt witness before SQLite commit')
+
+        with patch.object(mairon_room, '_write_continuity', side_effect=persist_then_interrupt):
+            hidden = active.handle(status)
+        self.assertEqual((hidden['state'], hidden['text'], hidden['message_id'], hidden['reply_id'], hidden['reply']),
+                         ('uncertain', '', None, None, None))
+        with active._connect() as c:
+            self.assertEqual(active._row(c, 'receipt-turn')[3:], (None, None))
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            store.resolve('muse', self.factory)
+        self.assertFalse(active.handle(dict(op='ping'))['ok'])
+        self.assertEqual(self.driver.calls, [(MUSE, 'receipt-turn', 'synthetic request')])
 
     def test_missing_registered_ledger_cannot_reopen_or_reregister(self):
         request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
