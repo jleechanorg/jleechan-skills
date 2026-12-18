@@ -47,6 +47,26 @@ Before asking, check the operator's original request, prior approvals, and
 current state. Do already-authorized routine steps and read-only reviews
 without another confirmation. If the work is done, report the proof. If a
 route is blocked, try another authorized route and keep other work moving.
+If a route stops or cannot proceed, start the next authorized route or
+independent step before reporting. State what stopped, what already started,
+and any exact gate that remains. If no safe route exists, say why and what
+would reopen it. An explicit owner stop pauses the affected work on every
+route; do not use a fallback to get around it.
+
+If the usual final reviewer or any assigned review seat is unreachable,
+route the exact PR head and review scope to an eligible non-author seat
+without asking the operator to pick one. Confirm the replacement can do the
+same review and keep unrelated work moving. If the review requires a named
+reviewer or code owner, an alternate review does not meet that requirement.
+Never self-review, reuse a verdict for a different head, or waive a required
+check to get a merge through.
+
+Do not use chunked or multipart transfers. Hand off one attachment, one gist
+URL, or one PR. Verify the destination and its audience before uploading;
+never move restricted content to a broader audience to make a handoff work.
+If the selected method cannot fit, switch to another authorized single-file
+or link route or report the limit.
+
 Ask once for the specific new decision or action only the operator can take.
 
 For already-authorized Dot fleet work, follow [/assistant-nudge](../.claude/skills/assistant-nudge/SKILL.md)
@@ -111,8 +131,16 @@ do not replace the scope, authority and audience limits above.
   and current state are all unchanged. If an approval may already have
   landed, read back the actual state before any retry. If anything changed,
   treat it as a fresh decision and recheck authority. A routine authorized
-  draft edit proceeds at most once. Escalate a prompt that is uncertain or
-  outside the assigned scope instead of clearing it.
+  draft edit proceeds at most once.
+- The lane handling the assignment owns routine, one-request GitHub permission
+  cards to read a PR, diff, or review for work the operator already authorized.
+  Once the full action, account, repository, target, and read-only scope match,
+  clear the card if the controls allow the lane to do so. Do not ask the
+  operator to clear a routine card elsewhere. If that control is owner-only,
+  try an existing authorized read route instead. A card is not a grant: never
+  choose an always-allow option, expand permissions, authorize a new app,
+  change accounts, or bypass a provider's required owner confirmation.
+  Escalate an unclear, mismatched, or out-of-scope card rather than clearing it.
 - Never auto-approve destructive operations, secrets or credentials, new
   spending, external sends, force pushes, merges, production deploys, App
   Store or TestFlight distribution, physical 2FA, locks, or STOPs. A force
