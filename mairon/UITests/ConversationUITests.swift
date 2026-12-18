@@ -367,7 +367,7 @@ final class ConversationUITests: XCTestCase {
 
     private func scrollFixtureApp(ownSendFixture: Bool = false, holdBefore: Bool = false, tallOldest: Bool = false, promoteLocal: Bool = false,
                                   restartWhileHeld: Bool = false, quoteWhileHeld: Bool = false, heldResize: Bool = false,
-                                  visitPrepend: String? = nil) -> (XCUIApplication, String) {
+                                  visitPrepend: String? = nil, savedHistoryPane: Bool = false) -> (XCUIApplication, String) {
         let dir = "/tmp/mairon-scroll-fixture-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let app = XCUIApplication()
@@ -378,6 +378,7 @@ final class ConversationUITests: XCTestCase {
         if holdBefore { app.launchEnvironment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] = "1" }
         if heldResize { app.launchEnvironment["MAIRON_UI_FIXTURE_HELD_RESIZE"] = "1" }
         if let visitPrepend { app.launchEnvironment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] = visitPrepend }
+        if savedHistoryPane { app.launchEnvironment["MAIRON_UI_SAVED_HISTORY"] = UUID().uuidString }
         if restartWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] = "1" }
         if quoteWhileHeld { app.launchEnvironment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] = "1" }
         if promoteLocal { app.launchEnvironment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] = "1" }
@@ -627,9 +628,22 @@ final class ConversationUITests: XCTestCase {
         try verifySuspendedPrependAcrossLaneVisits("success", retryBeforeRelease: true)
     }
 
-    private func verifySuspendedPrependAcrossLaneVisits(_ outcome: String, retryBeforeRelease: Bool = false) throws {
+    func testHeldPrependCannotMutateReturnedMessagesPane() throws {
+        try verifySuspendedPrependAcrossLaneVisits("success", switchPane: true)
+    }
+
+    func testHeldPrependFailureDoesNotSurfaceOnReturnedMessagesPane() throws {
+        try verifySuspendedPrependAcrossLaneVisits("error", switchPane: true)
+    }
+
+    func testOldPrependCannotClearReturnedMessagesPaneLoading() throws {
+        try verifySuspendedPrependAcrossLaneVisits("success", retryBeforeRelease: true, switchPane: true)
+    }
+
+    private func verifySuspendedPrependAcrossLaneVisits(_ outcome: String, retryBeforeRelease: Bool = false,
+                                                         switchPane: Bool = false) throws {
         continueAfterFailure = false
-        let (app, dir) = scrollFixtureApp(visitPrepend: outcome)
+        let (app, dir) = scrollFixtureApp(visitPrepend: outcome, savedHistoryPane: switchPane)
         defer { app.terminate(); try? FileManager.default.removeItem(atPath: dir) }
         openTab(app, "Chat")
         XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
@@ -650,9 +664,17 @@ final class ConversationUITests: XCTestCase {
         earlier.tap()
         let oldCursor = try cursor(1)
         XCTAssertNotEqual(oldCursor, "missing")
-        chooseLane(app, "Mac orchestrator")
-        XCTAssertTrue(syntheticRow(app, "m120").waitForNonExistence(timeout: 6), "Mac must leave the Instinct transcript")
-        chooseLane(app, "Instinct")
+        if switchPane {
+            let picker = app.segmentedControls["saved-history-view-picker"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.buttons["Mairon"].tap()
+            XCTAssertTrue(syntheticRow(app, "m120").waitForNonExistence(timeout: 6), "Saved must leave the Messages transcript")
+            picker.buttons["Messages"].tap()
+        } else {
+            chooseLane(app, "Mac orchestrator")
+            XCTAssertTrue(syntheticRow(app, "m120").waitForNonExistence(timeout: 6), "Mac must leave the Instinct transcript")
+            chooseLane(app, "Instinct")
+        }
         XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 10))
         if retryBeforeRelease {
             earlierButton()

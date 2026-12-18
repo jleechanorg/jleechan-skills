@@ -540,7 +540,7 @@ struct LaneThreads: View {
                         .frame(maxHeight: .infinity)
                 }
                 if selectedLaneID == "instinct", selectedLane?.appHistory == true {
-                    Picker("Conversation view", selection: $showSavedHistory) {
+                    Picker("Conversation view", selection: Binding(get: { showSavedHistory }, set: selectSavedHistory)) {
                         Text("Messages").tag(false)
                         Text("Mairon").tag(true)
                     }
@@ -1646,16 +1646,24 @@ struct LaneThreads: View {
     private func selectLane(_ laneID: String) {
         guard lanes.contains(where: { $0.id == laneID }) else { return }
         UserDefaults.standard.set(draft, forKey: draftKey)
-        if selectedLaneID != laneID {
-            // An A→B→A navigation can recreate the same lane/revision/cursor. Invalidate
-            // ownership at selection time, before SwiftUI's onChange callbacks or a response.
-            earlierVisitGeneration &+= 1
-            threadLoadingEarlier = false
-            threadNotice = nil
-            readerAnchor.invalidate()
-        }
+        if selectedLaneID != laneID { invalidateEarlierVisit() }
         selectedLaneID = laneID
         restoreLaneMessages()
+    }
+
+    private func selectSavedHistory(_ show: Bool) {
+        guard showSavedHistory != show else { return }
+        // Advance at the actual pane transition, not at a later render or task callback.
+        invalidateEarlierVisit()
+        showSavedHistory = show
+    }
+
+    private func invalidateEarlierVisit() {
+        // Lane or pane A→B→A can recreate the same scope/revision/cursor.
+        earlierVisitGeneration &+= 1
+        threadLoadingEarlier = false
+        threadNotice = nil
+        readerAnchor.invalidate()
     }
 
     private func restoreLaneMessages() {
