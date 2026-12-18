@@ -1,19 +1,23 @@
 """Desktop Messages thread-only loss and HTTP-200 stale-page fixtures.
 
 Run against a local desktop build / Vite preview; every API call is intercepted.
-Default case is the transport-outage regression. --stale-envelope reproduces the
-known RED on an unchanged main: the relay reports a partial stale read under HTTP
-200, but the client labels it fresh. Neither scenario tests a live relay.
+Default case is the transport-outage (HTTP 503) control. --stale-envelope covers an
+HTTP 200 page with stale:true: the client must keep the last verified time and
+cursor, show the stale banner, retry the same cursor, and recover on the next fresh
+page. That mode is RED on fa763ff2 and GREEN with the stale-page fix. --shots DIR
+saves banner and recovery screenshots. Neither scenario tests a live relay.
 """
 
 import argparse
 import asyncio
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright
 
 FIRST = "v3:41:0a1b"
 NEXT = "v3:42:0a1b"
+RECOVERED_AT = 1765739020000  # server_time of the fresh page that ends the outage
 
 
 def row(guid, ts, text):
@@ -28,7 +32,7 @@ def thread_page(items, cursor, *, stale=False, server_time=1765739000000):
             "stale": stale, "reset": False}
 
 
-async def exercise(base, stale_envelope=False):
+async def exercise(base, stale_envelope=False, shots=None):
     location = urlsplit(base)
     if location.scheme != "http" or location.hostname not in ("127.0.0.1", "localhost"):
         raise ValueError("This test accepts only a loopback desktop URL")
@@ -81,7 +85,8 @@ async def exercise(base, stale_envelope=False):
                     processing_finished.set()
                     await resume.wait()
                     statuses.append(200)
-                    await route.fulfill(json=thread_page([row("recovered", 1765739001000, "New after outage")], NEXT))
+                    await route.fulfill(json=thread_page([row("recovered", 1765739001000, "New after outage")], NEXT,
+                                                          server_time=RECOVERED_AT))
                 else:
                     await ending.wait()
                     await route.abort()
@@ -112,12 +117,19 @@ async def exercise(base, stale_envelope=False):
                 )
             else:
                 await stale.wait_for()
+            if shots:
+                await page.screenshot(path=str(Path(shots) / ("stale-200-banner.png" if stale_envelope else "outage-503-banner.png")))
             assert await cached.count() == 1
             assert await draft.input_value() == "Unsent draft during outage"
             assert not writes, writes
             resume.set()
             await page.get_by_text("New after outage", exact=True).wait_for()
             await stale.wait_for(state="hidden")
+            recovered = await page.evaluate("JSON.parse(localStorage.getItem('mairon.desktop.thread.v1'))")
+            assert recovered["after"] == NEXT, recovered
+            assert recovered["syncedAt"] == RECOVERED_AT, recovered
+            if shots:
+                await page.screenshot(path=str(Path(shots) / ("stale-200-recovered.png" if stale_envelope else "outage-503-recovered.png")))
             assert await cached.count() == 1
             assert await draft.input_value() == "Unsent draft during outage"
             assert [call.get("after") for call in calls[:3]] == [None, FIRST, FIRST], calls
@@ -135,5 +147,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("--base", default="http://127.0.0.1:18799/")
     cli.add_argument("--stale-envelope", action="store_true")
+    cli.add_argument("--shots", help="directory for banner and recovery screenshots")
     args = cli.parse_args()
-    asyncio.run(exercise(args.base, args.stale_envelope))
+    if args.shots:
+        Path(args.shots).mkdir(parents=True, exist_ok=True)
+    asyncio.run(exercise(args.base, args.stale_envelope, args.shots))
