@@ -25,6 +25,10 @@ class RoomError(ValueError):
     pass
 
 
+class _WitnessDigestMismatch(RoomError):
+    """Same ledger instance, but the SQLite and witness snapshots differ."""
+
+
 @dataclass(frozen=True)
 class Binding:
     provider: str
@@ -231,9 +235,15 @@ class RoomLane:
             if len(identity) != 1 or not isinstance(identity[0][0], str) or not re.fullmatch(r"[a-f0-9]{48}", identity[0][0]):
                 raise RoomError("Existing room ledger identity is unavailable")
             instance = identity[0][0]
-            if _read_continuity(self.checkpoint) != self._ledger_witness(c, instance):
-                raise RoomError("Existing room ledger lost content continuity")
+            witness = _read_continuity(self.checkpoint)
+            expected = self._ledger_witness(c, instance)
+            if witness != expected:
+                if re.fullmatch(rf"v1:{instance}:[a-f0-9]{{64}}", witness):
+                    raise _WitnessDigestMismatch("Existing room ledger lost content continuity")
+                raise RoomError("Existing room ledger witness is not for this instance")
             return instance
+        except _WitnessDigestMismatch:
+            raise
         except (sqlite3.Error, RoomError) as exc:
             raise RoomError("Existing room ledger continuity is unavailable") from exc
 
@@ -257,6 +267,25 @@ class RoomLane:
 
     def _row(self, c, ident):
         return c.execute("SELECT binding,text,mid,rid,reply FROM turns WHERE lane=? AND id=?", (self.lane, ident)).fetchone()
+
+    def _status_row(self, c, ident):
+        try:
+            c.execute("BEGIN")
+            try:
+                self._ledger_continuity(c)
+                return self._row(c, ident)
+            finally:
+                c.rollback()
+        except _WitnessDigestMismatch:
+            # A writer fsyncs the witness before committing SQLite. Release the
+            # old read snapshot so that writer can commit, then check once under
+            # the same writer lock. Never retry a malformed or foreign witness.
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                self._ledger_continuity(c)
+                return self._row(c, ident)
+            finally:
+                c.rollback()
 
     def _attested(self, row):
         return bool(row and row[0] == self.scope and _remote_id(row[2]))
@@ -319,10 +348,7 @@ class RoomLane:
         with closing(self._connect()) as c:
             if op == "status":
                 try:
-                    c.execute("BEGIN")
-                    self._ledger_continuity(c)
-                    row = self._row(c, ident)
-                    c.rollback()
+                    row = self._status_row(c, ident)
                 except (sqlite3.Error, RoomError):
                     return self._response(ident, "")
                 return self._status(c, ident, row)

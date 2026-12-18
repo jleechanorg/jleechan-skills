@@ -87,6 +87,89 @@ class RoomRegistrationContract(unittest.TestCase):
             active.handle(request)
         self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
 
+    def test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import patch
+        import mairon_room
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        reader = store.resolve('muse', self.factory)
+        writer = store.resolve('muse', self.factory)
+        prior_send = dict(op='send', lane='muse', id='prior', text='synthetic prior')
+        prior_pending = writer.handle(prior_send)
+        prior_status = dict(op='status', lane='muse', id='prior')
+        self.driver.replies = (Incoming(MUSE, 'assistant', prior_pending['message_id'],
+                                        'fixture-answer', 'synthetic prior answer'),)
+        settled = reader.handle(prior_status)
+        self.assertEqual(settled['state'], 'replied')
+        self.driver.replies = ()
+        published, release, reader_progress = Event(), Event(), Event()
+        retry_attempts = []
+        original_write = mairon_room._write_continuity
+        original_connect = reader._connect
+
+        def wait_after_first_witness(path, value, **options):
+            original_write(path, value, **options)
+            if path == writer.checkpoint and not published.is_set():
+                published.set()
+                if not release.wait(5):
+                    raise RuntimeError('synthetic pause did not release')
+
+        def track_reader_sql():
+            conn = original_connect()
+            def trace(statement):
+                if statement == 'BEGIN IMMEDIATE':
+                    retry_attempts.append(statement)
+                    reader_progress.set()
+            conn.set_trace_callback(trace)
+            return conn
+
+        with (
+            patch.object(mairon_room, '_write_continuity', side_effect=wait_after_first_witness),
+            patch.object(reader, '_connect', side_effect=track_reader_sql),
+            ThreadPoolExecutor(2) as executor,
+        ):
+            write = executor.submit(writer.handle, dict(op='send', lane='muse', id='new', text='synthetic new'))
+            try:
+                self.assertTrue(published.wait(5))
+                read = executor.submit(reader.handle, prior_status)
+                read.add_done_callback(lambda _: reader_progress.set())
+                self.assertTrue(reader_progress.wait(5))
+            finally:
+                release.set()
+            self.assertEqual(write.result(timeout=5)['state'], 'pending')
+            self.assertEqual(read.result(timeout=5), settled)
+        self.assertEqual(retry_attempts, ['BEGIN IMMEDIATE'])
+        self.assertEqual(self.driver.calls, [(MUSE, 'prior', 'synthetic prior'), (MUSE, 'new', 'synthetic new')])
+
+    def test_status_does_not_retry_with_a_foreign_witness(self):
+        from unittest.mock import patch
+        import mairon_room
+
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        active.handle(dict(op='send', lane='muse', id='prior', text='synthetic prior'))
+        mairon_room._write_continuity(active.checkpoint, 'v1:' + ('f' * 48) + ':' + ('0' * 64))
+        statements = []
+        original_connect = active._connect
+
+        def record_connect():
+            conn = original_connect()
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with (
+            patch.object(active, '_connect', side_effect=record_connect),
+            patch.object(self.driver, 'probe') as probe,
+        ):
+            result = active.handle(dict(op='status', lane='muse', id='prior'))
+            probe.assert_not_called()
+        self.assertEqual((result['state'], result['text'], result['message_id']), ('uncertain', '', None))
+        self.assertNotIn('BEGIN IMMEDIATE', statements)
+
     def test_same_count_older_ledger_losing_reply_receipt_fails_closed(self):
         import shutil
 
@@ -108,7 +191,14 @@ class RoomRegistrationContract(unittest.TestCase):
         with self.assertRaisesRegex(RoomError, 'ledger'):
             store.resolve('muse', self.factory)
         self.assertFalse(active.handle(dict(op='ping'))['ok'])
-        self.assertEqual(active.handle(status)['text'], '')
+        # A stable copy mismatch is not cured by the one locked recheck.
+        # Never call the driver with stale receipt data, even for a read.
+        from unittest.mock import patch
+        with patch.object(self.driver, 'probe') as no_probe:
+            hidden = active.handle(status)
+            no_probe.assert_not_called()
+        self.assertEqual((hidden['state'], hidden['text'], hidden['message_id'], hidden['reply_id'], hidden['reply']),
+                         ('uncertain', '', None, None, None))
         with self.assertRaisesRegex(RoomError, 'ledger'):
             active.handle(send)
         self.assertEqual(self.driver.calls, [(MUSE, 'receipt-turn', 'synthetic request')])
