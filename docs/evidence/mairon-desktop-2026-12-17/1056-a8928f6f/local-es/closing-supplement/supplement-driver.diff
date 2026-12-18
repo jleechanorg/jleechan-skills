@@ -1,0 +1,47 @@
+--- exact-product-fixture
++++ scope-only-supplement
+@@ -411,6 +411,7 @@
+             # 3. Back closes it the same way.
+             # A dispatched click need not give the quote ambient focus.
+             await main.focus()
++            scroll_before_back = await page.evaluate(SCROLLER)
+             await quote("g-r1").dispatch_event("click")
+             await dialog.wait_for()
+             await dialog.get_by_role("button", name="Back").click()
+@@ -419,6 +420,8 @@
+             record("Back preserves the selected main quote", expected_main_quote,
+                    await selected_main_quote())
+             record("Back preserves the main draft", MAIN_DRAFT, await main.input_value())
++            record("Back preserves the underlying reading position", scroll_before_back,
++                   await page.evaluate(SCROLLER))
+ 
+             # 4. An explicit reply, refused by the mock: one intercepted request, bound to the original.
+             await quote("g-r1").click()
+@@ -428,8 +431,26 @@
+             await box.fill("Synthetic thread reply")
+             await page.screenshot(path=str(shots / "03-chat-thread-composer.png"))
+             hold_refusal = True
+-            await dialog.get_by_role("button", name="Send reply").click()
++            button = dialog.get_by_role("button", name="Send reply")
++            if await button.is_disabled():
++                raise Preflight("Submit was disabled before the duplicate fixture")
++            # Two native form submits, same draft and turn target, in one JS task.
++            # The real route handler holds the first network reply until released below.
++            attempts = await button.evaluate("""button => {
++                const form = button.form;
++                if (!form) throw new Error('missing real thread form');
++                let events = 0;
++                form.addEventListener('submit', () => events++);
++                form.requestSubmit(button);
++                form.requestSubmit(button);
++                return events;
++            }""")
++            record("two same-draft submit events reach the same form", 2, attempts)
+             await status.filter(has_text="Sending reply").wait_for()
++            await page.wait_for_timeout(250)
++            exact_draft = "Synthetic thread reply"
++            same_draft = [req for req in writes if req.get("text") == exact_draft]
++            record("two rapid submits of the same draft reach the relay exactly once", 1, len(same_draft))
+             await page.keyboard.press("Escape")
+             still_open = await dialog.count()
+             record("Escape cannot discard a pending thread reply", 1, still_open)
