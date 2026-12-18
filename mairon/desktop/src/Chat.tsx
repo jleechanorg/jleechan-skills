@@ -510,10 +510,12 @@ export default function Chat({ icon }: { icon: string }) {
   }, [drafts, quotes]);
 
   const applyThread = useCallback((page: unknown, mode: ThreadMode) => {
-    const next = mergeThread(threadRef.current, parseThreadPage(page), mode);
+    const parsed = parseThreadPage(page);
+    const next = mergeThread(threadRef.current, parsed, mode);
     threadRef.current = next;
     setThread(next);
     saveThread(next);
+    return parsed;
   }, []);
 
   useEffect(() => {
@@ -543,7 +545,13 @@ export default function Chat({ icon }: { icon: string }) {
             signal,
           );
           if (signal.aborted) break;
-          applyThread(page, mode);
+          if (applyThread(page, mode).stale) {
+            // HTTP 200 but unverified: keep the saved time and retry the same cursor after a backoff.
+            setThreadStale(true);
+            await pause(delay, signal);
+            delay = Math.min(POLL_MAX, delay * 2);
+            continue;
+          }
           catchUp = false;
           lastSync = Date.now();
           delay = POLL_ERROR_MIN;
