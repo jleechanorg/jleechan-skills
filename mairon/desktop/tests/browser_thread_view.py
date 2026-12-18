@@ -157,12 +157,34 @@ async def run(base, shots):
         inside = inside and (await focus_info(page))["inDialog"]
         check("Tab and Shift+Tab stay inside the thread", inside)
 
-        # 4. Scoped composer: one reply, bound to the original's existing target.
+        # 4. Scoped composer. Focus must stay inside the dialog while a reply is
+        # in flight and after it settles, and the chat underneath must not move.
         box = dialog.get_by_label("Reply in thread")
+        send = dialog.get_by_role("button", name="Send reply")
+        status = dialog.locator(".thread-view__status")
+
+        # 4a. A refused reply (real click on Send): text kept, focus kept, nothing recorded.
+        await box.fill("Synthetic reply that should fail")
+        await send.click()
+        await status.filter(has_text="Sending reply").wait_for()
+        info = await focus_info(page)
+        check("focus stays in the thread while a reply is in flight", info["inDialog"], info)
+        await status.filter(has_text="Synthetic refusal").wait_for()
+        info = await focus_info(page)
+        check("after a refused reply focus is in the thread composer",
+              info["inDialog"] and info["label"] == "Reply in thread", info)
+        check("refused reply keeps its text", await box.input_value() == "Synthetic reply that should fail")
+        check("refused reply is not recorded", await page.evaluate("window.__threadSends.length") == 0)
+
+        # 4b. A double press hands over exactly one reply.
         await box.fill("Synthetic thread reply")
         await page.screenshot(path=str(shots / "03-scoped-composer.png"))
-        await dialog.get_by_role("button", name="Send reply").evaluate("(button) => { button.click(); button.click(); }")
-        await dialog.locator(".thread-view__status", has_text="Reply sent to the thread.").wait_for()
+        await send.evaluate("(button) => { button.click(); button.click(); }")
+        await status.filter(has_text="Sending reply").wait_for()
+        info = await focus_info(page)
+        check("focus stays in the thread composer while sending",
+              info["inDialog"] and info["label"] == "Reply in thread", info)
+        await status.filter(has_text="Reply sent to the thread.").wait_for()
         sends = await page.evaluate("window.__threadSends")
         check("one reply handed over despite a double press", len(sends) == 1, sends)
         sent = sends[0] if sends else {}
@@ -170,13 +192,33 @@ async def run(base, shots):
         check("reply goes to the original on the same lane and revision",
               sent.get("text") == "Synthetic thread reply" and bound == TARGET, sent)
         check("thread draft clears after the hand-over", await box.input_value() == "")
-        check("main composer draft is unchanged", await main.input_value() == MAIN_DRAFT)
+        info = await focus_info(page)
+        check("after a sent reply focus is in the thread composer",
+              info["inDialog"] and info["label"] == "Reply in thread", info)
 
-        # 5. Escape returns focus to the tapped quote without moving the chat.
+        # 4c. A real click on Send: focus was on the button, which is disabled
+        # once the draft clears, so focus must still end up inside the thread.
+        await box.fill("Synthetic second reply")
+        await send.click()
+        await status.filter(has_text="Reply sent to the thread.").wait_for()
+        await page.wait_for_function("window.__threadSends.length === 2")
+        second = (await page.evaluate("window.__threadSends"))[1]
+        check("second reply is bound to the same original",
+              second.get("text") == "Synthetic second reply"
+              and {key: second.get("target", {}).get(key) for key in TARGET} == TARGET, second)
+        info = await focus_info(page)
+        check("after a clicked send focus is in the thread composer",
+              info["inDialog"] and info["label"] == "Reply in thread", info)
+        check("main composer draft is unchanged", await main.input_value() == MAIN_DRAFT)
+        check("chat did not scroll during the replies",
+              abs(await page.evaluate("window.scrollY") - scroll_before) <= 1)
+
+        # 5. Escape, pressed with focus as the replies left it, closes the view and
+        # returns focus to the tapped quote without moving the chat.
         await page.keyboard.press("Escape")
         await dialog.wait_for(state="detached")
         info = await focus_info(page)
-        check("Escape returns focus to the tapped quote", info["guid"] == "g-r1", info)
+        check("Escape after a reply returns focus to the tapped quote", info["guid"] == "g-r1", info)
         scroll_after = await page.evaluate("window.scrollY")
         check("chat scroll position is kept", abs(scroll_after - scroll_before) <= 1, (scroll_before, scroll_after))
         await page.screenshot(path=str(shots / "04-returned.png"))
@@ -204,8 +246,17 @@ async def run(base, shots):
         check("partial notice", await dialog.locator(".thread-view__notice").inner_text() == PARTIAL)
         check("partial thread composer is disabled", await dialog.get_by_label("Reply in thread").is_disabled())
         await page.screenshot(path=str(shots / "05-partial-thread.png"))
-        await page.keyboard.press("Escape")
+        # Focus that leaves the dialog comes back to it.
+        await page.evaluate("document.activeElement.blur()")
+        await page.wait_for_timeout(50)
+        info = await focus_info(page)
+        check("focus that leaves the thread returns to Back", info["inDialog"] and info["label"] == "Back", info)
+        # Escape still closes the view when the key event starts at the body.
+        await page.evaluate(
+            "document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))"
+        )
         await dialog.wait_for(state="detached")
+        check("Escape from the body closes and returns focus to the quote", (await focus_info(page))["guid"] == "g-o1")
 
         # 8. Show in chat closes the view and brings the original into the chat view.
         quote = await quote_for(page, "g-r2")
@@ -233,7 +284,7 @@ async def run(base, shots):
         await page.keyboard.press("Escape")
         await dialog.wait_for(state="detached")
 
-        check("no thread reply beyond the one hand-over", len(await page.evaluate("window.__threadSends")) == 1)
+        check("no thread reply beyond the two hand-overs", len(await page.evaluate("window.__threadSends")) == 2)
         check("no page errors", not errors, errors)
         await browser.close()
     check("every request stayed on the loopback fixture", not blocked, blocked)

@@ -1,5 +1,6 @@
 // Loopback harness for browser_thread_view.py. Synthetic rows only; it makes
-// no request and never sends: a thread reply is recorded in window.__threadSends.
+// no request and never sends: a thread reply is recorded in window.__threadSends,
+// and one whose text contains "fail" is refused after the same delay.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ThreadView } from "../../src/ThreadView";
@@ -69,9 +70,14 @@ function Harness() {
             setOpen(null);
             document.querySelector('[data-guid="' + guid + '"]')?.scrollIntoView({ block: "center" });
           }}
-          onSend={(text, replyTarget) => new Promise((resolve) => {
+          onSend={(text, replyTarget) => new Promise((resolve, reject) => {
+            // A reply whose text asks to fail is refused and never recorded.
+            if (/fail/i.test(text)) {
+              window.setTimeout(() => reject(new Error("Synthetic refusal: the reply wasn't sent. Your text is still here.")), 400);
+              return;
+            }
             window.__threadSends.push({ text, target: replyTarget });
-            window.setTimeout(resolve, 80);
+            window.setTimeout(resolve, 400);
           })}
         />
       )}

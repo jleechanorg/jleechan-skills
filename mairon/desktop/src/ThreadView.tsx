@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FocusEvent, FormEvent, KeyboardEvent } from "react";
 import { ChatLinkText } from "./ChatLinkText";
 import type { ReplyQuote, ThreadItem } from "./chatState";
 import { NO_TARGET, replyCountLabel, threadNotice } from "./threadView";
@@ -62,16 +62,31 @@ export function ThreadView({
   const panel = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
+  const open = useRef(true);
+  const close = useRef(onClose);
+  close.current = onClose;
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
+    open.current = true;
     opener.current = document.activeElement;
     back.current?.focus();
     panel.current?.querySelector(".thread-view__rows")?.scrollTo({ top: 0 });
+    // Escape closes the view wherever focus is, even if the browser dropped it
+    // to the page body.
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      close.current();
+    };
+    document.addEventListener("keydown", escape);
     return () => {
+      open.current = false;
+      document.removeEventListener("keydown", escape);
       // Return focus without moving the chat underneath.
       const previous = opener.current;
       const fallback = document.querySelector<HTMLElement>(".chat-composer__input");
@@ -80,13 +95,29 @@ export function ThreadView({
     };
   }, []);
 
+  // Keep focus inside the modal view: if it leaves (or falls to the body),
+  // bring it back to Back without scrolling anything.
+  const keepFocus = (event: FocusEvent<HTMLElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && panel.current?.contains(next)) return;
+    window.setTimeout(() => {
+      if (!open.current || !panel.current) return;
+      const active = document.activeElement;
+      if (!active || !panel.current.contains(active)) back.current?.focus({ preventScroll: true });
+    }, 0);
+  };
+
+  // After a reply settles, keep the writer in the thread composer, unless they
+  // already moved focus somewhere else inside the view.
+  const refocusComposer = () => {
+    if (!open.current || !panel.current) return;
+    const active = document.activeElement;
+    const composer = panel.current.querySelector(".thread-view__composer");
+    if (!active || active === document.body || !panel.current.contains(active) || composer?.contains(active))
+      box.current?.focus({ preventScroll: true });
+  };
+
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
     if (event.key !== "Tab" || !panel.current) return;
     const focusable = [...panel.current.querySelectorAll<HTMLElement>(
       "button:not([disabled]), textarea:not([disabled]), a[href]",
@@ -119,6 +150,8 @@ export function ThreadView({
     } finally {
       pending.current = false;
       setSending(false);
+      // Move focus before the cleared draft disables Send under it.
+      refocusComposer();
     }
   };
 
@@ -135,6 +168,7 @@ export function ThreadView({
         aria-labelledby="thread-view-title"
         data-testid="thread-view"
         onKeyDown={keyDown}
+        onBlur={keepFocus}
       >
         <header className="thread-view__header">
           <button ref={back} type="button" className="thread-view__back" onClick={onClose}>
@@ -153,16 +187,22 @@ export function ThreadView({
             Show in chat
           </button>
         )}
-        <form className="thread-view__composer" onSubmit={(event) => void submit(event)}>
+        <form className="thread-view__composer" aria-busy={sending} onSubmit={(event) => void submit(event)}>
+          {/* While a reply is in flight the controls are read-only, never
+              disabled: disabling the focused control drops focus to the body. */}
           <textarea
+            ref={box}
             aria-label="Reply in thread"
             placeholder={target ? "Reply to " + excerpt(root) : "Replies can't be sent here"}
             value={draft}
-            disabled={!target || sending}
+            disabled={!target}
+            readOnly={sending}
             maxLength={12000}
             onChange={(event) => setDraft(event.currentTarget.value)}
           />
-          <button type="submit" disabled={!target || sending || !draft.trim()}>Send reply</button>
+          <button type="submit" disabled={!target || (!sending && !draft.trim())} aria-disabled={sending || undefined}>
+            Send reply
+          </button>
           <span className="thread-view__status" role="status">{target ? status : NO_TARGET}</span>
         </form>
       </section>
