@@ -9,6 +9,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import stat
 from typing import Protocol
@@ -79,9 +80,29 @@ def _private_owner(path):
     return info
 
 
+def _install_empty_private_db(directory, leaf):
+    """Write-once publish an unused inode only after its private fd is closed."""
+    temporary = ".room-db-" + secrets.token_hex(16)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=directory)
+    try:
+        os.close(fd)
+        try:
+            os.link(temporary, leaf, src_dir_fd=directory, dst_dir_fd=directory,
+                    follow_symlinks=False)
+        except FileExistsError:
+            # A concurrent creator or non-regular leaf won. The caller
+            # validates the actual destination rather than replacing it.
+            pass
+    finally:
+        os.unlink(temporary, dir_fd=directory)
+
+
 def _private_sqlite(state, leaf, *, read_only=False):
-    # The owner-only directory is the principal security boundary: an unrelated
-    # account can't swap a validated leaf or create SQLite sidecars there.
+    # Don't independently open/close an existing DB inode: on Unix, closing
+    # even an unrelated fd for that inode can release SQLite's POSIX locks
+    # for other live connections in this process. Use no-follow metadata
+    # checks in the owner-only directory; let SQLite alone open the DB.
     path = (state / leaf).absolute()
     conn = None
     try:
@@ -90,25 +111,22 @@ def _private_sqlite(state, leaf, *, read_only=False):
             root = _private_owner(state)
             if not os.path.samestat(root, os.fstat(directory)):
                 raise RoomError("Private database directory changed")
-            flags = os.O_NOFOLLOW | os.O_NONBLOCK
-            flags |= os.O_RDONLY if read_only else os.O_RDWR | os.O_CREAT
             try:
-                file_fd = os.open(leaf, flags, 0o600, dir_fd=directory)
+                info = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
             except FileNotFoundError:
                 if read_only:
                     return None
-                raise
-            try:
-                info = os.fstat(file_fd)
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise RoomError("Database must be private and owned")
-                mode = "ro" if read_only else "rw"
-                conn = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=2)
-                if not os.path.samestat(root, _private_owner(state)) or not os.path.samestat(info, path.lstat()):
-                    raise RoomError("Private database path changed")
-                return conn
-            finally:
-                os.close(file_fd)
+                _install_empty_private_db(directory, leaf)
+                info = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise RoomError("Database must be private and owned")
+            if not os.path.samestat(root, _private_owner(state)) or not os.path.samestat(info, path.lstat()):
+                raise RoomError("Private database path changed")
+            mode = "ro" if read_only else "rw"
+            conn = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=2)
+            if not os.path.samestat(root, _private_owner(state)) or not os.path.samestat(info, path.lstat()):
+                raise RoomError("Private database path changed")
+            return conn
         finally:
             os.close(directory)
     except (OSError, sqlite3.Error, RoomError) as exc:
