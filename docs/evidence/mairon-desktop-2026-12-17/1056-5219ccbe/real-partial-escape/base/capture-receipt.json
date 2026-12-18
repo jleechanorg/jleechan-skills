@@ -1,0 +1,46 @@
+{
+  "side": "base",
+  "start_utc": "2026-12-18T07:44:31.279934+00:00",
+  "end_utc": "2026-12-18T07:44:34.608914+00:00",
+  "browser_driver_sha256": "33336cff9bbe63372efbfc2acad8cb36da5302cd85aeb21eaa025f0db85db6cb",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-extra-server.py",
+    "/tmp/mairon-task/1056-exact-base-view",
+    "/tmp/mairon-task/1056-final-partial-base"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-final-partial-base/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "32aebc3e175c17b478fb36e6a746a974c351aedffe51ea06aa82570cde26f5cb",
+  "assertions": [
+    "outside-page quote in exact base is disabled; no thread panel",
+    "browser made no requests off isolated loopback"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {},
+  "terminal_sink_records": 2
+}

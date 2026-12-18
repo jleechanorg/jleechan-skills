@@ -1,0 +1,50 @@
+{
+  "side": "after",
+  "start_utc": "2026-12-18T07:44:42.732759+00:00",
+  "end_utc": "2026-12-18T07:44:46.618295+00:00",
+  "browser_driver_sha256": "33336cff9bbe63372efbfc2acad8cb36da5302cd85aeb21eaa025f0db85db6cb",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-extra-server.py",
+    "/tmp/mairon-task/thread-panel-follow-fix",
+    "/tmp/mairon-task/1056-final-partial-after"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-final-partial-after/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "7c3a7c2ef573b53e91c18aaffefae069bc2caa95086496793d8b483b7055dc09",
+  "assertions": [
+    "real server response shows two loaded partial replies and no send target",
+    "Escape returned focus to exact triggering quote, kept main scroll 12852, and preserved distinct main editor draft and the real persisted selected message_id quote",
+    "browser made no requests off isolated loopback"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {
+    "partial opened": 0.894,
+    "Escape returned": 2.317
+  },
+  "terminal_sink_records": 2
+}
