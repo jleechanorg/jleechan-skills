@@ -172,7 +172,15 @@ def load_annotations(path):
     if not isinstance(data, dict):
         return invalid
     for key, entry in data.items():
-        if not isinstance(key, str) or not key.rpartition("#")[2].isdigit():
+        repo, separator, number = key.partition("#")
+        if (
+            not separator
+            or not repo
+            or any(char.isspace() for char in repo)
+            or not number.isascii()
+            or not number.isdigit()
+            or number.startswith("0")
+        ):
             return invalid
         if not isinstance(entry, dict) or entry.get("label") not in _LABELS:
             return invalid
