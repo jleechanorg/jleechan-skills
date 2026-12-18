@@ -71,6 +71,7 @@ def _read(path: Path) -> dict[str, Any]:
     if (
         not isinstance(value, dict)
         or set(value) != {"version", "decisions"}
+        or type(value.get("version")) is not int
         or value.get("version") != 1
         or not isinstance(value.get("decisions"), dict)
     ):
