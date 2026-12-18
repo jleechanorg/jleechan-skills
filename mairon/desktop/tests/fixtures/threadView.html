@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Thread view fixture</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 0; }
+      .harness__list { list-style: none; margin: 0; padding: 12px 16px 120px; }
+      .harness__row { border-bottom: 1px solid #e8ece9; display: flex; flex-direction: column; gap: 4px; padding: 10px 0; }
+      .chat-message__quoted--link { align-self: flex-start; background: #f1f5f3; border: 0; border-radius: 8px; color: #116f67; cursor: pointer; font: inherit; font-size: 13px; padding: 4px 8px; }
+      .chat-composer__input { bottom: 0; box-sizing: border-box; font: inherit; height: 72px; left: 0; padding: 10px 12px; position: fixed; width: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./threadViewHarness.tsx"></script>
+  </body>
+</html>
