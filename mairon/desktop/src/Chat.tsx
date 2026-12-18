@@ -51,7 +51,12 @@ import {
 } from "./chatState";
 import {
   REATTACH_ERROR,
+  ORIGINAL_IDENTITY_MISSING,
+  WRONG_ORIGINAL_FILES,
+  destinationChanged,
   isRecoverable,
+  matchOriginalAttachments,
+  originalIdentities,
   needsRecovery as turnNeedsRecovery,
   relinkProblem,
   requiredFileCount,
@@ -59,6 +64,7 @@ import {
   restoredFilesBlock,
   restoredQuote,
   retryBlock,
+  snapshotAttachments,
 } from "./attachmentRecovery";
 import "./chat.css";
 import {AppConversation} from "./AppConversation";
@@ -354,6 +360,7 @@ function formatTime(timestamp: number): string {
 
 export default function Chat({ icon }: { icon: string }) {
   const [lanes, setLanes] = useState<Lane[]>([]);
+  const lanesRef = useRef(lanes);
   const [selectedLane, setSelectedLane] = useState("instinct");
   const [savedSelected, setSavedSelected] = useState(false);
   const [appRefresh, setAppRefresh] = useState(0);
@@ -369,6 +376,10 @@ export default function Chat({ icon }: { icon: string }) {
     () => loadComposer(turns).quotes,
   );
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
+  const composerRef = useRef({ drafts, quotes, uploads, selectedLane });
+  composerRef.current = { drafts, quotes, uploads, selectedLane };
+  const preparingSend = useRef(false);
+  const relinking = useRef(new Map<string, symbol>());
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [filePreviews, setFilePreviews] = useState<Record<string, FilePreview>>({});
   const [mediaErrors, setMediaErrors] = useState<Record<string, boolean>>({});
@@ -464,10 +475,10 @@ export default function Chat({ icon }: { icon: string }) {
           : null
     : null;
   const canCompose = Boolean(messageText || hasUpload);
-  const missingFilesError = restoredFilesBlock(
-    drafts[selectedLane]?.requiredAttachments,
-    laneUploads.length,
-  );
+  const requiredNames = drafts[selectedLane]?.requiredAttachments;
+  const missingFilesError = requiredNames?.length && !originalIdentities(drafts[selectedLane]?.requiredAttachmentIdentities, requiredNames.length)
+    ? "Original file identity is unavailable. Drop the unavailable files to send text only."
+    : restoredFilesBlock(requiredNames, laneUploads.length);
   const canSend =
     canCompose && !uploadLimitError && !replyLimitError && !missingFilesError && Boolean(lane);
   const queuedFiles = useRef(new Map<string, File[]>());
@@ -619,6 +630,7 @@ export default function Chat({ icon }: { icon: string }) {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
+      lanesRef.current = result.lanes;
       setLanes(result.lanes);
       setRelayReachable(true);
       setLaneError("");
@@ -788,13 +800,42 @@ export default function Chat({ icon }: { icon: string }) {
       [selectedLane]: {
         text: value,
         replyTo: all[selectedLane]?.replyTo ?? null,
-        // Clearing the composer drops a restored draft's destination binding
-        // and its file requirement.
-        revision: value ? all[selectedLane]?.revision : undefined,
-        requiredAttachments: value ? all[selectedLane]?.requiredAttachments : undefined,
+        // Editing text never cancels a restored draft's file or destination binding.
+        revision: all[selectedLane]?.revision,
+        requiredAttachments: all[selectedLane]?.requiredAttachments,
+        requiredAttachmentIdentities: all[selectedLane]?.requiredAttachmentIdentities,
+        liveAttachmentSelection: all[selectedLane]?.liveAttachmentSelection,
       },
     }));
 
+  // Persist even before hashing finishes: a reload in that window must not
+  // silently turn a draft with selected files into a text-only message.
+  const rememberComposerFiles = (laneId: string, currentRevision: string | undefined, files: File[]) => {
+    const live = composerRef.current;
+    const current = live.drafts[laneId];
+    if (current?.requiredAttachments?.length) return true;
+    const selection = files.length ? { names: files.map(file => file.name), revision: current?.liveAttachmentSelection ? current.liveAttachmentSelection.revision : currentRevision } : undefined;
+    const next = { ...live.drafts, [laneId]: { ...current, text: current?.text ?? "", liveAttachmentSelection: selection } };
+    if (!saveComposer({ drafts: next, quotes: live.quotes })) {
+      setAttachmentNotice("Couldn’t save the attachment requirement. No changes were made.");
+      return false;
+    }
+    composerRef.current = { ...live, drafts: next };
+    setDrafts(next);
+    if (selection) void snapshotAttachments(files, attachmentKind).then(snapshots => {
+      const latest = composerRef.current;
+      const existing = latest.drafts[laneId];
+      if (!mountedRef.current || existing?.liveAttachmentSelection !== selection) return;
+      const saved = { ...latest.drafts, [laneId]: { ...existing, liveAttachmentSelection: {
+        ...selection, identities: snapshots.map(item => item.identity),
+      } } };
+      if (saveComposer({ drafts: saved, quotes: latest.quotes })) {
+        composerRef.current = { ...latest, drafts: saved };
+        setDrafts(saved);
+      }
+    }).catch(() => { /* the durable requirement remains, with no trusted fingerprints */ });
+    return true;
+  };
   const addFiles = (files: File[]) => {
     if (!files.length) return;
     if (!lane?.attachments) {
@@ -820,6 +861,7 @@ export default function Chat({ icon }: { icon: string }) {
       setAttachmentNotice("Attachments must total 32 MB or less.");
       return;
     }
+    if (!rememberComposerFiles(selectedLane, lane.revision, allFiles)) return;
     setAttachmentNotice("");
     const next = [
       ...existing,
@@ -846,13 +888,11 @@ export default function Chat({ icon }: { icon: string }) {
   };
   const clearUpload = (index: number) => {
     const current = uploads[selectedLane] ?? [];
-    const removed = current[index];
-    releasePreview(removed?.preview);
+    const next = current.filter((_, position) => position !== index);
+    if (!rememberComposerFiles(selectedLane, lane?.revision, next.map(item => item.file))) return;
+    releasePreview(current[index]?.preview);
     setAttachmentNotice("");
-    setUploads((all) => ({
-      ...all,
-      [selectedLane]: current.filter((_, position) => position !== index),
-    }));
+    setUploads((all) => ({ ...all, [selectedLane]: next }));
   };
 
   const cancelQueued = (turn: ChatTurn) => {
@@ -873,11 +913,16 @@ export default function Chat({ icon }: { icon: string }) {
       reattached[turn.id] === true,
       dispatching.current.has(turn.id),
     );
-  const reattachFiles = (turn: ChatTurn, files: File[]) => {
+  const reattachFiles = async (turn: ChatTurn, files: File[]) => {
     // Bind to the turn's own lane and ID, whatever lane is selected now.
     const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
-    if (!current || dispatching.current.has(turn.id) || !files.length) return;
-    const destination = lanes.find((item) => item.id === current.lane);
+    if (!current || !isRecoverable(current, dispatching.current.has(turn.id)) || !files.length) return;
+    const expected = originalIdentities(current.attachmentIdentities, requiredFileCount(current));
+    if (!expected) {
+      setRecoveryNotices(all => ({ ...all, [current.id]: ORIGINAL_IDENTITY_MISSING }));
+      return;
+    }
+    const destination = lanesRef.current.find((item) => item.id === current.lane);
     const problem = relinkProblem(
       current,
       destination,
@@ -890,9 +935,30 @@ export default function Chat({ icon }: { icon: string }) {
       setRecoveryNotices((all) => ({ ...all, [current.id]: problem }));
       return;
     }
-    queuedFiles.current.set(current.id, files);
+    const attempt = Symbol();
+    relinking.current.set(current.id, attempt);
+    stopConfirming(current.id);
+    setRecoveryNotices(all => ({ ...all, [current.id]: "Checking selected files…" }));
+    let matching: Awaited<ReturnType<typeof snapshotAttachments>> | null = null;
+    let verificationProblem = WRONG_ORIGINAL_FILES;
+    try {
+      matching = matchOriginalAttachments(expected, await snapshotAttachments(files, attachmentKind));
+    } catch {
+      verificationProblem = "Couldn't verify the selected files. Nothing was attached or sent.";
+    }
+    if (relinking.current.get(current.id) !== attempt) return;
+    relinking.current.delete(current.id);
+    if (!mountedRef.current || !turnsRef.current[current.lane]?.includes(current) || dispatching.current.has(current.id)) return;
+    const freshDestination = lanesRef.current.find(item => item.id === current.lane);
+    const freshProblem = relinkProblem(current, freshDestination, files, attachmentLimit(freshDestination), ATTACHMENT_LIMIT, file => attachmentKind(file as File));
+    if (!matching || freshProblem) {
+      setRecoveryNotices(all => ({ ...all, [current.id]: freshProblem || verificationProblem }));
+      return;
+    }
+    const verified = matching.map(item => item.file);
+    queuedFiles.current.set(current.id, verified);
     outgoingImages.current.get(current.id)?.forEach(releasePreview);
-    const previews = files.map((file) => {
+    const previews = verified.map((file) => {
       if (!file.type.startsWith("image/")) return undefined;
       const url = URL.createObjectURL(file);
       objectUrlsRef.current.add(url);
@@ -902,11 +968,8 @@ export default function Chat({ icon }: { icon: string }) {
     else outgoingImages.current.delete(current.id);
     setRecoveryNotices((all) => ({ ...all, [current.id]: "" }));
     setReattached((all) => ({ ...all, [current.id]: true }));
-    // Text, lane, revision and reply target stay exactly as queued. Nothing is sent.
-    updateTurn(current.lane, current.id, {
-      attachmentName: files[0].name,
-      attachmentNames: files.map((file) => file.name),
-    });
+    // Text, original file names and order, lane, revision and reply stay as queued.
+    // Choosing matching bytes does not send anything.
   };
   // Put a stranded message back in its own lane's composer, bound to the
   // revision it was queued for. A newer draft there is never overwritten, and
@@ -931,9 +994,8 @@ export default function Chat({ icon }: { icon: string }) {
         text: current.text,
         replyTo: quote,
         revision: current.revision,
-        ...(localFileCount(current) === requiredFileCount(current)
-          ? {}
-          : { requiredAttachments: current.attachmentNames ?? (current.attachmentName ? [current.attachmentName] : []) }),
+        requiredAttachments: current.attachmentNames ?? (current.attachmentName ? [current.attachmentName] : []),
+        requiredAttachmentIdentities: current.attachmentIdentities,
       },
     };
     const nextQuotes = { ...quotes, [current.lane]: quote };
@@ -968,6 +1030,7 @@ export default function Chat({ icon }: { icon: string }) {
     );
   };
   const removeStranded = (turn: ChatTurn) => {
+    relinking.current.delete(turn.id);
     cancelQueued(turn);
     stopConfirming(turn.id);
     setReattached(({ [turn.id]: _, ...rest }) => rest);
@@ -977,8 +1040,8 @@ export default function Chat({ icon }: { icon: string }) {
     setConfirmingRetry(({ [id]: _, ...rest }) => rest);
   const askToRetry = (turn: ChatTurn) => {
     const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
-    if (!current || dispatching.current.has(current.id)) return;
-    const destination = lanes.find((item) => item.id === current.lane);
+    if (!current || dispatching.current.has(current.id) || relinking.current.has(current.id)) return;
+    const destination = lanesRef.current.find((item) => item.id === current.lane);
     const blocked = retryBlock(current, destination, localFileCount(current));
     if (blocked) {
       setRecoveryNotices((all) => ({ ...all, [current.id]: blocked }));
@@ -1000,8 +1063,8 @@ export default function Chat({ icon }: { icon: string }) {
     const current = turnsRef.current[turn.lane]?.find((item) => item.id === turn.id);
     const bound = confirmingRetry[turn.id];
     stopConfirming(turn.id);
-    if (!current || bound === undefined || dispatching.current.has(current.id)) return;
-    const destination = lanes.find((item) => item.id === current.lane);
+    if (!current || bound === undefined || dispatching.current.has(current.id) || relinking.current.has(current.id)) return;
+    const destination = lanesRef.current.find((item) => item.id === current.lane);
     const blocked = (current.revision ?? "") !== bound
       ? "The destination changed after this message was queued. Nothing was sent."
       : retryBlock(current, destination, localFileCount(current));
@@ -1011,12 +1074,16 @@ export default function Chat({ icon }: { icon: string }) {
     }
     setReattached(({ [current.id]: _, ...rest }) => rest);
     setRecoveryNotices(({ [current.id]: _, ...rest }) => rest);
-    void dispatch(current);
+    void dispatch(current, true);
   };
-  const dispatch = async (turn: ChatTurn) => {
+  const dispatch = async (turn: ChatTurn, previouslyQueued = false) => {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
-    const destination = lanes.find((item) => item.id === laneId);
+    const destination = lanesRef.current.find((item) => item.id === laneId);
+    if (previouslyQueued && requiredFileCount(turn) && destinationChanged(turn, destination)) {
+      setSendError("The destination changed or could not be verified. Nothing was sent.");
+      return;
+    }
     if (
       turn.replyTo &&
       (!destination ||
@@ -1052,7 +1119,7 @@ export default function Chat({ icon }: { icon: string }) {
     const reserved = {
       ...snapshot,
       [laneId]: (snapshot[laneId] ?? []).map((t) =>
-        t.id === id ? { ...t, state: "sending" as const } : t,
+        t.id === id ? { ...t, state: "sending" as const, attachmentIdentities: undefined } : t,
       ),
     };
     if (!reserved[laneId].some((t) => t.id === id) || !saveTurns(reserved)) {
@@ -1073,6 +1140,9 @@ export default function Chat({ icon }: { icon: string }) {
         })),
       );
       attachmentCount = attachments.length;
+      if (previouslyQueued && attachmentCount && destinationChanged(turn, lanesRef.current.find(item => item.id === laneId))) {
+        throw Error("The destination changed or could not be verified. Nothing was sent.");
+      }
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
@@ -1119,7 +1189,7 @@ export default function Chat({ icon }: { icon: string }) {
     }
   };
   const send = async () => {
-    if (!lane || !canCompose) return;
+    if (!lane || !canCompose || preparingSend.current) return;
     if (!lane.attachments && hasUpload) {
       setAttachmentNotice("Attachments are unavailable for this destination.");
       return;
@@ -1136,12 +1206,50 @@ export default function Chat({ icon }: { icon: string }) {
       setSendError("Nothing was sent. " + missingFilesError);
       return;
     }
-    const pinned = drafts[lane.id]?.revision;
-    if (pinned && pinned !== lane.revision) {
+    const pinned = drafts[lane.id]?.revision ?? drafts[lane.id]?.liveAttachmentSelection?.revision;
+    if ((requiredNames?.length && !pinned?.trim()) || (pinned && pinned !== lane.revision)) {
       setSendError(
         "The destination changed after this draft was restored. Nothing was sent. Copy the text and clear the composer to send it to the current destination.",
       );
       return;
+    }
+    const initial = composerRef.current;
+    let snapshots: Awaited<ReturnType<typeof snapshotAttachments>> = [];
+    if (hasUpload) {
+      preparingSend.current = true;
+      try {
+        snapshots = await snapshotAttachments(laneUploads.map(item => item.file), attachmentKind);
+      } catch {
+        if (mountedRef.current) setSendError("Couldn’t verify the selected files. Nothing was sent.");
+        return;
+      } finally {
+        preparingSend.current = false;
+      }
+    }
+    const live = composerRef.current;
+    const currentLane = lanesRef.current.find(item => item.id === lane.id);
+    if (!mountedRef.current || live.selectedLane !== initial.selectedLane) return;
+    const liveDraft = live.drafts[lane.id];
+    const initialDraft = initial.drafts[lane.id];
+    if (!currentLane || currentLane.revision !== lane.revision || liveDraft?.text !== initialDraft?.text ||
+        liveDraft?.requiredAttachments !== initialDraft?.requiredAttachments || liveDraft?.revision !== initialDraft?.revision ||
+        live.quotes[lane.id] !== initial.quotes[lane.id] || live.uploads[lane.id] !== initial.uploads[lane.id]) {
+      setSendError("The draft or destination changed while checking the files. Nothing was sent.");
+      return;
+    }
+    if (snapshots.length && (snapshots.length > attachmentLimit(currentLane) || !currentLane.attachments ||
+        snapshots.some(item => !(currentLane.attachment_kinds ?? ["image", "video", "file"]).includes(item.identity.kind)))) {
+      setSendError("The destination no longer accepts these files. Nothing was sent.");
+      return;
+    }
+    if (requiredNames?.length) {
+      const expected = originalIdentities(initial.drafts[lane.id]?.requiredAttachmentIdentities, requiredNames.length);
+      const ordered = expected && matchOriginalAttachments(expected, snapshots);
+      if (!ordered) {
+        setSendError(expected ? WRONG_ORIGINAL_FILES : ORIGINAL_IDENTITY_MISSING);
+        return;
+      }
+      snapshots = ordered;
     }
     const turn: ChatTurn = {
       id: newId(),
@@ -1150,8 +1258,9 @@ export default function Chat({ icon }: { icon: string }) {
       state: "queued",
       revision: lane.revision,
       createdAt: Date.now(),
-      attachmentName: laneUploads[0]?.file.name,
-      attachmentNames: laneUploads.map((item) => item.file.name),
+      attachmentName: snapshots[0]?.file.name,
+      attachmentNames: snapshots.map(item => item.file.name),
+      attachmentIdentities: snapshots.length ? snapshots.map(item => item.identity) : undefined,
       replyTo: quote
         ? { lane: quote.lane, kind: quote.kind, id: quote.id }
         : undefined,
@@ -1161,14 +1270,14 @@ export default function Chat({ icon }: { icon: string }) {
     // Mark the persisted draft before recording its turn or contacting the
     // relay. On reload only the matching durable turn consumes this draft.
     if (!saveComposer({
-      drafts: { ...drafts, [lane.id]: { ...drafts[lane.id], text, sendingTurnId: turn.id } },
-      quotes,
+      drafts: { ...live.drafts, [lane.id]: { ...live.drafts[lane.id], text, sendingTurnId: turn.id } },
+      quotes: live.quotes,
     })) {
       setComposerSaveFailed(true);
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
-    if (hasUpload) queuedFiles.current.set(turn.id, laneUploads.map((item) => item.file));
+    if (hasUpload) queuedFiles.current.set(turn.id, snapshots.map(item => item.file));
     const queued = {
       ...turnsRef.current,
       [lane.id]: [...(turnsRef.current[lane.id] ?? []), turn],
@@ -1178,12 +1287,12 @@ export default function Chat({ icon }: { icon: string }) {
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
-    const previewUrls = laneUploads.map((item) => item.preview);
+    const previewUrls = snapshots.map(({ source }) => laneUploads.find(item => item.file === source)?.preview);
     if (previewUrls.some(Boolean)) outgoingImages.current.set(turn.id, previewUrls);
     turnsRef.current = queued;
     setTurns(queued);
     cancelDraft(true);
-    if (lane.online) void dispatch(turn);
+    if (currentLane.online) void dispatch(turn, Boolean(requiredNames?.length));
     requestAnimationFrame(() =>
       scrollRef.current?.scrollToEnd({ animated: true }),
     );
@@ -1299,12 +1408,12 @@ export default function Chat({ icon }: { icon: string }) {
           multiple={count > 1}
           aria-label="Choose replacement files for this message"
           onChange={(event) => {
-            reattachFiles(turn, Array.from(event.currentTarget.files ?? []));
+            void reattachFiles(turn, Array.from(event.currentTarget.files ?? []));
             event.currentTarget.value = "";
           }}
         />
-        <button type="button" disabled={!!blocked} onClick={() => askToRetry(turn)}>
-          Retry
+        <button type="button" disabled={!!blocked || relinking.current.has(turn.id)} onClick={() => askToRetry(turn)}>
+          Review and send
         </button>
         <button type="button" onClick={() => restoreStranded(turn)}>Restore to composer</button>
         <button type="button" onClick={() => removeStranded(turn)}>Remove</button>
@@ -1494,7 +1603,7 @@ export default function Chat({ icon }: { icon: string }) {
               : "Queued for " + (lane?.name || turn.lane)}
           </span>
           {lane?.online && (
-            <button onClick={() => void dispatch(turn)}>
+            <button onClick={() => void dispatch(turn, true)}>
               Send now
             </button>
           )}
@@ -1784,17 +1893,20 @@ export default function Chat({ icon }: { icon: string }) {
         {attachmentNotice && (
           <Text className="chat-composer__notice">{attachmentNotice}</Text>
         )}
-        {missingFilesError && (
+        {!!requiredNames?.length && (
           <div className="chat-composer__notice chat-composer__required" role="status" data-testid="chat-required-files">
-            <span>{missingFilesError}</span>
+            <span>{missingFilesError || "The selected files will be checked against the originals before sending."}</span>
             <button
               type="button"
-              onClick={() =>
-                setDrafts((all) => ({
+              onClick={() => {
+                laneUploads.forEach(item => releasePreview(item.preview));
+                setUploads(all => ({ ...all, [selectedLane]: [] }));
+                setDrafts(all => ({
                   ...all,
-                  [selectedLane]: { ...all[selectedLane], text: all[selectedLane]?.text ?? "", requiredAttachments: undefined },
-                }))
-              }
+                  [selectedLane]: { ...all[selectedLane], text: all[selectedLane]?.text ?? "", requiredAttachments: undefined, requiredAttachmentIdentities: undefined, liveAttachmentSelection: undefined },
+                }));
+                setSendError("");
+              }}
             >
               Drop the files
             </button>

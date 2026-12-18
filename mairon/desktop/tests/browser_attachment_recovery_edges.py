@@ -40,8 +40,8 @@ REMOVE_NAME = "synthetic-remove.txt"
 RESTORE_TEXT = "Queued draft to restore to the composer"
 RESTORE_NAME = "synthetic-restore.txt"
 NEWER_DRAFT = "A newer draft typed after reopening"
-REPLACEMENT_NAME = "synthetic-replacement.txt"
-REPLACEMENT_BYTES = b"synthetic replacement bytes, loopback only\n"
+REPLACEMENT_NAME = RETRY_NAME
+REPLACEMENT_BYTES = b"synthetic bytes that will not survive reopening\n"
 COMPOSER_INPUT = "Choose a photo, video or file"
 RECOVERY_INPUT = "Choose replacement files for this message"
 MOCK_NOT_SENT = "Fixture mock: not sent"
@@ -180,7 +180,7 @@ async def exercise(base):
         await page.locator(".chat-upload").wait_for()
         await page.locator("textarea.chat-composer__input").fill(text)
         await page.locator(".chat-composer__send").click()
-        await page.get_by_text(text, exact=True).wait_for()
+        await page.locator(".chat-exchange").get_by_text(text, exact=True).wait_for()
 
     async def refresh(page):
         await page.get_by_role("button", name="Refresh destinations").click()
@@ -209,7 +209,7 @@ async def exercise(base):
             await page.close()
             page = await open_mac(context)
             for text, name in ((RETRY_TEXT, RETRY_NAME), (RESTORE_TEXT, RESTORE_NAME)):
-                await page.get_by_text(text, exact=True).wait_for()
+                await page.locator(".chat-exchange").get_by_text(text, exact=True).wait_for()
                 seen = await probe(page, text)
                 if not seen.get("present") or seen.get("placeholders") != [name] or writes:
                     raise Preflight("reopened message was not restored as queued: %s" % json.dumps(seen))
@@ -217,7 +217,7 @@ async def exercise(base):
                   flush=True)
 
             if not await observe(page, "stranded message offers recovery", RETRY_TEXT, state="Queued",
-                                 recovery=True, buttons=["Reattach", "Retry (disabled)", "Restore to composer",
+                                 recovery=True, buttons=["Reattach", "Review and send (disabled)", "Restore to composer",
                                                          "Remove"], writes=0):
                 return finish()
             retry = page.locator(".chat-exchange").filter(has_text=RETRY_TEXT)
@@ -234,7 +234,7 @@ async def exercise(base):
                 {"name": REPLACEMENT_NAME, "mimeType": "text/plain", "buffer": REPLACEMENT_BYTES})
             mac["online"] = True
             await refresh(page)
-            await retry.get_by_role("button", name="Retry", exact=True).click()
+            await retry.get_by_role("button", name="Review and send", exact=True).click()
             await observe(page, "confirmation offered", RETRY_TEXT, state="Queued",
                           buttons=["Send to Mac", "Keep it here"], writes=0)
 
@@ -244,10 +244,10 @@ async def exercise(base):
             await observe(page, "confirmation withdrawn after the destination changed", RETRY_TEXT,
                           placeholders=[REPLACEMENT_NAME], state="Queued", recovery=True,
                           status="The destination changed after this message was queued. Nothing will be sent to it.",
-                          buttons=["Reattach", "Retry (disabled)", "Restore to composer", "Remove"], writes=0)
+                          buttons=["Reattach", "Review and send (disabled)", "Restore to composer", "Remove"], writes=0)
 
             # 4. Repeated presses on the disabled Retry send nothing.
-            await retry.get_by_role("button", name="Retry", exact=True).evaluate(
+            await retry.get_by_role("button", name="Review and send", exact=True).evaluate(
                 "(node) => { for (let i = 0; i < 3; i += 1) node.click(); }")
             await observe(page, "repeated presses on disabled retry", RETRY_TEXT, state="Queued", writes=0)
 

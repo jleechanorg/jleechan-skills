@@ -40,8 +40,8 @@ REMOVE_NAME = "synthetic-remove.txt"
 RESTORE_TEXT = "Queued draft to restore to the composer"
 RESTORE_NAME = "synthetic-restore.txt"
 NEWER_DRAFT = "A newer draft typed after reopening"
-REPLACEMENT_NAME = "synthetic-replacement.txt"
-REPLACEMENT_BYTES = b"synthetic replacement bytes, loopback only\n"
+REPLACEMENT_NAME = RESTORE_NAME
+REPLACEMENT_BYTES = b"synthetic bytes that will not survive reopening\n"
 COMPOSER_INPUT = "Choose a photo, video or file"
 RECOVERY_INPUT = "Choose replacement files for this message"
 MOCK_NOT_SENT = "Fixture mock: not sent"
@@ -183,7 +183,7 @@ async def exercise(base):
         await page.locator(".chat-upload").wait_for()
         await page.locator("textarea.chat-composer__input").fill(text)
         await page.locator(".chat-composer__send").click()
-        await page.get_by_text(text, exact=True).wait_for()
+        await page.locator(".chat-exchange").get_by_text(text, exact=True).wait_for()
 
     async def refresh(page):
         await page.get_by_role("button", name="Refresh destinations").click()
@@ -207,6 +207,31 @@ async def exercise(base):
 
             # Preflight: fresh profile, Mac offline at rev-mac-1, one message queued, then reopened.
             page = await open_mac(context, fresh=True)
+            # First check an ordinary compose-and-reload, before Send or Restore.
+            initial_text = "Unsent draft with a locally selected attachment"
+            initial = page.locator("textarea.chat-composer__input")
+            await initial.fill(initial_text)
+            await page.get_by_label(COMPOSER_INPUT, exact=True).set_input_files(
+                {"name": RESTORE_NAME, "mimeType": "text/plain", "buffer": REPLACEMENT_BYTES})
+            await page.locator(".chat-upload").wait_for()
+            await settle(page)
+            await page.close()
+            page = await open_mac(context)
+            initial = page.locator("textarea.chat-composer__input")
+            assert await initial.input_value() == initial_text
+            ordinary_requirement = page.get_by_test_id("chat-required-files")
+            assert await ordinary_requirement.count() == 1, "ordinary draft lost its attachment requirement on reload"
+            mac["online"] = True
+            await refresh(page)
+            await initial.focus()
+            await page.keyboard.press("Enter")
+            await settle(page)
+            assert await page.get_by_role("button", name="Send message").is_disabled() and not writes
+            await ordinary_requirement.get_by_role("button", name="Drop the files").click()
+            await initial.fill("")
+            mac["online"] = False
+            await refresh(page)
+            print("OK       ordinary composer reload: missing bytes cannot send text only", flush=True)
             await queue(page, RESTORE_NAME, RESTORE_TEXT)
             await page.close()
             page = await open_mac(context)
@@ -270,11 +295,18 @@ async def exercise(base):
             files = page.get_by_label(COMPOSER_INPUT, exact=True)
             await files.set_input_files({"name": REPLACEMENT_NAME, "mimeType": "text/plain", "buffer": REPLACEMENT_BYTES})
             await page.locator(".chat-upload").wait_for()
-            record("file chosen: send enabled, nothing sent yet",
-                   {"text": RESTORE_TEXT, "required": None, "send_disabled": False, "queued_copies": 0, "writes": 0},
-                   await composer_state())
+            record("original chosen: send enabled, verification still required",
+                   {"text": RESTORE_TEXT, "required": "The selected files will be checked against the originals before sending.",
+                    "send_disabled": False, "queued_copies": 0, "writes": 0}, await composer_state())
             await page.get_by_role("button", name="Remove attachment " + REPLACEMENT_NAME).click()
             record("file removed: requirement back", blocked, await composer_state())
+
+            # The restore route must not bypass verification when the picked shape matches.
+            wrong = bytes([REPLACEMENT_BYTES[0] ^ 1]) + REPLACEMENT_BYTES[1:]
+            await files.set_input_files({"name": REPLACEMENT_NAME, "mimeType": "text/plain", "buffer": wrong})
+            await send.click()
+            await page.get_by_text("The files do not match the originals. Nothing was attached or sent.").wait_for(timeout=3000)
+            assert not writes, "wrong restored file reached the relay"
 
             # 6. Dropping the files is a separate, explicit action and sends nothing.
             await required.get_by_role("button", name="Drop the files").click()

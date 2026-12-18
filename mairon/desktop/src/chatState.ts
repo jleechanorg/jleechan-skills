@@ -15,6 +15,8 @@ export type ChatMedia = {
   size?: number;
 };
 
+export type AttachmentIdentity = { name: string; kind: string; size: number; sha256: string };
+
 export type ChatTurn = {
   id: string;
   lane: string;
@@ -26,6 +28,7 @@ export type ChatTurn = {
   error?: string;
   attachmentName?: string;
   attachmentNames?: string[];
+  attachmentIdentities?: AttachmentIdentity[];
   replyTo?: ChatReplyTarget;
   replyRevision?: string;
   replyText?: string;
@@ -55,6 +58,9 @@ export type LaneDraft = {
   // File names a restored message still needs. Until that many files are
   // chosen, or the person drops them, the draft cannot be sent or queued.
   requiredAttachments?: string[];
+  requiredAttachmentIdentities?: AttachmentIdentity[];
+  // While files exist in memory, preserve enough to require them on reload.
+  liveAttachmentSelection?: { names: string[]; identities?: AttachmentIdentity[]; revision?: string };
 };
 
 const HISTORY_KEY = "mairon.desktop.chat.v1";
@@ -77,12 +83,18 @@ export function loadComposer(turns: Record<string, ChatTurn[]>): ComposerState {
     const quotes = candidate.quotes && typeof candidate.quotes === "object"
       ? { ...candidate.quotes } : {};
     for (const [lane, draft] of Object.entries(drafts)) {
-      if (!draft?.sendingTurnId) continue;
+      if (!draft || typeof draft !== "object") continue;
       // A same-lane durable turn owns this exact draft even if clearing the
       // composer was interrupted. An unmatched marker never consumes a draft.
-      if (Array.isArray(turns[lane]) && turns[lane].some(turn => turn.id === draft.sendingTurnId)) {
+      if (draft.sendingTurnId && Array.isArray(turns[lane]) && turns[lane].some(turn => turn.id === draft.sendingTurnId)) {
         delete drafts[lane];
         delete quotes[lane];
+        continue;
+      }
+      const { liveAttachmentSelection: selection, ...rest } = draft;
+      if (Array.isArray(selection?.names) && selection.names.length && !rest.requiredAttachments?.length) {
+        drafts[lane] = { ...rest, revision: rest.revision ?? selection.revision,
+          requiredAttachments: selection.names, requiredAttachmentIdentities: selection.identities };
       }
     }
     return { drafts, quotes };

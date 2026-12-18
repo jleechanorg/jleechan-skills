@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   REATTACH_ERROR,
+  matchOriginalAttachments,
+  originalIdentities,
+  snapshotAttachments,
   isRecoverable,
   needsRecovery,
   relinkProblem,
@@ -62,6 +65,8 @@ test("retry is bound to the original destination and revision", () => {
   assert.match(retryBlock(turn(), mac, 0), /Reattach/);
   assert.match(retryBlock(turn(), { ...mac, revision: "rev-mac-2" }, 1), /destination changed/);
   assert.match(retryBlock(turn(), undefined, 1), /destination changed/);
+  assert.match(retryBlock(turn({ revision: undefined }), { ...mac, revision: undefined }, 1), /destination changed/);
+  assert.match(retryBlock(turn(), { ...mac, id: "other" }, 1), /destination changed/);
   assert.match(retryBlock(turn(), { ...mac, online: false }, 1), /offline/);
 });
 
@@ -92,4 +97,20 @@ test("a restored draft keeps its file requirement until files are chosen or drop
   assert.deepEqual(requiredDraftFiles(["a", 3, "", null, "b"]), ["a", "b"]);
   assert.deepEqual(requiredDraftFiles("a"), []);
   assert.equal(restoredFilesBlock("not-a-list", 0), "", "malformed storage never blocks forever");
+});
+
+
+test("file verification binds exact bytes and original order, not the file shape", async () => {
+  const first = new File(["one"], "same.txt", { type: "text/plain" });
+  const second = new File(["two"], "other.txt", { type: "text/plain" });
+  const wrong = new File(["bad"], "same.txt", { type: "text/plain" });
+  const originals = await snapshotAttachments([first, second], kind);
+  const expected = originals.map(item => item.identity);
+  assert.equal(originalIdentities(undefined, 2), null, "legacy rows cannot claim original bytes");
+  assert.equal(originalIdentities([{ ...expected[0], sha256: "invalid" }, expected[1]], 2), null);
+  assert.deepEqual(originalIdentities(expected, 2), expected);
+  assert.equal(matchOriginalAttachments(expected, await snapshotAttachments([wrong, second], kind)), null);
+  const verified = matchOriginalAttachments(expected, await snapshotAttachments([second, first], kind));
+  assert.deepEqual(await Promise.all(verified!.map(item => item.file.text())), ["one", "two"]);
+  assert.equal(matchOriginalAttachments(expected, [originals[0], originals[0]]), null);
 });

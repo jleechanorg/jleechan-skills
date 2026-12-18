@@ -1,4 +1,4 @@
-import type { ChatTurn, ReplyQuote } from "./chatState.ts";
+import type { AttachmentIdentity, ChatTurn, ReplyQuote } from "./chatState.ts";
 
 // A queued attachment's bytes live only in page memory, so a reopened page
 // keeps the message and file names but not the files. This local guard
@@ -15,6 +15,52 @@ export type RecoveryDestination = {
 };
 
 export type RecoveryFile = { name: string; type: string; size: number };
+
+export const ORIGINAL_IDENTITY_MISSING = "The original file identity was not saved. Start a new message to attach files.";
+export const WRONG_ORIGINAL_FILES = "The files do not match the originals. Nothing was attached or sent.";
+
+// Read each file once and keep an in-memory snapshot of those exact verified bytes.
+// Only identity metadata, never bytes, is saved in the local queue or composer.
+export async function snapshotAttachments(files: File[], kindOf: (file: File) => string) {
+  const result: { file: File; source: File; identity: AttachmentIdentity }[] = [];
+  for (const file of files) {
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength !== file.size) throw Error("Attachment changed while reading");
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+    result.push({
+      file: new File([bytes], file.name, { type: file.type, lastModified: file.lastModified }),
+      source: file,
+      identity: { name: file.name, kind: kindOf(file), size: bytes.byteLength, sha256 },
+    });
+  }
+  return result;
+}
+
+export function originalIdentities(value: unknown, count: number): AttachmentIdentity[] | null {
+  if (!Array.isArray(value) || value.length !== count || count < 1) return null;
+  return value.every(item => item && typeof item.name === "string" && item.name.length > 0 &&
+    ["image", "video", "file"].includes(item.kind) && Number.isSafeInteger(item.size) && item.size > 0 &&
+    typeof item.sha256 === "string" && /^[a-f0-9]{64}$/.test(item.sha256)) ? value : null;
+}
+
+// Pickers need not return files in their original sequence. Consume each match
+// once and restore the queued order, including when a batch contains duplicates.
+export function matchOriginalAttachments<T extends { identity: AttachmentIdentity }>(
+  expected: AttachmentIdentity[], selected: T[],
+): T[] | null {
+  if (expected.length !== selected.length) return null;
+  const remaining = [...selected];
+  const ordered: T[] = [];
+  for (const old of expected) {
+    const i = remaining.findIndex(({ identity: item }) => item.name === old.name && item.kind === old.kind &&
+      item.size === old.size && item.sha256 === old.sha256);
+    if (i < 0) return null;
+    ordered.push(remaining.splice(i, 1)[0]);
+  }
+  return ordered;
+}
+
 
 export type ComposerSnapshot = {
   text: string;
@@ -53,7 +99,8 @@ export function destinationChanged(
   turn: ChatTurn,
   destination: RecoveryDestination | undefined,
 ): boolean {
-  return !destination || destination.revision !== turn.revision;
+  return !destination || destination.id !== turn.lane ||
+    !turn.revision?.trim() || !destination.revision?.trim() || destination.revision !== turn.revision;
 }
 
 export function relinkProblem(

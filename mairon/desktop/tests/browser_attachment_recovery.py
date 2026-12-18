@@ -3,7 +3,7 @@
 A message queued for an offline destination is saved with its text, file names, lane and
 destination revision, but its file bytes live only in page memory. After the page is
 reopened the bytes are gone. The app must then offer explicit recovery on that message:
-Reattach (choose replacement local bytes), Retry (only once every file is back, the
+Reattach (verify the original bytes), Review and send (only once every file is back, the
 destination is online and its revision is unchanged) and Remove. Nothing is sent
 automatically, and the text, lane and revision stay exactly as queued.
 
@@ -18,7 +18,7 @@ Remove drops a stranded message), Restore to composer refusing to overwrite a ne
 and then restoring the text with focus, a reattach that sends nothing while offline, Retry
 disabled until the destination is back, a confirmation whose safe choice has focus and
 sends nothing, then exactly one intercepted mock send from a doubled confirm press,
-carrying the replacement bytes to the original lane and revision.
+carrying the verified original bytes to the original lane and revision.
 
 Every request stays on a loopback base. Reads are stubbed; every other /v1 call is
 recorded as a write before it could leave and answered with a mock not-sent receipt, so
@@ -54,8 +54,8 @@ REMOVE_NAME = "synthetic-remove.txt"
 RESTORE_TEXT = "Queued draft to restore to the composer"
 RESTORE_NAME = "synthetic-restore.txt"
 NEWER_DRAFT = "A newer draft typed after reopening"
-REPLACEMENT_NAME = "synthetic-replacement.txt"
-REPLACEMENT_BYTES = b"synthetic replacement bytes, loopback only\n"
+REPLACEMENT_NAME = RETRY_NAME
+REPLACEMENT_BYTES = b"synthetic bytes that will not survive reopening\n"
 COMPOSER_INPUT = "Choose a photo, video or file"
 RECOVERY_INPUT = "Choose replacement files for this message"
 MOCK_NOT_SENT = "Fixture mock: not sent"
@@ -196,7 +196,7 @@ async def exercise(base):
         await page.locator(".chat-upload").wait_for()
         await page.locator("textarea.chat-composer__input").fill(text)
         await page.locator(".chat-composer__send").click()
-        await page.get_by_text(text, exact=True).wait_for()
+        await page.locator(".chat-exchange").get_by_text(text, exact=True).wait_for()
 
     def finish(code_if_clean):
         mismatches = [item["step"] for item in observations if not item["match"]]
@@ -226,7 +226,7 @@ async def exercise(base):
             await page.close()
             page = await open_mac(context)
             for text, name in ((RETRY_TEXT, RETRY_NAME), (REMOVE_TEXT, REMOVE_NAME), (RESTORE_TEXT, RESTORE_NAME)):
-                await page.get_by_text(text, exact=True).wait_for()
+                await page.locator(".chat-exchange").get_by_text(text, exact=True).wait_for()
                 seen = await probe(page, text)
                 if not seen.get("present") or seen.get("placeholders") != [name] or seen.get("writes"):
                     raise Preflight("reopened message was not restored as queued: %s" % json.dumps(seen))
@@ -236,7 +236,7 @@ async def exercise(base):
             # 1. The product seam: the stranded message offers explicit recovery.
             if not await observe(page, "stranded message offers recovery", RETRY_TEXT,
                                  placeholders=[RETRY_NAME], state="Queued", recovery=True,
-                                 buttons=["Reattach", "Retry (disabled)", "Restore to composer", "Remove"], writes=0):
+                                 buttons=["Reattach", "Review and send (disabled)", "Restore to composer", "Remove"], writes=0):
                 return finish(0)
             retry = page.locator(".chat-exchange").filter(has_text=RETRY_TEXT)
             remove = page.locator(".chat-exchange").filter(has_text=REMOVE_TEXT)
@@ -247,7 +247,7 @@ async def exercise(base):
             await observe(page, "empty replacement refused, nothing sent", RETRY_TEXT,
                           placeholders=[RETRY_NAME], state="Queued", recovery=True,
                           notice="synthetic-empty.txt is empty. Choose the original file again. Nothing was attached.",
-                          buttons=["Reattach", "Retry (disabled)", "Restore to composer", "Remove"], writes=0)
+                          buttons=["Reattach", "Review and send (disabled)", "Restore to composer", "Remove"], writes=0)
 
             # 3. Safe no-send path: Remove drops the other stranded message.
             await remove.get_by_role("button", name="Remove").click()
@@ -285,37 +285,48 @@ async def exercise(base):
                   + json.dumps(restored), flush=True)
             await composer.fill("")
 
-            # 6. Reattach real replacement bytes while offline: kept locally, still nothing sent.
+            # Same name, type, size, but different bytes must never become retryable.
+            wrong = bytes([REPLACEMENT_BYTES[0] ^ 1]) + REPLACEMENT_BYTES[1:]
+            await retry.get_by_label(RECOVERY_INPUT).set_input_files(
+                {"name": REPLACEMENT_NAME, "mimeType": "text/plain", "buffer": wrong})
+            await retry.get_by_text("The files do not match the originals. Nothing was attached or sent.").wait_for(timeout=3000)
+            if screenshot := os.environ.get("MAIRON_ATTACHMENT_RECOVERY_SCREENSHOT"):
+                await page.screenshot(path=screenshot)
+            await observe(page, "same-shaped wrong file rejected, nothing sent", RETRY_TEXT,
+                          placeholders=[RETRY_NAME], state="Queued", recovery=True,
+                          buttons=["Reattach", "Review and send (disabled)", "Restore to composer", "Remove"], writes=0)
+
+            # 6. Reattach the original bytes while offline: kept locally, still nothing sent.
             await retry.get_by_label(RECOVERY_INPUT).set_input_files(
                 {"name": REPLACEMENT_NAME, "mimeType": "text/plain", "buffer": REPLACEMENT_BYTES})
             await observe(page, "reattached while offline, retry waits", RETRY_TEXT,
                           placeholders=[REPLACEMENT_NAME], state="Queued", recovery=True,
                           status="Files reattached. Mac is offline. Retry when it is available.",
-                          buttons=["Reattach", "Retry (disabled)", "Restore to composer", "Remove"], writes=0)
+                          buttons=["Reattach", "Review and send (disabled)", "Restore to composer", "Remove"], writes=0)
 
             # 7. Destination back with the same revision: still nothing sent until Retry is pressed.
             online["mac"] = True
             await page.get_by_role("button", name="Refresh destinations").click()
-            await retry.get_by_role("button", name="Retry", exact=True).and_(
+            await retry.get_by_role("button", name="Review and send", exact=True).and_(
                 page.locator("button:not([disabled])")).wait_for()
             await page.wait_for_timeout(500)
             await observe(page, "online again: retry offered, no automatic send", RETRY_TEXT,
                           placeholders=[REPLACEMENT_NAME], state="Queued", recovery=True,
                           status="Files reattached. Nothing is sent until you retry.",
-                          buttons=["Reattach", "Retry", "Restore to composer", "Remove"], writes=0)
+                          buttons=["Reattach", "Review and send", "Restore to composer", "Remove"], writes=0)
 
             # 8. Retry asks first, bound to Mac: keeping it here sends nothing.
-            await retry.get_by_role("button", name="Retry", exact=True).click()
+            await retry.get_by_role("button", name="Review and send", exact=True).click()
             await observe(page, "retry asks for confirmation, focus on the safe choice", RETRY_TEXT,
                           state="Queued", recovery=True,
                           status="Send this message and its file to Mac now?",
                           buttons=["Send to Mac", "Keep it here"], focused="Keep it here", writes=0)
             await page.keyboard.press("Enter")
             await observe(page, "keeping it here sends nothing", RETRY_TEXT, state="Queued", recovery=True,
-                          buttons=["Reattach", "Retry", "Restore to composer", "Remove"], writes=0)
+                          buttons=["Reattach", "Review and send", "Restore to composer", "Remove"], writes=0)
 
             # 9. Explicit confirmed retry, clicked twice: exactly one intercepted mock send.
-            await retry.get_by_role("button", name="Retry", exact=True).click()
+            await retry.get_by_role("button", name="Review and send", exact=True).click()
             # Two clicks in the same task, before any re-render, as a fast double press would.
             await retry.get_by_role("button", name="Send to Mac").evaluate("(node) => { node.click(); node.click(); }")
             await page.get_by_text(MOCK_NOT_SENT).wait_for()
@@ -325,10 +336,10 @@ async def exercise(base):
             matched = (sent.get("op") == "send" and sent.get("lane") == "mac" and sent.get("text") == RETRY_TEXT
                        and sent.get("revision") == REVISION and sent.get("attachment_name") == REPLACEMENT_NAME
                        and sent.get("attachment_data") == base64.b64encode(REPLACEMENT_BYTES).decode())
-            observations.append({"step": "retry carried the replacement bytes to the original lane and revision",
+            observations.append({"step": "retry carried the verified original bytes to the original lane and revision",
                                  "expected": True, "actual": matched, "match": matched})
             print(("OK       " if matched else "MISMATCH ") +
-                  "retry carried the replacement bytes to the original lane and revision", flush=True)
+                  "retry carried the verified original bytes to the original lane and revision", flush=True)
 
             assert len(writes) <= 1 and all(item["text"] == RETRY_TEXT for item in writes), \
                 "an unexpected write was attempted: %s" % writes
