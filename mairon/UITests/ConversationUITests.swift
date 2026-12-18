@@ -449,6 +449,25 @@ final class ConversationUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Synthetic row m121")).count, 1)
     }
 
+    func testReturningToChatPreservesReadingPositionWhenMoreRowsArrive() {
+        let (app, dir) = scrollFixtureApp()
+        defer { app.terminate(); try? FileManager.default.removeItem(atPath: dir) }
+        openTab(app, "Chat")
+        XCTAssertTrue(syntheticRow(app, "m120").waitForExistence(timeout: 15))
+        let anchor = syntheticRow(app, "m104")
+        var swipes = 0
+        while !(anchor.exists && anchor.isHittable) && swipes < 12 { app.swipeDown(velocity: .slow); swipes += 1 }
+        XCTAssertTrue(anchor.exists && anchor.isHittable)
+        let before = settledMinY(anchor)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(anchor.waitForExistence(timeout: 8), "foregrounding jumped away from the reader")
+        assertReadingAnchor(before, settledMinY(anchor), "foregrounding moved the reading anchor")
+        release(dir, 1, app: app)
+        XCTAssertTrue(anchor.exists && anchor.isHittable, "refresh took the reader to the tail")
+        assertReadingAnchor(before, settledMinY(anchor), "a new row moved the reading anchor after foregrounding")
+    }
+
     func testLoadEarlierKeepsReadingAnchorAndShowsOverlapOnce() {
         let (app, dir) = scrollFixtureApp()
         openTab(app, "Chat")

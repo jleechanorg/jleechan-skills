@@ -684,8 +684,10 @@ struct LaneThreads: View {
     }
 
     private var transcriptTail: String {
-        "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.count)"
+        "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.last?.id.uuidString ?? "")|\(localTurns.count)"
     }
+
+    private var transcriptHasRows: Bool { !localTurns.isEmpty || (showsThread && !threadStore.items.isEmpty) }
 
 
     private var threadSyncKey: String {
@@ -706,6 +708,7 @@ struct LaneThreads: View {
 
     private func setStartupScope(_ scope: ConversationStartupScope?) {
         guard startupScope != scope else { return }
+        if startupScope != nil { readerAnchor.viewport.beginVisit() }
         startupScope = scope
         threadLoadedKey = nil
         threadStoreGeneration &+= 1
@@ -1182,12 +1185,18 @@ struct LaneThreads: View {
                                 .id(entry.message.id)
                         }
                     }
-                    Color.clear.frame(height: 1).id("lane-bottom")
+                    Color.clear.frame(height: 1)
+                        .background(GeometryReader { geometry in
+                            Color.clear.preference(key: ConversationTailFrameKey.self,
+                                value: geometry.frame(in: .named("transcript-scroll")).maxY)
+                        })
+                        .id("lane-bottom")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
             .coordinateSpace(name: "transcript-scroll")
             .onPreferenceChange(ReaderRowFramesKey.self) { readerAnchor.frames = $0 }
+            .onPreferenceChange(ConversationTailFrameKey.self) { readerAnchor.tailY = $0 }
             .background(GeometryReader { geometry in
                 Color.clear
                     .onAppear { readerAnchor.viewportHeight = geometry.size.height }
@@ -1200,25 +1209,42 @@ struct LaneThreads: View {
                         #endif
                     }
             })
-            .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in readerAnchor.invalidate() }.onEnded { gesture in
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in
+                readerAnchor.viewport.readerDidNavigate()
+                readerAnchor.tailY = nil
+                readerAnchor.invalidate()
+            }.onEnded { gesture in
                 let delta = gesture.translation
                 if composerFocused && delta.height > 64 && delta.height > abs(delta.width) {
                     composerFocused = false
                 }
             })
-            // Only the reader's own send (an explicit event, not a change in the local fallback list) and a lane
-            // switch go to the bottom. A row arriving from elsewhere leaves the view alone:
-            // defaultScrollAnchor(.bottom) keeps a reader who is at the bottom there.
+            // Initial hydration may position the tail once. Passive layout/foreground changes do not
+            // use a SwiftUI default anchor: that also applies on content or viewport size changes.
+            .onChange(of: transcriptTail, initial: true) { _, _ in
+                let update = readerAnchor.viewport.contentChanged(hasRows: transcriptHasRows,
+                    nearTail: ConversationViewportPolicy.isNearTail(tailY: readerAnchor.tailY.map { Double($0) },
+                                                                      viewportHeight: Double(readerAnchor.viewportHeight)),
+                    focused: composerFocused, active: scenePhase == .active)
+                guard update != .keepPosition else { return }
+                let generation = readerAnchor.generation
+                DispatchQueue.main.async {
+                    guard readerAnchor.generation == generation, !composerFocused, scenePhase == .active else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo("lane-bottom", anchor: .bottom) }
+                }
+            }
             .onChange(of: selectedLaneID) { _, _ in
                 readerAnchor.invalidate()
+                readerAnchor.viewport.readerDidNavigate()
                 scrollToTranscriptBottom(proxy)
             }
             .onChange(of: origin) { _, _ in readerAnchor.invalidate() }
             .onDisappear { readerAnchor.invalidate() }
             .onChange(of: ownSendTick) { _, _ in
+                readerAnchor.viewport.readerDidNavigate()
                 readerAnchor.recordNavigation(.bottom, whileLoadingEarlier: threadLoadingEarlier)
                 scrollToTranscriptBottom(proxy)
             }
@@ -2425,6 +2451,8 @@ private final class ReaderAnchor {
     struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let viewportHeight: CGFloat; let generation: Int }
     var frames: [String: CGRect] = [:]
     var viewportHeight: CGFloat = 0
+    var tailY: CGFloat?
+    var viewport = ConversationViewportPolicy()
     /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
     /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
     private(set) var generation = 0
@@ -2452,6 +2480,11 @@ private final class ReaderAnchor {
     }
     func takeNavigation() -> Navigation? { defer { navigation = nil }; return navigation }
     func takePending() -> Pending? { defer { pending = nil }; return pending }
+}
+
+private struct ConversationTailFrameKey: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }
 
 private struct ReaderRowFramesKey: PreferenceKey {
