@@ -1,0 +1,115 @@
+{
+  "exact_head": "582ff990edbc159e515ccef5800168b088c7a325",
+  "runs": [
+    {
+      "mode": "red",
+      "original_sha256": "2f3a9da547b4d82266374a232acc6d5d1e4ce40e22ea5181759496501356960d",
+      "redacted_sha256": "c2a725e35b07fe2daa9f58a070e12e57f362740a86267d5fb2bf6a8add4d8adf",
+      "exit": 1,
+      "utc_start": "2026-12-18T09:39:07.008200+00:00",
+      "utc_stop": "2026-12-18T09:39:07.411010+00:00",
+      "cmd": [
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "-k",
+        "healthy_witness_turnover"
+      ],
+      "env": {
+        "PYTHONPATH": "scripts"
+      },
+      "implementation": "c59ebe1849f7e17693b43509524b9ffe4567cf99",
+      "pins": {
+        "tests/test_mairon_room.py": {
+          "sha256": "088fc88139094546ba64119679979e3521169d7a2ec857f87e6968b11f00549a",
+          "git_blob": "d0d8fe5c4844fe3e3b33257b1bb9d5620a49bd90",
+          "git_rev": "c59ebe1849f7e17693b43509524b9ffe4567cf99"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "sha256": "ea88d296edb7aad8ff4743be1de2b4552c607a418d4ba38a719b62a4506dad5c",
+          "git_blob": "d1512a8a9ddbb02b6adb469db0b15a0307e395b0",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "scripts/mairon_room.py": {
+          "sha256": "0b5f5ec8edd7ecddc7d6cf47b5c50271c0e2c7a31dfc7c0a2ed678781f4614fe",
+          "git_blob": "1e3c7ba37f069d2072048aba045c1dcdac488b19",
+          "git_rev": "c59ebe1849f7e17693b43509524b9ffe4567cf99"
+        },
+        "scripts/mairon_room_registration.py": {
+          "sha256": "38ef8b3075e409bf9a274be7994375e00fce078afcb9d6c7444a1cccdaa1753e",
+          "git_blob": "ea86049ad7ff0e301def775feb8aee20165ba179",
+          "git_rev": "c59ebe1849f7e17693b43509524b9ffe4567cf99"
+        },
+        "scripts/mairon_room_runner.py": {
+          "sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "git_blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff",
+          "git_rev": "c59ebe1849f7e17693b43509524b9ffe4567cf99"
+        }
+      },
+      "published_redaction": "Only scoped work paths substituted; exact original bytes separate."
+    },
+    {
+      "mode": "green",
+      "original_sha256": "c2a10162d27141960dea1c0ee551821305ad835bba6749228eefa6abda68d253",
+      "redacted_sha256": "c5635cb51e82d2eb0ef830e086abaff315cc018f1609743ba3e822c838e88132",
+      "exit": 0,
+      "utc_start": "2026-12-18T09:39:07.431542+00:00",
+      "utc_stop": "2026-12-18T09:39:08.330579+00:00",
+      "cmd": [
+        "python",
+        "-m",
+        "pytest",
+        "-vv",
+        "--disable-warnings",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_mairon_room.py",
+        "tests/test_mairon_room_registration.py",
+        "tests/test_supplement_checkpoint.py"
+      ],
+      "env": {
+        "PYTHONPATH": "scripts"
+      },
+      "implementation": "582ff990edbc159e515ccef5800168b088c7a325",
+      "pins": {
+        "tests/test_mairon_room.py": {
+          "sha256": "088fc88139094546ba64119679979e3521169d7a2ec857f87e6968b11f00549a",
+          "git_blob": "d0d8fe5c4844fe3e3b33257b1bb9d5620a49bd90",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "tests/test_mairon_room_registration.py": {
+          "sha256": "ea88d296edb7aad8ff4743be1de2b4552c607a418d4ba38a719b62a4506dad5c",
+          "git_blob": "d1512a8a9ddbb02b6adb469db0b15a0307e395b0",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "scripts/mairon_room.py": {
+          "sha256": "3792150f955347e8661c3809714e6c0dd3e6854b994b0cd190fb9921fee0f146",
+          "git_blob": "00e73b4b5fcd762e9702bb7ab16b2fb5805ed78c",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "scripts/mairon_room_registration.py": {
+          "sha256": "38ef8b3075e409bf9a274be7994375e00fce078afcb9d6c7444a1cccdaa1753e",
+          "git_blob": "ea86049ad7ff0e301def775feb8aee20165ba179",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "scripts/mairon_room_runner.py": {
+          "sha256": "f4ec88880fb223dc7c815c16f3073d9150846f446728258e1565a1f76474376c",
+          "git_blob": "1909f53a8b3bff17e7ebd0f0e33d267c57dcd5ff",
+          "git_rev": "582ff990edbc159e515ccef5800168b088c7a325"
+        },
+        "tests/test_supplement_checkpoint.py": {
+          "sha256": "ec63e4def6ecf516604b77a3356d3eab021e6a8c606d3a97825b6910708a854c",
+          "status": "external test driver only, not product source"
+        }
+      },
+      "published_redaction": "Only scoped work paths substituted; exact original bytes separate."
+    }
+  ],
+  "scope": "Isolated synthetic execution and local placeholder paths. These exact paired raw and redacted bytes are from the same executions. They supersede the earlier archive for raw provenance; no attempt to claim matching prior output hashes."
+}

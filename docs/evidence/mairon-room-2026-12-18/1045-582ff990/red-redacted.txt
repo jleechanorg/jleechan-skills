@@ -1,0 +1,102 @@
+<proof-output>/scene144-backend-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <proof-output>/scene144-backend-venv/bin/python
+rootdir: <isolated checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 34 items / 33 deselected / 1 selected
+
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover FAILED [100%]
+
+=================================== FAILURES ===================================
+_ RoomRegistrationContract.test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover>
+
+    def test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import patch
+        import mairon_room
+    
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        reader = store.resolve('muse', self.factory)
+        writer = store.resolve('muse', self.factory)
+        prior_send = dict(op='send', lane='muse', id='prior', text='synthetic prior')
+        prior_pending = writer.handle(prior_send)
+        prior_status = dict(op='status', lane='muse', id='prior')
+        self.driver.replies = (Incoming(MUSE, 'assistant', prior_pending['message_id'],
+                                        'fixture-answer', 'synthetic prior answer'),)
+        settled = reader.handle(prior_status)
+        self.assertEqual(settled['state'], 'replied')
+        self.driver.replies = ()
+        published, release, reader_progress = Event(), Event(), Event()
+        retry_attempts = []
+        original_write = mairon_room._write_continuity
+        original_connect = reader._connect
+    
+        def wait_after_first_witness(path, value, **options):
+            original_write(path, value, **options)
+            if path == writer.checkpoint and not published.is_set():
+                published.set()
+                if not release.wait(5):
+                    raise RuntimeError('synthetic pause did not release')
+    
+        def track_reader_sql():
+            conn = original_connect()
+            def trace(statement):
+                if statement == 'BEGIN IMMEDIATE':
+                    retry_attempts.append(statement)
+                    reader_progress.set()
+            conn.set_trace_callback(trace)
+            return conn
+    
+        with (
+            patch.object(mairon_room, '_write_continuity', side_effect=wait_after_first_witness),
+            patch.object(reader, '_connect', side_effect=track_reader_sql),
+            ThreadPoolExecutor(2) as executor,
+        ):
+            write = executor.submit(writer.handle, dict(op='send', lane='muse', id='new', text='synthetic new'))
+            try:
+                self.assertTrue(published.wait(5))
+                read = executor.submit(reader.handle, prior_status)
+                read.add_done_callback(lambda _: reader_progress.set())
+                self.assertTrue(reader_progress.wait(5))
+            finally:
+                release.set()
+            self.assertEqual(write.result(timeout=5)['state'], 'pending')
+>           self.assertEqual(read.result(timeout=5), settled)
+E           AssertionError: {'id'[31 chars]t': '', 'state': 'uncertain', 'message_id': No[31 chars]None} != {'id'[31 chars]t': 'synthetic prior', 'state': 'replied', 'me[84 chars]wer'}
+E             {'id': 'prior',
+E              'lane': 'muse',
+E           -  'message_id': None,
+E           -  'reply': None,
+E           -  'reply_id': None,
+E           -  'state': 'uncertain',
+E           -  'text': ''}
+E           +  'message_id': 'sent-prior',
+E           +  'reply': 'synthetic prior answer',
+E           +  'reply_id': 'fixture-answer',
+E           +  'state': 'replied',
+E           +  'text': 'synthetic prior'}
+
+tests/test_mairon_room_registration.py:143: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_status_reads_prior_receipt_after_concurrent_healthy_witness_turnover - AssertionError: {'id'[31 chars]t': '', 'state': 'uncertain', 'message_id': No[31 chars]None} != {'id'[31 chars]t': 'synthetic prior', 'state': 'replied', 'me[84 chars]wer'}
+  {'id': 'prior',
+   'lane': 'muse',
+-  'message_id': None,
+-  'reply': None,
+-  'reply_id': None,
+-  'state': 'uncertain',
+-  'text': ''}
++  'message_id': 'sent-prior',
++  'reply': 'synthetic prior answer',
++  'reply_id': 'fixture-answer',
++  'state': 'replied',
++  'text': 'synthetic prior'}
+======================= 1 failed, 33 deselected in 0.06s =======================
