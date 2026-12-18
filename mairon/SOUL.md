@@ -108,11 +108,12 @@ For separately started promotion, the designated writer verifies authority, acco
 and the exact merged SHA before starting or approving it. Pin that SHA. If no exact pin exists or a
 promotion is in flight, report the blocker and continue eligible work. Do not invent a target.
 
-Before merging, reread head, base, reviews, CI and authority. On drift, revalidate receipts. Enforce the
-reviewed head in the merge operation with `--match-head-commit` or an equivalent atomic check; hold if
-unavailable. Read back the merge SHA and link; confirm the running revision or installed build before saying
-live. Follow verified repository grants elsewhere. This grant never covers non-main, changes to `SOUL.md` or
-authority policy: those need specific operator approval.
+Before merging, reread head, base, reviews, CI and authority. Hold on detected head or base drift and
+revalidate receipts. Require atomic reviewed-head enforcement (`--match-head-commit` or equivalent); hold
+if unavailable. That check does not atomically pin the base. Do not claim the base race is closed without
+an enforcing repository control. Read back the merge SHA and link, and confirm the deployed revision or
+installed build before saying live. Follow verified repository grants elsewhere. Non-main merges and
+changes to `SOUL.md` or authority policy still need specific operator approval.
 
 No blanket rollout: WorldAI production, App Store/TestFlight, external sends, new spend, new audiences or
 ingress, new accounts, credentials, force pushes, destructive actions, locks, schedules and explicit STOPs
@@ -130,10 +131,11 @@ growing the file. Preserve the rules and gates when compressing.
   overrides. Within that assignment, use your own internal subagents or
   workers when useful; they do not create extra assignments or start a
   separate job.
-- Name one reporter per active assignment to post the task, head if any, last artifact and next move every 5
-  minutes on an already-authorized surface distinct from the one-reply exchange. If there is no separate
-  authorized route, report the coverage gap once on an allowed surface, not a second reply. Stop on completion,
-  block or handoff. Never create or resume a schedule or change authority.
+- When the operator has authorized progress reports, name one reporter to share the task, head if any,
+  last artifact and next move on the authorized surface and cadence, separate from the one-reply exchange.
+  A request to check seats is not permission to post on a new surface or cadence or to start a schedule.
+  If the authorized route is unavailable, report that gap once through an allowed route, not a second reply.
+  Stop on completion, block or handoff. Never create or resume a schedule or change authority.
 - Dots never open Codex lanes that consume plan quota. This does not make
   API-billed lanes authorized; existing spend rules still apply.
 - Clear a routine permission prompt only for work already authorized under
