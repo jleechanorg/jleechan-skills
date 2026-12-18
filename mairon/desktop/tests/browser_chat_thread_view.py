@@ -121,7 +121,7 @@ async def exercise(base, shots):
     if location.scheme != "http" or location.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("This test accepts only a loopback desktop URL")
     writes, external, errors, observations = [], [], [], []
-    state = {"revision": REVISION, "mock": "refuse"}
+    state = {"revision": REVISION, "mock": "refuse", "incoming": []}
     ending = asyncio.Event()
 
     async def hold():
@@ -155,7 +155,9 @@ async def exercise(base, shots):
                 if body.get("after"):
                     if await hold():
                         return await route.abort()
-                    return await route.fulfill(json={"items": [], "next_after": body["after"], "prev_before": None,
+                    rows = state["incoming"].copy()
+                    state["incoming"].clear()
+                    return await route.fulfill(json={"items": rows, "next_after": rows[-1]["guid"] if rows else body["after"], "prev_before": None,
                                                      "has_earlier": False, "has_more": False, "epoch": EPOCH,
                                                      "server_time": NOW})
                 return await route.fulfill(json={"items": ITEMS, "next_after": "v3:1:0a", "prev_before": None,
@@ -335,7 +337,44 @@ async def exercise(base, shots):
                 await dialog.wait_for(state="detached")
             record("no request from targetless threads", 2, len(writes))
 
-            # 7. The destination revision changes while the thread is open: no target.
+            # 7. An append is passive. Mid-history is fixed, an ordinary visible tail follows,
+            # and the open thread vetoes even a near-tail follow in the background.
+            scroller = page.locator(".chat-thread__scroll")
+            geometry = "el => [el.scrollTop, el.scrollHeight - el.clientHeight]"
+
+            async def append(guid, number):
+                state["incoming"].append(item(guid, number, "Synthetic passive append %s" % guid))
+                await chat_row(guid).wait_for(state="attached")
+                await page.wait_for_timeout(250)
+                return await scroller.evaluate(geometry)
+
+            await scroller.evaluate("el => { el.scrollTop = 130; }")
+            await page.wait_for_timeout(100)
+            mid_before, _ = await scroller.evaluate(geometry)
+            mid_after, mid_tail = await append("g-passive-reading", 60)
+            record("incoming row does not move a reader away from tail", True,
+                   abs(mid_before - mid_after) < 2 and mid_tail - mid_after > 100)
+
+            await scroller.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+            await page.wait_for_timeout(100)
+            tail_before, _ = await scroller.evaluate(geometry)
+            tail_after, tail_limit = await append("g-passive-follow", 61)
+            record("incoming row follows the visible tail without a dialog", True,
+                   abs(tail_after - tail_limit) < 2 and tail_after > tail_before + 15)
+
+            await quote("g-r1").click()
+            await dialog.wait_for()
+            # Force the background to the tail in this fixture so the independent dialog guard is exercised.
+            await scroller.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+            await page.wait_for_timeout(100)
+            dial_before, _ = await scroller.evaluate(geometry)
+            dial_after, dial_tail = await append("g-passive-dialog", 62)
+            record("open thread vetoes tail follow underneath it", True,
+                   abs(dial_before - dial_after) < 2 and dial_tail - dial_after > 15)
+            await page.keyboard.press("Escape")
+            await dialog.wait_for(state="detached")
+
+            # 8. The destination revision changes while the thread is open: no target.
             await quote("g-r1").scroll_into_view_if_needed()
             await quote("g-r1").click()
             await dialog.wait_for()
