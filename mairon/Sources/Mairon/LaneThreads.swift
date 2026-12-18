@@ -206,7 +206,9 @@ struct LaneThreads: View {
     @State private var threadStoreGeneration: UInt64 = 0
     @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
     @State private var replyLinkSession = AppReplyLinkSession()
-    @State private var threadLoadedOrigin = ""
+    @State private var threadLoadedKey: String?
+    @State private var launchPairing: String?
+    @State private var startupScope: ConversationStartupScope?
     @State private var threadSyncFailing = false
     @State private var readerAnchor = ReaderAnchor()
     @State private var ownSendTick = 0
@@ -481,7 +483,15 @@ struct LaneThreads: View {
     private var draftAttachments: [ThreadAttachment] {
         attachmentsByDraftKey[attachmentDraftKey] ?? []
     }
-    private var draftKey: String { "mairon.threadDraft.\(origin).\(selectedLaneID)" }
+    private var draftKey: String {
+        #if MAIRON_UI_TEST_FIXTURES
+        if Self.uiFixtureLanes != nil { return "mairon.threadDraft.\(origin).\(selectedLaneID)" }
+        #endif
+        if selectedLaneID == "instinct" {
+            return startupScope?.draftKey ?? "mairon.threadDraft.unverified.\(origin).instinct"
+        }
+        return "mairon.threadDraft.\(origin).\(selectedLaneID)"
+    }
     private var draftBinding: Binding<String> {
         let scope = draftKey
         return Binding(get: { draft }, set: { value in
@@ -620,6 +630,16 @@ struct LaneThreads: View {
                 threadStoreGeneration &+= 1
                 readerAnchor.invalidate()
                 replyLinkSession.bind(client?.currentReplyPairing)
+                #if MAIRON_UI_TEST_FIXTURES
+                if Self.uiFixtureLanes != nil { return }
+                #endif
+                if let startupScope, startupScope.pairing != UUID(uuidString: observedPairingNonce) {
+                    client = nil
+                    setStartupScope(nil)
+                    lanes = []
+                    messagesByLane = [:]
+                    Task { await refreshLanes() }
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -671,7 +691,41 @@ struct LaneThreads: View {
         "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
     }
 
-    private var threadKey: String { "mairon.thread.v1.\(origin)" }
+    private var threadKey: String? {
+        #if MAIRON_UI_TEST_FIXTURES
+        if Self.uiFixtureLanes != nil { return "mairon.thread.v1.\(origin)" }
+        #endif
+        return startupScope?.threadKey
+    }
+
+    private func persistThread(_ store: ThreadStore) {
+        guard let threadKey else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(store.persisted()), forKey: threadKey)
+    }
+
+    private func setStartupScope(_ scope: ConversationStartupScope?) {
+        guard startupScope != scope else { return }
+        startupScope = scope
+        threadLoadedKey = nil
+        threadStoreGeneration &+= 1
+        readerAnchor.invalidate()
+        threadStore = ThreadStore()
+        threadLastSync = nil
+        if selectedLaneID == "instinct" {
+            liveDraftScope = nil
+            draft = ""
+            replyDraft = nil
+            attachmentsByDraftKey[attachmentDraftKey] = []
+        }
+        guard let scope else { return }
+        let cached = scope.restore()
+        threadStore = cached.thread
+        threadLoadedKey = scope.threadKey
+        if selectedLaneID == "instinct" {
+            draft = cached.draft
+            // A later validated refresh may load reply/attachment metadata. Typing owns the draft scope.
+        }
+    }
 
     // Layout only: this does not change the legacy admission or echo rules.
     private enum VisibleThreadRow: Identifiable {
@@ -846,8 +900,8 @@ struct LaneThreads: View {
     }
 
     private func restoreThread() {
-        guard threadLoadedOrigin != origin else { return }
-        threadLoadedOrigin = origin
+        guard let threadKey, threadLoadedKey != threadKey else { return }
+        threadLoadedKey = threadKey
         threadStoreGeneration &+= 1
         threadStore = UserDefaults.standard.data(forKey: threadKey)
             .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
@@ -872,7 +926,7 @@ struct LaneThreads: View {
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
-        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+        persistThread(next)
         #if MAIRON_UI_TEST_FIXTURES
         Self.markAppliedForUITest(next)
         #endif
@@ -965,7 +1019,7 @@ struct LaneThreads: View {
                     threadStoreGeneration &+= 1
                     readerAnchor.invalidate()
                     threadStore = next
-                    UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+                    persistThread(next)
                     backoff.failed()
                 } catch {
                     guard !Task.isCancelled, origin == expectedOrigin,
@@ -992,7 +1046,7 @@ struct LaneThreads: View {
         var next = threadStore
         guard next.settle(turn: id, state: state) else { return }
         threadStore = next
-        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+        persistThread(next)
     }
 
     private func loadEarlier() {
@@ -1516,7 +1570,7 @@ struct LaneThreads: View {
     }
 
     private var canSend: Bool {
-        selectedLane != nil && batchLimit == nil && !importing.contains(selectedScope) &&
+        (client != nil || Self.uiFixtureLanes != nil) && selectedLane != nil && batchLimit == nil && !importing.contains(selectedScope) &&
             (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty)
     }
 
@@ -1579,34 +1633,42 @@ struct LaneThreads: View {
         }
         guard let next = InstinctChatClient.paired() else {
             client = nil
+            launchPairing = nil
+            setStartupScope(nil)
             replyLinkSession.bind(nil)
             lanes = []
+            messagesByLane = [:]
             connectionStatus = "Pair this device to see available assistants."
             return
         }
         let nextOrigin = next.origin
         let requestedPairing = next.currentReplyPairing
         replyLinkSession.bind(next.currentReplyPairing)
-        if origin != nextOrigin {
+        if origin != nextOrigin || launchPairing != requestedPairing {
+            client = nil
             origin = nextOrigin
+            launchPairing = requestedPairing
             messagesByLane = [:]
             threadStoreGeneration &+= 1
             threadStore = ThreadStore()
-            threadLoadedOrigin = ""
+            threadLoadedKey = nil
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
             let prior = cached.flatMap { try? JSONDecoder().decode([ChatLane].self, from: $0) } ?? []
-            lanes = prior.map {
+            let cachedLane = prior.first { $0.id == "instinct" }
+            let scope = ConversationStartupScope(origin: nextOrigin, pairing: requestedPairing, revision: cachedLane?.revision)
+            setStartupScope(scope)
+            // Paint only this exact pairing's cold snapshot. Cached lane metadata grants no send authority.
+            lanes = prior.filter { $0.id == "instinct" && scope != nil }.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
                          attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
                          accountName: $0.accountName, accountEmail: $0.accountEmail)
             }
-            draft = ""
-            for lane in lanes { messagesByLane[lane.id] = loadMessages(laneID: lane.id) }
-            restoreLaneMessages()
         }
         do {
             let available = try await next.lanes()
             guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
+            let revision = available.first { $0.id == "instinct" }?.revision
+            setStartupScope(ConversationStartupScope(origin: nextOrigin, pairing: requestedPairing, revision: revision))
             client = next
             lanes = available
             UserDefaults.standard.set(try? JSONEncoder().encode(available), forKey: "mairon.destinations." + origin)
@@ -1621,7 +1683,7 @@ struct LaneThreads: View {
             flushQueuedMessages()
         } catch {
             guard InstinctChatClient.paired()?.origin == nextOrigin, next.currentReplyPairing == requestedPairing else { return }
-            client = next
+            // A cold cached read must not grant a network writer. An already validated client may stay offline.
             lanes = lanes.map {
                 ChatLane(id: $0.id, name: $0.name, kind: $0.kind, online: false,
                          attachments: $0.attachments, multipleAttachments: $0.multipleAttachments, maxAttachments: $0.maxAttachments, revision: $0.revision, attachmentKinds: $0.attachmentKinds, threadedReplies: $0.threadedReplies, appHistory: $0.appHistory,
@@ -1636,7 +1698,8 @@ struct LaneThreads: View {
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(15)) }
             catch { return }
-            guard messagesByLane.values.contains(where: { $0.contains(where: { $0.delivery == .queued }) }) else {
+            let coldReaderNeedsLane = scenePhase == .active && client == nil && startupScope != nil
+            guard coldReaderNeedsLane || messagesByLane.values.contains(where: { $0.contains(where: { $0.delivery == .queued }) }) else {
                 continue
             }
             await refreshLanes()
@@ -1668,6 +1731,8 @@ struct LaneThreads: View {
 
     private func restoreLaneMessages() {
         guard !origin.isEmpty else { draft = ""; liveDraftScope = nil; return }
+        // The verified snapshot is already visible. Legacy fallback and file metadata stay behind lane validation.
+        if client == nil, startupScope != nil { return }
         if messagesByLane[selectedLaneID] == nil { messagesByLane[selectedLaneID] = loadMessages(laneID: selectedLaneID) }
         persistMessages(messages, laneID: selectedLaneID)
         guard ConversationEditorRefreshPolicy.shouldHydrate(focused: composerFocused,
