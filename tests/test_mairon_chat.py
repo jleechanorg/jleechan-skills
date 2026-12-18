@@ -284,6 +284,23 @@ class BridgeTests(unittest.TestCase):
         db.chmod(0o600)
         self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
 
+    def test_readonly_roster_refuses_group_readable_and_symlink_ledgers(self):
+        from mairon_room_registration import RoomRegistration
+        state = Path(self.tmp.name)
+        request = {"op": "assistant_directory"}
+        db = RoomRegistration(state).db
+        db.chmod(0o640)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        db.chmod(0o600)
+        moved = state / "readonly-test-original.sqlite3"
+        db.rename(moved)
+        db.symlink_to(moved)
+        self.assertEqual(self.post(request), (503, {"error": "Assistant directory is unavailable"}))
+        self.assertTrue(db.is_symlink())
+        db.unlink()
+        self.assertEqual(self.post(request), (200, {"assistants": []}))
+        self.assertFalse(db.exists())
+
     def test_transient_history_read_preserves_provider_acceptance(self):
         def runner(command, **kwargs):
             if command[1] == "history" and not self.runner.reply_ready:

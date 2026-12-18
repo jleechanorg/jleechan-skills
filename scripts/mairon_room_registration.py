@@ -5,24 +5,13 @@ never makes a room writable by itself and never accepts a provider URL, a
 browser credential, a socket supplied by a remote caller, or a new grant.
 """
 from contextlib import closing
-import os
 from pathlib import Path
 import sqlite3
-import stat
 
 try:
-    from .mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
+    from .mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id
 except ImportError:
-    from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
-
-
-def _private_owner(path):
-    try:
-        info = path.lstat()
-    except OSError as exc:
-        raise RoomError('Private worker directory is missing') from exc
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RoomError('Worker directory must be private and owned')
+    from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id
 
 
 def _check(lane, binding):
@@ -45,15 +34,7 @@ class RoomRegistration:
                 room TEXT NOT NULL, generation TEXT NOT NULL, UNIQUE(provider, account, room))''')
 
     def _connect(self):
-        _private_owner(self.state)
-        try:
-            with os.fdopen(os.open(self.db, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'rb') as f:
-                info = os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise RoomError('Registration database must be private and owned')
-            return sqlite3.connect(self.db, timeout=2)
-        except (OSError, sqlite3.Error) as exc:
-            raise RoomError('Registration database is unavailable') from exc
+        return _private_sqlite(self.state, self.db.name)
 
     def _verified(self, lane, binding, driver_factory):
         _check(lane, binding)
@@ -104,17 +85,11 @@ def read_directory_registrations(state: Path) -> dict[str, str]:
     """Read previously verified registrations, not live presence. Never opens a worker."""
     state = Path(state)
     _private_owner(state)
-    db = state / 'room-registration.sqlite3'
     try:
-        info = db.lstat()
-    except FileNotFoundError:
-        return {}
-    except OSError as exc:
-        raise RoomError('Registration database is unavailable') from exc
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RoomError('Registration database must be private and owned')
-    try:
-        with closing(sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True, timeout=2)) as connection:
+        connection = _private_sqlite(state, 'room-registration.sqlite3', read_only=True)
+        if connection is None:
+            return {}
+        with closing(connection):
             rows = connection.execute('SELECT lane,provider,account,room,generation FROM registrations ORDER BY lane LIMIT 513').fetchall()
     except sqlite3.Error as exc:
         raise RoomError('Registration database could not be read') from exc
