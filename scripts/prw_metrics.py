@@ -297,7 +297,11 @@ def _actor(node):
 
 def _event(item):
     """Normalize one timeline node into an event dict, or None for an unusable node."""
+    if not isinstance(item, dict):
+        return None
     kind = item.get("__typename")
+    if not isinstance(kind, str):
+        return None
     if kind == "PullRequestCommit":
         commit = item.get("commit") or {}
         at, who = commit.get("committedDate"), (commit.get("author") or {}).get("user")
