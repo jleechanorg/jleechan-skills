@@ -56,7 +56,12 @@ fi
 
 # Store the current branch to return to it later
 # This is a shell variable, local to this script's execution.
-CURRENT_BRANCH_AT_START=$(git rev-parse --abbrev-ref HEAD)
+if ! CURRENT_BRANCH_AT_START=$(git symbolic-ref --quiet --short HEAD); then
+    error_exit "Cannot sync from detached HEAD. Check out a local branch first."
+fi
+if ! git rev-parse --verify --quiet HEAD >/dev/null; then
+    error_exit "The current branch has no commits. Commit or switch to an existing branch first."
+fi
 
 # --- 3. Prepare Branch and Set Upstream ---
 
