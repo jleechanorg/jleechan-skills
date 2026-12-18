@@ -937,6 +937,27 @@ def _dry_run_local(root: Path, home: Path, paths: list[str], direction: str) -> 
     return 1 if failing else 0
 
 
+def _copy_local_file(src: Path, dst: Path) -> None:
+    """Replace one local file only after the copy and metadata are complete."""
+    if dst.is_dir():
+        dst = dst / src.name
+        if dst.is_symlink():
+            raise ValueError("refusing a linked directory destination child")
+    else:
+        # The caller already validated allowed paths, including tracked links.
+        dst = dst.resolve()
+    if dst.exists() and src.samefile(dst):
+        raise shutil.SameFileError(f"{src} and {dst} are the same file")
+    fd, tmp_name = tempfile.mkstemp(prefix=".sync-config-", dir=dst.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     root = repo_root()
     home = Path(args.home).expanduser() if args.home else Path.home()
@@ -962,7 +983,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
                 # copy2 (not write_bytes/read_bytes) so the destination keeps
                 # the source's mode bits — a script losing its executable bit
                 # on copy is a silent breakage.
-                shutil.copy2(repo_abs_for(root, p), live_abs)
+                _copy_local_file(repo_abs_for(root, p), live_abs)
                 print(f"repo -> live: {p}")
     else:  # live-to-repo
         if args.remote:
@@ -971,7 +992,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
             for p in paths:
                 repo_abs = repo_abs_for(root, p)
                 repo_abs.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(live_abs_for(p, home), repo_abs)
+                _copy_local_file(live_abs_for(p, home), repo_abs)
                 print(f"live -> repo: {p}")
     return 0
 
