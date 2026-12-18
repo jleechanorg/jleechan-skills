@@ -879,7 +879,7 @@ export default function Chat({ icon }: { icon: string }) {
       target.id === turn.replyTo.id && target.revision === turn.replyRevision);
   };
   const noLongerCurrent = "This original or destination changed. Nothing was sent.";
-  const dispatch = async (turn: ChatTurn) => {
+  const dispatch = async (turn: ChatTurn, reserveFromThreadEditor = false) => {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
     if (!threadBindingStillMatches(turn)) {
@@ -919,14 +919,21 @@ export default function Chat({ icon }: { icon: string }) {
     }
     // Save the exact ID and recipient before the adapter can see any bytes.
     const snapshot = turnsRef.current;
+    const laneTurns = snapshot[laneId] ?? [];
+    const queuedHere = laneTurns.some((t) => t.id === id);
+    // The thread editor is the only retry owner until the ID is durably
+    // reserved. It must not publish a generic Send-now row in a first write.
+    const canReserve = queuedHere || (reserveFromThreadEditor && turn.threadRootGuid !== undefined);
     const reserved = {
       ...snapshot,
-      [laneId]: (snapshot[laneId] ?? []).map((t) =>
-        t.id === id ? { ...t, state: "sending" as const } : t,
-      ),
+      [laneId]: queuedHere
+        ? laneTurns.map((t) => t.id === id ? { ...t, state: "sending" as const } : t)
+        : [...laneTurns, { ...turn, state: "sending" as const }],
     };
-    if (!reserved[laneId].some((t) => t.id === id) || !saveTurns(reserved)) {
-      setSendError("Couldn’t save the message ID. Nothing was sent.");
+    if (!canReserve || !saveTurns(reserved)) {
+      const error = "Couldn’t save the message ID. Nothing was sent.";
+      if (reserveFromThreadEditor) throw Error(error);
+      setSendError(error);
       return;
     }
     turnsRef.current = reserved;
@@ -1117,13 +1124,9 @@ export default function Chat({ icon }: { icon: string }) {
       replyRevision: target.revision, replyText: target.text, threadRootGuid: rootGuid,
     };
     if (!threadBindingStillMatches(turn)) throw Error(noLongerCurrent);
-    const queued = {...turnsRef.current, [destination.id]: [...(turnsRef.current[destination.id] ?? []), turn]};
-    if (!saveTurns(queued)) throw Error("Couldn’t save the reply. Nothing was sent.");
-    turnsRef.current = queued;
-    setTurns(queued);
     pendingThreadSends.current.add(threadDraftKey);
     try {
-      await dispatch(turn);
+      await dispatch(turn, true);
       const settled = turnsRef.current[destination.id]?.find((item) => item.id === turn.id);
       if (settled?.state === "not_sent") throw Error(settled.error || "The reply wasn't sent. Your text is still here.");
       if (settled?.state === "uncertain") return "Delivery is unconfirmed. Check the chat before sending again.";

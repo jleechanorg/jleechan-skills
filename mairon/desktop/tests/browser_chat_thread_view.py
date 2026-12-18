@@ -133,6 +133,7 @@ async def exercise(base, shots):
     stale_queued_probe = os.environ.get("MAIRON_TEST_THREAD_STALE_QUEUE") == "1"
     ambiguous_probe = os.environ.get("MAIRON_TEST_THREAD_AMBIGUOUS_ORIGINAL", "")
     partial_thread_probe = os.environ.get("MAIRON_TEST_THREAD_PARTIAL_SIBLINGS") == "1"
+    storage_failure_probe = os.environ.get("MAIRON_TEST_THREAD_RESERVATION_FAILURE") == "1"
     release_refusal = asyncio.Event()
     hold_refusal = False
     pending_text = "Synthetic pending flat turn"
@@ -257,7 +258,7 @@ async def exercise(base, shots):
                 raise Preflight("profile was not fresh: %d local storage keys before the app loaded" % stored)
             await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [HISTORY_KEY, json.dumps(seeded_turns)])
             full_probe = not any((ambiguous_probe, partial_thread_probe,
-                                  capability_loss_probe, offline_guard_probe, stale_queued_probe))
+                                  capability_loss_probe, offline_guard_probe, stale_queued_probe, storage_failure_probe))
             if full_probe:
                 await page.evaluate("([key, value]) => localStorage.setItem(key, value)",
                                     [COMPOSER_KEY, json.dumps({"quotes": {"instinct": MAIN_QUOTE}})])
@@ -288,6 +289,66 @@ async def exercise(base, shots):
 
             expected_main_quote = {"visible": MAIN_QUOTE["text"], "saved": MAIN_QUOTE}
 
+            if storage_failure_probe:
+                probe_text = "Synthetic thread reply at the durable reservation boundary"
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                box = dialog.get_by_label("Reply in thread")
+                await box.fill(probe_text)
+                # Refuse precisely the first sending-state write. The broken
+                # implementation has already durably saved a sendable queued row.
+                await page.evaluate("""([key, text]) => {
+                    const set = Storage.prototype.setItem;
+                    window.reservationFailures = 0;
+                    Storage.prototype.setItem = function(name, value) {
+                        if (name === key && window.reservationFailures === 0) {
+                            const lanes = JSON.parse(value);
+                            if (Object.values(lanes).flat().some(row => row.text === text && row.state === 'sending')) {
+                                window.reservationFailures++;
+                                throw new DOMException('Fixture reservation could not be saved', 'QuotaExceededError');
+                            }
+                        }
+                        return set.call(this, name, value);
+                    };
+                }""", [HISTORY_KEY, probe_text])
+                await dialog.get_by_role("button", name="Send reply").click()
+                await dialog.get_by_role("status").filter(has_text=re.compile("was not confirmed|Nothing was sent", re.I)).wait_for()
+                record("exactly the durable reservation failed before any relay send", {"failed": 1, "requests": 0},
+                       {"failed": await page.evaluate("window.reservationFailures"), "requests": len(writes)})
+                record("the thread editor retains the only retry draft", probe_text, await box.input_value())
+                await dialog.get_by_role("button", name="Back").click()
+                await dialog.wait_for(state="detached")
+                send_now = page.get_by_role("button", name="Send now", exact=True)
+                record("dismissal exposes no ordinary Send now", 0, await send_now.count())
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                record("same mounted editor is the only retry owner", probe_text, await box.input_value())
+                await dialog.get_by_role("button", name="Back").click()
+                await dialog.wait_for(state="detached")
+                await page.reload()
+                await page.get_by_role("button", name="Chat", exact=True).click()
+                await chat_row("g-r1").wait_for()
+                record("reload does not restore a failed reservation as a sendable queue row", 0, await send_now.count())
+                record("storage does not contain the failed draft as a turn", [], await page.evaluate("""([key, text]) =>
+                    Object.values(JSON.parse(localStorage.getItem(key) || '{}')).flat().filter(row => row.text === text)
+                """, [HISTORY_KEY, probe_text]))
+                await quote("g-r1").click()
+                await dialog.wait_for()
+                # This view's drafts are in-memory. Reload must not resurrect
+                # a receiptless send. Explicit re-entry is a new user action.
+                record("reload has no persisted thread editor draft", "", await box.input_value())
+                await box.fill(probe_text)
+                state["mock"] = "accept"
+                await dialog.get_by_role("button", name="Send reply").click()
+                await dialog.get_by_role("status").filter(has_text="Reply sent to the thread.").wait_for()
+                record("explicit thread retry sends exactly once to the original target",
+                       {"count": 1, "reply_to": TARGET},
+                       {"count": len(writes), "reply_to": writes[0].get("reply_to") if writes else None})
+                await dialog.get_by_role("button", name="Back").click()
+                await dialog.wait_for(state="detached")
+                record("successful retry leaves no other sendable route", 0, await send_now.count())
+                record("fixture made no off-loopback request and no page error", [[], []], [external, errors])
+                return finish()
             if ambiguous_probe:
                 await quote("g-r1").scroll_into_view_if_needed()
                 await quote("g-r1").click()
@@ -411,6 +472,7 @@ async def exercise(base, shots):
             # 3. Back closes it the same way.
             # A dispatched click need not give the quote ambient focus.
             await main.focus()
+            scroll_before_back = await page.evaluate(SCROLLER)
             await quote("g-r1").dispatch_event("click")
             await dialog.wait_for()
             await dialog.get_by_role("button", name="Back").click()
@@ -419,6 +481,8 @@ async def exercise(base, shots):
             record("Back preserves the selected main quote", expected_main_quote,
                    await selected_main_quote())
             record("Back preserves the main draft", MAIN_DRAFT, await main.input_value())
+            record("Back preserves the underlying reading position", scroll_before_back,
+                   await page.evaluate(SCROLLER))
 
             # 4. An explicit reply, refused by the mock: one intercepted request, bound to the original.
             await quote("g-r1").click()
@@ -428,8 +492,26 @@ async def exercise(base, shots):
             await box.fill("Synthetic thread reply")
             await page.screenshot(path=str(shots / "03-chat-thread-composer.png"))
             hold_refusal = True
-            await dialog.get_by_role("button", name="Send reply").click()
+            button = dialog.get_by_role("button", name="Send reply")
+            if await button.is_disabled():
+                raise Preflight("Submit was disabled before the duplicate fixture")
+            # Two native form submits, same draft and turn target, in one JS task.
+            # The real route handler holds the first network reply until released below.
+            attempts = await button.evaluate("""button => {
+                const form = button.form;
+                if (!form) throw new Error('missing real thread form');
+                let events = 0;
+                form.addEventListener('submit', () => events++);
+                form.requestSubmit(button);
+                form.requestSubmit(button);
+                return events;
+            }""")
+            record("two same-draft submit events reach the same form", 2, attempts)
             await status.filter(has_text="Sending reply").wait_for()
+            await page.wait_for_timeout(250)
+            exact_draft = "Synthetic thread reply"
+            same_draft = [req for req in writes if req.get("text") == exact_draft]
+            record("two rapid submits of the same draft reach the relay exactly once", 1, len(same_draft))
             await page.keyboard.press("Escape")
             still_open = await dialog.count()
             record("Escape cannot discard a pending thread reply", 1, still_open)
