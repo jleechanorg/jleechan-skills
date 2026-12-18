@@ -1,0 +1,53 @@
+{
+  "side": "after",
+  "start_utc": "2026-12-18T07:32:35.089710+00:00",
+  "end_utc": "2026-12-18T07:32:41.542125+00:00",
+  "browser_driver_sha256": "6e5eca769210aed333beb588cf60004b8aff3e78658764c612ef109a7d0557b1",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-real-server.py",
+    "/tmp/mairon-task/thread-panel-follow-fix",
+    "/tmp/mairon-task/1056-real-final-after"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-real-final-after/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "914c7b0fd9eb511a076c1f177a8df129f387edeaeb3aa025d6f245cede244b3e",
+  "assertions": [
+    "real SQLite clip shows ellipsis/plain text in panel and complete URL still links",
+    "real server: failed durable reservation made zero send; ordinary retry control absent",
+    "real endpoint accepted exactly one explicit retry to safe terminal sink",
+    "browser made no requests off isolated loopback"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {
+    "quote opened or navigated": 0.913,
+    "durable reservation refused": 2.086,
+    "dismissed; ordinary retry control measured": 3.218,
+    "one explicit retry accepted by isolated sink": 4.458
+  },
+  "terminal_sink_records": 2
+}

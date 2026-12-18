@@ -1,0 +1,3244 @@
+{
+  "candidate": "5219ccbe799e099640308e835fa16a78b51a3f3b",
+  "base": "0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a",
+  "method": "Full frame PNG decode; visual contact sheets group at most 6 consecutive frames; each tile is 640 px wide, numbered with exact best-effort PTS. Mechanical generation is not visual review.",
+  "sides": {
+    "base": {
+      "mp4_sha256": "10e4b8af89d7732be9c21bd5ab23d3d59d2ca02691170c4cb69dfbcf534c904f",
+      "gif_sha256": "d6341a50ceee9086f5829584768c759122951de2ac08e8f845b3d60c1091c0c5",
+      "decoded_mp4_frames": 93,
+      "actual_px": [
+        1440,
+        1060
+      ],
+      "sheets": [
+        {
+          "path": "base/frames-000-005.jpg",
+          "sha256": "6194bca9311cf709d0e50348dba6d21d9cc5188a90ae8abda253a7c7e9058e08",
+          "frames": [
+            {
+              "index": 0,
+              "pts_seconds": "0.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 1,
+              "pts_seconds": "0.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 2,
+              "pts_seconds": "0.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 3,
+              "pts_seconds": "0.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 4,
+              "pts_seconds": "0.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 5,
+              "pts_seconds": "0.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-006-011.jpg",
+          "sha256": "7ac27926dd1405a4fd8cad403dad6a2913831ebfdde2b275a2d95013de26d39e",
+          "frames": [
+            {
+              "index": 6,
+              "pts_seconds": "0.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 7,
+              "pts_seconds": "0.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 8,
+              "pts_seconds": "0.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 9,
+              "pts_seconds": "0.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 10,
+              "pts_seconds": "0.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 11,
+              "pts_seconds": "0.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-012-017.jpg",
+          "sha256": "8423e2306de2cce2e655b17235b235b689ba2b1649419245df65a8d9b7505a38",
+          "frames": [
+            {
+              "index": 12,
+              "pts_seconds": "0.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 13,
+              "pts_seconds": "0.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 14,
+              "pts_seconds": "0.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 15,
+              "pts_seconds": "0.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 16,
+              "pts_seconds": "0.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 17,
+              "pts_seconds": "0.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-018-023.jpg",
+          "sha256": "310eff29b5bda46751cfa0cfef4f1a2385da3569c1dcdd2468e8b2e47f97560f",
+          "frames": [
+            {
+              "index": 18,
+              "pts_seconds": "0.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 19,
+              "pts_seconds": "0.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 20,
+              "pts_seconds": "1.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 21,
+              "pts_seconds": "1.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 22,
+              "pts_seconds": "1.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 23,
+              "pts_seconds": "1.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-024-029.jpg",
+          "sha256": "053c8aff407983f14113c36728c0c9f1ea57c156e70dae7e0b8dbc3fef2fecf3",
+          "frames": [
+            {
+              "index": 24,
+              "pts_seconds": "1.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 25,
+              "pts_seconds": "1.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 26,
+              "pts_seconds": "1.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 27,
+              "pts_seconds": "1.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 28,
+              "pts_seconds": "1.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 29,
+              "pts_seconds": "1.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-030-035.jpg",
+          "sha256": "6f3c429b99436cb038da7aeb74e46d0bba0cd9988d69e00d979ef0306e241371",
+          "frames": [
+            {
+              "index": 30,
+              "pts_seconds": "1.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 31,
+              "pts_seconds": "1.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 32,
+              "pts_seconds": "1.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 33,
+              "pts_seconds": "1.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 34,
+              "pts_seconds": "1.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 35,
+              "pts_seconds": "1.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-036-041.jpg",
+          "sha256": "9b7dbc084201932346034456b120f9104e0ee715e1956ee7af6d7b1291fd30e8",
+          "frames": [
+            {
+              "index": 36,
+              "pts_seconds": "1.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 37,
+              "pts_seconds": "1.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 38,
+              "pts_seconds": "1.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 39,
+              "pts_seconds": "1.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 40,
+              "pts_seconds": "2.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 41,
+              "pts_seconds": "2.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-042-047.jpg",
+          "sha256": "323b00d334a28507252d182898b25ac2f89ac1bafba9c8224e56e6b42d428387",
+          "frames": [
+            {
+              "index": 42,
+              "pts_seconds": "2.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 43,
+              "pts_seconds": "2.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 44,
+              "pts_seconds": "2.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 45,
+              "pts_seconds": "2.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 46,
+              "pts_seconds": "2.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 47,
+              "pts_seconds": "2.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-048-053.jpg",
+          "sha256": "963b7d54231f829181538e926a8a74d45e48be5f642f2355021b7955387deca2",
+          "frames": [
+            {
+              "index": 48,
+              "pts_seconds": "2.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 49,
+              "pts_seconds": "2.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 50,
+              "pts_seconds": "2.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 51,
+              "pts_seconds": "2.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 52,
+              "pts_seconds": "2.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 53,
+              "pts_seconds": "2.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-054-059.jpg",
+          "sha256": "876bd77870efce8600da4699d9c1d39752a80a3be1c57fa2167ca2123c31ef7d",
+          "frames": [
+            {
+              "index": 54,
+              "pts_seconds": "2.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 55,
+              "pts_seconds": "2.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 56,
+              "pts_seconds": "2.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 57,
+              "pts_seconds": "2.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 58,
+              "pts_seconds": "2.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 59,
+              "pts_seconds": "2.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-060-065.jpg",
+          "sha256": "5e5e27ada96c326f50d0b9fe08d0e745dea58be3425f10e71120249aa2deb291",
+          "frames": [
+            {
+              "index": 60,
+              "pts_seconds": "3.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 61,
+              "pts_seconds": "3.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 62,
+              "pts_seconds": "3.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 63,
+              "pts_seconds": "3.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 64,
+              "pts_seconds": "3.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 65,
+              "pts_seconds": "3.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-066-071.jpg",
+          "sha256": "34d8e18a16e93461ce39016380d3206181558113dbe348a99e78e6dee35f8c32",
+          "frames": [
+            {
+              "index": 66,
+              "pts_seconds": "3.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 67,
+              "pts_seconds": "3.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 68,
+              "pts_seconds": "3.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 69,
+              "pts_seconds": "3.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 70,
+              "pts_seconds": "3.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 71,
+              "pts_seconds": "3.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-072-077.jpg",
+          "sha256": "9b0055acb4df417dc6d987395888145f2db06b5cd3cc64a52565a73cf3be762a",
+          "frames": [
+            {
+              "index": 72,
+              "pts_seconds": "3.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 73,
+              "pts_seconds": "3.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 74,
+              "pts_seconds": "3.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 75,
+              "pts_seconds": "3.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 76,
+              "pts_seconds": "3.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 77,
+              "pts_seconds": "3.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-078-083.jpg",
+          "sha256": "1224d9b5d617743935b6f717a69df684a844996f13cf5fcb1b7cbc74c4285c84",
+          "frames": [
+            {
+              "index": 78,
+              "pts_seconds": "3.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 79,
+              "pts_seconds": "3.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 80,
+              "pts_seconds": "4.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 81,
+              "pts_seconds": "4.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 82,
+              "pts_seconds": "4.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 83,
+              "pts_seconds": "4.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-084-089.jpg",
+          "sha256": "3947993ebe9d22cc9686a2e9fb42b4178c3481a543f9d24641420b18664f0117",
+          "frames": [
+            {
+              "index": 84,
+              "pts_seconds": "4.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 85,
+              "pts_seconds": "4.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 86,
+              "pts_seconds": "4.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 87,
+              "pts_seconds": "4.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 88,
+              "pts_seconds": "4.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 89,
+              "pts_seconds": "4.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "base/frames-090-092.jpg",
+          "sha256": "f6097ad528974d4cd17bf840b59c3dd7b7658acbd17e96077194cc32a4f839bb",
+          "frames": [
+            {
+              "index": 90,
+              "pts_seconds": "4.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 91,
+              "pts_seconds": "4.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 92,
+              "pts_seconds": "4.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prior": {
+      "mp4_sha256": "e8e84d9fa37a182a735e8fb9713ab5adcebe86fe9315b0710cda77e50ce1fb42",
+      "gif_sha256": "beaeca5ffad8b99edfc47eb2a48b30e077158a1d778ad7ca1f4fabfb0a12efd7",
+      "decoded_mp4_frames": 101,
+      "actual_px": [
+        1440,
+        1060
+      ],
+      "sheets": [
+        {
+          "path": "prior/frames-000-005.jpg",
+          "sha256": "44ec8c502f019329bfbe754e16df014203bf74445ef9b90aa10d2c254db7dcc8",
+          "frames": [
+            {
+              "index": 0,
+              "pts_seconds": "0.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 1,
+              "pts_seconds": "0.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 2,
+              "pts_seconds": "0.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 3,
+              "pts_seconds": "0.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 4,
+              "pts_seconds": "0.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 5,
+              "pts_seconds": "0.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-006-011.jpg",
+          "sha256": "c71278ad1cec9d70af1d2f9b3f233e4819ff1948f5b50fa878cccb70ab72711a",
+          "frames": [
+            {
+              "index": 6,
+              "pts_seconds": "0.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 7,
+              "pts_seconds": "0.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 8,
+              "pts_seconds": "0.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 9,
+              "pts_seconds": "0.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 10,
+              "pts_seconds": "0.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 11,
+              "pts_seconds": "0.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-012-017.jpg",
+          "sha256": "01ef71e37c14e8e661cb4a54df65cda28569ec94fc9c990bf8359096e62f2e69",
+          "frames": [
+            {
+              "index": 12,
+              "pts_seconds": "0.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 13,
+              "pts_seconds": "0.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 14,
+              "pts_seconds": "0.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 15,
+              "pts_seconds": "0.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 16,
+              "pts_seconds": "0.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 17,
+              "pts_seconds": "0.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-018-023.jpg",
+          "sha256": "cf1a79a493b87e160fc0290fac6933aba046368135b1dcb0ee66ce1eab49dfd9",
+          "frames": [
+            {
+              "index": 18,
+              "pts_seconds": "0.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 19,
+              "pts_seconds": "0.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 20,
+              "pts_seconds": "1.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 21,
+              "pts_seconds": "1.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 22,
+              "pts_seconds": "1.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 23,
+              "pts_seconds": "1.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-024-029.jpg",
+          "sha256": "da991260341096d8ade724a7a0c21f41dd7166e2d09b73784c9f03c766ddb2c2",
+          "frames": [
+            {
+              "index": 24,
+              "pts_seconds": "1.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 25,
+              "pts_seconds": "1.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 26,
+              "pts_seconds": "1.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 27,
+              "pts_seconds": "1.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 28,
+              "pts_seconds": "1.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 29,
+              "pts_seconds": "1.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-030-035.jpg",
+          "sha256": "2d899ede345839b4edc3f43ceb228c8d0710952d9c8d90dc6d18139d58657d8c",
+          "frames": [
+            {
+              "index": 30,
+              "pts_seconds": "1.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 31,
+              "pts_seconds": "1.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 32,
+              "pts_seconds": "1.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 33,
+              "pts_seconds": "1.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 34,
+              "pts_seconds": "1.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 35,
+              "pts_seconds": "1.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-036-041.jpg",
+          "sha256": "297492e6a0177a1ceca0cbd5bf13d2d8f97c7249a9c70963e13d35ce58e81a1f",
+          "frames": [
+            {
+              "index": 36,
+              "pts_seconds": "1.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 37,
+              "pts_seconds": "1.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 38,
+              "pts_seconds": "1.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 39,
+              "pts_seconds": "1.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 40,
+              "pts_seconds": "2.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 41,
+              "pts_seconds": "2.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-042-047.jpg",
+          "sha256": "f18c24e767f1a4924cc93622632fcc7b6b8845b8e0eb8809210df6e471f58a9d",
+          "frames": [
+            {
+              "index": 42,
+              "pts_seconds": "2.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 43,
+              "pts_seconds": "2.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 44,
+              "pts_seconds": "2.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 45,
+              "pts_seconds": "2.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 46,
+              "pts_seconds": "2.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 47,
+              "pts_seconds": "2.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-048-053.jpg",
+          "sha256": "63a6f484a599604389620e95ceeea46b13f21c320a99be1cbb64cc8e202358df",
+          "frames": [
+            {
+              "index": 48,
+              "pts_seconds": "2.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 49,
+              "pts_seconds": "2.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 50,
+              "pts_seconds": "2.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 51,
+              "pts_seconds": "2.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 52,
+              "pts_seconds": "2.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 53,
+              "pts_seconds": "2.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-054-059.jpg",
+          "sha256": "4954727b712989fd79ae87fbd6d2c76e51b5eb5384541c44e3234e7de6f85600",
+          "frames": [
+            {
+              "index": 54,
+              "pts_seconds": "2.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 55,
+              "pts_seconds": "2.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 56,
+              "pts_seconds": "2.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 57,
+              "pts_seconds": "2.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 58,
+              "pts_seconds": "2.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 59,
+              "pts_seconds": "2.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-060-065.jpg",
+          "sha256": "115e829db33c682d5483ab694ee5c4cc3bb0ae89ea83fef761b1ba5d00488889",
+          "frames": [
+            {
+              "index": 60,
+              "pts_seconds": "3.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 61,
+              "pts_seconds": "3.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 62,
+              "pts_seconds": "3.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 63,
+              "pts_seconds": "3.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 64,
+              "pts_seconds": "3.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 65,
+              "pts_seconds": "3.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-066-071.jpg",
+          "sha256": "41cba4c4de0a94cce0f516f44278fb6591c1c9173ef35384727e9fd4d3e4443e",
+          "frames": [
+            {
+              "index": 66,
+              "pts_seconds": "3.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 67,
+              "pts_seconds": "3.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 68,
+              "pts_seconds": "3.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 69,
+              "pts_seconds": "3.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 70,
+              "pts_seconds": "3.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 71,
+              "pts_seconds": "3.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-072-077.jpg",
+          "sha256": "8a73e6ed37ccbd8f0fd8e78014a6680cad2efaba505ebfd16cab5dad87a1b5c9",
+          "frames": [
+            {
+              "index": 72,
+              "pts_seconds": "3.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 73,
+              "pts_seconds": "3.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 74,
+              "pts_seconds": "3.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 75,
+              "pts_seconds": "3.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 76,
+              "pts_seconds": "3.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 77,
+              "pts_seconds": "3.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-078-083.jpg",
+          "sha256": "5559c6cb170544616a21f115ec1e600840cdc832c815cd5559d24ae6241657d5",
+          "frames": [
+            {
+              "index": 78,
+              "pts_seconds": "3.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 79,
+              "pts_seconds": "3.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 80,
+              "pts_seconds": "4.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 81,
+              "pts_seconds": "4.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 82,
+              "pts_seconds": "4.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 83,
+              "pts_seconds": "4.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-084-089.jpg",
+          "sha256": "d5bc18c57def3ddfdf8b09bacd9cdab7c089957c93593a64e0214057ed80c9d6",
+          "frames": [
+            {
+              "index": 84,
+              "pts_seconds": "4.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 85,
+              "pts_seconds": "4.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 86,
+              "pts_seconds": "4.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 87,
+              "pts_seconds": "4.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 88,
+              "pts_seconds": "4.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 89,
+              "pts_seconds": "4.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-090-095.jpg",
+          "sha256": "1dcf5b371f4a1a0fee6cb9341549ac0570c81233600d7f5fef2635f3e41d5f47",
+          "frames": [
+            {
+              "index": 90,
+              "pts_seconds": "4.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 91,
+              "pts_seconds": "4.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 92,
+              "pts_seconds": "4.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 93,
+              "pts_seconds": "4.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 94,
+              "pts_seconds": "4.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 95,
+              "pts_seconds": "4.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "prior/frames-096-100.jpg",
+          "sha256": "97cc0608c1396ed9bc2e7b2fdda0fc6281951b210424976ec1ddb199a993e066",
+          "frames": [
+            {
+              "index": 96,
+              "pts_seconds": "4.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 97,
+              "pts_seconds": "4.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 98,
+              "pts_seconds": "4.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 99,
+              "pts_seconds": "4.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 100,
+              "pts_seconds": "5.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "after": {
+      "mp4_sha256": "914c7b0fd9eb511a076c1f177a8df129f387edeaeb3aa025d6f245cede244b3e",
+      "gif_sha256": "d5830f743d83e77967499c1f99c2c7c7a49a0c6ec510610b35a049687e62957b",
+      "decoded_mp4_frames": 126,
+      "actual_px": [
+        1440,
+        1060
+      ],
+      "sheets": [
+        {
+          "path": "after/frames-000-005.jpg",
+          "sha256": "dbe7dd8a4bf31b95578bdd1e81b0f9bf105f9703cd324742d51309440c56ccd6",
+          "frames": [
+            {
+              "index": 0,
+              "pts_seconds": "0.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 1,
+              "pts_seconds": "0.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 2,
+              "pts_seconds": "0.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 3,
+              "pts_seconds": "0.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 4,
+              "pts_seconds": "0.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 5,
+              "pts_seconds": "0.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-006-011.jpg",
+          "sha256": "1cb11993a78acb0529707e14dd002308a720e709cf5eeedb51df075d4861b66c",
+          "frames": [
+            {
+              "index": 6,
+              "pts_seconds": "0.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 7,
+              "pts_seconds": "0.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 8,
+              "pts_seconds": "0.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 9,
+              "pts_seconds": "0.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 10,
+              "pts_seconds": "0.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 11,
+              "pts_seconds": "0.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-012-017.jpg",
+          "sha256": "2807c6674d70b15965b6172eb063871eb11cc968ccb69c5ec044d5fc2aea9854",
+          "frames": [
+            {
+              "index": 12,
+              "pts_seconds": "0.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 13,
+              "pts_seconds": "0.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 14,
+              "pts_seconds": "0.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 15,
+              "pts_seconds": "0.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 16,
+              "pts_seconds": "0.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 17,
+              "pts_seconds": "0.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-018-023.jpg",
+          "sha256": "21877d76096099e5f96849c684a26c52472eb91ec9404f5809aa78a58c5ee792",
+          "frames": [
+            {
+              "index": 18,
+              "pts_seconds": "0.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 19,
+              "pts_seconds": "0.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 20,
+              "pts_seconds": "1.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 21,
+              "pts_seconds": "1.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 22,
+              "pts_seconds": "1.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 23,
+              "pts_seconds": "1.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-024-029.jpg",
+          "sha256": "564d829f00bdb3f2e94950afb8b666939345b66bb57d000a8b45d4b196d7493e",
+          "frames": [
+            {
+              "index": 24,
+              "pts_seconds": "1.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 25,
+              "pts_seconds": "1.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 26,
+              "pts_seconds": "1.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 27,
+              "pts_seconds": "1.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 28,
+              "pts_seconds": "1.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 29,
+              "pts_seconds": "1.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-030-035.jpg",
+          "sha256": "6e1469a958a2f3905cc96d5b11db9013a5193ab70cf7c2ebc1005cf16c2be9f2",
+          "frames": [
+            {
+              "index": 30,
+              "pts_seconds": "1.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 31,
+              "pts_seconds": "1.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 32,
+              "pts_seconds": "1.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 33,
+              "pts_seconds": "1.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 34,
+              "pts_seconds": "1.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 35,
+              "pts_seconds": "1.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-036-041.jpg",
+          "sha256": "0b659386ffaa70377bf89d0c178b03277277f5ace66bc6d58f16f27bf58a6d47",
+          "frames": [
+            {
+              "index": 36,
+              "pts_seconds": "1.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 37,
+              "pts_seconds": "1.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 38,
+              "pts_seconds": "1.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 39,
+              "pts_seconds": "1.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 40,
+              "pts_seconds": "2.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 41,
+              "pts_seconds": "2.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-042-047.jpg",
+          "sha256": "506c4a40e1fe5be172d55a599662d087b7b68a3a96417d6550bd3b4014482bf4",
+          "frames": [
+            {
+              "index": 42,
+              "pts_seconds": "2.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 43,
+              "pts_seconds": "2.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 44,
+              "pts_seconds": "2.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 45,
+              "pts_seconds": "2.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 46,
+              "pts_seconds": "2.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 47,
+              "pts_seconds": "2.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-048-053.jpg",
+          "sha256": "7b919346c2086a6163894bacf4f0cffb3760d9b9a4dbbdd3b136fe2e93b9b937",
+          "frames": [
+            {
+              "index": 48,
+              "pts_seconds": "2.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 49,
+              "pts_seconds": "2.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 50,
+              "pts_seconds": "2.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 51,
+              "pts_seconds": "2.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 52,
+              "pts_seconds": "2.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 53,
+              "pts_seconds": "2.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-054-059.jpg",
+          "sha256": "7a2032add6efc562751f187a9c2dec2e08708b68bec4691151350eadc70b54d8",
+          "frames": [
+            {
+              "index": 54,
+              "pts_seconds": "2.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 55,
+              "pts_seconds": "2.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 56,
+              "pts_seconds": "2.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 57,
+              "pts_seconds": "2.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 58,
+              "pts_seconds": "2.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 59,
+              "pts_seconds": "2.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-060-065.jpg",
+          "sha256": "f30d3a205500930af4c1dfdbb546e2427f2727c7a75363caf90242f9df072814",
+          "frames": [
+            {
+              "index": 60,
+              "pts_seconds": "3.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 61,
+              "pts_seconds": "3.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 62,
+              "pts_seconds": "3.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 63,
+              "pts_seconds": "3.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 64,
+              "pts_seconds": "3.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 65,
+              "pts_seconds": "3.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-066-071.jpg",
+          "sha256": "4c7e31fc36926c00dc7503a2b1fc6cc8e26d412a8cb12aec746c3632a9450b0a",
+          "frames": [
+            {
+              "index": 66,
+              "pts_seconds": "3.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 67,
+              "pts_seconds": "3.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 68,
+              "pts_seconds": "3.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 69,
+              "pts_seconds": "3.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 70,
+              "pts_seconds": "3.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 71,
+              "pts_seconds": "3.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-072-077.jpg",
+          "sha256": "41cb2b5178fcd37ef287ae196aa4dba8353b23c3339b56dad771cd3ff21f5e95",
+          "frames": [
+            {
+              "index": 72,
+              "pts_seconds": "3.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 73,
+              "pts_seconds": "3.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 74,
+              "pts_seconds": "3.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 75,
+              "pts_seconds": "3.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 76,
+              "pts_seconds": "3.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 77,
+              "pts_seconds": "3.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-078-083.jpg",
+          "sha256": "3cb567653e2199067cd5a050a5fa880d89a879d0eef5214bac9582f4f7566913",
+          "frames": [
+            {
+              "index": 78,
+              "pts_seconds": "3.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 79,
+              "pts_seconds": "3.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 80,
+              "pts_seconds": "4.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 81,
+              "pts_seconds": "4.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 82,
+              "pts_seconds": "4.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 83,
+              "pts_seconds": "4.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-084-089.jpg",
+          "sha256": "5a3d7f75a63f8cf8a3fe09116b6f6194f28afcadea00b375d540d44b0f9462e4",
+          "frames": [
+            {
+              "index": 84,
+              "pts_seconds": "4.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 85,
+              "pts_seconds": "4.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 86,
+              "pts_seconds": "4.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 87,
+              "pts_seconds": "4.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 88,
+              "pts_seconds": "4.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 89,
+              "pts_seconds": "4.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-090-095.jpg",
+          "sha256": "d30c32e2a9b6b943332e0df93e49d7d16b01243ab33f800294e0e077ed34b679",
+          "frames": [
+            {
+              "index": 90,
+              "pts_seconds": "4.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 91,
+              "pts_seconds": "4.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 92,
+              "pts_seconds": "4.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 93,
+              "pts_seconds": "4.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 94,
+              "pts_seconds": "4.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 95,
+              "pts_seconds": "4.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-096-101.jpg",
+          "sha256": "462fdcaefcd13ef1646b98b8ed7c7a80241705e0e7cffba07285f12eb3893e25",
+          "frames": [
+            {
+              "index": 96,
+              "pts_seconds": "4.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 97,
+              "pts_seconds": "4.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 98,
+              "pts_seconds": "4.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 99,
+              "pts_seconds": "4.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 100,
+              "pts_seconds": "5.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 101,
+              "pts_seconds": "5.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-102-107.jpg",
+          "sha256": "b9a228d7a779f71c290cd6c504a00f7e255a6fa41dda4f367f10af78804bab26",
+          "frames": [
+            {
+              "index": 102,
+              "pts_seconds": "5.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 103,
+              "pts_seconds": "5.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 104,
+              "pts_seconds": "5.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 105,
+              "pts_seconds": "5.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 106,
+              "pts_seconds": "5.300000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 107,
+              "pts_seconds": "5.350000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-108-113.jpg",
+          "sha256": "494f9a55e32a3a339c85a14b22a175eb422417809f7cf606d21f8f4b1fee08ed",
+          "frames": [
+            {
+              "index": 108,
+              "pts_seconds": "5.400000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 109,
+              "pts_seconds": "5.450000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 110,
+              "pts_seconds": "5.500000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 111,
+              "pts_seconds": "5.550000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 112,
+              "pts_seconds": "5.600000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 113,
+              "pts_seconds": "5.650000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-114-119.jpg",
+          "sha256": "e6253ece4cef44a738b704d8f11e12d469f64ac64a9ecbd95a37250254117090",
+          "frames": [
+            {
+              "index": 114,
+              "pts_seconds": "5.700000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 115,
+              "pts_seconds": "5.750000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 116,
+              "pts_seconds": "5.800000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 117,
+              "pts_seconds": "5.850000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 118,
+              "pts_seconds": "5.900000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 119,
+              "pts_seconds": "5.950000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        },
+        {
+          "path": "after/frames-120-125.jpg",
+          "sha256": "ae1a4730055e9336298530e724f95e3d1d056bc680a86d6f9dd297a29f36e0f0",
+          "frames": [
+            {
+              "index": 120,
+              "pts_seconds": "6.000000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                32
+              ]
+            },
+            {
+              "index": 121,
+              "pts_seconds": "6.050000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                32
+              ]
+            },
+            {
+              "index": 122,
+              "pts_seconds": "6.100000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                535
+              ]
+            },
+            {
+              "index": 123,
+              "pts_seconds": "6.150000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                535
+              ]
+            },
+            {
+              "index": 124,
+              "pts_seconds": "6.200000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                0,
+                1038
+              ]
+            },
+            {
+              "index": 125,
+              "pts_seconds": "6.250000",
+              "tile_width_px": 640,
+              "tile_origin_px": [
+                640,
+                1038
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "side": "prior",
+  "start_utc": "2026-12-18T07:32:28.041922+00:00",
+  "end_utc": "2026-12-18T07:32:33.226480+00:00",
+  "browser_driver_sha256": "6e5eca769210aed333beb588cf60004b8aff3e78658764c612ef109a7d0557b1",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-real-server.py",
+    "/tmp/mairon-task/1056-real-prior-checkout",
+    "/tmp/mairon-task/1056-real-final-prior"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-real-final-prior/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "e8e84d9fa37a182a735e8fb9713ab5adcebe86fe9315b0710cda77e50ce1fb42",
+  "assertions": [
+    "real SQLite clip shows ellipsis/plain text in panel and complete URL still links",
+    "real server: failed durable reservation made zero send; ordinary retry control present on prior",
+    "browser made no requests off isolated loopback"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {
+    "quote opened or navigated": 0.914,
+    "durable reservation refused": 2.069,
+    "dismissed; ordinary retry control measured": 3.243
+  },
+  "terminal_sink_records": 1
+}

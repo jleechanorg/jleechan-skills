@@ -1,0 +1,48 @@
+{
+  "side": "base",
+  "start_utc": "2026-12-18T07:32:21.371778+00:00",
+  "end_utc": "2026-12-18T07:32:26.149216+00:00",
+  "browser_driver_sha256": "6e5eca769210aed333beb588cf60004b8aff3e78658764c612ef109a7d0557b1",
+  "server_command": [
+    "/usr/bin/python3",
+    "/tmp/mairon-task/1056-real-server.py",
+    "/tmp/mairon-task/1056-exact-base-view",
+    "/tmp/mairon-task/1056-real-final-base"
+  ],
+  "capture_command": [
+    "/usr/bin/ffmpeg",
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "x11grab",
+    "-framerate",
+    "20",
+    "-video_size",
+    "1440x1060",
+    "-i",
+    ":99",
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "/tmp/mairon-task/1056-real-final-base/raw.mp4"
+  ],
+  "viewport": [
+    1440,
+    900
+  ],
+  "original_mp4_sha256": "10e4b8af89d7732be9c21bd5ab23d3d59d2ca02691170c4cb69dfbcf534c904f",
+  "assertions": [
+    "real server: quote returns to original transcript, no thread panel",
+    "browser made no requests off isolated loopback"
+  ],
+  "time_from_capture_launch_to_browser_events_seconds": {
+    "quote opened or navigated": 0.905
+  },
+  "terminal_sink_records": 1
+}
