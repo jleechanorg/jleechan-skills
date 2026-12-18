@@ -7,4 +7,5 @@ execution_mode: immediate
 # /code-standards [scope]
 
 Read `${CLAUDE_HOME:-$HOME/.claude}/skills/code-standards/SKILL.md` completely
-and execute its four-lane code standards review workflow with `$ARGUMENTS`.
+and execute its five-lane code standards review workflow (`/ponytail`, ZFC,
+applicable repository-local ZFC specialization, root-cause-first, and `/kiran`) with `$ARGUMENTS`.
