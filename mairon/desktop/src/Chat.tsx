@@ -24,6 +24,7 @@ import type { ChangeEvent } from "react";
 import { chat, media } from "./api";
 import { BrowserShortcuts } from "./BrowserShortcuts";
 import { ChatLinkText } from "./ChatLinkText";
+import { isChatNearTail } from "./chatScroll";
 import { ImagePreview, ThreadMessages } from "./ThreadMessages";
 import {
   ChatReplyTarget,
@@ -213,21 +214,27 @@ function Image({
   );
 }
 
-type ScrollHandle = { scrollToEnd: (options?: { animated?: boolean }) => void };
+type ScrollHandle = { scrollToEnd: (options?: { animated?: boolean; onlyIfFollowing?: boolean }) => void };
 const ScrollView = forwardRef<
   ScrollHandle,
   Children & { contentContainerClassName?: string }
 >(({ children, className, contentContainerClassName }, ref) => {
   const node = useRef<HTMLDivElement>(null);
+  // Cache the last settled scroll position. In a passive effect the new rows are
+  // already in the DOM, so measuring the new height would misclassify a reader
+  // who was at the tail just before the append.
+  const followingTail = useRef(true);
   useImperativeHandle(ref, () => ({
-    scrollToEnd: (options) =>
-      node.current?.scrollTo({
-        top: node.current.scrollHeight,
-        behavior: options?.animated ? "smooth" : "auto",
-      }),
+    scrollToEnd: (options) => {
+      const element = node.current;
+      if (!element || (options?.onlyIfFollowing && !followingTail.current)) return;
+      element.scrollTo({ top: element.scrollHeight, behavior: options?.animated ? "smooth" : "auto" });
+    },
   }));
   return (
-    <div ref={node} className={className}>
+    <div ref={node} className={className} onScroll={(event) => {
+      followingTail.current = isChatNearTail(event.currentTarget);
+    }}>
       <div className={contentContainerClassName}>{children}</div>
     </div>
   );
@@ -405,9 +412,16 @@ export default function Chat({ icon }: { icon: string }) {
   const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
+  const lastScrollLane = useRef<string | null>(null);
   useEffect(() => {
-    scrollRef.current?.scrollToEnd({ animated: false });
-  }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
+    if (savedOpen || !scrollRef.current) {
+      lastScrollLane.current = null;
+      return;
+    }
+    const sameLane = lastScrollLane.current === selectedLane;
+    lastScrollLane.current = selectedLane;
+    scrollRef.current.scrollToEnd({ onlyIfFollowing: sameLane });
+  }, [selectedLane, savedOpen, lastReply, laneTurns.length, lastThreadGuid]);
   const text = drafts[selectedLane]?.text ?? "";
   const quote = quotes[selectedLane] ?? null;
   const laneUploads = uploads[selectedLane] ?? [];
