@@ -81,8 +81,8 @@ class RoomContract(unittest.TestCase):
         self.assertEqual(reopened.handle(self.send)['state'],'uncertain')
         self.assertEqual(reopened.handle(self.status)['state'],'uncertain')
         self.assertEqual(len(self.room.calls),1)
-        with self.assertRaises(RoomError):
-            reopened.handle(self.send|{'text':'different'})
+        uncertain = reopened.handle(self.send|{'text':'different'})
+        self.assertEqual((uncertain['state'], uncertain['text']), ('uncertain', ''))
         with self.assertRaises(RoomError):
             reopened.handle(self.send|{'lane':'gemini'})
 
@@ -96,6 +96,64 @@ class RoomContract(unittest.TestCase):
         self.assertEqual(room.handle(self.status)['text'],'')
         self.assertEqual(room.handle(self.send)['state'],'uncertain')
         self.assertEqual(room.driver.calls,[])
+
+    def test_room_ledger_must_remain_owner_private(self):
+        self.assertEqual(self.muse.db.stat().st_mode & 0o777, 0o600)
+        self.muse.db.chmod(0o640)
+        with self.assertRaises(RoomError):
+            self.muse.handle(self.status)
+
+    def test_send_probe_holds_no_sqlite_write_transaction(self):
+        import sqlite3
+        calls = []
+        def probe(expected):
+            with sqlite3.connect(self.muse.db, timeout=0) as writer:
+                writer.execute('BEGIN IMMEDIATE')
+            calls.append(expected)
+            return expected
+        self.room.probe = probe
+        self.assertEqual(self.muse.handle(self.send)['state'], 'pending')
+        self.assertEqual(calls, [MUSE])
+        self.assertEqual(len(self.room.calls), 1)
+
+    def test_concurrent_duplicate_never_reposts_a_reserved_send(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        posted = Event()
+        release = Event()
+        original = self.room.send
+        def delayed(binding, work_id, text):
+            posted.set()
+            if not release.wait(2):
+                raise TimeoutError
+            return original(binding, work_id, text)
+        self.room.send = delayed
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(self.muse.handle, self.send)
+            try:
+                self.assertTrue(posted.wait(2))
+                intervening = workers.submit(self.muse.handle, self.send).result(2)
+                self.assertEqual((intervening['state'], intervening['text']), ('uncertain', ''))
+            finally:
+                release.set()
+            self.assertEqual(first.result(2)['state'], 'pending')
+        self.assertEqual(len(self.room.calls), 1)
+        self.assertEqual(self.muse.handle(self.send)['message_id'], 'sent-turn-1')
+        self.assertEqual(len(self.room.calls), 1)
+
+    def test_history_not_disclosed_or_compared_without_binding_and_remote_receipt(self):
+        self.assertEqual(self.muse.handle(self.send)['state'], 'pending')
+        changed = Binding(MUSE.provider, MUSE.account_id, MUSE.room_id, 'another-generation')
+        lane = RoomLane(self.root, 'muse', changed, SyntheticRoom(changed))
+        for adapter in (lane, self.muse):
+            adapter.driver.binding = GEMINI
+            expected = dict(id='turn-1', lane='muse', text='', state='uncertain',
+                            message_id=None, reply_id=None, reply=None)
+            self.assertEqual(adapter.handle(self.status), expected)
+            self.assertEqual(adapter.handle(self.send), expected)
+            self.assertEqual(adapter.handle(self.send | {'text': 'different'}), expected)
+        self.assertEqual(lane.driver.calls, [])
+        self.assertEqual(len(self.room.calls), 1)
 
     def test_no_attachment_or_reply_capability(self):
         self.assertEqual(self.muse.handle(dict(op='ping'))['capabilities'],{'attachments':False,'threaded_replies':False})

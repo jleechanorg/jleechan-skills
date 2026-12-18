@@ -5,21 +5,10 @@ never makes a room writable by itself and never accepts a provider URL, a
 browser credential, a socket supplied by a remote caller, or a new grant.
 """
 from contextlib import closing
-import os
 from pathlib import Path
 import sqlite3
-import stat
 
-from mairon_room import Binding, ID, RoomError, RoomLane, _remote_id
-
-
-def _private_owner(path):
-    try:
-        info = path.lstat()
-    except OSError as exc:
-        raise RoomError('Private worker directory is missing') from exc
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RoomError('Worker directory must be private and owned')
+from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id
 
 
 def _check(lane, binding):
@@ -42,15 +31,7 @@ class RoomRegistration:
                 room TEXT NOT NULL, generation TEXT NOT NULL, UNIQUE(provider, account, room))''')
 
     def _connect(self):
-        _private_owner(self.state)
-        try:
-            with os.fdopen(os.open(self.db, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'rb') as f:
-                info = os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise RoomError('Registration database must be private and owned')
-            return sqlite3.connect(self.db, timeout=2)
-        except (OSError, sqlite3.Error) as exc:
-            raise RoomError('Registration database is unavailable') from exc
+        return _private_sqlite(self.state, self.db.name)
 
     def _verified(self, lane, binding, driver_factory):
         _check(lane, binding)
