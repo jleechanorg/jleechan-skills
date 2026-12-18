@@ -6,9 +6,11 @@ browser credential, a socket supplied by a remote caller, or a new grant.
 """
 from contextlib import closing
 from pathlib import Path
+import os
+import secrets
 import sqlite3
 
-from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id
+from mairon_room import Binding, ID, RoomError, RoomLane, _private_owner, _private_sqlite, _remote_id, _read_continuity, _write_continuity
 
 
 def _check(lane, binding):
@@ -29,13 +31,57 @@ class RoomRegistration:
         # (room authority: mairon/SOUL.md:161-169).
         _private_owner(state)
         self.db = state / 'room-registration.sqlite3'
-        with closing(self._connect()) as c, c:
-            c.execute('''CREATE TABLE IF NOT EXISTS registrations (
-                lane TEXT PRIMARY KEY, provider TEXT NOT NULL, account TEXT NOT NULL,
-                room TEXT NOT NULL, generation TEXT NOT NULL, UNIQUE(provider, account, room))''')
+        self.anchor = state / 'room-registration.continuity'
+        if not os.path.lexists(self.anchor):
+            # Never silently start a second registry over any existing ledger.
+            # A crash during first initialization leaves a fail-closed sentinel.
+            if os.path.lexists(self.db) or any(
+                os.path.lexists(path / name)
+                for path in state.glob('room-*')
+                for name in ('room-ledger.sqlite3', 'room-ledger.continuity')
+            ):
+                raise RoomError('Existing room registry continuity is unavailable')
+            try:
+                identity = secrets.token_hex(24)
+                _write_continuity(self.anchor, identity + ":0", first=True)
+                with closing(_private_sqlite(self.state, self.db.name)) as c, c:
+                    c.execute('''CREATE TABLE registrations (
+                        lane TEXT PRIMARY KEY, provider TEXT NOT NULL, account TEXT NOT NULL,
+                        room TEXT NOT NULL, generation TEXT NOT NULL, UNIQUE(provider, account, room))''')
+                    c.execute('CREATE TABLE registry_instance (identity TEXT PRIMARY KEY)')
+                    c.execute('INSERT INTO registry_instance VALUES (?)', (identity,))
+            except (OSError, sqlite3.Error) as exc:
+                raise RoomError('Room registry could not be initialized') from exc
+        with closing(self._connect()):
+            pass
 
     def _connect(self):
-        return _private_sqlite(self.state, self.db.name)
+        c = None
+        try:
+            c = _private_sqlite(self.state, self.db.name, create=False)
+            self._registry_continuity(c)
+            return c
+        except (sqlite3.Error, RoomError) as exc:
+            if c is not None:
+                c.close()
+            raise RoomError('Existing room registry continuity is unavailable') from exc
+
+    def _registry_continuity(self, c):
+        identity = c.execute('SELECT identity FROM registry_instance').fetchall()
+        if len(identity) != 1 or not isinstance(identity[0][0], str):
+            raise RoomError('Existing room registry identity changed')
+        instance = identity[0][0]
+        count = c.execute('SELECT COUNT(*) FROM registrations').fetchone()[0]
+        if _read_continuity(self.anchor) != f'{instance}:{count}':
+            raise RoomError('Existing room registry lost registration continuity')
+        return instance, count
+
+    def _require_registration(self, lane, binding):
+        expected = (binding.provider, binding.account_id, binding.room_id, binding.generation)
+        with closing(self._connect()) as c:
+            row = c.execute('SELECT provider,account,room,generation FROM registrations WHERE lane=?', (lane,)).fetchone()
+        if row != expected:
+            raise RoomError('Existing room registry binding changed')
 
     def _verified(self, lane, binding, driver_factory):
         _check(lane, binding)
@@ -57,6 +103,7 @@ class RoomRegistration:
         try:
             with closing(self._connect()) as c, c:
                 c.execute('BEGIN IMMEDIATE')
+                instance, count = self._registry_continuity(c)
                 before = c.execute('SELECT provider,account,room,generation FROM registrations WHERE lane=?', (lane,)).fetchone()
                 if before == row:
                     RoomLane(root, lane, binding, driver)
@@ -69,9 +116,10 @@ class RoomRegistration:
                 # Only a first registration provisions the ledger, before the
                 # registry commit can make that lane visible to resolve().
                 RoomLane(root, lane, binding, driver, provision=True)
+                _write_continuity(self.anchor, f'{instance}:{count + 1}')
         except sqlite3.IntegrityError as exc:
             raise RoomError('This account and room are already registered to another lane') from exc
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError) as exc:
             raise RoomError('Room registration could not be written') from exc
         return binding
 
@@ -88,4 +136,5 @@ class RoomRegistration:
             raise RoomError('Room is not registered')
         binding = Binding(*row)
         root, driver = self._verified(lane, binding, driver_factory)
-        return RoomLane(root, lane, binding, driver)
+        return RoomLane(root, lane, binding, driver,
+                        registration_guard=lambda: self._require_registration(lane, binding))

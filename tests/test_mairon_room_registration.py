@@ -32,6 +32,61 @@ class RoomRegistrationContract(unittest.TestCase):
         self.assertEqual(result['message_id'], 'sent-test-1')
         self.assertEqual(self.driver.calls, [(MUSE,'test-1','synthetic request')])
 
+    def test_registry_only_loss_cannot_open_an_alias_or_repost(self):
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        self.assertEqual(active.handle(request)['message_id'], 'sent-prior-send')
+        self.assertTrue(active.db.exists())
+        store.db.unlink()
+        with self.assertRaisesRegex(RoomError, 'registry'):
+            RoomRegistration(self.state).register('alias', MUSE, self.factory)
+        with self.assertRaisesRegex(RoomError, 'registry'):
+            store.resolve('muse', self.factory)
+        self.assertFalse(active.handle(dict(op='ping'))['ok'])
+        with self.assertRaisesRegex(RoomError, 'registry'):
+            active.handle(request)
+        self.assertFalse(store.db.exists())
+        self.assertFalse((self.state / 'room-alias/room-ledger.sqlite3').exists())
+        self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
+
+    def test_schema_valid_old_registry_cannot_admit_existing_binding_as_alias(self):
+        import shutil
+        store = RoomRegistration(self.state)
+        pristine = self.state / 'schema-valid-old-registry.sqlite3'
+        shutil.copyfile(store.db, pristine)
+        store.register('muse', MUSE, self.factory)
+        original = store.resolve('muse', self.factory)
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        self.assertEqual(original.handle(request)['message_id'], 'sent-prior-send')
+        shutil.copyfile(pristine, store.db)
+        with self.assertRaisesRegex(RoomError, 'registry'):
+            RoomRegistration(self.state).register('alias', MUSE, self.factory)
+        self.assertFalse(original.handle(dict(op='ping'))['ok'])
+        self.assertFalse((self.state / 'room-alias/room-ledger.sqlite3').exists())
+        self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
+
+    def test_schema_valid_old_ledger_cannot_reopen_or_repost(self):
+        import shutil
+        request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        pristine = self.state / 'schema-valid-old.sqlite3'
+        shutil.copyfile(active.db, pristine)
+        original = active.handle(request)
+        self.assertEqual(original['message_id'], 'sent-prior-send')
+        self.assertEqual(RoomRegistration(self.state).resolve('muse', self.factory).handle(request), original)
+        # Overwrite in place: inode-only detection would miss this rollback.
+        shutil.copyfile(pristine, active.db)
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            RoomRegistration(self.state).resolve('muse', self.factory)
+        self.assertFalse(active.handle(dict(op='ping'))['ok'])
+        with self.assertRaisesRegex(RoomError, 'ledger'):
+            active.handle(request)
+        self.assertEqual(self.driver.calls, [(MUSE, 'prior-send', 'synthetic request')])
+
     def test_missing_registered_ledger_cannot_reopen_or_reregister(self):
         request = dict(op='send', lane='muse', id='prior-send', text='synthetic request')
         registration = RoomRegistration(self.state)

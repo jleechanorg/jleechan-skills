@@ -12,6 +12,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import tempfile
 from typing import Protocol
 
 
@@ -134,37 +135,93 @@ def _private_sqlite(state, leaf, *, read_only=False, create=True):
         raise RoomError("Private database is unavailable") from exc
 
 
+def _read_continuity(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise RoomError("Private continuity file is unsafe")
+            value = stream.read(161)
+        if len(value) >= 161:
+            raise RoomError("Private continuity file is invalid")
+        return value.decode("ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        raise RoomError("Private continuity file is unavailable") from exc
+
+
+def _write_continuity(path, value, *, first=False):
+    # Publish independently of SQLite and fsync the directory. If the later
+    # database commit fails, the mismatch deliberately takes the lane offline.
+    fd, temporary = tempfile.mkstemp(prefix=".room-continuity-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((value + "\n").encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if first:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+
+
 class RoomLane:
-    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver, *, provision=False):
+    def __init__(self, state: Path, lane: str, binding: Binding, driver: RoomDriver, *, provision=False, registration_guard=None):
         if not ID.fullmatch(lane) or not all(_remote_id(x) for x in (
             binding.provider, binding.account_id, binding.room_id, binding.generation,
         )):
             raise RoomError("Invalid room lane or identity binding")
         self.state = Path(state)
         self.db = self.state / "room-ledger.sqlite3"
+        self.checkpoint = self.state / "room-ledger.continuity"
         self.lane, self.binding, self.driver = lane, binding, driver
+        self.registration_guard = registration_guard
         self.scope = hashlib.sha256(repr(binding).encode()).hexdigest()
-        # A registered route has durable no-replay history by contract. Only
-        # the initial provisioning transaction may create its history schema.
-        # mairon/SOUL.md:161-169 gives no authority to silently reset that route.
-        if provision:
+        # Only first provisioning creates the database and external checkpoint.
+        if provision and not os.path.lexists(self.checkpoint) and not os.path.lexists(self.db):
+            _private_owner(self.state)
+            instance = secrets.token_hex(24)
+            _write_continuity(self.checkpoint, instance + ":0", first=True)
             with closing(_private_sqlite(self.state, self.db.name)) as c, c:
-                c.execute("""CREATE TABLE IF NOT EXISTS turns (
+                c.execute("""CREATE TABLE turns (
                     lane TEXT, id TEXT, binding TEXT NOT NULL, text TEXT NOT NULL,
                     mid TEXT, rid TEXT, reply TEXT, PRIMARY KEY (lane,id),
                     UNIQUE (lane,binding,mid), UNIQUE (lane,binding,rid)
                 )""")
+                c.execute("CREATE TABLE ledger_instance (identity TEXT PRIMARY KEY)")
+                c.execute("INSERT INTO ledger_instance VALUES (?)", (instance,))
         self._require_ledger()
 
     def _connect(self):
         return _private_sqlite(self.state, self.db.name, create=False)
 
-    def _require_ledger(self):
+    def _ledger_continuity(self, c):
         try:
-            with closing(self._connect()) as c:
-                c.execute("SELECT lane,id,binding,text,mid,rid,reply FROM turns LIMIT 0")
-        except sqlite3.Error as exc:
-            raise RoomError("Existing room ledger schema is unavailable") from exc
+            identity = c.execute("SELECT identity FROM ledger_instance").fetchall()
+            if len(identity) != 1 or not isinstance(identity[0][0], str) or not re.fullmatch(r"[a-f0-9]{48}", identity[0][0]):
+                raise RoomError("Existing room ledger identity is unavailable")
+            instance = identity[0][0]
+            c.execute("SELECT lane,id,binding,text,mid,rid,reply FROM turns LIMIT 0")
+            count = c.execute("SELECT COUNT(*) FROM turns").fetchone()[0]
+            if _read_continuity(self.checkpoint) != f"{instance}:{count}":
+                raise RoomError("Existing room ledger lost reservation continuity")
+            return instance, count
+        except (sqlite3.Error, RoomError) as exc:
+            raise RoomError("Existing room ledger continuity is unavailable") from exc
+
+    def _require_ledger(self):
+        with closing(self._connect()) as c:
+            self._ledger_continuity(c)
 
     def _probe(self):
         try:
@@ -222,6 +279,8 @@ class RoomLane:
         op = request.get("op")
         if op == "ping":
             try:
+                if self.registration_guard:
+                    self.registration_guard()
                 self._require_ledger()
             except RoomError:
                 return {"ok": False, "capabilities": {"attachments": False, "threaded_replies": False}}
@@ -229,11 +288,16 @@ class RoomLane:
         ident = request.get("id")
         if op not in ("send", "status") or not isinstance(ident, str) or not ID.fullmatch(ident):
             raise RoomError("Expected ping or send/status with a valid ID")
+        if self.registration_guard:
+            self.registration_guard()
         with closing(self._connect()) as c:
             if op == "status":
                 try:
+                    c.execute("BEGIN")
+                    self._ledger_continuity(c)
                     row = self._row(c, ident)
-                except sqlite3.Error:
+                    c.rollback()
+                except (sqlite3.Error, RoomError):
                     return self._response(ident, "")
                 return self._status(c, ident, row)
             text = request.get("text")
@@ -249,12 +313,14 @@ class RoomLane:
             try:
                 with c:
                     c.execute("BEGIN IMMEDIATE")
+                    instance, count = self._ledger_continuity(c)
                     row = self._row(c, ident)
                     # Reserve durably before calling the worker; never repost an uncertain ID.
                     if row is None:
                         c.execute("INSERT INTO turns (lane,id,binding,text) VALUES (?,?,?,?)",
                                   (self.lane, ident, self.scope, text))
-            except sqlite3.Error as exc:
+                        _write_continuity(self.checkpoint, f"{instance}:{count + 1}")
+            except (sqlite3.Error, OSError) as exc:
                 raise RoomError("Room ledger could not verify or reserve the work ID") from exc
             if row is not None:
                 # Lock acquisition may have waited after the first probe.
