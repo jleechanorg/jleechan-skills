@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FocusEvent, FormEvent, KeyboardEvent } from "react";
 import { ChatLinkText } from "./ChatLinkText";
 import type { ReplyQuote, ThreadItem } from "./chatState";
-import { NO_TARGET, replyCountLabel, threadNotice } from "./threadSelection";
+import { NO_TARGET, threadNotice, threadReplyCountLabel } from "./threadSelection";
 import type { ThreadSelection } from "./threadSelection";
 import "./threadView.css";
 
@@ -185,7 +185,7 @@ export function ThreadView({
             Back
           </button>
           <h2 id="thread-view-title">Thread</h2>
-          <span className="thread-view__count">{replyCountLabel(replies.length)}</span>
+          <span className="thread-view__count">{threadReplyCountLabel(selection)}</span>
         </header>
         {notice && <p className="thread-view__notice" role="status">{notice}</p>}
         <ol className="thread-view__rows">

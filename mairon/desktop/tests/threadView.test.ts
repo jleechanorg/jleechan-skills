@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { replyCountLabel, selectThread, threadNotice } from "../src/threadSelection.ts";
+import { replyCountLabel, selectThread, threadNotice, threadReplyCountLabel } from "../src/threadSelection.ts";
 import type { ThreadItem } from "../src/chatState.ts";
 
 const row = (guid: string, ts: number, parent: string | null = null): ThreadItem => ({
@@ -17,6 +17,7 @@ test("a thread is the top loaded ancestor plus every nested reply, by time", () 
   assert.deepEqual(fromNested.replies.map((item) => item.guid), ["c", "d", "e", "b"]);
   assert.equal(fromNested.status, "complete");
   assert.equal(threadNotice(fromNested), "");
+  assert.equal(threadReplyCountLabel(fromNested), "4 replies");
   assert.deepEqual(selectThread(items, "a").replies.map((item) => item.guid), ["c", "d", "e", "b"]);
   assert.deepEqual(selectThread(items, "x").replies.map((item) => item.guid), ["y"]);
 });
@@ -32,6 +33,8 @@ test("missing and partial threads say so and never invent rows", () => {
   assert.equal(partial.root?.guid, "b");
   assert.deepEqual(partial.replies.map((item) => item.guid), ["c"]);
   assert.match(threadNotice(partial), /start of this thread/);
+  assert.equal(threadReplyCountLabel(partial), "2 loaded replies");
+  assert.equal(threadReplyCountLabel(selectThread([row("only", 1, "gone")], "only")), "1 loaded reply");
 });
 
 test("partial selection includes loaded sibling branches sharing the same missing parent", () => {
@@ -42,6 +45,7 @@ test("partial selection includes loaded sibling branches sharing the same missin
     const result = selectThread(items, clicked);
     assert.equal(result.status, "partial");
     assert.equal(result.root?.guid, "branch-early");
+    assert.equal(threadReplyCountLabel(result), "4 loaded replies");
     assert.deepEqual(result.replies.map(item => item.guid), ["nested-early", "branch-late", "nested-late"]);
   }
 });

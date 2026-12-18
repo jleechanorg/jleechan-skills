@@ -61,6 +61,13 @@ export function replyCountLabel(count: number): string {
   return count === 1 ? "1 reply" : count + " replies";
 }
 
+export function threadReplyCountLabel(selection: ThreadSelection): string {
+  if (selection.status !== "partial") return replyCountLabel(selection.replies.length);
+  // The row displayed in the root position is itself a reply when the original is missing.
+  const count = selection.replies.length + (selection.root ? 1 : 0);
+  return count === 1 ? "1 loaded reply" : count + " loaded replies";
+}
+
 export function threadNotice(selection: ThreadSelection): string {
   if (selection.status === "missing") return "This message isn't loaded here. Nothing to show.";
   if (selection.status === "partial")

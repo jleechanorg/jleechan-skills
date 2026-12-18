@@ -269,6 +269,8 @@ async def exercise(base, shots):
                 record("partial thread includes siblings sharing the unloaded original",
                        [["thread-view-root", "g-orph"], ["thread-view-reply", "g-o1"],
                         ["thread-view-reply", "g-o2"]], await page.evaluate(ROWS))
+                record("partial count includes the first loaded reply shown as the anchor", "3 loaded replies",
+                    await dialog.locator(".thread-view__count").inner_text())
                 record("partial thread cannot send", True,
                     await dialog.get_by_role("button", name="Send reply").is_disabled())
                 record("partial thread made no outgoing request", 0, len(writes))
