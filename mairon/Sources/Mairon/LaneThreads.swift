@@ -493,10 +493,15 @@ struct LaneThreads: View {
         }
         return "mairon.threadDraft.\(origin).\(selectedLaneID)"
     }
+    private var canEditDraft: Bool {
+        ConversationEditorRefreshPolicy.mayEditDraft(hasLane: selectedLane != nil,
+                                                     hasValidatedClient: client != nil,
+                                                     isFixture: Self.uiFixtureLanes != nil)
+    }
     private var draftBinding: Binding<String> {
         let scope = draftKey
         return Binding(get: { draft }, set: { value in
-            guard draftKey == scope else { return }
+            guard canEditDraft, draftKey == scope else { return }
             if value != draft { foregroundSubmission = nil }
             liveDraftScope = scope
             draft = value
@@ -505,7 +510,7 @@ struct LaneThreads: View {
         })
     }
     private var showsMessagesHandoff: Bool {
-        selectedLane?.id == "instinct"
+        canEditDraft && selectedLane?.id == "instinct"
             && InstinctMessageHandoff.route(relayOnline: selectedLane?.online == true,
                                             hasReply: replyDraft != nil,
                                             hasAttachments: !draftAttachments.isEmpty) == .messagesHandoff
@@ -514,6 +519,7 @@ struct LaneThreads: View {
 
     /// The note's id is the draft's MAIRON correlation id, so the Messages row can be recognised in the thread.
     private func handOffToMessages() {
+        guard showsMessagesHandoff else { return }
         let id = UUID()
         guard let url = InstinctMessageHandoff.url(contact: instinctContact, message: draft,
                                                    id: id.uuidString.lowercased()) else { return }
@@ -1276,6 +1282,7 @@ struct LaneThreads: View {
     private struct ThreadEntry { let message: LaneMessage; let depth: Int; let replyCount: Int }
 
     private func canSelectReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) -> Bool {
+        guard canEditDraft else { return false }
         guard lane.id == "instinct" else { return true }
         let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
         return uniqueLocalParent(target, revision: lane.revision)?.id == message.id
@@ -1381,6 +1388,7 @@ struct LaneThreads: View {
     }
 
     private func beginReply(_ message: LaneMessage, incoming: Bool, id: String, lane: ChatLane) {
+        guard canSelectReply(message, incoming: incoming, id: id, lane: lane) else { return }
         let target = ChatReplyTarget(lane: lane.id, kind: incoming ? "reply_id" : "message_id", id: id)
         let label = incoming ? message.reply ?? "" : (message.text.isEmpty ? message.fileSummary : message.text)
         selectReply(ReplyDraft(target: target, label: String(label.prefix(160)), revision: lane.revision))
@@ -1547,7 +1555,14 @@ struct LaneThreads: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 20).padding(.bottom, 5)
             }
+            if selectedLane != nil && !canEditDraft {
+                Text("Draft is read-only until the assistant is verified.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.bottom, 5)
+            }
         }
+        .disabled(!canEditDraft)
     }
 
     private var messageControls: LaneMessageControls {
@@ -1571,7 +1586,7 @@ struct LaneThreads: View {
     }
 
     private var canSend: Bool {
-        (client != nil || Self.uiFixtureLanes != nil) && selectedLane != nil && batchLimit == nil && !importing.contains(selectedScope) &&
+        canEditDraft && batchLimit == nil && !importing.contains(selectedScope) &&
             (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty)
     }
 
