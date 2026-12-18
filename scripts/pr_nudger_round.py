@@ -195,7 +195,25 @@ def resolve_route(args, environ=None):
 
 
 def load(path):
-    return json.loads(path.read_text()) if path.exists() else {"enabled": False, "targets": []}
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"enabled": False, "targets": []}
+    except (OSError, ValueError) as exc:
+        raise ValueError("round configuration must be readable UTF-8 JSON") from exc
+    if not isinstance(config, dict):
+        raise ValueError("invalid round configuration: expected an object")
+    targets = config.get("targets", [])
+    if not isinstance(targets, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("repo"), str)
+        or not item["repo"].strip()
+        or type(item.get("number")) is not int
+        or item["number"] <= 0
+        for item in targets
+    ):
+        raise ValueError("invalid round configuration: expected named positive PR targets")
+    return config
 
 
 def save(path, config):
@@ -552,7 +570,10 @@ def main(argv=None):
                              f"launchd job for that lane names one")
         else:
             args.config = default_config()
-    {"enroll": enroll, "retire": retire, "retry-now": retry_now, "prune": prune}[args.command](args)
+    try:
+        {"enroll": enroll, "retire": retire, "retry-now": retry_now, "prune": prune}[args.command](args)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
