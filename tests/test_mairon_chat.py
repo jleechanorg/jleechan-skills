@@ -325,6 +325,40 @@ class BridgeTests(unittest.TestCase):
         fresh_room.handle({"op": "send", "id": "fresh", "text": "new synthetic handoff"})
         self.assertEqual(roster_row()["handoffs"], {"unconfirmed": 0, "awaitingReply": 1, "replyRecorded": 0})
 
+    def test_workload_omits_counts_from_an_unprivate_or_symlinked_room_ledger(self):
+        from mairon_room import Binding, RoomError
+        from mairon_room_registration import RoomRegistration
+        from test_mairon_room import SyntheticRoom
+
+        state = Path(self.tmp.name)
+        (state / "room-muse-board").mkdir(mode=0o700)
+        binding = Binding("muse", "synthetic-account", "synthetic-room", "same-generation")
+        driver = SyntheticRoom(binding)
+        factory = lambda *_: driver
+        store = RoomRegistration(state)
+        store.register("muse-board", binding, factory)
+        room = store.resolve("muse-board", factory)
+        room.handle({"op": "send", "id": "old", "text": "offline handoff"})
+
+        def roster_row():
+            code, body = self.post({"op": "assistant_directory"})
+            self.assertEqual(code, 200)
+            return body["assistants"][0]
+
+        self.assertEqual(roster_row()["handoffs"]["awaitingReply"], 1)
+        room.db.chmod(0o640)
+        self.assertNotIn("handoffs", roster_row())
+        with self.assertRaises(RoomError):
+            store.resolve("muse-board", factory)
+        room.db.chmod(0o600)
+        old = room.db.with_name("local-fixture-previous-ledger.sqlite3")
+        room.db.rename(old)
+        room.db.symlink_to(old)
+        self.assertNotIn("handoffs", roster_row())
+        with self.assertRaises(RoomError):
+            store.resolve("muse-board", factory)
+        self.assertEqual(len(driver.calls), 1)
+
     def test_readonly_roster_refuses_group_readable_and_symlink_ledgers(self):
         from mairon_room_registration import RoomRegistration
         state = Path(self.tmp.name)
