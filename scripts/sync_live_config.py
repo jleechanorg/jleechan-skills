@@ -138,10 +138,10 @@ def _is_git_tracked(root: Path, repo_rel: str) -> bool:
     if key not in _GIT_TRACKED_CACHE:
         try:
             out = subprocess.run(
-                ["git", "ls-files", "--", ".claude/", ".codex/hooks/", "hermes/"],
-                cwd=root, capture_output=True, text=True,
+                ["git", "ls-files", "-z", "--", ".claude/", ".codex/hooks/", "hermes/"],
+                cwd=root, capture_output=True,
             )
-            _GIT_TRACKED_CACHE[key] = set(out.stdout.splitlines()) if out.returncode == 0 else set()
+            _GIT_TRACKED_CACHE[key] = set(_git_path_records(out.stdout)) if out.returncode == 0 else set()
         except OSError:
             _GIT_TRACKED_CACHE[key] = set()
     return repo_rel in _GIT_TRACKED_CACHE[key]
@@ -191,11 +191,15 @@ def repo_abs_for(root: Path, repo_rel: str) -> Path:
     return candidate if is_symlink else resolved
 
 
+def _git_path_records(stdout: bytes) -> list[str]:
+    return [os.fsdecode(record) for record in stdout.split(b"\0") if record]
+
+
 def git_tracked_files(root: Path, *paths: str) -> list[str]:
     out = subprocess.run(
-        ["git", "ls-files", *paths], cwd=root, capture_output=True, text=True, check=True,
+        ["git", "ls-files", "-z", "--", *paths], cwd=root, capture_output=True, check=True,
     )
-    return [l for l in out.stdout.splitlines() if l.strip()]
+    return _git_path_records(out.stdout)
 
 
 def parse_highlighted_skill_dirs(root: Path) -> list[str]:
