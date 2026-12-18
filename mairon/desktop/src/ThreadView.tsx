@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
+import { ChatLinkText } from "./ChatLinkText";
+import type { ReplyQuote, ThreadItem } from "./chatState";
+import { NO_TARGET, replyCountLabel, threadNotice } from "./threadView";
+import type { ThreadSelection } from "./threadView";
+import "./threadView.css";
+
+function formatTime(ts: number): string {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(ts));
+}
+
+function excerpt(item: ThreadItem | null): string {
+  if (!item || item.retracted || !item.text) return "this thread";
+  return item.text.length > 40 ? item.text.slice(0, 40) + "…" : item.text;
+}
+
+function Row({ item, laneName, role }: { item: ThreadItem; laneName: string; role: "root" | "reply" }) {
+  return (
+    <li
+      className={"thread-view__row thread-view__row--" + (item.from_me ? "outgoing" : "incoming")}
+      data-testid={"thread-view-" + role}
+      data-guid={item.guid}
+    >
+      <span className="thread-view__sender">{item.from_me ? "You" : laneName}</span>
+      {item.retracted ? (
+        <span className="thread-view__text thread-view__text--unsent">Message unsent</span>
+      ) : (
+        item.text && <span className="thread-view__text"><ChatLinkText text={item.text} /></span>
+      )}
+      {!item.retracted && item.attachments.length > 0 && (
+        <span className="thread-view__files">
+          {item.attachments.map((file) => file.name || "Attachment").join(", ")}
+        </span>
+      )}
+      <span className="thread-view__meta">
+        {formatTime(item.ts)}
+        {item.edited && !item.retracted ? " · Edited" : ""}
+      </span>
+    </li>
+  );
+}
+
+// An isolated parent-and-replies view over the chat. It reads only rows the
+// chat already loaded, keeps its own draft, and hands a reply to the owner
+// with the original's existing reply target. It never sends by itself.
+export function ThreadView({
+  selection,
+  laneName,
+  target,
+  onSend,
+  onClose,
+  onShowInChat,
+}: {
+  selection: ThreadSelection;
+  laneName: string;
+  target: ReplyQuote | null;
+  onSend: (text: string, target: ReplyQuote) => Promise<void>;
+  onClose: () => void;
+  onShowInChat?: (guid: string) => void;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
+  const pending = useRef(false);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    opener.current = document.activeElement;
+    back.current?.focus();
+    panel.current?.querySelector(".thread-view__rows")?.scrollTo({ top: 0 });
+    return () => {
+      // Return focus without moving the chat underneath.
+      const previous = opener.current;
+      const fallback = document.querySelector<HTMLElement>(".chat-composer__input");
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+      else fallback?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const keyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab" || !panel.current) return;
+    const focusable = [...panel.current.querySelectorAll<HTMLElement>(
+      "button:not([disabled]), textarea:not([disabled]), a[href]",
+    )];
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!target || !text || pending.current) return;
+    pending.current = true;
+    setSending(true);
+    setStatus("Sending reply…");
+    try {
+      await onSend(text, target);
+      setDraft("");
+      setStatus("Reply sent to the thread.");
+    } catch (error) {
+      setStatus((error as Error)?.message || "The reply wasn't sent. Your text is still here.");
+    } finally {
+      pending.current = false;
+      setSending(false);
+    }
+  };
+
+  const notice = threadNotice(selection);
+  const { root, replies } = selection;
+  return (
+    <div className="thread-view__layer">
+      <div className="thread-view__backdrop" aria-hidden="true" onClick={onClose} />
+      <section
+        ref={panel}
+        className="thread-view"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="thread-view-title"
+        data-testid="thread-view"
+        onKeyDown={keyDown}
+      >
+        <header className="thread-view__header">
+          <button ref={back} type="button" className="thread-view__back" onClick={onClose}>
+            Back
+          </button>
+          <h2 id="thread-view-title">Thread</h2>
+          <span className="thread-view__count">{replyCountLabel(replies.length)}</span>
+        </header>
+        {notice && <p className="thread-view__notice" role="status">{notice}</p>}
+        <ol className="thread-view__rows">
+          {root && <Row item={root} laneName={laneName} role="root" />}
+          {replies.map((item) => <Row key={item.guid} item={item} laneName={laneName} role="reply" />)}
+        </ol>
+        {root && onShowInChat && (
+          <button type="button" className="thread-view__link" onClick={() => onShowInChat(root.guid)}>
+            Show in chat
+          </button>
+        )}
+        <form className="thread-view__composer" onSubmit={(event) => void submit(event)}>
+          <textarea
+            aria-label="Reply in thread"
+            placeholder={target ? "Reply to " + excerpt(root) : "Replies can't be sent here"}
+            value={draft}
+            disabled={!target || sending}
+            maxLength={12000}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+          />
+          <button type="submit" disabled={!target || sending || !draft.trim()}>Send reply</button>
+          <span className="thread-view__status" role="status">{target ? status : NO_TARGET}</span>
+        </form>
+      </section>
+    </div>
+  );
+}
