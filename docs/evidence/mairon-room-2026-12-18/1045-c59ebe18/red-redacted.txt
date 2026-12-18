@@ -1,0 +1,132 @@
+<proof-output>/scene144-backend-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <proof-output>/scene144-backend-venv/bin/python
+rootdir: <isolated checkout>
+plugins: cov-7.1.0, timeout-2.4.0, anyio-4.16.0, testmon-2.3.0, socket-0.8.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 32 items / 29 deselected / 3 selected
+
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_interruption_after_reply_witness_exposes_no_receipt_or_payload FAILED [ 33%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_same_count_older_ledger_losing_reply_receipt_fails_closed FAILED [ 66%]
+tests/test_mairon_room_registration.py::RoomRegistrationContract::test_same_count_older_ledger_losing_send_receipt_fails_closed FAILED [100%]
+
+=================================== FAILURES ===================================
+_ RoomRegistrationContract.test_interruption_after_reply_witness_exposes_no_receipt_or_payload _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_interruption_after_reply_witness_exposes_no_receipt_or_payload>
+
+    def test_interruption_after_reply_witness_exposes_no_receipt_or_payload(self):
+        from unittest.mock import patch
+        import mairon_room
+    
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        send = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        status = dict(op='status', lane='muse', id='receipt-turn')
+        pending = active.handle(send)
+        self.driver.replies = (Incoming(MUSE, 'assistant', pending['message_id'], 'fixture-reply', 'synthetic answer'),)
+        before = mairon_room._read_continuity(active.checkpoint)
+        original = mairon_room._write_continuity
+    
+        def persist_then_interrupt(path, value, **options):
+            original(path, value, **options)
+            self.assertEqual(mairon_room._read_continuity(path), value)
+            self.assertNotEqual(before, value)
+            raise OSError('synthetic interruption after receipt witness before SQLite commit')
+    
+        with patch.object(mairon_room, '_write_continuity', side_effect=persist_then_interrupt):
+            hidden = active.handle(status)
+>       self.assertEqual((hidden['state'], hidden['text'], hidden['message_id'], hidden['reply_id'], hidden['reply']),
+                         ('uncertain', '', None, None, None))
+E       AssertionError: Tuples differ: ('replied', 'synthetic request', 'sent-rece[42 chars]wer') != ('uncertain', '', None, None, None)
+E       
+E       First differing element 0:
+E       'replied'
+E       'uncertain'
+E       
+E       + ('uncertain', '', None, None, None)
+E       - ('replied',
+E       -  'synthetic request',
+E       -  'sent-receipt-turn',
+E       -  'fixture-reply',
+E       -  'synthetic answer')
+
+tests/test_mairon_room_registration.py:166: AssertionError
+_ RoomRegistrationContract.test_same_count_older_ledger_losing_reply_receipt_fails_closed _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_same_count_older_ledger_losing_reply_receipt_fails_closed>
+
+    def test_same_count_older_ledger_losing_reply_receipt_fails_closed(self):
+        import shutil
+    
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        send = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        status = dict(op='status', lane='muse', id='receipt-turn')
+        pending = active.handle(send)
+        self.assertEqual(pending['message_id'], 'sent-receipt-turn')
+        older = self.state / 'fixture-pending.sqlite3'
+        shutil.copyfile(active.db, older)  # Both snapshots contain exactly one turn.
+        self.driver.replies = (Incoming(MUSE, 'assistant', pending['message_id'], 'fixture-reply', 'synthetic answer'),)
+        settled = active.handle(status)
+        self.assertEqual(settled['reply_id'], 'fixture-reply')
+        self.driver.replies = ()
+        self.assertEqual(store.resolve('muse', self.factory).handle(status), settled)
+        shutil.copyfile(older, active.db)
+>       with self.assertRaisesRegex(RoomError, 'ledger'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:108: AssertionError
+_ RoomRegistrationContract.test_same_count_older_ledger_losing_send_receipt_fails_closed _
+
+self = <test_mairon_room_registration.RoomRegistrationContract testMethod=test_same_count_older_ledger_losing_send_receipt_fails_closed>
+
+    def test_same_count_older_ledger_losing_send_receipt_fails_closed(self):
+        import shutil
+        from unittest.mock import patch
+    
+        store = RoomRegistration(self.state)
+        store.register('muse', MUSE, self.factory)
+        active = store.resolve('muse', self.factory)
+        req = dict(op='send', lane='muse', id='receipt-turn', text='synthetic request')
+        older = self.state / 'fixture-reserved.sqlite3'
+        original_send = self.driver.send
+    
+        def fixture_send(*args):
+            # A legitimate snapshot between committing the reserve and
+            # storing the send receipt. Exactly one row in both snapshots.
+            shutil.copyfile(active.db, older)
+            return original_send(*args)
+    
+        with patch.object(self.driver, 'send', side_effect=fixture_send):
+            sent = active.handle(req)
+        self.assertEqual(sent['message_id'], 'sent-receipt-turn')
+        self.assertEqual(store.resolve('muse', self.factory).handle(req), sent)
+        shutil.copyfile(older, active.db)
+>       with self.assertRaisesRegex(RoomError, 'ledger'):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: RoomError not raised
+
+tests/test_mairon_room_registration.py:138: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_interruption_after_reply_witness_exposes_no_receipt_or_payload - AssertionError: Tuples differ: ('replied', 'synthetic request', 'sent-rece[42 chars]wer') != ('uncertain', '', None, None, None)
+
+First differing element 0:
+'replied'
+'uncertain'
+
++ ('uncertain', '', None, None, None)
+- ('replied',
+-  'synthetic request',
+-  'sent-receipt-turn',
+-  'fixture-reply',
+-  'synthetic answer')
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_same_count_older_ledger_losing_reply_receipt_fails_closed - AssertionError: RoomError not raised
+FAILED tests/test_mairon_room_registration.py::RoomRegistrationContract::test_same_count_older_ledger_losing_send_receipt_fails_closed - AssertionError: RoomError not raised
+======================= 3 failed, 29 deselected in 0.09s =======================
