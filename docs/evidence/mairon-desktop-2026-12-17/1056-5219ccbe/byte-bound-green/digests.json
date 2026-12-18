@@ -1,0 +1,10 @@
+{
+  "full": {
+    "receipt_sha256": "9e40cbcbbbbc0c342a5a33224c575aff15fd45971cef7aeecaa64d0568f01450",
+    "dist_canonical_content_sha256": "5650d43c1a5a9642a91a5019fa699c1569c0c3b4178af188a436165d1a07e6ef"
+  },
+  "reservation": {
+    "receipt_sha256": "267b1b30e0ff66841853bd8ef4eff0b04413081d0593f1e4fdfd61004d04eba5",
+    "dist_canonical_content_sha256": "5650d43c1a5a9642a91a5019fa699c1569c0c3b4178af188a436165d1a07e6ef"
+  }
+}

@@ -1,0 +1,12 @@
+OK       exactly the durable reservation failed before any relay send {"failed": 1, "requests": 0}
+OK       the thread editor retains the only retry draft "Synthetic thread reply at the durable reservation boundary"
+OK       dismissal exposes no ordinary Send now 0
+OK       same mounted editor is the only retry owner "Synthetic thread reply at the durable reservation boundary"
+OK       reload does not restore a failed reservation as a sendable queue row 0
+OK       storage does not contain the failed draft as a turn []
+OK       reload has no persisted thread editor draft ""
+OK       explicit thread retry sends exactly once to the original target {"count": 1, "reply_to": {"lane": "instinct", "kind": "message_id", "id": "m-root"}}
+OK       successful retry leaves no other sendable route 0
+OK       fixture made no off-loopback request and no page error [[], []]
+RESULT PASS: 10 observations, 0 mismatches []; writes attempted 1 (explicit thread replies only, mocked)
+SCREENSHOTS <capture-root>/1056-5219ccbe-bound-reservation/shots

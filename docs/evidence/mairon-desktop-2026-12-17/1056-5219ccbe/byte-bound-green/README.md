@@ -1,0 +1,8 @@
+# Exact Chrome served-build binding, desktop retry-owner fix
+
+Exact current product `5219ccbe799e099640308e835fa16a78b51a3f3b`, actual base `0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a`. The product's own committed browser driver runs against real Chrome and byte-matched static loopback responses. Both separate clean builds yielded the same full distribution content digest; [digests](digests.json). Each receipt records tracked source tree, package lock, original driver, actual Chrome-requested asset paths / HTTP bytes, complete distribution manifest, build and stdout. The compact sorted JSON of all relative dist paths with byte sizes and SHA-256 hashes is the canonical content digest. Browser JSON requests are intercepted locally by the existing fixture, never delivered to a room. No actual provider, credentials or account actions were used.
+
+- [Full 38-case receipt](full/run-receipt.json) · [actual checks](full/observations-bound.txt): Back and Escape position, existing main quote, both clipping states, same-draft double submit, two mocked writes total and no off-loopback.
+- [Reservation 10-case receipt](reservation/run-receipt.json) · [actual checks](reservation/observations-bound.txt): failed durable reservation leaves one in-memory retry owner and no ordinary queued send after closure or reload, then one mocked explicit re-entry and retry. Browser reload does not persist the draft.
+
+The static server reported a local connection close during a missing asset response (OS broken pipe); no browser uncaught error, no off-loopback, and hashed Chrome-served JS/CSS/HTML were received and tested. This is not an independent reviewer judgment and not live delivery or rollout proof.

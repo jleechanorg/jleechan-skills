@@ -1,0 +1,120 @@
+{
+  "product_head_before_and_after": "5219ccbe799e099640308e835fa16a78b51a3f3b",
+  "base": "0c49ba76e0d0d451302d6a96f3c4393bd85f1b3a",
+  "product_tree_sha": "d32f7fb6bd7368e94ec05d270714cb0f741c345b",
+  "tracked_source_diff_before_and_after": "empty",
+  "candidate_desktop_tree_listing_sha256": "119eee29a98c7552c490b7e0e1815b3eaa35b48739c5145796e890a39e7e2298",
+  "package_lock_sha256": "e9e6805a41a047a49bf8cfd4bcd2ad8947481a692b03efd97217f8aedd82b1af",
+  "npm_node_version": "v22.24.0",
+  "source_build_command": "npm run build",
+  "build_exit": 0,
+  "build_output_sha256": "412ef361c193fa65f74c89ed47ca2a357f52297872a2bd63f9040e9aede2fb2f",
+  "dist_build_manifest_sha256": "e56016791f3f2e4440b9624514a7a19f3ee5ac2b2bb54b1019f1c170ae98c5ca",
+  "dist_canonical_content_sha256": "5650d43c1a5a9642a91a5019fa699c1569c0c3b4178af188a436165d1a07e6ef",
+  "fixture_original_sha256": "723be96452cf79548a31f3054def72140d7883ffa2ba07906fd465feb98c11ef",
+  "actual_supplement_driver_sha256": "723be96452cf79548a31f3054def72140d7883ffa2ba07906fd465feb98c11ef",
+  "supplement_driver_diff_sha256": null,
+  "product_fixture_is_unmodified": true,
+  "scenario": "reservation",
+  "driver_arguments": [
+    "--base",
+    "127.0.0.1 loopback",
+    "--shots",
+    "local fixture storage"
+  ],
+  "chrome_served_response_trace": [
+    {
+      "path": "index.html",
+      "sha256": "720aecd547fde3529dd0a767190a976b49c5f33681a272a0fa8faebf19768f68",
+      "bytes": 451,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-D2UCFJEF.css",
+      "sha256": "6bc44efb38b83e0f50434621c3f324dded8bafd4fcfba0618a5ebcf3e5edc998",
+      "bytes": 27361,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-CEbdqj7e.js",
+      "sha256": "c60f6d8c69e833381b542753ffc2bb711b0741035708be22598670819b0271ff",
+      "bytes": 388096,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "index.html",
+      "sha256": "720aecd547fde3529dd0a767190a976b49c5f33681a272a0fa8faebf19768f68",
+      "bytes": 451,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-D2UCFJEF.css",
+      "sha256": "6bc44efb38b83e0f50434621c3f324dded8bafd4fcfba0618a5ebcf3e5edc998",
+      "bytes": 27361,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "assets/index-CEbdqj7e.js",
+      "sha256": "c60f6d8c69e833381b542753ffc2bb711b0741035708be22598670819b0271ff",
+      "bytes": 388096,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    },
+    {
+      "path": "portrait.png",
+      "sha256": "d8e8720c4530749c8fcf57ea8e272ca8233f1171c110e51c6ba8d7d9c56a4257",
+      "bytes": 134907,
+      "status": 200,
+      "user_agent_contains_chrome": true
+    }
+  ],
+  "observations_stdout_stderr_sha256": "b4745d00f7fe7a435adffd98cce0115aa30a84677ddbe21726240bdc066d1bcf",
+  "test_exit": 0,
+  "after_run_dist_recheck": "same all artifacts",
+  "assertions": [
+    "RESULT PASS: 10 observations, 0 mismatches []; writes attempted 1 (explicit thread replies only, mocked)"
+  ],
+  "published_hash_mapping": {
+    "observations-bound.txt": {
+      "raw_sha256": "b4745d00f7fe7a435adffd98cce0115aa30a84677ddbe21726240bdc066d1bcf",
+      "published_sha256": "520dcedb86b5f78a108283448dab23d4f3ac64e919aa76a7634747638fbd2d4d",
+      "sanitization": "Absolute local build paths, if present; no results altered"
+    },
+    "exact-build-output.txt": {
+      "raw_sha256": "412ef361c193fa65f74c89ed47ca2a357f52297872a2bd63f9040e9aede2fb2f",
+      "published_sha256": "412ef361c193fa65f74c89ed47ca2a357f52297872a2bd63f9040e9aede2fb2f",
+      "sanitization": "Absolute local build paths, if present; no results altered"
+    },
+    "served-dist-manifest.json": {
+      "raw_sha256": "e56016791f3f2e4440b9624514a7a19f3ee5ac2b2bb54b1019f1c170ae98c5ca",
+      "published_sha256": "e56016791f3f2e4440b9624514a7a19f3ee5ac2b2bb54b1019f1c170ae98c5ca",
+      "sanitization": "Absolute local build paths, if present; no results altered"
+    }
+  }
+}
