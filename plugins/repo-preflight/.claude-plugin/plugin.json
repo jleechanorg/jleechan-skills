@@ -1,0 +1,12 @@
+{
+  "name": "repo-preflight",
+  "description": "Opt-in repo-specific Step 0 preflight checklists for individual product repositories, run after the general preflight skill",
+  "version": "0.1.0",
+  "author": {
+    "name": "WorldArchitect.AI Team",
+    "email": "team@worldarchitect.ai"
+  },
+  "homepage": "https://github.com/jleechanorg/jleechan-skills",
+  "repository": "https://github.com/jleechanorg/jleechan-skills",
+  "license": "MIT"
+}
