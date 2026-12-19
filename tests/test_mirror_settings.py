@@ -140,7 +140,14 @@ def test_linux_run_lease():
             return json.loads(out.stdout)
 
         def pane(env, sess, fmt):
-            return tmx(env, "display-message", "-p", "-t", f"={sess}:", fmt)
+            value = tmx(env, "display-message", "-p", "-t", f"={sess}:", fmt)
+            if fmt == "#{pane_dead_status}" and not value:
+                # Query both exit and signal fields on the same pane.
+                report = tmx(env, "display-message", "-p", "-t", f"={sess}:", "#{pane_dead_status}|#{pane_dead_signal}")
+                if report and report.split("|")[-1]:
+                    case.fail("pane died by signal: " + report)
+                return report.partition("|")[0]
+            return value
 
         a, b = ready(boot(base, "branch-a")), ready(boot(base, "branch-b"))
         a_sess, b_sess = a[1], b[1]
@@ -156,11 +163,13 @@ def test_linux_run_lease():
             case.assertEqual(wait(lambda: (Path(run) / "nested.txt").read_text().splitlines() if (Path(run) / "nested.txt").exists() else None, f"nested Bash output under {run}"), [run, run, run, str(tmpdir)])
         # An unfinished lease belonging to another live pane cannot authorize resume.
         tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", b_root)
+        tmx(base, "set-option", "-t", a_sess, "@mirror-running-root", b_root)
         tmx(base, "set-option", "-t", a_sess, "@mirror-accepted-root", b_root)
         mismatch = boot(base, "branch-a")
         case.assertNotEqual(mismatch.returncode, 0)
         case.assertNotIn("RESUMED:", mismatch.stdout)
         tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", a_root)
+        tmx(base, "set-option", "-t", a_sess, "@mirror-running-root", a_root)
         tmx(base, "set-option", "-u", "-t", a_sess, "@mirror-accepted-root")
         pending = boot(base, "branch-a")
         case.assertNotEqual(pending.returncode, 0)
@@ -261,6 +270,28 @@ exec "{diskm}" "$@"
         case.assertNotIn("READY:", failed.stdout)
         case.assertNotIn("RESUMED:", during_finish.stdout)
         case.assertEqual(wait(lambda: lease(opt(wrong_env, b_sess))["finish"], "failed finish")["outcome"], "abandoned")
+
+        # Freeze the pane after acceptance, immediately before its dispatch
+        # claim. A terminal bootstrap failure must win against the late pane.
+        subprocess.run([tmux, "kill-server"], env=wrong_env, check=True)
+        stall, unblock = tmp / "claim-stalled", tmp / "allow-claim"
+        tmux_shim = wrong_bin / "tmux"
+        tmux_shim.write_text(f"""#!/bin/bash
+if [[ -n "$TMUX_PANE" && "$1" = set-option && "$*" = *"@mirror-running-root /"* ]]; then
+  touch "{stall}"
+  while [ ! -e "{unblock}" ]; do sleep 0.05; done
+fi
+exec "{tmux}" "$@"
+""")
+        tmux_shim.chmod(0o755)
+        stalled = boot(wrong_env, "branch-b")
+        wait(stall.exists, "paused supervisor")
+        case.assertNotEqual(stalled.returncode, 0)
+        stalled_root = opt(wrong_env, b_sess)
+        unblock.touch()
+        wait(lambda: marker.exists() or lease(stalled_root)["finish"], "settled dispatch")
+        case.assertFalse(marker.exists(), "handoff launched after terminal failure")
+        case.assertEqual(lease(stalled_root)["finish"]["outcome"], "abandoned")
 
         # Hold allocation until the bootstrap has returned failure. The pane
         # must abandon its late lease without executing the queued prompt.

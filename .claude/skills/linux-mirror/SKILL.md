@@ -366,7 +366,7 @@ finish_mirror() {
   local rc=$? outcome=abandoned
   # A retained supervisor is not a running CLI while its lease is finishing.
   if [ -n "${SESSION_ID:-}" ]; then
-    tmux set-option -u -t "$SESSION_ID" @mirror-running-root 2>/dev/null || true
+    tmux set-option -t "$SESSION_ID" @mirror-running-root finished 2>/dev/null || true
   fi
   if [ "$rc" = 0 ]; then outcome=completed; fi
   if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
@@ -446,7 +446,9 @@ while [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root)" != "$OU
   kill -0 "$9" 2>/dev/null || exit 75
   sleep 0.05
 done
-tmux set-option -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT"
+# tmux serializes set-if-absent. A cancellation published by the
+# bootstrap must prevent a delayed pane from executing the handoff.
+tmux set-option -o -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT" || exit 75
 "${LAUNCH[@]}"
 }
 LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
@@ -554,6 +556,10 @@ fi
     echo "FAILED:$SESSION — supervisor did not publish a Scratch run" >&2
     exit 75
   }
+  cancel_pending_dispatch() {
+    tmux set-option -o -t "$SESSION_ID" @mirror-running-root cancelled 2>/dev/null || true
+  }
+  trap cancel_pending_dispatch EXIT
   tmux set-option -t "$SESSION_ID" @mirror-accepted-root "$OUTPUT_ROOT"
   # Poll for the trust dialog and accept it with fixed navigation keys
   # (Down, Enter) — never $CONTEXT — so this carries none of the
@@ -642,11 +648,14 @@ fi
       echo "FAILED:$SESSION:$TARGET — pi is waiting at its project-trust prompt; inspect it before reporting READY" >&2
       exit 1
     fi
+    # Claim cancellation before testing readiness. This cannot replace a
+    # running or finished state, and it closes the check-then-launch race.
+    cancel_pending_dispatch
     [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] || {
       echo "FAILED:$SESSION — agent is not running" >&2
       exit 75
     }
-    echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$INTENDED_SHA"
+    echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
   else
     echo "FAILED:$SESSION:$TARGET — session did not survive launch (check that \`$AGENT_CLI\` is on the remote PATH); pane retained by remain-on-exit for inspection: tmux capture-pane -p -t $SESSION" >&2
     exit 1
