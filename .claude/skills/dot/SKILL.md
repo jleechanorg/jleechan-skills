@@ -5,8 +5,16 @@ description: Use when the user invokes /dot or asks to "message the dot", "ask d
 
 # /dot
 
-Use `scripts/dot.sh`, a mechanical transport only; judgment belongs to this skill and its calling agent ([GUARDRAIL.md](GUARDRAIL.md)).
+On a local Mac, use `scripts/dot.sh` (see [Where to talk to Dots](#where-to-talk-to-dots)). It is a mechanical transport only; judgment belongs to this skill and its calling agent ([GUARDRAIL.md](GUARDRAIL.md)).
 Follow this flow, reading the linked operational section before the relevant action. Scripts/configuration paths remain relative to this skill directory.
+
+## Where to talk to Dots
+
+Pick the route from where the calling agent runs.
+
+- **Cloud agent** (runs on its own cloud computer): talk to all configured Dots directly from the agent's own computer browser, with one independent browser profile per Dot account. Do not shell into `dot.sh` on a shared Mac, locally or over a remote gateway, and never send parallel `dot.sh` calls that overload that host. If a Dot is not signed in inside the agent's own profile, report that scoped sign-in gap instead of falling back to the Mac's `dot.sh`.
+- **Local Mac agent** (runs on the operator's Mac): use the local `scripts/dot.sh` transport and that Mac's local persistent Chrome sessions, one per account, as described below.
+- Transport is route-specific: cloud agents use their own computer browser without `dot.sh`; local Mac agents use system Chrome through `dot.sh`. Account selection, rotation, receipts, profile safety (dedicated independent per-account profiles, no cookie/session transfer, never the personal/default profile) and authorization rules below apply to both routes.
 
 ## Peers: /instinct is an alternative coder/reviewer/worker
 
@@ -52,7 +60,7 @@ Read [peer-draft rules](transport.md#peer-draft-policy-decision-lives-here-not-i
 
 ## Concurrency & Safety Rules
 
-Before profile use, read [safety and lock-holder checks](transport.md#concurrency--safety-rules). Use system Google Chrome through `dot.sh` and dedicated independent host/account profiles; no other tool/browser may share a Dot directory. Never transfer cookies/sessions or open the personal/default profile as fallback.
+Before profile use, read [safety and lock-holder checks](transport.md#concurrency--safety-rules). Local Mac agents use system Google Chrome through `dot.sh`; cloud agents use their own computer browser instead ([Where to talk to Dots](#where-to-talk-to-dots)). Both use dedicated independent host/account profiles; no other tool/browser may share a Dot directory. Never transfer cookies/sessions or open the personal/default profile as fallback.
 Preserve disk, identity, destination and cleanup safeguards. Probe live lock ownership; remove singleton files only for a proven dead/zombie holder, never a live or unidentified holder. Session-loss forensics precedes recovery. Do not add policy to mechanical scripts.
 
 ## Interactive Login & Session Recovery
