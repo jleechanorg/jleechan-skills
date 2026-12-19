@@ -71,6 +71,8 @@ handles fixes and publication; a review invocation does not authorize them.
 
 ### Claim and artifact preflight
 
+Expected-evidence gate: before comparing artifacts, locate the expected evidence declared in the specification before capture (stage:0-spec, or the slice record for direct-to-`main` work). A UI, visual or animation claim needs its pinned visual mock, reference frame or exact visual/proportion target; a backend, API or persistence claim needs its full raw expected request/response (method, path, relevant headers, request payload, status, full raw response JSON or stored document state before and after). When such a claim lacks its pre-declared expected evidence, the gate is incomplete: verdict **PARTIAL**, or **INCONCLUSIVE** when the artifacts cannot be judged without it; never PASS on ad-hoc output judged against an expectation written afterward. Route the fix back to the specification.
+
 Inventory claimed artifacts and reconcile raw bytes, provenance, and checksum
 coverage with existing utilities. Map canonical producer files to `/es` duties;
 do not demand duplicate logs. Independently verify coverage and bytes, and
