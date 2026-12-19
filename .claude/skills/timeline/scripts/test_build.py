@@ -236,7 +236,6 @@ class LegacySidecarMigrationTests(unittest.TestCase):
 
 
 class TargetFlexTests(unittest.TestCase):
-    render = RenderingTests.render
 
     def build(self, rows, **fields):
         data = {"title": "Flex", "snapshot": "2026-12-18 20:07 PST", "phases": [{"title": "P", "rows": rows}]}
@@ -281,6 +280,35 @@ class TargetFlexTests(unittest.TestCase):
         self.assertIn("forecast 10–20m", text)
         self.assertNotIn("Critical-path", text)
         self.assertEqual(err, "")
+
+    def test_half_minute_row_values_round_half_up_for_display(self):
+        _, text, err = self.build([{"name": "Odd", "owner": "main", "start": 0, "lo": 15, "hi": 22.5}])
+        self.assertIn("15m target + 8m flex (23m max)", text)
+        self.assertIn("15m         | 8m        | 23m", text)
+        self.assertEqual(err, "")
+
+    def test_open_ended_max_is_not_shown_as_zero_flex(self):
+        _, text, _ = self.build([{"name": "Open", "owner": "main", "start": 0, "lo": 15, "hi": None}])
+        self.assertIn("15m+", text)
+        self.assertIn("| 15m         | unknown   | unknown", text)
+
+    def test_observed_row_in_forecast_mode_does_not_warn(self):
+        _, _, err = self.build([{"name": "Done", "owner": "main", "kind": "observed", "start": 0, "lo": 10, "hi": 10},
+                                {"name": "Next", "owner": "main", "start": 10, "lo": 20, "hi": 30}])
+        self.assertEqual(err, "")
+
+    def test_default_span_covers_flex_capped_eta(self):
+        html, text, _ = self.build([
+            {"name": "Build", "owner": "main", "start": 0, "lo": 20, "hi": 30},
+            {"name": "Review", "owner": "sub", "start": 20, "lo": 10, "hi": 15}])
+        self.assertIn('>50 min</span>', html)
+
+    def test_long_label_moves_to_row_detail_when_bar_is_narrow(self):
+        html, _, _ = self.build([{"name": "Mid", "owner": "main", "start": 0, "lo": 20, "hi": 30}], span=150)
+        self.assertIn("<small>20m target + 10m flex (30m max) · main</small>", html)
+        self.assertNotIn('">20m target + 10m flex (30m max)</div>', html)
+        html, _, _ = self.build([{"name": "Wide", "owner": "main", "start": 0, "lo": 20, "hi": 30}], span=40)
+        self.assertIn('">20m target + 10m flex (30m max)</div>', html)
 
 
 if __name__ == "__main__":

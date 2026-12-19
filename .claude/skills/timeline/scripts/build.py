@@ -47,8 +47,7 @@ def round_half_up(x):
 
 
 def fmt_num(v):
-    v = round(float(v), 1)
-    return str(int(v)) if v == int(v) else f"{v:g}"
+    return str(round_half_up(float(v)))
 
 
 def fmt_est(r):
@@ -58,7 +57,8 @@ def fmt_est(r):
     if r.get("unknown"):
         return "unknown"
     if r.get("forecast_rule") and hi is not None and hi > lo:
-        return f"{fmt_num(lo)}m target + {fmt_num(hi - lo)}m flex ({fmt_num(hi)}m max)"
+        lo_r, hi_r = round_half_up(lo), max(round_half_up(lo), round_half_up(hi))
+        return f"{lo_r}m target + {hi_r - lo_r}m flex ({hi_r}m max)"
     if hi is None:
         return f"{lo}m+"
     return f"{lo}m" if hi == lo else f"{lo}–{hi}m"
@@ -212,6 +212,17 @@ def publish_bead(spec, path, gist_url, preview):
     return bid
 
 
+TRACK_PX = 730  # ~1100px body - 64px margins - 300px label column
+
+
+def fits_in_bar(r, span):
+    """True when the solid bar is wide enough for its estimate label (11px semibold ~6.6px/char + padding)."""
+    if not r.get("forecast_rule"):
+        return r["lo"] / span >= 0.12
+    need = len(fmt_est(r)) * 6.6 + 14
+    return r["lo"] / span * TRACK_PX >= need
+
+
 def print_summary(rows, lo_end):
     """Per-row 100% target / +50% flex / max table plus critical-path totals (forecast mode)."""
     cells = []
@@ -219,10 +230,14 @@ def print_summary(rows, lo_end):
         name = f"{r.get('id', '')} {r['name']}".strip()
         if r["unknown"]:
             vals = ("unknown", "–", "unknown")
+        elif r["hi"] is None:
+            vals = (f"{fmt_num(r['lo'])}m", "unknown", "unknown")
         else:
-            hi = r["hi"] if r["hi"] is not None else r["lo"]
-            vals = (f"{fmt_num(r['lo'])}m", f"{fmt_num(hi - r['lo'])}m", f"{fmt_num(hi)}m")
-            if r["hi"] is not None and abs(r["hi"] - 1.5 * r["lo"]) > 0.51:
+            lo_r = round_half_up(r["lo"])
+            hi_r = max(lo_r, round_half_up(r["hi"]))
+            vals = (f"{lo_r}m", f"{hi_r - lo_r}m", f"{hi_r}m")
+            if (r.get("forecast_rule") and abs(r["hi"] - 1.5 * r["lo"]) > 1e-6
+                    and abs(r["hi"] - round_half_up(1.5 * r["lo"])) > 1e-6):
                 print(f"build.py: row {name} max {fmt_num(r['hi'])}m is not 1.5 x its 100% target "
                       f"{fmt_num(r['lo'])}m; set hi = 1.5 x lo unless this is a recorded external bound",
                       file=sys.stderr)
@@ -276,7 +291,8 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
     known = [r for _, r in rows if not r["unknown"]] or [r for _, r in rows]
     lo_end = max(r["start"] + r["lo"] for r in known)
     hi_end = max(r["start"] + (r["hi"] if r["hi"] is not None else r["lo"]) for r in known)
-    span = spec.get("span") or max(10, int(math.ceil(hi_end / 10.0) * 10))
+    span_end = hi_end if retrospective else max(hi_end, round_half_up(1.5 * lo_end))
+    span = spec.get("span") or max(10, int(math.ceil(span_end / 10.0) * 10))
     for _, r in rows:
         if r["unknown"]:
             r["lo"] = max(1, min(r["lo"], span - r["start"]))
@@ -316,10 +332,10 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
         meta = " · ".join(str(r[k]) for k in ("owner", "bead", "detail") if r.get(k))
         if retrospective:
             meta = f"{r['kind']} · {fmt_est(r)}" + (f" · {meta}" if meta else "")
-        elif r["lo"] / span < 0.12:
+        elif not fits_in_bar(r, span):
             meta = f"{fmt_est(r)}" + (f" · {meta}" if meta else "")
         det = f"<small>{e(meta)}</small>" if meta else ""
-        bar_label = fmt_est(r) if r["lo"] / span >= 0.12 else ""
+        bar_label = fmt_est(r) if fits_in_bar(r, span) else ""
         out.append(f'<div class="lbl">{e(str(r.get("id", "")))} · {e(r["name"])}{det}</div>')
         bar = (f'<div class="bar" style="left:{pct(r["start"])};width:{pct(r["lo"])};'
                f'background:var(--{var})">{e(bar_label)}</div>')
@@ -375,7 +391,8 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
             axis[min(cell(t) + i, len(axis) - 1)] = ch
     print(" " * w + " |" + "".join(axis).rstrip() + " min")
     print(("█ observed wall interval / forecast low  ░ forecast low→high" if retrospective else "█ 100% target  ░ +50% flex")
-          + " | green <10m, yellow 10–30m, red 30+m (by max), grey unknown")
+          + (" | green <10m, yellow 10–30m, red 30+m (by high), grey unknown" if retrospective
+             else " | green <10m, yellow 10–30m, red 30+m (by max), grey unknown"))
     if not retrospective:
         print_summary(rows, lo_end)
     print()

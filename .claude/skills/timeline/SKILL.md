@@ -20,7 +20,7 @@ Before the Gantt, use the rendered `subtitle` for a concise, zero-context overvi
    - Start the longest pole first.
    - Show work handed to other lanes (subagents, CLI delegates, the dot) as its own row, labelled with the owner.
    - Say in the subtitle when the plan changed because of this.
-4. **Estimates: 100% target plus 50% flex.** Each row has a start offset, a 100% target (`lo`) and a max (`hi`) in minutes (`hi: null` or `lo: null` = unknown).
+4. **Estimates: 100% target plus 50% flex.** Each row has a start offset, a 100% target (`lo`) and a max (`hi`) in minutes (`lo: null` = unknown duration; `hi: null` with a known `lo` = open-ended max, shown as `<lo>m+`).
    - **100% target (`lo`)** = the **absolute fastest realistic timeline** for that task or lane: unpadded, with no contingency added and no arbitrary buckets (never round up to a 2-hour block).
    - **Flex** = 50% of the target (`flex = 0.5 × target`); **max (`hi`) = 1.5 × target**. Example: `20m target + 10m flex (30m max)`. Round to whole minutes, halves up (`15m target + 8m flex (23m max)`).
    - Color is by the max (`hi`): green < 10 min, yellow 10–30, red 30+, grey unknown. Solid bar = 100% target; faded tail = the +50% flex, ending at the max. The legend states this. `build.py` labels each row `<target>m target + <flex>m flex (<max>m max)` and warns on stderr when a forecast row's `hi` is not `1.5 × lo`.
@@ -33,11 +33,11 @@ Before the Gantt, use the rendered `subtitle` for a concise, zero-context overvi
  "branch": "feat/x", "pr": 10097, "done": ["finished item"], "span": 70,
  "phases": [{"title": "Phase A", "rows": [
    {"id": "1", "name": "Merge main", "owner": "main session", "bead": "rev-abc",
-    "detail": "...", "start": 0, "lo": 15, "hi": 25, "label": "optional"}]}],
+    "detail": "...", "start": 0, "lo": 20, "hi": 30, "label": "optional"}]}],
  "flow": [["1 Merge", "2 Check"], "→", ["4 Review"], "→", "green", "‖", "3 Audit (dot)"]}
 ```
 
-`span` is optional (defaults to the latest max end, rounded up to 10; raise it when the flex-capped ETA from the summary below falls later).
+`span` is optional (defaults to the later of the latest max end and the flex-capped ETA, rounded up to 10).
 
 ## Critical-path target and flex-capped ETA (forecast mode)
 
@@ -45,7 +45,7 @@ Before the Gantt, use the rendered `subtitle` for a concise, zero-context overvi
 
 - **Critical-path 100% target** = the latest target end across rows (`max(start + lo)`), which is the elapsed time of the longest dependency chain when every row starts as soon as the targets it depends on finish. Never sum overlapping parallel lanes.
 - **Flex-capped ETA** = `1.5 ×` the critical-path 100% target, i.e. the target plus a 50% flex on the whole critical path. The header shows both totals and the matching target and flex-capped finish times.
-- Each bar's faded tail shows only that row's own flex; a dependent row is drawn starting at its predecessor's target end, so the header high end (latest per-row max) can understate the accumulated flex. Report the flex-capped ETA from the summary table, not the latest per-row max.
+- Each bar's faded tail shows only that row's own flex; a dependent row is drawn starting at its predecessor's target end, so the rightmost faded bar end (latest per-row max) can understate the accumulated flex. Report the flex-capped ETA from the summary table, not the latest per-row max.
 - Unknown rows are listed as `unknown` and excluded from the totals when any known row exists.
 
 `flow` items: a list = parallel stack, `"→"` = dependency, `"‖"` = independent side work, a string = single node.
