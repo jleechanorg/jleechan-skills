@@ -343,3 +343,78 @@ test("visible relay and unresolved local rows are chronologically interleaved wi
   assert.equal(rows[1].kind === "local" && rows[1].turn, local[0]);
   assert.equal(rows[4].kind === "relay" && rows[4].item, relay[2]);
 });
+
+// A relay page with stale:true is HTTP 200 but not verified: the relay stopped at a row it could
+// not read. It must not count as a sync, and its cursor must not be acknowledged.
+const T0 = golden.server_time;
+const FIRST = golden.next_after;
+const staleEnvelope = (extra: object = {}) =>
+  parseThreadPage({ ...golden, items: [], stale: true, server_time: T0 + 10_000, ...extra });
+
+test("stale:true is parsed, and an absent stale or reset flag reads as false", () => {
+  assert.equal(staleEnvelope().stale, true);
+  const plain = parseThreadPage(golden);
+  assert.equal(plain.stale, false);
+  assert.equal(plain.reset, false);
+  assert.equal(parseThreadPage({ ...golden, reset: true }).reset, true);
+});
+
+test("a stale after-page keeps the verified time, acknowledged cursor and cached rows", () => {
+  const cached = mergeThread(emptyThread(), parseThreadPage(golden), "newest");
+  assert.equal(cached.syncedAt, T0);
+  assert.equal(cached.after, FIRST);
+  const held = mergeThread(cached, staleEnvelope(), "after");
+  assert.equal(held.syncedAt, T0);
+  assert.equal(held.after, FIRST);
+  assert.equal(held.epoch, cached.epoch);
+  assert.deepEqual(threadList(held), threadList(cached));
+  // A stale page that also carries a readable row and a later cursor: the row is kept, the
+  // cursor is not acknowledged, so the retry with the same cursor redelivers it once.
+  const late = item(900, { ts: T0 + 5_000 });
+  const partial = staleEnvelope({ items: [late], next_after: "v3:42:0a1b" });
+  let state = mergeThread(held, partial, "after");
+  assert.equal(state.after, FIRST);
+  assert.equal(state.syncedAt, T0);
+  state = mergeThread(state, partial, "after");
+  assert.equal(threadList(state).filter((entry) => entry.guid === late.guid).length, 1);
+  assert.equal(threadList(state).length, golden.items.length + 1);
+});
+
+test("a stale newest page does not set a first cursor or a verified time", () => {
+  const state = mergeThread(emptyThread(), parseThreadPage({ ...golden, stale: true }), "newest");
+  assert.equal(state.after, null);
+  assert.equal(state.syncedAt, 0);
+  assert.equal(threadList(state).length, golden.items.length);
+});
+
+test("a fresh page after a stale one resumes from the held cursor without duplicates", () => {
+  let state = mergeThread(emptyThread(), parseThreadPage(golden), "newest");
+  state = mergeThread(state, staleEnvelope(), "after");
+  state = mergeThread(state, staleEnvelope(), "after");
+  const recovered = item(901, { ts: T0 + 20_000 });
+  const fresh = parseThreadPage({
+    ...golden, items: [golden.items[0], recovered], next_after: "v3:42:0a1b", server_time: T0 + 20_000,
+  });
+  assert.equal(fresh.stale, false);
+  state = mergeThread(state, fresh, "after");
+  assert.equal(state.after, "v3:42:0a1b");
+  assert.equal(state.syncedAt, T0 + 20_000);
+  assert.equal(new Set(guids(threadList(state))).size, threadList(state).length);
+  assert.equal(threadList(state).length, golden.items.length + 1);
+});
+
+test("a malformed stale or reset flag fails closed, and a stale page from another chat drops the cache", () => {
+  assert.throws(() => parseThreadPage({ ...golden, stale: "true" }));
+  assert.throws(() => parseThreadPage({ ...golden, stale: 1 }));
+  assert.throws(() => parseThreadPage({ ...golden, stale: null }));
+  assert.throws(() => parseThreadPage({ ...golden, reset: "false" }));
+  assert.throws(() => parseThreadPage({ ...golden, stale: true, next_after: "" }));
+  assert.throws(() => parseThreadPage({ ...golden, stale: true, epoch: "a\u0000b" }));
+  const cached = mergeThread(emptyThread(), parseThreadPage(golden), "newest");
+  const other = staleEnvelope({ epoch: "f".repeat(64), items: [golden.items[0]] });
+  const state = mergeThread(cached, other, "after");
+  assert.equal(state.epoch, "f".repeat(64));
+  assert.equal(threadList(state).length, 0);
+  assert.equal(state.after, null);
+  assert.equal(state.syncedAt, 0);
+});
