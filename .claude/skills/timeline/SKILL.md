@@ -20,7 +20,11 @@ Before the Gantt, use the rendered `subtitle` for a concise, zero-context overvi
    - Start the longest pole first.
    - Show work handed to other lanes (subagents, CLI delegates, the dot) as its own row, labelled with the owner.
    - Say in the subtitle when the plan changed because of this.
-4. **Estimates.** Each row has a start offset, a low estimate and a high estimate in minutes (`hi: null` = unknown). Color is by the HIGH estimate: green < 10 min, yellow 10–30, red 30+, grey unknown. Solid bar = low estimate; faded extension = up to high. The legend states this.
+4. **Estimates: 100% target plus 50% flex.** Each row has a start offset, a 100% target (`lo`) and a max (`hi`) in minutes (`hi: null` or `lo: null` = unknown).
+   - **100% target (`lo`)** = the **absolute fastest realistic timeline** for that task or lane: unpadded, with no contingency added and no arbitrary buckets (never round up to a 2-hour block).
+   - **Flex** = 50% of the target (`flex = 0.5 × target`); **max (`hi`) = 1.5 × target**. Example: `20m target + 10m flex (30m max)`. Round to whole minutes, halves up (`15m target + 8m flex (23m max)`).
+   - Color is by the max (`hi`): green < 10 min, yellow 10–30, red 30+, grey unknown. Solid bar = 100% target; faded tail = the +50% flex, ending at the max. The legend states this. `build.py` labels each row `<target>m target + <flex>m flex (<max>m max)` and warns on stderr when a forecast row's `hi` is not `1.5 × lo`.
+   - A schedule that runs past the flex-capped max is late; report it as such instead of widening the flex.
 5. **Generate, do not hand-edit HTML.** Write a JSON spec and run `${CLAUDE_HOME:-$HOME/.claude}/skills/timeline/scripts/build.py spec.json` (stdlib only; spec in a `mktemp` dir). It applies the color rule, uses the CSS in `assets/template.html`, computes the header total estimate and projected finish time, and prints the text Gantt to stdout.
 6. **Every row names its owner** (main session, lane, subagent, CLI delegate, CI) and, when the step has its own bead, that bead id. `build.py` warns on a row without an owner.
 
@@ -33,7 +37,18 @@ Before the Gantt, use the rendered `subtitle` for a concise, zero-context overvi
  "flow": [["1 Merge", "2 Check"], "→", ["4 Review"], "→", "green", "‖", "3 Audit (dot)"]}
 ```
 
-`span` is optional (defaults to the latest high end, rounded up to 10). `flow` items: a list = parallel stack, `"→"` = dependency, `"‖"` = independent side work, a string = single node.
+`span` is optional (defaults to the latest max end, rounded up to 10; raise it when the flex-capped ETA from the summary below falls later).
+
+## Critical-path target and flex-capped ETA (forecast mode)
+
+`build.py` prints a **critical-path / summary table** after the text Gantt: one line per row with its 100% target, +50% flex and max, then two totals.
+
+- **Critical-path 100% target** = the latest target end across rows (`max(start + lo)`), which is the elapsed time of the longest dependency chain when every row starts as soon as the targets it depends on finish. Never sum overlapping parallel lanes.
+- **Flex-capped ETA** = `1.5 ×` the critical-path 100% target, i.e. the target plus a 50% flex on the whole critical path. The header shows both totals and the matching target and flex-capped finish times.
+- Each bar's faded tail shows only that row's own flex; a dependent row is drawn starting at its predecessor's target end, so the header high end (latest per-row max) can understate the accumulated flex. Report the flex-capped ETA from the summary table, not the latest per-row max.
+- Unknown rows are listed as `unknown` and excluded from the totals when any known row exists.
+
+`flow` items: a list = parallel stack, `"→"` = dependency, `"‖"` = independent side work, a string = single node.
 
 ## Retrospective mode
 
@@ -69,6 +84,7 @@ kinds in separately named phases. Example additions to the ordinary spec:
 - Report wall-clock coverage, repeated work and supported causes. Do not sum
   overlapping lane intervals as elapsed time or claim utilization from sparse
   transcript timestamps. A counterfactual critical path needs explicit dependencies.
+- Observed intervals are measured wall time and recorded forecast ranges keep their recorded values; the 100% target + 50% flex rule and the summary table apply to forecast mode only.
 - This is a point-in-time report: no ten-minute refresh for a completed historical
   window. Publication, visual review and text output remain required. For review,
   verify window boundaries and row kinds instead of a forecast finish time.
@@ -89,7 +105,7 @@ Never report a timeline you have not looked at.
 
 ## Always print it in chat (mandatory)
 
-The user may not open the files. Every reply includes the `build.py` stdout in a fenced block: one row per step, `█` low, `░` low→high, estimate plus color word at the row end, an axis line, and the header totals. Then give, in this order: the direct preview link (`Timeline:` line), the gist URL, the local HTML as a bare absolute path alone on its own line (secondary; terminals such as cmux linkify bare paths but not markdown `file://` links), the bead id, and one line on what you checked. Never omit the `Timeline:` link; when publishing failed or was refused (secret scan, `gh` error), `build.py` prints only the local HTML path and a `build.py:` reason on stderr, so give the local path and that reason instead.
+The user may not open the files. Every reply includes the `build.py` stdout in a fenced block: one row per step, `█` 100% target, `░` +50% flex tail, estimate plus color word at the row end, an axis line, the header totals, and the critical-path / summary table with the critical-path 100% target and flex-capped ETA. Then give, in this order: the direct preview link (`Timeline:` line), the gist URL, the local HTML as a bare absolute path alone on its own line (secondary; terminals such as cmux linkify bare paths but not markdown `file://` links), the bead id, and one line on what you checked. Never omit the `Timeline:` link; when publishing failed or was refused (secret scan, `gh` error), `build.py` prints only the local HTML path and a `build.py:` reason on stderr, so give the local path and that reason instead.
 
 ## Refresh while work is active (mandatory)
 
