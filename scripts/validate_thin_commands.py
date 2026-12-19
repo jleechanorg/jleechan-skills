@@ -33,6 +33,14 @@ def render_arguments(template: str, arguments: str) -> str:
     return template.replace("$ARGUMENTS", arguments)
 
 
+def _frontmatter_error(text: str) -> str | None:
+    if not text.startswith("---\n"):
+        return "missing YAML frontmatter"
+    if not any(line.rstrip(" \t") == "---" for line in text.splitlines()[1:]):
+        return "unclosed YAML frontmatter"
+    return None
+
+
 def validate_top_level_commands(commands_dir: Path, skills_dir: Path) -> ValidationResult:
     """Validate top-level commands (.claude/commands/*.md)."""
     errors: list[str] = []
@@ -46,8 +54,8 @@ def validate_top_level_commands(commands_dir: Path, skills_dir: Path) -> Validat
             continue
         valid = True
         text = command.read_text(encoding="utf-8")
-        if not text.startswith("---\n"):
-            errors.append(f"{relative}: missing YAML frontmatter")
+        if frontmatter_error := _frontmatter_error(text):
+            errors.append(f"{relative}: {frontmatter_error}")
             valid = False
         matches = SKILL_REFERENCE.findall(text)
         if len(matches) == 0:
@@ -91,8 +99,8 @@ def validate_commands(commands_dir: Path, skills_dir: Path, top_level_only: bool
             continue
         valid = True
         text = command.read_text(encoding="utf-8")
-        if not text.startswith("---\n"):
-            errors.append(f"{relative}: missing YAML frontmatter")
+        if frontmatter_error := _frontmatter_error(text):
+            errors.append(f"{relative}: {frontmatter_error}")
             valid = False
         matches = SKILL_REFERENCE.findall(text)
         if len(matches) == 0:
