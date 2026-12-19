@@ -275,14 +275,16 @@ SESSION="mirror-${MIRROR_KEY}-${BRANCH_SAFE}-${BRANCH_HASH}"
 live_build_run() {
   local run=$1 owner=$2
   [[ "$run" == "$SCRATCH_ROOT"/runs/* && -d "$run" && "$(realpath -e -- "$run")" == "$run" ]] || return 1
-  diskm scratch-lease "$run" | python3 -c '
+  local lease_json
+  lease_json=$(diskm scratch-lease "$run") || return 1
+  python3 -c '
 import json, sys
 data = json.load(sys.stdin)
 lease = data["lease"]
 valid = (data["finish"] is None and data["owner_process_state"] == "live"
          and lease["kind"] == "build" and lease["filepath"] == sys.argv[1]
          and lease["root"] == sys.argv[2] and lease["owner"]["pid"] == int(sys.argv[3]))
-sys.exit(0 if valid else 1)' "$run" "$SCRATCH_ROOT" "$owner"
+sys.exit(0 if valid else 1)' "$run" "$SCRATCH_ROOT" "$owner" <<<"$lease_json"
 }
 # Check an existing session before any clone, fetch, checkout, pull, or output
 # mkdir. A matching branch in another repository cannot reuse this repo-keyed
@@ -343,7 +345,8 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
   PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
   [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root 2>/dev/null || true)" = "$OUTPUT_ROOT" ] &&
   [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
-    live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
+    live_build_run "$OUTPUT_ROOT" "$PANE_PID" &&
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] || {
     echo "FAILED:$SESSION — session has no accepted live build lease" >&2
     exit 75
   }
@@ -361,6 +364,10 @@ OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid
 export OUTPUT_ROOT
 finish_mirror() {
   local rc=$? outcome=abandoned
+  # A retained supervisor is not a running CLI while its lease is finishing.
+  if [ -n "${SESSION_ID:-}" ]; then
+    tmux set-option -u -t "$SESSION_ID" @mirror-running-root 2>/dev/null || true
+  fi
   if [ "$rc" = 0 ]; then outcome=completed; fi
   if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
     echo "Mirror lease finish failed" >&2
@@ -439,6 +446,7 @@ while [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root)" != "$OU
   kill -0 "$9" 2>/dev/null || exit 75
   sleep 0.05
 done
+tmux set-option -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT"
 "${LAUNCH[@]}"
 }
 LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
@@ -634,7 +642,11 @@ fi
       echo "FAILED:$SESSION:$TARGET — pi is waiting at its project-trust prompt; inspect it before reporting READY" >&2
       exit 1
     fi
-    echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] || {
+      echo "FAILED:$SESSION — agent is not running" >&2
+      exit 75
+    }
+    echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$INTENDED_SHA"
   else
     echo "FAILED:$SESSION:$TARGET — session did not survive launch (check that \`$AGENT_CLI\` is on the remote PATH); pane retained by remain-on-exit for inspection: tmux capture-pane -p -t $SESSION" >&2
     exit 1

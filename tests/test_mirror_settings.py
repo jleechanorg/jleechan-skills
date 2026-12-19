@@ -102,7 +102,8 @@ def test_linux_run_lease():
             d.mkdir()
         pi = bin_dir / "pi"
         pi.write_text(
-            '#!/bin/bash\ntouch "$HOME/child_started"\n'
+            '#!/bin/bash\nif [ "$INSTANT_FAILURE" = yes ]; then exit 42; fi\n'
+            'touch "$HOME/child_started"\n'
             'bash -c \'printf "%s\\n" "$OUTPUT_ROOT" "$CLAUDE_CODE_TMPDIR" "$PYTEST_DEBUG_TEMPROOT" "$TMPDIR"\' > "$OUTPUT_ROOT/nested.txt"\n'
             'if [ "$(git -C "$PWD" branch --show-current)" = branch-a ]; then read -r x; exit 42; fi\n'
             'while [ ! -e "$OUTPUT_ROOT/release" ]; do sleep 0.05; done\nexit 0\n')
@@ -166,6 +167,7 @@ def test_linux_run_lease():
         case.assertNotIn("RESUMED:", pending.stdout)
         tmx(base, "set-option", "-t", a_sess, "@mirror-accepted-root", a_root)
         resumed = boot(base, "branch-a")
+        case.assertEqual(ready(resumed)[0], "RESUMED")
         case.assertEqual(ready(resumed)[3], a_root)
         case.assertIsNone(lease(a_root)["finish"])
         tmx(base, "send-keys", "-t", f"={a_sess}:", "Enter")
@@ -238,6 +240,27 @@ def test_linux_run_lease():
         case.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
         case.assertIn("supervisor did not publish", rejected.stderr)
         case.assertFalse(marker.exists(), "child launched despite wrong mount rejection")
+
+        # The pane shell is still alive during finish, but its CLI is gone.
+        subprocess.run([tmux, "kill-server"], env=wrong_env, check=True)
+        failing_env = {**wrong_env, "INSTANT_FAILURE": "yes"}
+        finishing, finish_gate = tmp / "finishing", tmp / "allow-finish"
+        shim.write_text(f"""#!/bin/sh
+if [ "$1" = scratch-finish ]; then
+  touch "{finishing}"
+  while [ ! -e "{finish_gate}" ]; do sleep 0.05; done
+fi
+exec "{diskm}" "$@"
+""")
+        failed = boot(failing_env, "branch-b")
+        wait(finishing.exists, "slow lease finish")
+        during_finish = boot(failing_env, "branch-b")
+        finish_gate.touch()
+        case.assertNotEqual(failed.returncode, 0, failed.stdout)
+        case.assertNotEqual(during_finish.returncode, 0, during_finish.stdout)
+        case.assertNotIn("READY:", failed.stdout)
+        case.assertNotIn("RESUMED:", during_finish.stdout)
+        case.assertEqual(wait(lambda: lease(opt(wrong_env, b_sess))["finish"], "failed finish")["outcome"], "abandoned")
 
         # Hold allocation until the bootstrap has returned failure. The pane
         # must abandon its late lease without executing the queued prompt.
