@@ -1005,7 +1005,7 @@ class DispatcherTest(unittest.TestCase):
             "repo": "base/project", "number": 12, "enrollment": {
                 "cwd": str(self.cwd), "head_repo": "fork/project", "branch": "feature",
                 "host": "test-host", "cli": "agy", "cli_bin": "/bin/agy",
-                "profile_dir": str(profile), "model": "gemini-4-hydrogen-high",
+                "profile_dir": str(profile), "model": "gemini-helium-high",
                 "launch_authorized": True, "managed_exclusive": True,
             }
         }]
@@ -1092,7 +1092,7 @@ class DispatcherTest(unittest.TestCase):
         enrollment = {
             "cwd": str(self.cwd), "head_repo": "fork/project", "branch": "feature",
             "host": "test-host", "cli": "agy", "cli_bin": "/bin/agy-deadline-1",
-            "profile_dir": str(self.root), "model": "gemini-4-hydrogen-high",
+            "profile_dir": str(self.root), "model": "gemini-helium-high",
             "launch_authorized": True, "managed_exclusive": True,
         }
         self.config["targets"] = [{"repo": "base/project", "number": 12, "enrollment": enrollment}]
@@ -1187,7 +1187,7 @@ class DispatcherTest(unittest.TestCase):
         enrollment = {
             "cwd": str(self.cwd), "head_repo": "fork/project", "branch": "feature",
             "host": "test-host", "cli": "agy", "cli_bin": "/bin/agy-deadline-1",
-            "profile_dir": str(self.root), "model": "gemini-4-hydrogen-high",
+            "profile_dir": str(self.root), "model": "gemini-helium-high",
             "launch_authorized": True, "managed_exclusive": True,
         }
         self.config["targets"] = [{"repo": "base/project", "number": 12, "enrollment": enrollment}]
@@ -1254,7 +1254,7 @@ class DispatcherTest(unittest.TestCase):
         enrollment = {
             "cwd": str(self.cwd), "head_repo": "fork/project", "branch": "feature",
             "host": "test-host", "cli": "agy", "cli_bin": "/bin/agy-deadline-1",
-            "profile_dir": str(self.root), "model": "gemini-4-hydrogen-high",
+            "profile_dir": str(self.root), "model": "gemini-helium-high",
             "launch_authorized": True, "managed_exclusive": True,
         }
         self.config["targets"] = [{"repo": "base/project", "number": 12, "enrollment": enrollment}]

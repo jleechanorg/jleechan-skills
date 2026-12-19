@@ -215,8 +215,8 @@ class RoundTest(unittest.TestCase):
     def test_both_explicit_flags_are_used_as_is(self):
         e_agy = self.enroll_model("--cli", "agy", "--model", "custom-model")
         self.assertEqual((e_agy["cli"], e_agy["model"]), ("agy", "custom-model"))
-        e_codex = self.enroll_model("--cli", "codex", "--model", "gemini-4-hydrogen-high")
-        self.assertEqual((e_codex["cli"], e_codex["model"]), ("codex", "gemini-4-hydrogen-high"))
+        e_codex = self.enroll_model("--cli", "codex", "--model", "gemini-helium-high")
+        self.assertEqual((e_codex["cli"], e_codex["model"]), ("codex", "gemini-helium-high"))
 
     def test_explicit_claude_model_without_cli_is_refused(self):
         with self.assertRaises(SystemExit) as ctx:
@@ -282,13 +282,13 @@ class RoundTest(unittest.TestCase):
         with patch.object(round_cli, "POLICY", self.root / "missing-codex.md"), \
                 patch.object(round_cli, "AGY_POLICY", self.root / "missing-agy.md"):
             self.run_cli("enroll", "--cli", "agy", "--headless-only", "--repo", "base/project", "--pr", "12",
-                         "--cwd", str(self.repo), "--model", "gemini-4-hydrogen-high",
+                         "--cwd", str(self.repo), "--model", "gemini-helium-high",
                          "--hours", "1", "--scope-file", str(scope),
                          "--profiles-dir", str(self.root / "profiles"))
         item = json.loads(self.config.read_text())["targets"][0]
         enrollment = item["enrollment"]
         self.assertEqual(enrollment["cli"], "agy")
-        self.assertEqual(enrollment["model"], "gemini-4-hydrogen-high")
+        self.assertEqual(enrollment["model"], "gemini-helium-high")
         self.assertTrue(enrollment["headless_only"])
         self.assertNotIn("resume_sandbox", enrollment)
         profile = Path(enrollment["profile_dir"])
@@ -300,7 +300,7 @@ class RoundTest(unittest.TestCase):
     def test_enroll_scope_instructs_stage5_final_ready_record(self):
         with patch.object(round_cli, "AGY_POLICY", self.root / "missing-agy.md"):
             self.run_cli("enroll", "--cli", "agy", "--headless-only", "--repo", "base/project", "--pr", "12",
-                         "--cwd", str(self.repo), "--model", "gemini-4-hydrogen-high",
+                         "--cwd", str(self.repo), "--model", "gemini-helium-high",
                          "--hours", "1", "--profiles-dir", str(self.root / "profiles"))
         profile = Path(json.loads(self.config.read_text())["targets"][0]["enrollment"]["profile_dir"])
         scope_text = (profile / "scope.md").read_text()
