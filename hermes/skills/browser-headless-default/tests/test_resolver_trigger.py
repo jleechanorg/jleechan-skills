@@ -33,8 +33,6 @@ SHOULD_NOT_ROUTE = [
     ("browserclaw", "browserclaw"),
     ("browserclaw", "capture browser traffic"),
     ("browserclaw", "playwright"),
-    ("antigravity-computer-use", "antigravity"),
-    ("antigravity-computer-use", "control google"),
 ]
 
 

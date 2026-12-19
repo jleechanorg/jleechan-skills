@@ -24,11 +24,6 @@ Routes user phrases to skill entries. Each section is a skill with its canonical
 **File:** `skills/agento_report/SKILL.md`
 **Triggers:** agento report, ao report, agent orchestrator status
 
-## antigravity-computer-use
-
-**File:** `skills/antigravity-computer-use/SKILL.md`
-**Triggers:** antigravity, control google, automate google
-
 ## bidi-cmux-alignment
 
 **File:** `skills/bidi-cmux-alignment/SKILL.md`
