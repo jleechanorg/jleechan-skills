@@ -58,7 +58,7 @@ Check the producer and publisher, not only the output container: trace the artif
 
 ## Aiming gate — run BEFORE spending on an evidence campaign
 
-Frontload the expected evidence in the specification (`pr-lifecycle` stage:0-spec, or the slice record for direct-to-`main` work) before capture: a pinned visual mock, reference frame or exact visual/proportion target for UI, visual or animation claims, and the full raw expected request/response (method, path, relevant headers, request payload, status, full raw response JSON or stored document state before and after) for backend, API or persistence claims. Capture and compare against that declaration; do not define the expectation after seeing the output.
+Frontload the expected evidence in the specification (`pr-lifecycle` stage:0-spec, or the slice record for direct-to-`main` work) before capture: a pinned visual mock, reference frame or exact visual/proportion target for UI, visual or animation claims, and the full raw expected request/response (for HTTP, method, path, relevant headers, request payload, status and full raw response JSON, plus stored document state before and after when persistence is claimed; for non-HTTP boundaries, the equivalent full raw expected input, output and stored state before and after) for backend, API or persistence claims. Capture and compare against that declaration; do not define the expectation after seeing the output.
 
 Before the first expensive call (real-LLM batch, browser run, replay sweep), write one sentence:
 
