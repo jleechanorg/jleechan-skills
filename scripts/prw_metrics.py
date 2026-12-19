@@ -351,6 +351,8 @@ def _derive_attempts(events, author):
             }
             attempts.append(open_readiness)
         elif kind == "review":
+            if not isinstance(actor, str) or not actor.strip():
+                continue
             if actor in open_requested:
                 close(open_requested.pop(actor), at, "review", actor)
             if open_readiness and actor != author:
