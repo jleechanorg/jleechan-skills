@@ -103,7 +103,7 @@ def test_linux_run_lease():
         pi.write_text(
             '#!/bin/bash\ntouch "$HOME/child_started"\n'
             'bash -c \'printf "%s\\n" "$OUTPUT_ROOT" "$CLAUDE_CODE_TMPDIR" "$PYTEST_DEBUG_TEMPROOT" "$TMPDIR"\' > "$OUTPUT_ROOT/nested.txt"\n'
-            'if [ "$(git -C "$PWD" branch --show-current)" = branch-a ]; then bash -c "read x; exit 42"; fi\n'
+            'if [ "$(git -C "$PWD" branch --show-current)" = branch-a ]; then read -r x; exit 42; fi\n'
             'while [ ! -e "$OUTPUT_ROOT/release" ]; do sleep 0.05; done\nexit 0\n')
         pi.chmod(0o755)
         host_env = tmp / "host-bash-env.sh"
@@ -130,7 +130,7 @@ def test_linux_run_lease():
             return lines[0].split(":")
 
         def opt(env, sess):
-            return tmx(env, "show-option", "-qv", "-t", f"={sess}", "@mirror-output-root")
+            return tmx(env, "show-option", "-qv", "-t", sess, "@mirror-output-root")
 
         def lease(path):
             out = subprocess.run([diskm, "scratch-lease", path], env=base, text=True, capture_output=True)
@@ -138,7 +138,7 @@ def test_linux_run_lease():
             return json.loads(out.stdout)
 
         def pane(env, sess, fmt):
-            return tmx(env, "display-message", "-p", "-t", f"={sess}", fmt)
+            return tmx(env, "display-message", "-p", "-t", f"={sess}:", fmt)
 
         a, b = ready(boot(base, "branch-a")), ready(boot(base, "branch-b"))
         a_sess, b_sess = a[1], b[1]
@@ -155,15 +155,15 @@ def test_linux_run_lease():
         resumed = boot(base, "branch-a")
         case.assertEqual(ready(resumed)[3], a_root)
         case.assertIsNone(lease(a_root)["finish"])
-        tmx(base, "send-keys", "-t", f"={a_sess}", "Enter")
+        tmx(base, "send-keys", "-t", f"={a_sess}:", "Enter")
         wait(lambda: pane(base, a_sess, "#{pane_dead}") == "1", "A exit")
-        case.assertEqual(pane(base, a_sess, "#{pane_dead_status}"), "42")
+        case.assertEqual(wait(lambda: pane(base, a_sess, "#{pane_dead_status}"), "pane exit status"), "42")
         case.assertEqual(wait(lambda: lease(a_root)["finish"], "A finish")["outcome"], "abandoned")
         case.assertIsNone(lease(b_root)["finish"])
         case.assertEqual(pane(base, b_sess, "#{pane_dead}"), "0")
         (Path(b_root) / "release").touch()
         wait(lambda: pane(base, b_sess, "#{pane_dead}") == "1", "B exit")
-        case.assertEqual(pane(base, b_sess, "#{pane_dead_status}"), "0")
+        case.assertEqual(wait(lambda: pane(base, b_sess, "#{pane_dead_status}"), "pane exit status"), "0")
         case.assertEqual(wait(lambda: lease(b_root)["finish"], "B finish")["outcome"], "completed")
         for sess in (a_sess, b_sess):
             subprocess.run([tmux, "kill-session", "-t", f"={sess}"], env=base, capture_output=True)
@@ -213,5 +213,9 @@ def test_linux_run_lease():
         for env in envs:
             subprocess.run([tmux, "kill-server"], env=env, capture_output=True)
         if mounted:
-            subprocess.run([fusermount, "-u", str(mnt)], capture_output=True)
+            for _ in range(50):
+                if subprocess.run([fusermount, "-u", str(mnt)], capture_output=True).returncode == 0:
+                    break
+                time.sleep(0.1)
+            case.assertFalse(os.path.ismount(mnt), "fixture still mounted")
         shutil.rmtree(tmp, ignore_errors=True)
