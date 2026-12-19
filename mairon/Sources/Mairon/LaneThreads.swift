@@ -278,6 +278,19 @@ struct LaneThreads: View {
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
         #if MAIRON_UI_TEST_FIXTURES
+        if fixture == "received-files" {
+            return { request in
+                let files = [
+                    ThreadItemAttachment(id: "fx-md", kind: "file", mime: "text/markdown", name: "review.md"),
+                    ThreadItemAttachment(id: "fx-txt", kind: "file", mime: "text/plain", name: "notes.txt"),
+                    ThreadItemAttachment(id: "fx-zip", kind: "file", mime: "application/zip", name: "proof.zip"),
+                ]
+                let items = request.kind == .newest ? [
+                    ThreadItem(guid: "fx-received-files", ts: 1_800_000_000_000, attachments: files)
+                ] : []
+                return ThreadPage(items: items, nextAfter: "v3:1:0000000000000000", epoch: "received-file-fixture")
+            }
+        }
         if fixture == "mixed-local-layout" {
             return { request in
                 if request.kind == .after { try await Task.sleep(for: .seconds(3)) }
