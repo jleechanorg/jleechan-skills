@@ -5,8 +5,16 @@ description: Use when the user invokes /dot or asks to "message the dot", "ask d
 
 # /dot
 
-Use `scripts/dot.sh`, a mechanical transport only; judgment belongs to this skill and its calling agent ([GUARDRAIL.md](GUARDRAIL.md)).
+On a local Mac, use `scripts/dot.sh` (see [Where to talk to Dots](#where-to-talk-to-dots)). It is a mechanical transport only; judgment belongs to this skill and its calling agent ([GUARDRAIL.md](GUARDRAIL.md)).
 Follow this flow, reading the linked operational section before the relevant action. Scripts/configuration paths remain relative to this skill directory.
+
+## Where to talk to Dots
+
+Pick the route from where the calling agent runs.
+
+- **Cloud agent** (runs on its own cloud computer): talk to all configured Dots directly from the agent's own computer browser, with one independent browser profile per Dot account. Do not shell into `dot.sh` on a shared Mac, locally or over a remote gateway, and never send parallel `dot.sh` calls that overload that host. If a Dot is not signed in inside the agent's own profile, report that scoped sign-in gap instead of falling back to the Mac's `dot.sh`.
+- **Local Mac agent** (runs on the operator's Mac): use the local `scripts/dot.sh` transport and that Mac's local persistent Chrome sessions, one per account, as described below.
+- Account selection, rotation, receipts, profile safety and authorization rules below apply to both routes.
 
 ## Peers: /instinct is an alternative coder/reviewer/worker
 
