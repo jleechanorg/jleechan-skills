@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "production_grouping_enabled": false,
+  "reason": "No live role/edge evidence is available; leave production grouping disabled.",
+  "imessage_delivery": "flat",
+  "reply_scope": "in_app_original_only",
+  "cases": [
+    {
+      "name": "verified_same_chat_agent_pair_may_collapse",
+      "description": "Only verified same-chat agent requests and their single verified reply may collapse.",
+      "rows": [
+        {
+          "id": "req-1",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "rep-1",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "req-1",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": true,
+      "expected_visible_ids": ["req-1"],
+      "expected_collapsed_into": {
+        "rep-1": "req-1"
+      }
+    },
+    {
+      "name": "personal_row_stays_visible",
+      "description": "Personal messages stay visible even when referencing a verified same-chat agent request.",
+      "rows": [
+        {
+          "id": "req-2",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "per-1",
+          "chat_id": "chat-a",
+          "role": "personal",
+          "verified_edge": true,
+          "parent_id": "req-2",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-2", "per-1"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "unknown_role_stays_visible",
+      "description": "Rows with unknown role must stay visible and never collapse.",
+      "rows": [
+        {
+          "id": "req-3",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "unk-1",
+          "chat_id": "chat-a",
+          "role": "unknown",
+          "verified_edge": true,
+          "parent_id": "req-3",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-3", "unk-1"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "ambiguous_multiple_replies_stay_visible",
+      "description": "When more than one verified reply references the same agent request, neither collapses.",
+      "rows": [
+        {
+          "id": "req-4",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "rep-4a",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "req-4",
+          "transport": "in_app"
+        },
+        {
+          "id": "rep-4b",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "req-4",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-4", "rep-4a", "rep-4b"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "unverified_edge_stays_visible",
+      "description": "An unverified edge between an agent request and reply must keep both rows visible.",
+      "rows": [
+        {
+          "id": "req-5",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "rep-5",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": false,
+          "parent_id": "req-5",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-5", "rep-5"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "cross_chat_reply_stays_visible",
+      "description": "A verified agent reply in a different chat must never collapse into another chat's request.",
+      "rows": [
+        {
+          "id": "req-6",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "in_app"
+        },
+        {
+          "id": "rep-6",
+          "chat_id": "chat-b",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "req-6",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-6", "rep-6"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "missing_parent_reply_stays_visible",
+      "description": "An orphan agent reply whose parent is absent stays visible.",
+      "rows": [
+        {
+          "id": "rep-7",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "missing-req-7",
+          "transport": "in_app"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["rep-7"],
+      "expected_collapsed_into": {}
+    },
+    {
+      "name": "imessage_flat_reply_stays_visible",
+      "description": "iMessage stays flat with no native thread originator; Reply points to the original in-app only.",
+      "rows": [
+        {
+          "id": "req-8",
+          "chat_id": "chat-a",
+          "role": "agent_request",
+          "verified_edge": true,
+          "parent_id": null,
+          "transport": "imessage",
+          "imessage_thread_originator": null
+        },
+        {
+          "id": "rep-8",
+          "chat_id": "chat-a",
+          "role": "agent_reply",
+          "verified_edge": true,
+          "parent_id": "req-8",
+          "transport": "imessage",
+          "imessage_thread_originator": null,
+          "in_app_reply_to": "req-8"
+        }
+      ],
+      "expected_collapsed": false,
+      "expected_visible_ids": ["req-8", "rep-8"],
+      "expected_collapsed_into": {}
+    }
+  ]
+}
