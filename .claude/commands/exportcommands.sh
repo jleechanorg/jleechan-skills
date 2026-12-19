@@ -620,7 +620,7 @@ elif command -v claude >/dev/null 2>&1 && [[ ! -f "README.md" ]]; then
 - Contains: ${COMMANDS_COUNT} slash commands, ${SKILLS_COUNT} skill files, ${HOOKS_COUNT} hooks, ${HERMES_COMMANDS_COUNT} hermes commands, ${HERMES_SKILLS_COUNT} hermes skills
 - Quick Start: copy .claude/ dirs or run bash ~/.claude/commands/exportcommands.sh
 - Directory overview: .claude/commands/, .claude/skills/, .claude/hooks/, .claude/agents/, .claude/scripts/, hermes/skills/, hermes/commands/
-- List 6-8 useful commands: /pr, /copilot, /tdd, /harness, /exportcommands, /fixpr, /orch, /converge
+- List 6-8 useful commands: /pr, /copilot, /tdd, /harness, /exportcommands, /orch, /converge
 - Include ## Changelog section with entry for $(date +%Y-%m-%d): initial export
 - Under 120 lines, GitHub-flavored markdown
 - Output ONLY the markdown, no preamble"

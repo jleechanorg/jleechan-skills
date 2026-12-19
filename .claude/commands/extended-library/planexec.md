@@ -37,7 +37,7 @@ planning, handoff, and execution authorization boundaries.
    - Search for existing similar code BEFORE writing new code
    - Document search results and justify new code only if reuse impossible
    - Prove you investigated existing implementations
-2. **File Justification** (`.claude/skills/file-justification/SKILL.md`):
+2. **File Justification**:
    - For each file touched, document GOAL/MODIFICATION/NECESSITY/INTEGRATION PROOF
    - New files require extreme scrutiny - prove integration impossible
 3. **Integration Verification** (`.claude/skills/integration-verification/SKILL.md`):
@@ -180,7 +180,7 @@ User must respond with "APPROVED" or specific modifications before execution beg
 1. Invoke the `/simplify` skill automatically — do NOT skip this step
 2. `/simplify` reviews all changed code for reuse opportunities, code quality, and efficiency
 3. Any issues found by `/simplify` must be fixed before considering the plan complete
-4. This phase ensures every `/plan` and `/planexec` execution produces clean, efficient, deduplicated code
+4. This phase ensures every `/planexec` execution produces clean, efficient, deduplicated code
 
 ## 📋 REFERENCE DOCUMENTATION
 

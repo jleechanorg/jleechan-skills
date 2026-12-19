@@ -52,7 +52,7 @@ See [INSTALL.md](INSTALL.md) for detailed setup, troubleshooting, and platform-s
 ## 🎯 What's Included
 
 **195+ Commands** including powerful workflow orchestrators and cognitive tools:
-- **Workflow Orchestrators**: `/pr`, `/copilot`, `/execute`, `/orch` - Complete multi-step automation
+- **Workflow Orchestrators**: `/pr`, `/copilot`, `/orch` - Complete multi-step automation
 - **Cognitive Commands**: `/thinku`, `/arch`, `/debugp`, `/learn` - Analysis and planning
 - **Testing**: `/tdd`, `/testui` - Comprehensive testing workflows
 
@@ -64,14 +64,7 @@ See [INSTALL.md](INSTALL.md) for detailed setup, troubleshooting, and platform-s
 
 ## 🔍 Key Commands
 
-### `/execute` - Plan-Approve-Execute Workflow
-
-Combines planning, auto-approval, and implementation in one seamless workflow with progress tracking.
-
-```bash
-/execute "fix login button styling"
-# → Creates plan → Auto-approves → Implements → Tests → Commits
-```
+For other multi-step work, describe the requested outcome, boundaries, and acceptance criteria in your prompt.
 
 ### `/pr` - Complete Development Lifecycle
 
@@ -106,13 +99,13 @@ Commands work through **simple .md files** that Claude Code reads as executable 
 
 ```bash
 # Sequential execution
-"/thinku about authentication then /arch the solution then /execute it"
+"/thinku about authentication then /arch the solution then implement and test it"
 
 # Conditional execution
 "/tdd the login flow and if it fails /fix it then /pr the changes"
 
 # Full workflow composition
-"/analyze the codebase /design a solution /execute with tests /pr with documentation"
+"/analyze the codebase /design a solution, implement and test it, then /pr with documentation"
 ```
 
 ### How It Works
