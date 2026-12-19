@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,8 @@ import { chat, media } from "./api";
 import { BrowserShortcuts } from "./BrowserShortcuts";
 import { ChatLinkText } from "./ChatLinkText";
 import { ImagePreview, ThreadMessages } from "./ThreadMessages";
+import { ThreadView } from "./ThreadView";
+import { publishThreadLanes, selectThread, threadReplyTarget } from "./threadSelection";
 import {
   ChatReplyTarget,
   ChatMedia,
@@ -374,6 +377,10 @@ export default function Chat({ icon }: { icon: string }) {
   const [threadStale, setThreadStale] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const threadRef = useRef(thread);
+  // The isolated thread view, opened from one loaded reply on one lane.
+  const [openThread, setOpenThread] = useState<{ lane: string; guid: string; opener: HTMLButtonElement; revision?: string; rootGuid: string } | null>(null);
+  const threadPanelOpenRef = useRef(false);
+  const [threadDrafts, setThreadDrafts] = useState<Record<string, string>>({});
 
   // Every writer goes through commitTurns, so the ref is always the newest turns even
   // before React renders; a handler in the same task never builds on a stale copy.
@@ -394,6 +401,7 @@ export default function Chat({ icon }: { icon: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const lane = lanes.find((item) => item.id === selectedLane);
+  const threadSendScopeRef = useRef({lanes, supported: threadSupported});
   const savedLane = lanes.find(item => item.id === "instinct" && item.app_history === true && item.revision);
   const savedOpen = !!savedLane && selectedLane === "instinct" && savedSelected;
   const laneTurns = turns[selectedLane] ?? [];
@@ -402,10 +410,19 @@ export default function Chat({ icon }: { icon: string }) {
     () => (threadMode ? threadList(thread) : []),
     [thread, threadMode],
   );
+  const threadSelection =
+    openThread && threadMode && openThread.lane === selectedLane
+      ? selectThread(threadItems, openThread.guid)
+      : null;
+  useLayoutEffect(() => {
+    threadPanelOpenRef.current = threadSelection !== null;
+  }, [threadSelection]);
   const visibleTurns = threadMode ? uncoveredTurns(laneTurns, thread) : laneTurns;
   const lastReply = laneTurns.at(-1)?.reply;
   const lastThreadGuid = threadItems.at(-1)?.guid;
   useEffect(() => {
+    // Keep the chat where the thread view was opened from.
+    if (threadPanelOpenRef.current) return;
     scrollRef.current?.scrollToEnd({ animated: false });
   }, [selectedLane, lastReply, laneTurns.length, lastThreadGuid]);
   const text = drafts[selectedLane]?.text ?? "";
@@ -552,7 +569,9 @@ export default function Chat({ icon }: { icon: string }) {
           if (signal.aborted) break;
           const failure = error as { status?: number; body?: { error?: string } };
           if (failure.status === 400 && failure.body?.error === "invalid operation") {
+            threadSendScopeRef.current = {...threadSendScopeRef.current, supported: false};
             setThreadSupported(false);
+            setOpenThread(null);
             break;
           }
           setThreadStale(true);
@@ -599,11 +618,14 @@ export default function Chat({ icon }: { icon: string }) {
       const result = await chat<{ lanes: Lane[] }>({ op: "lanes" });
       if (read !== laneRead.current) return;
       if (!Array.isArray(result.lanes)) throw new Error("Invalid destinations");
-      setLanes(result.lanes);
+      publishThreadLanes(threadSendScopeRef, result.lanes, setLanes);
       setRelayReachable(true);
       setLaneError("");
     } catch {
       if (read !== laneRead.current) return;
+      // Do not authorize a thread send on a failed or invalid refresh, even
+      // while the flat UI still displays its last known destinations.
+      threadSendScopeRef.current = {...threadSendScopeRef.current, lanes: []};
       setRelayReachable(false);
       setLaneError("Destinations are unavailable. Drafts stay on this computer.");
     } finally {
@@ -838,9 +860,33 @@ export default function Chat({ icon }: { icon: string }) {
     outgoingImages.current.delete(turn.id);
     commitTurns((current) => withoutTurn(current, turn.lane, turn.id));
   };
-  const dispatch = async (turn: ChatTurn) => {
+  // A quote-derived reply never uses a remembered target after the root,
+  // destination revision or capability changes. Generic flat replies keep
+  // their existing validation; no local binding is sent to the relay.
+  const currentThreadReplyTarget = (laneId: string, rootGuid: string) => {
+    const current = threadSendScopeRef.current;
+    if (!current.supported || laneId !== THREAD_LANE) return null;
+    const destination = current.lanes.find(item => item.id === laneId);
+    if (!destination?.online) return null;
+    const selection = selectThread(threadList(threadRef.current), rootGuid);
+    if (selection.root?.guid !== rootGuid) return null;
+    return threadReplyTarget(selection, destination, turnsRef.current[laneId] ?? []);
+  };
+  const threadBindingStillMatches = (turn: ChatTurn) => {
+    if (turn.threadRootGuid === undefined) return true;
+    const target = currentThreadReplyTarget(turn.lane, turn.threadRootGuid);
+    return Boolean(target && target.lane === turn.replyTo?.lane && target.kind === turn.replyTo.kind &&
+      target.id === turn.replyTo.id && target.revision === turn.replyRevision);
+  };
+  const noLongerCurrent = "This original or destination changed. Nothing was sent.";
+  const dispatch = async (turn: ChatTurn, reserveFromThreadEditor = false) => {
     const { id, lane: laneId, text } = turn;
     if (dispatching.current.has(id)) return;
+    if (!threadBindingStillMatches(turn)) {
+      if (reserveFromThreadEditor) throw Error(noLongerCurrent);
+      updateTurn(laneId, id, {state: "not_sent", error: noLongerCurrent});
+      return;
+    }
     const destination = lanes.find((item) => item.id === laneId);
     if (
       turn.replyTo &&
@@ -874,14 +920,21 @@ export default function Chat({ icon }: { icon: string }) {
     }
     // Save the exact ID and recipient before the adapter can see any bytes.
     const snapshot = turnsRef.current;
+    const laneTurns = snapshot[laneId] ?? [];
+    const queuedHere = laneTurns.some((t) => t.id === id);
+    // The thread editor is the only retry owner until the ID is durably
+    // reserved. It must not publish a generic Send-now row in a first write.
+    const canReserve = queuedHere || (reserveFromThreadEditor && turn.threadRootGuid !== undefined);
     const reserved = {
       ...snapshot,
-      [laneId]: (snapshot[laneId] ?? []).map((t) =>
-        t.id === id ? { ...t, state: "sending" as const } : t,
-      ),
+      [laneId]: queuedHere
+        ? laneTurns.map((t) => t.id === id ? { ...t, state: "sending" as const } : t)
+        : [...laneTurns, { ...turn, state: "sending" as const }],
     };
-    if (!reserved[laneId].some((t) => t.id === id) || !saveTurns(reserved)) {
-      setSendError("Couldn’t save the message ID. Nothing was sent.");
+    if (!canReserve || !saveTurns(reserved)) {
+      const error = "Couldn’t save the message ID. Nothing was sent.";
+      if (reserveFromThreadEditor) throw Error(error);
+      setSendError(error);
       return;
     }
     turnsRef.current = reserved;
@@ -898,6 +951,10 @@ export default function Chat({ icon }: { icon: string }) {
         })),
       );
       attachmentCount = attachments.length;
+      if (!threadBindingStillMatches(turn)) {
+        updateTurn(laneId, id, {state: "not_sent", error: noLongerCurrent});
+        return;
+      }
       submitted = true;
       const result = await chat<TurnResponse>({
         op: "send",
@@ -998,9 +1055,9 @@ export default function Chat({ icon }: { icon: string }) {
     setTurns(queued);
     cancelDraft(true);
     if (lane.online) void dispatch(turn);
-    requestAnimationFrame(() =>
-      scrollRef.current?.scrollToEnd({ animated: true }),
-    );
+    requestAnimationFrame(() => {
+      if (!threadPanelOpenRef.current) scrollRef.current?.scrollToEnd({ animated: true });
+    });
   };
 
   const cancelDraft = (keepPreviews = false) => {
@@ -1037,6 +1094,52 @@ export default function Chat({ icon }: { icon: string }) {
           ?.focus(),
       0,
     );
+  };
+
+  // Thread view. It reads only loaded rows, and replies only through an
+  // existing flat-transport target: a local turn's message_id or reply_id on
+  // this lane at its current revision. Anything else has no target.
+  useEffect(() => setOpenThread(null), [selectedLane]);
+  // Bind a mounted editor to the revision/root it opened on, not whichever
+  // current target a subsequent render happens to load under the same quote.
+  const editorBindingMatches = Boolean(openThread && openThread.revision === lane?.revision &&
+    threadSelection?.root?.guid === openThread.rootGuid);
+  const threadTarget = editorBindingMatches ? threadReplyTarget(threadSelection, lane, laneTurns) : null;
+  const threadDraftKey = JSON.stringify([openThread?.lane, openThread?.revision, openThread?.rootGuid]);
+  const setThreadDraft = (value: string, expected?: string) => setThreadDrafts(all => {
+    if (expected !== undefined && (all[threadDraftKey] ?? "") !== expected) return all;
+    if (value) return {...all, [threadDraftKey]: value};
+    if (!(threadDraftKey in all)) return all;
+    const next = {...all}; delete next[threadDraftKey]; return next;
+  });
+  const pendingThreadSends = useRef(new Set<string>());
+  // Keep an offline reply as an unsent editor draft. It never enters the
+  // generic Send now flow without a live exact original.
+  const sendThreadReply = async (replyText: string, target: ReplyQuote): Promise<string | void> => {
+    const destination = threadSendScopeRef.current.lanes.find((item) => item.id === target.lane);
+    const rootGuid = threadSelection?.root?.guid;
+    if (!destination || !rootGuid || target.lane !== selectedLane || !destination.revision ||
+        destination.revision !== target.revision || pendingThreadSends.current.has(threadDraftKey))
+      throw Error(noLongerCurrent);
+    if (!destination.online)
+      throw Error("This assistant is offline. Your reply is still here; send it when the assistant is online.");
+    const turn: ChatTurn = {
+      id: newId(), lane: destination.id, text: replyText, state: "queued", revision: destination.revision,
+      createdAt: Date.now(), replyTo: { lane: target.lane, kind: target.kind, id: target.id },
+      replyRevision: target.revision, replyText: target.text, threadRootGuid: rootGuid,
+    };
+    if (!threadBindingStillMatches(turn)) throw Error(noLongerCurrent);
+    pendingThreadSends.current.add(threadDraftKey);
+    try {
+      await dispatch(turn, true);
+      const settled = turnsRef.current[destination.id]?.find((item) => item.id === turn.id);
+      if (settled?.state === "not_sent") throw Error(settled.error || "The reply wasn't sent. Your text is still here.");
+      if (settled?.state === "uncertain") return "Delivery is unconfirmed. Check the chat before sending again.";
+      if (settled?.state !== "pending" && settled?.state !== "replied")
+        throw Error("The reply was not confirmed. Check the chat before trying again.");
+    } finally {
+      pendingThreadSends.current.delete(threadDraftKey);
+    }
   };
 
   const renderOutgoingAttachments = (turn: ChatTurn) => {
@@ -1439,12 +1542,34 @@ export default function Chat({ icon }: { icon: string }) {
                   laneName={lane?.name ?? "Instinct"}
                   visibleTurns={visibleTurns}
                   renderTurn={renderLocalTurn}
+                  onOpenThread={(guid, opener) => {
+                    const rootGuid = selectThread(threadItems, guid).root?.guid ?? guid;
+                    setOpenThread({ lane: selectedLane, guid, opener, revision: lane?.revision, rootGuid });
+                  }}
                 />
               ) : visibleTurns.map(renderLocalTurn)}
             </View>
           )}
         </ScrollView>
       </View>
+      {threadSelection && (
+        <ThreadView
+          selection={threadSelection}
+          openingControl={openThread?.opener}
+          draft={threadDrafts[threadDraftKey] ?? ""}
+          setDraft={setThreadDraft}
+          laneName={lane?.name ?? "Instinct"}
+          target={threadTarget}
+          onSend={sendThreadReply}
+          onClose={() => setOpenThread(null)}
+          onShowInChat={(guid) => {
+            setOpenThread(null);
+            document
+              .querySelector('[data-testid="thread-item"][data-guid="' + CSS.escape(guid) + '"]')
+              ?.scrollIntoView({ block: "center" });
+          }}
+        />
+      )}
       <div
         className={"chat-composer" + (dropping ? " chat-composer--dropping" : "")}
         onDragEnter={(event) => {
