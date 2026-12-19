@@ -152,6 +152,12 @@ def test_linux_run_lease():
             case.assertTrue(os.path.exists(f"/proc/{data['lease']['owner']['pid']}"))
             case.assertEqual(pane(base, sess, "#{pane_dead}"), "0")
             case.assertEqual(wait(lambda: (Path(run) / "nested.txt").read_text().splitlines() if (Path(run) / "nested.txt").exists() else None, f"nested Bash output under {run}"), [run, run, run, str(tmpdir)])
+        # An unfinished lease belonging to another live pane cannot authorize resume.
+        tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", b_root)
+        mismatch = boot(base, "branch-a")
+        case.assertNotEqual(mismatch.returncode, 0)
+        case.assertNotIn("RESUMED:", mismatch.stdout)
+        tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", a_root)
         resumed = boot(base, "branch-a")
         case.assertEqual(ready(resumed)[3], a_root)
         case.assertIsNone(lease(a_root)["finish"])
@@ -159,6 +165,9 @@ def test_linux_run_lease():
         wait(lambda: pane(base, a_sess, "#{pane_dead}") == "1", "A exit")
         case.assertEqual(wait(lambda: pane(base, a_sess, "#{pane_dead_status}"), "pane exit status"), "42")
         case.assertEqual(wait(lambda: lease(a_root)["finish"], "A finish")["outcome"], "abandoned")
+        dead = boot(base, "branch-a")
+        case.assertNotEqual(dead.returncode, 0)
+        case.assertNotIn("RESUMED:", dead.stdout)
         case.assertIsNone(lease(b_root)["finish"])
         case.assertEqual(pane(base, b_sess, "#{pane_dead}"), "0")
         (Path(b_root) / "release").touch()
@@ -195,8 +204,8 @@ def test_linux_run_lease():
             os.close(fd)
         marker = home / "child_started"
         marker.unlink(missing_ok=True)
-        wrong = mnt / "wrong-mount"
-        wrong.mkdir()
+        wrong = mnt / "runs" / "wrong-mount"
+        wrong.symlink_to(home, target_is_directory=True)
         wrong_bin, twrong = tmp / "wrong-bin", tmp / "tmux-wrong"
         wrong_bin.mkdir()
         twrong.mkdir(mode=0o700)
@@ -208,7 +217,26 @@ def test_linux_run_lease():
         envs.append(wrong_env)
         rejected = boot(wrong_env, "branch-b")
         case.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+        case.assertIn("supervisor did not publish", rejected.stderr)
         case.assertFalse(marker.exists(), "child launched despite wrong mount rejection")
+
+        # Hold allocation until the bootstrap has returned failure. The pane
+        # must abandon its late lease without executing the queued prompt.
+        subprocess.run([tmux, "kill-server"], env=wrong_env, check=True)
+        gate = tmp / "resume-allocation"
+        shim.write_text(f"""#!/bin/sh
+if [ "$1" = scratch-new ]; then
+  while [ ! -e "{gate}" ]; do sleep 0.05; done
+fi
+exec "{diskm}" "$@"
+""")
+        late = boot(wrong_env, "branch-b")
+        case.assertEqual(late.returncode, 75, late.stdout + late.stderr)
+        case.assertIn("supervisor did not publish", late.stderr)
+        gate.touch()
+        late_root = wait(lambda: opt(wrong_env, b_sess), "delayed output")
+        case.assertEqual(wait(lambda: lease(late_root)["finish"], "late finish")["outcome"], "abandoned")
+        case.assertFalse(marker.exists(), "child launched after failed bootstrap")
     finally:
         for env in envs:
             subprocess.run([tmux, "kill-server"], env=env, capture_output=True)

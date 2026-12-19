@@ -271,10 +271,25 @@ TARGET="$(diskm scratch-dir "$TARGET_SUBPATH" 2>/dev/null)" || {
 BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c 'a-zA-Z0-9_-' '-')
 BRANCH_HASH=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 SESSION="mirror-${MIRROR_KEY}-${BRANCH_SAFE}-${BRANCH_HASH}"
+# Validate the canonical path and the original producer incarnation together.
+live_build_run() {
+  local run=$1 owner=$2
+  [[ "$run" == "$SCRATCH_ROOT"/runs/* && -d "$run" && "$(realpath -e -- "$run")" == "$run" ]] || return 1
+  diskm scratch-lease "$run" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+lease = data["lease"]
+valid = (data["finish"] is None and data["owner_process_state"] == "live"
+         and lease["kind"] == "build" and lease["filepath"] == sys.argv[1]
+         and lease["root"] == sys.argv[2] and lease["owner"]["pid"] == int(sys.argv[3]))
+sys.exit(0 if valid else 1)' "$run" "$SCRATCH_ROOT" "$owner"
+}
 # Check an existing session before any clone, fetch, checkout, pull, or output
 # mkdir. A matching branch in another repository cannot reuse this repo-keyed
 # session name; a mismatched target is a hard failure, never a RESUMED claim.
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  SESSION_ID=$(tmux display-message -p -t "=$SESSION:" '#{session_id}')
+  [ -n "$SESSION_ID" ] || exit 75
   SESSION_CWD=$(tmux display-message -p -t "=$SESSION:" '#{pane_current_path}' 2>/dev/null || true)
   [ -n "$SESSION_CWD" ] || { echo "FAILED:$SESSION — cannot inspect existing session cwd" >&2; exit 75; }
   SESSION_CWD_REAL=$(cd "$SESSION_CWD" 2>/dev/null && pwd -P) || {
@@ -299,7 +314,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     echo "FAILED:$SESSION — existing session branch mismatch" >&2
     exit 75
   }
-  SESSION_AGENT_CLI=$(tmux show-option -qv -t "$SESSION" @mirror-agent-cli 2>/dev/null || true)
+  SESSION_AGENT_CLI=$(tmux show-option -qv -t "$SESSION_ID" @mirror-agent-cli 2>/dev/null || true)
   [ -n "$SESSION_AGENT_CLI" ] || {
     echo "FAILED:$SESSION — existing session has no recorded CLI; refusing RESUMED" >&2
     exit 75
@@ -309,7 +324,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     exit 75
   }
   if [ "$AGENT_CLI" = "claude" ]; then
-    SESSION_CLAUDE_LAUNCHER=$(tmux show-option -qv -t "$SESSION" @mirror-claude-launcher 2>/dev/null || true)
+    SESSION_CLAUDE_LAUNCHER=$(tmux show-option -qv -t "$SESSION_ID" @mirror-claude-launcher 2>/dev/null || true)
     [ -n "$SESSION_CLAUDE_LAUNCHER" ] || {
       echo "FAILED:$SESSION — existing session has no recorded Claude profile; refusing RESUMED" >&2
       exit 75
@@ -324,8 +339,10 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     echo "FAILED:$SESSION — active checkout SHA $SESSION_HEAD differs from intended source $INTENDED_SHA; preserving it" >&2
     exit 75
   }
-  OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION" @mirror-output-root)
-  [[ "$OUTPUT_ROOT" == "$SCRATCH_ROOT"/runs/* && -d "$OUTPUT_ROOT" ]] || {
+  OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root 2>/dev/null || true)
+  PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
+  [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
+    live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
     echo "FAILED:$SESSION — no recorded run directory" >&2
     exit 75
   }
@@ -340,7 +357,7 @@ set -e
 SCRATCH_ROOT=$1 TARGET=$2 SESSION=$3 AGENT_CLI=$4 CLAUDE_LAUNCHER=$5
 MODEL_ARG=$6 EFFORT_ARG=$7 CONTEXT=$8
 OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid "$$")
-[[ "$OUTPUT_ROOT" == "$SCRATCH_ROOT"/runs/* && -d "$OUTPUT_ROOT" ]] || exit 75
+live_build_run "$OUTPUT_ROOT" "$$" || exit 75
 export OUTPUT_ROOT
 finish_mirror() {
   local rc=$? outcome=abandoned
@@ -408,11 +425,18 @@ Mirror shell contract: set login:false on every exec_command Bash call so BASH_E
 esac
 
 
-tmux set-option -t "$SESSION" @mirror-output-root "$OUTPUT_ROOT"
+SESSION_ID=$(tmux display-message -p -t "$TMUX_PANE" '#{session_id}')
+[ -n "$SESSION_ID" ] || exit 75
+tmux set-option -t "$SESSION_ID" @mirror-output-root "$OUTPUT_ROOT"
+# Never start a handoff after the bootstrap gave up on allocation.
+while [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root)" != "$OUTPUT_ROOT" ]; do
+  kill -0 "$9" 2>/dev/null || exit 75
+  sleep 0.05
+done
 "${LAUNCH[@]}"
 }
-LAUNCH=(bash -c "$(declare -f mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
-  "$SCRATCH_ROOT" "$TARGET" "$SESSION" "$AGENT_CLI" "$CLAUDE_LAUNCHER" "$MODEL_ARG" "$EFFORT_ARG" "$CONTEXT")
+LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
+  "$SCRATCH_ROOT" "$TARGET" "$SESSION" "$AGENT_CLI" "$CLAUDE_LAUNCHER" "$MODEL_ARG" "$EFFORT_ARG" "$CONTEXT" "$$")
 
 if [ ! -e "$TARGET/.git" ]; then
   mkdir -p "$(dirname "$TARGET")"
@@ -501,18 +525,22 @@ if [ "$AGENT_CLI" = "claude" ]; then
 else
   tmux new-session -d -s "$SESSION" -c "$TARGET" "${LAUNCH[@]}" \; set-option -t "$SESSION" remain-on-exit on \; set-option -t "$SESSION" @mirror-agent-cli "$AGENT_CLI" 9>&-
 fi
+  SESSION_ID=$(tmux display-message -p -t "=$SESSION:" '#{session_id}')
+  [ -n "$SESSION_ID" ] || exit 75
   # The pane publishes the run only after setup succeeds.
   OUTPUT_ROOT=
   for _ in $(seq 1 200); do
-    OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION" @mirror-output-root || true)
+    OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root || true)
     [ -n "$OUTPUT_ROOT" ] && break
     [ "$(tmux display-message -p -t "=$SESSION:" '#{pane_dead}')" = 0 ] || break
     sleep 0.05
   done
-  [[ "$OUTPUT_ROOT" == "$SCRATCH_ROOT"/runs/* && -d "$OUTPUT_ROOT" ]] || {
+  PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
+  live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
     echo "FAILED:$SESSION — supervisor did not publish a Scratch run" >&2
     exit 75
   }
+  tmux set-option -t "$SESSION_ID" @mirror-accepted-root "$OUTPUT_ROOT"
   # Poll for the trust dialog and accept it with fixed navigation keys
   # (Down, Enter) — never $CONTEXT — so this carries none of the
   # injection risk the original send-keys-typed-$CONTEXT bug had. This
