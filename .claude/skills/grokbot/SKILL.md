@@ -82,10 +82,12 @@ For an authorized send:
    Immediately before submit persist UNCERTAIN and verify that write succeeded.
    Only positive delivery readback may transition it to DELIVERED; a crash leaves
    the uncertainty hold intact. This uses the existing checkpoint, not a new ledger.
-   Revalidate identity, target, one writer and send authority. Inspect the composer
-   for a peer draft. Fill through the supported UI only, read back the complete
-   text and compare it to the exact payload before submitting. If a supported
-   control cannot preserve the text, stop before submission.
+   Revalidate identity, target, one writer and send authority. Before typing,
+   require an empty composer. Preserve every existing draft, even your own or
+   a matching draft on resume. Stop without editing, clearing or submitting it.
+   Fill only through the supported UI. Immediately before sending, recheck
+   background focus and the complete composer against the exact payload.
+   If either check fails, stop without submitting or changing the draft.
 4. Submit once using the observed enabled send control. Verify the exact outgoing
    message rendered in the intended conversation and a cleared composer. A click,
    URL, process exit or changed Working badge is not verified delivery.
