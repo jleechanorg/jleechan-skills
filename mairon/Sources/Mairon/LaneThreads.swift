@@ -203,13 +203,22 @@ struct LaneThreads: View {
     @State private var origin = ""
     @State private var polling = Set<UUID>()
     @State private var threadStore = ThreadStore()
+    @State private var threadStoreGeneration: UInt64 = 0
     @AppStorage("instinctChatPairingNonce") private var observedPairingNonce = ""
     @State private var replyLinkSession = AppReplyLinkSession()
     @State private var threadLoadedOrigin = ""
     @State private var threadSyncFailing = false
+    @State private var readerAnchor = ReaderAnchor()
+    @State private var ownSendTick = 0
+    @State private var restoreTick = 0
+    @State private var earlierNavigationTick = 0
+    @State private var earlierIntentGeneration: UInt64 = 0
+    @State private var earlierVisitGeneration: UInt64 = 0
     @State private var threadLoadingEarlier = false
     @State private var threadNotice: String?
     @State private var threadLastSync: Date?
+    /// Which thread sync session may still settle reply-edge answers (see SyncSessionFence).
+    @State private var edgeFence = SyncSessionFence()
     @AppStorage("instinctMessagesContact") private var instinctContact = ""
     @FocusState private var composerFocused: Bool
     @AppStorage("instinctChatPairingNonce") private var composerPairingNonce = ""
@@ -274,6 +283,11 @@ struct LaneThreads: View {
         uiFixtureLanes != nil && ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_CHAT_LINKS"] == "1"
     }
 
+    #if MAIRON_UI_TEST_FIXTURES
+    // The indexed before fixture needs one request sequence across fetcher lookups.
+    private static let uiVisitPrependRelay = UIFixtureScrollThread()
+    #endif
+
     /// UI-test only: the whole-conversation pages come from a fixed in-process relay.
     private static var uiFixtureThread: ((ThreadRequest) async throws -> ThreadPage)? {
         guard let fixture = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_THREAD"] else { return nil }
@@ -288,6 +302,11 @@ struct LaneThreads: View {
         }
         if fixture == "relay-recovers" {
             let relay = UIFixtureRecoveringThread()
+            return { try await relay.serve($0) }
+        }
+        if fixture == "scroll-away" {
+            let relay = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] == nil
+                ? UIFixtureScrollThread() : uiVisitPrependRelay
             return { try await relay.serve($0) }
         }
         if fixture == "relay-downgrade" {
@@ -521,7 +540,7 @@ struct LaneThreads: View {
                         .frame(maxHeight: .infinity)
                 }
                 if selectedLaneID == "instinct", selectedLane?.appHistory == true {
-                    Picker("Conversation view", selection: $showSavedHistory) {
+                    Picker("Conversation view", selection: Binding(get: { showSavedHistory }, set: selectSavedHistory)) {
                         Text("Messages").tag(false)
                         Text("Mairon").tag(true)
                     }
@@ -597,7 +616,11 @@ struct LaneThreads: View {
             .onChange(of: draft) { _, _ in runEditorFixtureIfReady() }
             #endif
             .task(id: threadSyncKey) { await syncThread() }
-            .onChange(of: observedPairingNonce) { _, _ in replyLinkSession.bind(client?.currentReplyPairing) }
+            .onChange(of: observedPairingNonce) { _, _ in
+                threadStoreGeneration &+= 1
+                readerAnchor.invalidate()
+                replyLinkSession.bind(client?.currentReplyPairing)
+            }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 recheckPendingMessages()
@@ -642,6 +665,7 @@ struct LaneThreads: View {
     private var transcriptTail: String {
         "\(selectedLaneID)|\(showsThread ? threadStore.items.last?.guid ?? "" : "")|\(localTurns.count)"
     }
+
 
     private var threadSyncKey: String {
         "\(origin)|\(selectedLaneID)|\(savedHistoryVisible)|\(scenePhase == .active)|\(client?.origin ?? (Self.uiFixtureThread == nil ? "" : "fixture"))|\(selectedLane?.id ?? "")|\(observedPairingNonce)|\(client?.currentReplyPairing ?? "")|\(selectedLane?.revision ?? "")"
@@ -770,9 +794,20 @@ struct LaneThreads: View {
                 answered: item.turn?.id.flatMap(UUID.init(uuidString:)).map(threadStore.answered(turn:)) ?? false,
                 quoteLoaded: item.replyTo.map { threadStore.contains(guid: $0.guid) } ?? false,
                 showQuote: !(item.replyTo.map { threadStore.isRetracted(guid: $0.guid) } ?? false),
-                onQuote: { guid in withAnimation { proxy.scrollTo(guid, anchor: .center) } }
+                onQuote: { guid in
+                    // Explicit quote navigation supersedes the outstanding older-page gesture.
+                    // Do not prepend under the new location or advance the older cursor: the reader
+                    // can retry from the same point if they return to Load Earlier.
+                    earlierIntentGeneration &+= 1
+                    readerAnchor.invalidate()
+                    withAnimation { proxy.scrollTo(guid, anchor: .center) }
+                }
             )
             .environment(\.openURL, linkOpener)
+            .background(GeometryReader { geometry in
+                Color.clear.preference(key: ReaderRowFramesKey.self,
+                                       value: [item.guid: geometry.frame(in: .named("transcript-scroll"))])
+            })
             .id(item.guid)
         case .anchoredOutgoing(let local, _):
             messageRow(local, showAnswer: false).id(local.id)
@@ -813,17 +848,34 @@ struct LaneThreads: View {
     private func restoreThread() {
         guard threadLoadedOrigin != origin else { return }
         threadLoadedOrigin = origin
+        threadStoreGeneration &+= 1
         threadStore = UserDefaults.standard.data(forKey: threadKey)
             .flatMap { try? JSONDecoder().decode(ThreadStore.self, from: $0) } ?? ThreadStore()
     }
 
+    #if MAIRON_UI_TEST_FIXTURES
+    /// UI-test readback only: records which synthetic first/last rows the store has committed.
+    private static func markAppliedForUITest(_ store: ThreadStore) {
+        guard let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty else { return }
+        if let last = store.items.last?.guid { FileManager.default.createFile(atPath: dir + "/applied-last-\(last)", contents: Data()) }
+        if let first = store.items.first?.guid { FileManager.default.createFile(atPath: dir + "/applied-first-\(first)", contents: Data()) }
+    }
+    #endif
+
     private func applyThread(_ page: ThreadPage, kind: ThreadPageKind) {
         var next = threadStore
-        next.apply(page, kind: kind)
+        let result = next.apply(page, kind: kind)
+        if result == .restarted || next.epoch != threadStore.epoch || (kind == .after && page.reset) {
+            threadStoreGeneration &+= 1
+            readerAnchor.invalidate()
+        }
         threadLastSync = Date()
         guard next != threadStore else { return }
         threadStore = next
         UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+        #if MAIRON_UI_TEST_FIXTURES
+        Self.markAppliedForUITest(next)
+        #endif
         if let original = messagesByLane["instinct"] {
             var changed = false
             let retained = original.compactMap { message -> LaneMessage? in
@@ -856,57 +908,162 @@ struct LaneThreads: View {
               let fetch = threadFetcher() else { return }
         let expectedOrigin = origin
         let expectedPairing = client?.currentReplyPairing
+        let expectedRevision = selectedLane?.revision
         restoreThread()
         var backoff = ThreadBackoff()
-        while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
-              client?.currentReplyPairing == expectedPairing {
-            let request = threadStore.nextRequest()
-            replyLinkSession.bind(client?.currentReplyPairing)
-            let linkGeneration = replyLinkSession.generation
-            do {
-                let page = try await fetch(request)
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                if request.kind != .before {
-                    replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+        // Reply-edge asks run beside the feed and end with this sync session (see ReplyEdgeChecker).
+        // The fence makes this session invalid the moment it is cancelled or replaced, even at the same
+        // origin and pairing, and is checked on the main actor at the write itself.
+        let fence = edgeFence
+        let edgeSession = fence.begin()
+        let edgeChecker = ReplyEdgeChecker(
+            status: { [client] id in
+                guard let client else { throw InstinctClientError.invalidResponse }
+                // Paired with a lane revision: one exact request settles ordinary and Saved Mairon turns.
+                if let pairing = expectedPairing, let revision = expectedRevision {
+                    return try await client.threadTurnStatus(id: id, revision: revision, pairing: pairing)
                 }
-                applyThread(page, kind: request.kind)
-                threadSyncFailing = false
-                backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
-            } catch InstinctClientError.threadInvalid {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
-                var next = threadStore
-                next.invalidateCursors()
-                threadStore = next
-                UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
-                backoff.failed()
-            } catch {
-                guard !Task.isCancelled, origin == expectedOrigin,
-                      client?.currentReplyPairing == expectedPairing else { return }
-                replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
-                threadSyncFailing = true
-                backoff.failed()
-            }
-            if backoff.delay > 0 { try? await Task.sleep(for: .seconds(backoff.delay)) }
+                // Unpaired: Saved Mairon turns can't be asked about, so only ordinary turns settle here.
+                let turn = try await client.status(id: id, lane: "instinct")
+                return ThreadTurnRef(id: turn.id.uuidString, state: turn.state)
+            },
+            deliver: { id, state in
+                await MainActor.run {
+                    _ = fence.commit(edgeSession) {
+                        settleAnsweredTurn(id, state: state, origin: expectedOrigin, pairing: expectedPairing,
+                                           revision: expectedRevision)
+                    }
+                }
+            })
+        defer {
+            fence.end(edgeSession)
+            Task { await edgeChecker.cancel() }
         }
+        await withTaskCancellationHandler {
+            while !Task.isCancelled, origin == expectedOrigin, scenePhase == .active,
+                  client?.currentReplyPairing == expectedPairing {
+                let request = threadStore.nextRequest()
+                replyLinkSession.bind(client?.currentReplyPairing)
+                let linkGeneration = replyLinkSession.generation
+                do {
+                    let page = try await fetch(request)
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    if request.kind != .before {
+                        replyLinkSession.accept(page, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    }
+                    applyThread(page, kind: request.kind)
+                    threadSyncFailing = false
+                    backoff.succeeded(empty: page.items.isEmpty && !page.hasMore)
+                    await edgeChecker.offer(threadStore.replyEdgeTurns())
+                } catch InstinctClientError.threadInvalid {
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    var next = threadStore
+                    next.invalidateCursors()
+                    threadStoreGeneration &+= 1
+                    readerAnchor.invalidate()
+                    threadStore = next
+                    UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
+                    backoff.failed()
+                } catch {
+                    guard !Task.isCancelled, origin == expectedOrigin,
+                          client?.currentReplyPairing == expectedPairing else { return }
+                    replyLinkSession.accept(nil, requestedAt: linkGeneration, currentPairing: client?.currentReplyPairing)
+                    threadSyncFailing = true
+                    backoff.failed()
+                }
+                if backoff.delay > 0 { try? await Task.sleep(for: .seconds(backoff.delay)) }
+            }
+        } onCancel: {
+            fence.end(edgeSession)
+        }
+    }
+
+    /// Later pages never re-send a cached header, so a turn answered with a native iMessage reply would
+    /// keep reading "no reply yet". The relay's exact answer for one turn lands here on its own, outside
+    /// paging, only inside its sync session's fence; an answer for a hidden or background view, or an
+    /// earlier origin or pairing, is dropped. A reply the relay could not tie to the turn leaves it awaiting.
+    private func settleAnsweredTurn(_ id: UUID, state: String, origin expectedOrigin: String,
+                                    pairing expectedPairing: String?, revision expectedRevision: String?) {
+        guard !Task.isCancelled, showsThread, scenePhase == .active, origin == expectedOrigin,
+              client?.currentReplyPairing == expectedPairing, selectedLane?.revision == expectedRevision else { return }
+        var next = threadStore
+        guard next.settle(turn: id, state: state) else { return }
+        threadStore = next
+        UserDefaults.standard.set(try? JSONEncoder().encode(next.persisted()), forKey: threadKey)
     }
 
     private func loadEarlier() {
         guard !threadLoadingEarlier, let request = threadStore.earlierRequest(), let fetch = threadFetcher() else { return }
         threadLoadingEarlier = true
         threadNotice = nil
-        let expectedOrigin = origin
+        let scope = threadSyncKey
+        let pairing = client?.currentReplyPairing
+        let generation = threadStoreGeneration
+        let earlierIntent = earlierIntentGeneration
+        let visit = earlierVisitGeneration
+        let epoch = threadStore.epoch
+        func isCurrent() -> Bool {
+            !Task.isCancelled && earlierVisitGeneration == visit && threadSyncKey == scope && client?.currentReplyPairing == pairing
+                && threadStoreGeneration == generation && threadStore.epoch == epoch
+                && earlierIntentGeneration == earlierIntent
+                && threadStore.earlierRequest() == request
+        }
+        readerAnchor.remember()
+        let token = readerAnchor.generation
+        let anchorGuid = readerAnchor.pendingGuid
+        #if MAIRON_UI_TEST_FIXTURES
+        if let pending = readerAnchor.fixturePending {
+            recordHeldResizeFixture("captured", "\(pending.guid) \(pending.minY) \(pending.height) \(pending.viewportHeight)")
+        }
+        #endif
         Task {
-            defer { threadLoadingEarlier = false }
+            defer {
+                if earlierVisitGeneration == visit { threadLoadingEarlier = false }
+                #if MAIRON_UI_TEST_FIXTURES
+                if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
+                    let tail = threadStore.items.last?.guid ?? "empty"
+                    FileManager.default.createFile(atPath: dir + "/earlier-finished-\(tail)", contents: Data())
+                }
+                #endif
+            }
             do {
                 let page = try await fetch(request)
-                guard origin == expectedOrigin else { return }
+                // An older visit cannot mutate the store, clear a fresh loading lock, or touch its anchor.
+                guard earlierVisitGeneration == visit else { return }
+                // An older page is not authority to reset a newer or different transcript.
+                guard isCurrent(), let epoch, page.epoch == epoch, !page.reset else {
+                    if readerAnchor.generation == token { readerAnchor.invalidate() }
+                    return
+                }
+                // Live pre/post state around this one application: the old head must survive the same store
+                // and a different row must now be first. A restarted store or an unrelated head change fails this.
+                let headNow = threadStore.items.first?.guid
                 applyThread(page, kind: .before)
+                guard let headNow, threadStore.contains(guid: headNow), threadStore.items.first?.guid != headNow else {
+                    readerAnchor.invalidate()
+                    return
+                }
+                if readerAnchor.generation == token, threadStore.contains(guid: anchorGuid ?? "") {
+                    restoreTick += 1
+                } else if readerAnchor.navigation != nil {
+                    // A prepend can itself shift the lazy stack. Honor a deliberate location selected
+                    // while this page was held, not the reading position captured before that action.
+                    earlierNavigationTick += 1
+                } else { readerAnchor.invalidate() }
             } catch {
-                guard origin == expectedOrigin else { return }
+                guard earlierVisitGeneration == visit else { return }
+                if readerAnchor.generation == token { readerAnchor.invalidate() }
+                guard isCurrent() else { return }
                 threadNotice = "Couldn’t load earlier messages. Try again."
+                #if MAIRON_UI_TEST_FIXTURES
+                if ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"] == "error",
+                   let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] {
+                    FileManager.default.createFile(atPath: dir + "/visit-obsolete-notice", contents: Data())
+                }
+                #endif
             }
         }
     }
@@ -974,21 +1131,89 @@ struct LaneThreads: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 18)
             }
+            .coordinateSpace(name: "transcript-scroll")
+            .onPreferenceChange(ReaderRowFramesKey.self) { readerAnchor.frames = $0 }
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { readerAnchor.viewportHeight = geometry.size.height }
+                    .onChange(of: geometry.size.height) { _, height in
+                        readerAnchor.viewportHeight = height
+                        #if MAIRON_UI_TEST_FIXTURES
+                        if readerAnchor.pendingGuid != nil {
+                            recordHeldResizeFixture("resized", "\(height)")
+                        }
+                        #endif
+                    }
+            })
             .defaultScrollAnchor(ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) ? .bottom : nil)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.always)
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in readerAnchor.invalidate() }.onEnded { gesture in
                 let delta = gesture.translation
                 if composerFocused && delta.height > 64 && delta.height > abs(delta.width) {
                     composerFocused = false
                 }
             })
-            .onChange(of: transcriptTail) { _, _ in
-                guard ConversationEditorRefreshPolicy.mayFollowTail(focused: composerFocused) else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("lane-bottom", anchor: .bottom)
+            // Only the reader's own send (an explicit event, not a change in the local fallback list) and a lane
+            // switch go to the bottom. A row arriving from elsewhere leaves the view alone:
+            // defaultScrollAnchor(.bottom) keeps a reader who is at the bottom there.
+            .onChange(of: selectedLaneID) { _, _ in
+                readerAnchor.invalidate()
+                scrollToTranscriptBottom(proxy)
+            }
+            .onChange(of: origin) { _, _ in readerAnchor.invalidate() }
+            .onDisappear { readerAnchor.invalidate() }
+            .onChange(of: ownSendTick) { _, _ in
+                readerAnchor.recordNavigation(.bottom, whileLoadingEarlier: threadLoadingEarlier)
+                scrollToTranscriptBottom(proxy)
+            }
+            .onChange(of: earlierNavigationTick) { _, _ in
+                guard let navigation = readerAnchor.takeNavigation() else { return }
+                let token = readerAnchor.generation
+                DispatchQueue.main.async {
+                    guard readerAnchor.generation == token else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        switch navigation {
+                        case .bottom: proxy.scrollTo("lane-bottom", anchor: .bottom)
+                        }
+                    }
                 }
             }
+            // Restore the reading position only for one exact successful older-page prepend that the reader
+            // has not interacted with since it was requested.
+            .onChange(of: restoreTick) { _, _ in
+                guard let pending = readerAnchor.takePending() else { return }
+                // Restore the captured fraction of the old free viewport. Using the new
+                // height changes that fraction when a resize or rotation lands mid-prepend.
+                let room = pending.viewportHeight - pending.height
+                let unit = room > 1 ? min(max(pending.minY / room, 0), 1) : 0
+                DispatchQueue.main.async {
+                    // One-shot ownership: any drag, send, lane/origin change, view disappearance or newer
+                    // capture bumped the generation after this restore was scheduled.
+                    guard readerAnchor.generation == pending.generation else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(pending.guid, anchor: UnitPoint(x: 0.5, y: unit)) }
+                    #if MAIRON_UI_TEST_FIXTURES
+                    recordHeldResizeFixture("restored", "\(pending.guid) \(readerAnchor.viewportHeight) \(unit)")
+                    #endif
+                }
+            }
+        }
+    }
+
+    #if MAIRON_UI_TEST_FIXTURES
+    // Opt-in simulator observations only; the production restore does not read them.
+    private func recordHeldResizeFixture(_ step: String, _ values: String) {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MAIRON_UI_FIXTURE_HELD_RESIZE"] == "1", let dir = env["MAIRON_UI_FIXTURE_RELEASE_DIR"] else { return }
+        try? values.write(to: URL(fileURLWithPath: dir).appendingPathComponent("held-resize-\(step)"), atomically: true, encoding: .utf8)
+    }
+    #endif
+
+    private func scrollToTranscriptBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo("lane-bottom", anchor: .bottom)
         }
     }
 
@@ -1365,6 +1590,7 @@ struct LaneThreads: View {
         if origin != nextOrigin {
             origin = nextOrigin
             messagesByLane = [:]
+            threadStoreGeneration &+= 1
             threadStore = ThreadStore()
             threadLoadedOrigin = ""
             let cached = UserDefaults.standard.data(forKey: "mairon.destinations." + origin)
@@ -1420,8 +1646,24 @@ struct LaneThreads: View {
     private func selectLane(_ laneID: String) {
         guard lanes.contains(where: { $0.id == laneID }) else { return }
         UserDefaults.standard.set(draft, forKey: draftKey)
+        if selectedLaneID != laneID { invalidateEarlierVisit() }
         selectedLaneID = laneID
         restoreLaneMessages()
+    }
+
+    private func selectSavedHistory(_ show: Bool) {
+        guard showSavedHistory != show else { return }
+        // Advance at the actual pane transition, not at a later render or task callback.
+        invalidateEarlierVisit()
+        showSavedHistory = show
+    }
+
+    private func invalidateEarlierVisit() {
+        // Lane or pane A→B→A can recreate the same scope/revision/cursor.
+        earlierVisitGeneration &+= 1
+        threadLoadingEarlier = false
+        threadNotice = nil
+        readerAnchor.invalidate()
     }
 
     private func restoreLaneMessages() {
@@ -1583,6 +1825,12 @@ struct LaneThreads: View {
         selectReply(nil)
         if attachment != nil { saveDraftAttachments([], scope: scope) }
         mutateMessages(laneID: lane.id) { $0.append(message) }
+        ownSendTick += 1
+        #if MAIRON_UI_TEST_FIXTURES
+        if let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"], !dir.isEmpty {
+            FileManager.default.createFile(atPath: dir + "/local-turn-id", contents: Data(message.id.uuidString.utf8))
+        }
+        #endif
         persistMessages()
         #if MAIRON_UI_TEST_FIXTURES
         if Self.uiFixtureLanes != nil, let outcome = ProcessInfo.processInfo.environment["MAIRON_UI_KEYBOARD_OUTCOME"] {
@@ -1998,6 +2246,96 @@ private actor UIFixtureRecoveringThread {
         }
     }
 }
+
+/// UI-test only: synthetic rows m101...m120, then one forward row per release file the XCUITest writes.
+private actor UIFixtureScrollThread {
+    private var forwardRequests = 0
+    private var visitPrependRequests = 0
+    private let visitPrepend = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_VISIT_PREPEND"]
+    private let dir = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RELEASE_DIR"] ?? ""
+    private let base = 1_700_100_000_000
+    private let epoch = "scroll-fixture"
+    private let restart = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_RESTART_WHILE_HELD"] == "1"
+    private let quote = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_QUOTE_WHILE_HELD"] == "1"
+    private var fixtureEpoch = "scroll-fixture"
+    private let holdBefore = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_HOLD_BEFORE"] == "1"
+    private let tallOldest = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_TALL_OLDEST"] == "1"
+    private let promoteLocal = ProcessInfo.processInfo.environment["MAIRON_UI_FIXTURE_PROMOTE_LOCAL"] == "1"
+
+    private func row(_ n: Int) -> ThreadItem {
+        let filler = (n == 101 && tallOldest)
+            ? " " + Array(repeating: "tall synthetic filler line for the oldest row.", count: 60).joined(separator: " ")
+            : ""
+        return ThreadItem(guid: "m\(n)", ts: base + n * 1000, fromMe: n % 2 == 0,
+                          text: "Synthetic row m\(n)" + filler,
+                          replyTo: quote && n == 104 ? ThreadQuote(guid: "m115", excerpt: "Jump to fixture row 115") : nil)
+    }
+
+    func serve(_ request: ThreadRequest) async throws -> ThreadPage {
+        switch request.kind {
+        case .newest, .anchor:
+            if restart, fixtureEpoch != epoch {
+                return ThreadPage(items: [row(220)], nextAfter: "v3:40:0000000000000000", epoch: fixtureEpoch)
+            }
+            return ThreadPage(items: (101...120).map(row), nextAfter: "v3:20:0000000000000000",
+                              prevBefore: "v3:10:0000000000000000", hasEarlier: true, epoch: epoch)
+        case .before:
+            if let visitPrepend, !dir.isEmpty {
+                visitPrependRequests += 1
+                let n = visitPrependRequests
+                let cursor = request.before ?? "missing"
+                try cursor.write(to: URL(fileURLWithPath: dir).appendingPathComponent("visit-before-\(n)"), atomically: true, encoding: .utf8)
+                while !FileManager.default.fileExists(atPath: dir + "/release-visit-before-\(n)") {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                if n == 1 && visitPrepend == "error" { throw InstinctClientError.threadInvalid }
+                let lo = n == 1 ? 81 : 91
+                return ThreadPage(items: (lo...101).map(row), hasEarlier: false, epoch: epoch)
+            }
+            if restart && !dir.isEmpty {
+                FileManager.default.createFile(atPath: dir + "/started-before", contents: Data())
+            }
+            // Overlaps the existing oldest row m101 with identical content on purpose.
+            while holdBefore && !dir.isEmpty && !FileManager.default.fileExists(atPath: dir + "/release-before") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return ThreadPage(items: (91...101).map(row), hasEarlier: false, epoch: epoch)
+        case .after:
+            forwardRequests += 1
+            let n = forwardRequests
+            if restart && !dir.isEmpty {
+                if n == 1 {
+                    while !FileManager.default.fileExists(atPath: dir + "/release-1") {
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    fixtureEpoch = "scroll-fixture-restarted"
+                    return ThreadPage(items: [], epoch: fixtureEpoch)
+                }
+                // Do not repair a bad clear in the UI before the held-page assertion.
+                try await Task.sleep(for: .seconds(30))
+                return ThreadPage(items: [], epoch: fixtureEpoch)
+            }
+            guard n <= 2, !dir.isEmpty else {
+                try await Task.sleep(for: .seconds(2))
+                return ThreadPage(items: [], nextAfter: "v3:\(20 + 2):0000000000000000", epoch: epoch)
+            }
+            while !FileManager.default.fileExists(atPath: dir + "/release-\(n)") {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            var item = row(120 + n)
+            if promoteLocal, n == 1,
+               let data = FileManager.default.contents(atPath: dir + "/local-turn-id"),
+               let id = String(data: data, encoding: .utf8) {
+                // The relay now holds the reader's own send under the same durable turn ID as the local fallback.
+                item = ThreadItem(guid: "m121", ts: base + 121_000, fromMe: true, text: "Synthetic own send probe",
+                                  origin: "mairon", turn: ThreadTurnRef(id: id, state: "replied"))
+            }
+            let page = ThreadPage(items: [item], nextAfter: "v3:\(20 + n):0000000000000000", epoch: epoch)
+            FileManager.default.createFile(atPath: dir + "/served-\(n)", contents: Data())
+            return page
+        }
+    }
+}
 #endif
 
 private extension View {
@@ -2010,6 +2348,47 @@ private extension View {
     }
 }
 
+/// Viewport bookkeeping for the Messages transcript. Not observed state: reading it never re-renders.
+private final class ReaderAnchor {
+    enum Navigation { case bottom }
+    struct Pending { let guid: String; let minY: CGFloat; let height: CGFloat; let viewportHeight: CGFloat; let generation: Int }
+    var frames: [String: CGRect] = [:]
+    var viewportHeight: CGFloat = 0
+    /// Ownership token for one restore. Anything that makes a restore wrong (a drag, a send, a lane or origin
+    /// change, the view leaving, a newer capture) bumps it, so a restore already scheduled can no longer commit.
+    private(set) var generation = 0
+    private var pending: Pending?
+    private(set) var navigation: Navigation?
+    var pendingGuid: String? { pending?.guid }
+    #if MAIRON_UI_TEST_FIXTURES
+    var fixturePending: Pending? { pending }
+    #endif
+
+    /// Anchor on the topmost row that is fully inside the viewport and shorter than it, so the restore never
+    /// has to place a clipped or taller-than-viewport row. If no row qualifies, there is no anchor and the
+    /// transcript is left alone.
+    func remember() {
+        invalidate()
+        let usable = frames.filter { $0.value.minY >= 0 && $0.value.maxY <= viewportHeight && $0.value.height < viewportHeight }
+        guard let top = usable.min(by: { $0.value.minY < $1.value.minY }) else { pending = nil; return }
+        pending = Pending(guid: top.key, minY: top.value.minY, height: top.value.height, viewportHeight: viewportHeight, generation: generation)
+    }
+
+    func invalidate() { generation += 1; pending = nil; navigation = nil }
+    func recordNavigation(_ action: Navigation, whileLoadingEarlier: Bool) {
+        invalidate()
+        if whileLoadingEarlier { navigation = action }
+    }
+    func takeNavigation() -> Navigation? { defer { navigation = nil }; return navigation }
+    func takePending() -> Pending? { defer { pending = nil }; return pending }
+}
+
+private struct ReaderRowFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
 
 /// Separate from LaneThreads state: no relay client, transcript, draft, or selected lane.
 private struct BrowserShortcutsSheet: View {
@@ -2101,7 +2480,7 @@ private struct SavedMaironConversation: View {
     let refreshToken: Int
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var writing: Bool
-    @State private var entries: [SavedHistoryEntry] = []
+    @State private var history = SavedHistoryView()
     @State private var draft = ""
     @State private var reply: Target?
     @State private var confirm: UUID?
@@ -2109,12 +2488,11 @@ private struct SavedMaironConversation: View {
     @State private var pendingDraft: String?
     @State private var busy = false
     @State private var reading = false
-    @State private var ready = false
-    @State private var offline = false
     @State private var blocked = false
     @State private var requestGeneration = 0
     @State private var notice = ""
 
+    private static let staleCopy = "Couldn't refresh. Showing the last saved copy."
     private var queueURL: URL {
         URL.applicationSupportDirectory.appending(path: "mairon-app-history-receipt.json")
     }
@@ -2122,6 +2500,8 @@ private struct SavedMaironConversation: View {
         guard let reply, let parent = entries.first(where: { $0.id == reply.id && $0.state == .accepted }) else { return nil }
         return reply.side == .message ? parent.text : parent.answer
     }
+    private var entries: [SavedHistoryEntry] { history.entries }
+    private var ready: Bool { history.ready }
     private var refreshKey: String { "\(active)|\(connected)|\(scenePhase == .active)|\(refreshToken)" }
 
     var body: some View {
@@ -2133,7 +2513,8 @@ private struct SavedMaironConversation: View {
                     Button("Refresh Mairon history") { Task { await refresh(); await reconcile() } }
                     if reading { ProgressView().controlSize(.small) }
                 }.disabled(busy)
-                if offline { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if history.needsConnection { Text("Needs a connection to show saved Mairon history.").font(.callout) }
+                if history.showingStaleCopy { Text(Self.staleCopy).font(.callout) }
                 if !notice.isEmpty { Text(notice).font(.callout) }
                 if pending != nil {
                     HStack {
@@ -2204,7 +2585,7 @@ private struct SavedMaironConversation: View {
     }
 
     private func select(_ id: UUID, side: SavedHistorySide) { reply = Target(id: id, side: side); blocked = false; writing = true }
-    private func clearHistory() { requestGeneration &+= 1; entries = []; ready = false; offline = true; confirm = nil; reading = false }
+    private func clearHistory() { requestGeneration &+= 1; history.clear(); confirm = nil; reading = false }
     private func current(_ generation: Int) -> Bool {
         requestGeneration == generation && (fixtureSession != nil || client?.currentReplyPairing == pairing) && !Task.isCancelled
     }
@@ -2224,25 +2605,27 @@ private struct SavedMaironConversation: View {
         if loadPending() == record { try? FileManager.default.removeItem(at: queueURL) }
         if pending == record { pending = nil }
     }
+    /// Every call reads; the newest complete snapshot wins. A read that started earlier, failed or
+    /// stopped partway leaves what is on screen, so it can neither erase nor bring back a row.
     private func refresh() async {
-        guard active, connected, !busy, !reading else { return }
+        guard active, connected, !busy else { return }
         #if MAIRON_UI_TEST_FIXTURES
         if let fixtureSession {
             let parent = UUID(uuidString: "a0000000-0000-4000-8000-000000000001")!
             let child = UUID(uuidString: "a0000000-0000-4000-8000-000000000002")!
             let removed = UserDefaults.standard.bool(forKey: "mairon.ui.saved-removed." + fixtureSession)
-            entries = [SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
-                                         text: "Saved synthetic parent", answer: "Saved synthetic answer"),
-                       SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
-                                         text: "Saved synthetic nested child")]
-            ready = true; offline = false
+            let read = history.begin()
+            history.accept([SavedHistoryEntry(id: parent, acceptedAt: 1, state: removed ? .removed : .accepted,
+                                              text: "Saved synthetic parent", answer: "Saved synthetic answer"),
+                            SavedHistoryEntry(id: child, acceptedAt: 2, parentID: parent, parentKind: .answer,
+                                              text: "Saved synthetic nested child")], read: read)
             return
         }
         #endif
         guard let client, client.currentReplyPairing == pairing else { return }
+        let generation = requestGeneration, read = history.begin()
         reading = true
-        let generation = requestGeneration
-        defer { if requestGeneration == generation { reading = false } }
+        defer { if requestGeneration == generation && history.isLatest(read) { reading = false } }
         for attempt in 0...1 {
             do {
                 var assembly = SavedHistoryAssembly(revision: revision), cursor: String?
@@ -2251,15 +2634,14 @@ private struct SavedMaironConversation: View {
                     guard current(generation) else { return }
                     cursor = try assembly.add(page)
                 } while cursor != nil
-                guard current(generation), let snapshot = assembly.complete else { return }
-                entries = snapshot; ready = true; offline = false
+                guard current(generation), history.accept(assembly.complete, read: read) else { return }
                 if reply != nil && excerpt == nil { reply = nil; blocked = true }
                 return
             } catch {
                 guard current(generation) else { return }
-                entries = []; ready = false
                 if attempt == 0, case InstinctClientError.server(409) = error { continue }
-                offline = true; return
+                history.fail(read: read)
+                return
             }
         }
     }
