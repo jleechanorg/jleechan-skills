@@ -218,4 +218,5 @@ A machine-local rollback script (for example one under `${HERMES_HOME:-$HOME/.he
 - `references/aside-repl-api-gotchas.md` — verified REPL API surface (2026-07-05): `screenshot()` doesn't exist, `fs`/`require`/`process` not available, `listBrowserTabs()` is a Promise, `openTab()` returns CDP target object. Must-read before writing any `aside repl` automation.
 - `references/oauth-capture-and-drive.md` — retired OAuth recipe notice. Do not execute the former opener-shadowing, desktop-browser, or direct API-probe flow.
 - If `WIKI_ROOT` is set, related notes may exist under `$WIKI_ROOT/wiki/` (for example an `AsideBrowser` entity page); skip when unset.
+- Dot messaging: [dot](../dot/SKILL.md#where-to-talk-to-dots) — configured Aside profiles (one independent profile per Dot account; verify with `aside account list` before declaring a seat unreachable) are the preferred multi-account route when shared-cookie box browsers drop sessions.
 - Aside docs: <https://docs.aside.com/help/developers>
