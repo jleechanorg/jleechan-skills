@@ -81,4 +81,4 @@ For setup or overrides read [backend/profile requirements](configuration.md#back
 
 ## Closing receipt
 
-Every delegated-work turn ends with the [Turn Receipt](delegation.md#never-stall-mandatory): mode MUTATION/PROBE/BLOCKED, target, executed artifact and exact blocker or NONE. In-flight work reports handle, target, start and next checkpoint; BLOCKED needs an applicable evidenced ground. Report an unchanged blocker once, then continue an authorized independent slice or wait quietly. Include the complete account report above.
+Every delegated-work turn ends with the [Turn Receipt](delegation.md#never-stall-mandatory): mode MUTATION/PROBE/BLOCKED, target, executed artifact, exact blocker or NONE, and `Refill: N/6 active`. In-flight work reports handle, target, start and next checkpoint; BLOCKED needs an applicable evidenced ground. Report an unchanged blocker once, then continue an authorized independent slice or wait quietly. Include the complete account report above.

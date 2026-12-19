@@ -105,6 +105,7 @@ A hold applies to that one action; the rest of the lane keeps moving.
 - Target: <path, PR, or URL>
 - Artifact: <SHA, exit code, trace excerpt, or "none (ground N)">
 - Blocker: NONE | <exact error text, or the ground and the exact approval/limit being waited for>
+- Refill: N/6 active (internal worker slots actually executing now; backfill any empty slot before replying)
 ```
 
 A `BLOCKED` receipt for grounds 1, 5 or 6 legitimately has no artifact: write `Artifact: none (ground N)` and put the
