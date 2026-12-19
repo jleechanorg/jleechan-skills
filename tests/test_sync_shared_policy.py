@@ -121,6 +121,22 @@ class SharedPolicyTests(unittest.TestCase):
         self.assertEqual(root_guide.resolve(), target.resolve())
         self.assertEqual(result["lines"]["Hermes"], 2)  # SOUL plus one aliased AGENTS file
 
+    def test_configured_homes_without_guides_and_independent_hermes_files(self):
+        (self.home / ".cursor").mkdir()
+        (self.home / ".config/opencode").mkdir(parents=True)
+        workspace = self.write(".hermes/workspace/AGENTS.md", "local\n")
+        self.run_sync("--check", status=1)
+        self.assertFalse((self.home / ".cursor/rules").exists())
+        self.run_sync()
+        self.assertTrue((self.home / ".cursor/rules/shared-policy.mdc").is_file())
+        self.assertIn(self.owner.read_text(), (self.home / ".config/opencode/AGENTS.md").read_text())
+        root = self.write(".hermes/AGENTS.md", "other\n")
+        self.owner.write_text("changed\n")
+        self.run_sync()
+        for path in (root, workspace):
+            self.assertIn(hashlib.sha256(self.owner.read_bytes()).hexdigest(), path.read_text())
+        self.run_sync("--check")
+
     def test_cursor_collision_aborts_without_changing_other_guides(self):
         self.write(".cursor/rules/shared-policy.mdc", "manual rule\n")
         original = self.codex.read_bytes()

@@ -98,29 +98,31 @@ def audit(home, apply=False):
     guide = hermes / "AGENTS.md"
     workspace = hermes / "workspace/AGENTS.md"
     targets = [home / CODEX, home / GEMINI]
-    if cursor.parent.is_dir():
+    if cursor.parent.parent.is_dir():
         targets.append(cursor)
     if hermes.is_dir():
         if guide.is_symlink():
-            if guide.resolve() != workspace or not workspace.parent.is_dir():
+            if guide.resolve() != workspace:
                 raise ValueError("unexpected Hermes AGENTS link")
             guide = workspace
         elif not guide.exists() and workspace.parent.is_dir():
             guide = workspace
         targets.append(guide)
-    if opencode.exists() or opencode.is_symlink():
+        if guide != workspace and (workspace.exists() or workspace.is_symlink()):
+            targets.append(workspace)
+    if opencode.parent.is_dir():
         targets.append(opencode)
 
     for path in targets:
         if path.is_symlink() or path.resolve() != path or (path.exists() and not path.is_file()):
             raise ValueError(f"expected regular guide: {path}")
         original = path.read_bytes().decode() if path.exists() else None
-        if path in (cursor, guide):
+        if path in (cursor, guide, workspace):
             updated = pointer_project(original, digest, cursor=path == cursor)
         else:
-            if original is None:
+            if original is None and path != opencode:
                 raise ValueError(f"missing guide: {path}")
-            text = original
+            text = original or ""
             if path == opencode and BEGIN not in text and END not in text:
                 if text and not text.endswith("\n"):
                     text += "\n"
@@ -172,7 +174,7 @@ def audit(home, apply=False):
                  workspace.parent / "USER.md", workspace.parent / "SOUL.md"]
         unique = {p.resolve() for p in files}
         count("Hermes", [read(p) for p in unique if p.exists() or (apply and p in updates)])
-    if opencode.is_file():
+    if opencode.is_file() or (apply and opencode in updates):
         count("OpenCode", [read(opencode)])
 
     if updates and not apply:
@@ -187,6 +189,9 @@ def audit(home, apply=False):
                 shutil.copy2(path, saved / name)
         print(f"Backups: {saved}", file=sys.stderr)
         for path, text in updates.items():
+            if path.resolve() != path:
+                raise ValueError(f"guide path changed during sync: {path}")
+            path.parent.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=path.parent) as work:
                 staged = Path(work) / path.name
                 staged.write_bytes(text.encode())

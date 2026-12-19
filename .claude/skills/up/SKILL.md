@@ -104,9 +104,9 @@ at that owner; prior apparent success does not establish instruction authority.
 2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check --json` on each host
    before and after changes (Python 3.10+, PyYAML). Compare source hashes and on-disk totals. Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
 3. Run the same command without flags to refresh the managed Codex and Gemini blocks.
-   On configured homes it also adds or refreshes a full block in the existing OpenCode
+   On configured homes it also adds or refreshes a full block in the OpenCode
    global guide, an always-on Cursor rule in `.cursor/rules/shared-policy.mdc` and a
-   one-line Hermes AGENTS pointer. The two pointers tell agents to read the source
+   one-line pointer in each distinct Hermes AGENTS guide. The two pointers tell agents to read the source
    and include its SHA-256 so a later edit makes both stale. Preserve the Hermes
    workspace link and count a linked guide once. Inspect new paths before applying.
    It backs up changed files in `~/.local/state/up-backups/`. Preserve host adapters and overrides.

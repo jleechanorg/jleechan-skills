@@ -4,7 +4,7 @@
 
 **Non-goals.** Fresh installation, changing launcher settings, resolving custom loaders, and parsing arbitrary Markdown are outside this workflow.
 
-**Acceptance.** Refresh the marked blocks in regular Codex and Gemini guides. Add or update a block in the existing OpenCode guide. For configured Cursor and Hermes homes, generate an always-on rule and a single guide line respectively. Each points to the shared source with its current digest. Preserve local text and links, back up each existing destination separately and count linked Hermes aliases once. Count the standard files before writing, including Claude’s expanded import, active overrides and always-on rules. Check the Gemini byte limit. Compare the shared source hash across hosts.
+**Acceptance.** Refresh the marked blocks in regular Codex and Gemini guides. Add or update a block in the OpenCode guide. For configured Cursor and Hermes homes, generate an always-on rule and a single guide line respectively. Each points to the shared source with its current digest. Preserve local text and links, back up each existing destination separately and count linked Hermes aliases once. Count the standard files before writing, including Claude’s expanded import, active overrides and always-on rules. Check the Gemini byte limit. Compare the shared source hash across hosts.
 
 **User story.** A maintainer edits the shared source once per host, runs sync, and verifies that the full and minimal Codex profiles stay separate.
 
