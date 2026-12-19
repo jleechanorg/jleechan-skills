@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Sync the two existing shared blocks and count the standard /up layout."""
+"""Sync shared policy projections and count the standard /up layout."""
 
 import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -18,6 +19,26 @@ GEMINI = ".gemini/GEMINI.md"
 MINIMAL = ".codex/codexa/AGENTS.md"
 BEGIN = "<!-- BEGIN SHARED: ~/.claude/SHARED.md -->"
 END = "<!-- END SHARED: ~/.claude/SHARED.md -->"
+CURSOR = ".cursor/rules/shared-policy.mdc"
+OPEN_CODE = ".config/opencode/AGENTS.md"
+POINTER = "Read and apply ~/.claude/SHARED.md (SHA256: {digest})."
+CURSOR_HEADER = "---\nalwaysApply: true\n---\n"
+
+
+def pointer_project(original, digest, cursor=False):
+    line = POINTER.format(digest=digest)
+    pattern = re.escape(POINTER).replace(re.escape("{digest}"), "[0-9a-f]{64}")
+    if cursor:
+        if original is not None and not re.fullmatch(re.escape(CURSOR_HEADER) + pattern + r"\n", original):
+            raise ValueError("unexpected content in Cursor shared-policy.mdc")
+        return CURSOR_HEADER + line + "\n"
+    text = original or ""
+    updated, matches = re.subn("^" + pattern + r"(?=\r?$)", line, text, flags=re.MULTILINE)
+    if matches > 1 or matches != text.count("Read and apply ~/.claude/SHARED.md (SHA256:"):
+        raise ValueError("ambiguous Hermes shared-policy pointer")
+    if matches:
+        return updated
+    return text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
 
 
 def project(original, shared):
@@ -32,7 +53,7 @@ def project(original, shared):
     return "".join(lines[:start + 1]) + shared.rstrip() + "\n" + "".join(lines[stop:])
 
 
-def rule_texts(directory, key=None, value=None):
+def rule_texts(directory, key=None, value=None, skip=None):
     # A partial scan cannot establish the combined budget (/up SKILL.md:105).
     def fail(error):
         raise error
@@ -45,7 +66,10 @@ def rule_texts(directory, key=None, value=None):
         for name in files:
             if not name.endswith((".md", ".mdc") if key else ".md"):
                 continue
-            text = (Path(root) / name).read_bytes().decode()
+            path = Path(root) / name
+            if path == skip:
+                continue
+            text = path.read_bytes().decode()
             if key is None:
                 yield text
                 continue
@@ -61,17 +85,47 @@ def audit(home, apply=False):
     if not shared.strip() or BEGIN in shared or END in shared:
         raise ValueError("expected nonempty, unmarked shared policy")
     originals, updates, totals, errors = {}, {}, {}, []
+    digest = hashlib.sha256(shared.encode()).hexdigest()
 
     def count(name, files, imported=0):
         totals[name] = sum(len(text.splitlines()) for text in files) - imported
         if totals[name] >= 200:  # Shared global policy, combined startup Markdown.
             errors.append(f"{name} reaches the 200-line limit")
 
-    for path in (home / CODEX, home / GEMINI):
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"expected existing regular guide: {path}")
-        original = path.read_bytes().decode()
-        updated = project(original, shared)
+    cursor = home / CURSOR
+    opencode = home / OPEN_CODE
+    hermes = home / ".hermes"
+    guide = hermes / "AGENTS.md"
+    workspace = hermes / "workspace/AGENTS.md"
+    targets = [home / CODEX, home / GEMINI]
+    if cursor.parent.is_dir():
+        targets.append(cursor)
+    if hermes.is_dir():
+        if guide.is_symlink():
+            if guide.resolve() != workspace or not workspace.parent.is_dir():
+                raise ValueError("unexpected Hermes AGENTS link")
+            guide = workspace
+        elif not guide.exists() and workspace.parent.is_dir():
+            guide = workspace
+        targets.append(guide)
+    if opencode.exists() or opencode.is_symlink():
+        targets.append(opencode)
+
+    for path in targets:
+        if path.is_symlink() or path.resolve() != path or (path.exists() and not path.is_file()):
+            raise ValueError(f"expected regular guide: {path}")
+        original = path.read_bytes().decode() if path.exists() else None
+        if path in (cursor, guide):
+            updated = pointer_project(original, digest, cursor=path == cursor)
+        else:
+            if original is None:
+                raise ValueError(f"missing guide: {path}")
+            text = original
+            if path == opencode and BEGIN not in text and END not in text:
+                if text and not text.endswith("\n"):
+                    text += "\n"
+                text += f"{BEGIN}\n{END}\n"
+            updated = project(text, shared)
         if len(updated.splitlines()) >= 200:
             errors.append(f"generated guide reaches 200 lines: {path.name}")
         if original != updated:
@@ -108,15 +162,16 @@ def audit(home, apply=False):
         errors.append("expected Pi link to shared policy")
     else:
         count("Pi", [shared])
-    count("Cursor", rule_texts(home / ".cursor/rules", "alwaysApply", True))
-    hermes = home / ".hermes"
+    skip = cursor if apply and cursor in updates else None
+    rules = list(rule_texts(cursor.parent, "alwaysApply", True, skip=skip))
+    if skip:
+        rules.append(updates[cursor])
+    count("Cursor", rules)
     if hermes.is_dir():
-        files = [hermes / "SOUL.md", hermes / "AGENTS.md", hermes / "workspace/AGENTS.md", hermes / "workspace/USER.md"]
-        identity = hermes / "workspace/SOUL.md"
-        if identity.resolve() != (hermes / "SOUL.md").resolve():
-            files.append(identity)
-        count("Hermes", [read(p) for p in files if p.exists()])
-    opencode = home / ".config/opencode/AGENTS.md"
+        files = [hermes / "SOUL.md", hermes / "AGENTS.md", workspace,
+                 workspace.parent / "USER.md", workspace.parent / "SOUL.md"]
+        unique = {p.resolve() for p in files}
+        count("Hermes", [read(p) for p in unique if p.exists() or (apply and p in updates)])
     if opencode.is_file():
         count("OpenCode", [read(opencode)])
 
@@ -127,18 +182,22 @@ def audit(home, apply=False):
         backup.mkdir(parents=True, exist_ok=True)
         saved = Path(tempfile.mkdtemp(dir=backup))
         for path in updates:
-            shutil.copy2(path, saved / path.name)
+            if originals[path] is not None:
+                name = path.name if path in (home / CODEX, home / GEMINI) else "__".join(path.relative_to(home).parts)
+                shutil.copy2(path, saved / name)
         print(f"Backups: {saved}", file=sys.stderr)
         for path, text in updates.items():
             with tempfile.TemporaryDirectory(dir=path.parent) as work:
                 staged = Path(work) / path.name
                 staged.write_bytes(text.encode())
-                shutil.copymode(path, staged)
+                if path.exists():
+                    shutil.copymode(path, staged)
                 # Global AGENTS.md:46, preserve edits made after the preflight.
-                if path.is_symlink() or path.read_bytes() != originals[path].encode():
+                if (path.is_symlink() or path.resolve() != path
+                        or (path.read_bytes().decode() if path.exists() else None) != originals[path]):
                     raise ValueError(f"guide changed during sync: {path}")
                 staged.replace(path)
-    return {"lines": totals, "shared_sha256": hashlib.sha256(shared.encode()).hexdigest(), "errors": errors}
+    return {"lines": totals, "shared_sha256": digest, "errors": errors}
 
 
 def main():

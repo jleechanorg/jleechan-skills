@@ -103,7 +103,12 @@ at that owner; prior apparent success does not establish instruction authority.
    `~/.claude/SHARED.md`. Claude imports it once and Pi links to it. Never create `~/AGENTS.md`.
 2. Run `python3 ~/.claude/skills/up/scripts/sync_shared_policy.py --check --json` on each host
    before and after changes (Python 3.10+, PyYAML). Compare source hashes and on-disk totals. Keep combined startup Markdown below 200 lines per CLI and Gemini files below 24,000 bytes.
-3. Run the same command without flags to update existing marked Codex and Gemini blocks.
+3. Run the same command without flags to refresh the managed Codex and Gemini blocks.
+   On configured homes it also adds or refreshes a full block in the existing OpenCode
+   global guide, an always-on Cursor rule in `.cursor/rules/shared-policy.mdc` and a
+   one-line Hermes AGENTS pointer. The two pointers tell agents to read the source
+   and include its SHA-256 so a later edit makes both stale. Preserve the Hermes
+   workspace link and count a linked guide once. Inspect new paths before applying.
    It backs up changed files in `~/.local/state/up-backups/`. Preserve host adapters and overrides.
    Keep [codexa](references/codexa.md) separate, with no preloaded catalog or repo guides.
 4. The standard count includes Claude rules, the selected Codex guide, Gemini/AGY and Cursor
@@ -111,7 +116,8 @@ at that owner; prior apparent success does not establish instruction authority.
    nonstandard homes, linked rules or extra config, audit the actual inputs separately before
    writing or claiming coverage. Review adapters with fences before the managed block manually.
 5. Verify activation separately using fresh `codex debug prompt-input` and `codexa debug prompt-input`
-   probes in a repo. Report which runtimes were checked only on disk.
+   probes in a repo. Report which runtimes were checked only on disk. A matching pointer proves
+   the target is current on disk. Runtime compliance needs separate observation.
 
 ## Brief-report contract (operational table goes in Markdown, not chat)
 
