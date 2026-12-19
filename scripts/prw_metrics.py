@@ -314,8 +314,15 @@ def _event(item):
     if kind in ("LabeledEvent", "UnlabeledEvent"):
         event["label"] = (item.get("label") or {}).get("name")
     elif kind == "ReviewRequestedEvent":
-        target = item.get("requestedReviewer") or {}
-        event["reviewer"] = target.get("login") or target.get("name")
+        target = item.get("requestedReviewer")
+        reviewer = None
+        if isinstance(target, dict):
+            for key in ("login", "name"):
+                value = target.get(key)
+                if isinstance(value, str) and value.strip():
+                    reviewer = value
+                    break
+        event["reviewer"] = reviewer
     elif kind == "PullRequestReview":
         event["review_state"] = item.get("state")
     elif kind == "RenamedTitleEvent":
