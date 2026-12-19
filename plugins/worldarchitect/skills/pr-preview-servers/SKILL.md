@@ -9,7 +9,7 @@ Reference for the rotating preview server pool used to deploy PR branches.
 
 ## Pool Configuration
 
-- **Pool size**: 10 servers (`mvp-site-app-s1` through `mvp-site-app-s10`)
+- **Pool size**: 20 servers (`mvp-site-app-s1` through `mvp-site-app-s20`)
 - **Service prefix**: `mvp-site-app`
 - **GCP project**: `$GCP_PROJECT_ID`
 - **Region**: `us-central1`
@@ -44,6 +44,10 @@ gcloud run services describe mvp-site-app-s{N} \
 ```
 
 ## Deployment Details
+
+For a paired backend/frontend preview, pin both full commit SHAs. Use the authorized `deploy-dev.yml` route with explicit `backend_sha`, `frontend_sha`, `preview_service` and `preview_pr`. Before dispatch, check for an active run or verified usable deployment for the same PR, service, and SHA pair; use it rather than dispatching a duplicate. Do not push over a valid in-flight preview.
+
+Read the preview receipt's **Backend** and **Bundled frontend** fields, then verify both deployed/served revision identifiers against the pinned pair before running or crediting tests. A preview URL, a successful build, or a comment alone does not prove what the URL currently serves. If either served SHA is unavailable or mismatched, mark preview evidence unverified. No deploy without the applicable authorization.
 
 The preview server is deployed with:
 - `FLASK_ENV=production`
