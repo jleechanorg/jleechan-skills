@@ -251,7 +251,9 @@ _EVENT_KINDS = {
 
 def parse_operational_title(title):
     """Status from a leading "[status]" title token (lower-cased), or None if absent/unknown."""
-    found = _TITLE_STATUS.match(title or "")
+    if not isinstance(title, str):
+        return None
+    found = _TITLE_STATUS.match(title)
     token = found.group(1).strip().lower() if found else None
     return token if token in _STATUSES else None
 
