@@ -414,7 +414,7 @@ def _search_pages(repo, search, runner, state):
         result = response["data"]["search"]
         expected = result.get("issueCount", expected)
         for node in result["nodes"]:
-            if node.get("__typename") == "PullRequest":
+            if isinstance(node, dict) and node.get("__typename") == "PullRequest":
                 read += 1
                 yield node
         if not result["pageInfo"]["hasNextPage"]:
