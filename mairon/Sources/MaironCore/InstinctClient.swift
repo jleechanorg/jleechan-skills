@@ -265,6 +265,8 @@ public enum EvidenceValue: Codable, Equatable, Sendable {
 
 public enum InstinctClientError: Error, Equatable {
     case invalidEndpoint, missingCredential, unauthorized, server(Int), notSent, invalidResponse
+    /// A normal chat send was rejected before dispatch, with an exact request receipt.
+    case confirmedSendRefusal(Int)
     /// An older relay without the thread operation (exact "invalid operation").
     case threadUnsupported
     /// The relay rejected a thread request or cursor (code thread_invalid).

@@ -612,13 +612,14 @@ public struct InstinctChatClient: Sendable {
     }
 
     static func validateSendStatus(_ status: Int, data: Data, id: UUID, lane: String) throws {
-        guard status == 503 else { return try validateStatus(status) }
+        guard status == 503 || status == 409 || status == 422 else { return try validateStatus(status) }
         struct NotSent: Decodable { let not_sent: Bool; let id: String; let lane: String }
         if let response = try? JSONDecoder().decode(NotSent.self, from: data),
            response.not_sent, UUID(uuidString: response.id) == id, response.lane == lane {
-            throw InstinctClientError.notSent
+            if status == 503 { throw InstinctClientError.notSent }
+            throw InstinctClientError.confirmedSendRefusal(status)
         }
-        throw InstinctClientError.server(503)
+        throw InstinctClientError.server(status)
     }
 
     private static let session = URLSession(configuration: .ephemeral, delegate: RedirectBlocker(), delegateQueue: nil)

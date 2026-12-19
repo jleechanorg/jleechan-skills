@@ -364,10 +364,30 @@ final class InstinctChatTests: XCTestCase {
         XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(503, data: generic, id: id, lane: "review")) { error in
             XCTAssertEqual(error as? InstinctClientError, .server(503))
         }
-        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(409, data: matching, id: id, lane: "review")) { error in
-            XCTAssertEqual(error as? InstinctClientError, .server(409))
-        }
         XCTAssertNoThrow(try InstinctChatClient.validateSendStatus(200, data: Data(), id: id, lane: "review"))
+    }
+
+    func testBoundConflictAndUnsupportedSendRefusalsRestoreOnlyCurrentComposer() throws {
+        let id = UUID(), lane = "review"
+        let good = try JSONSerialization.data(withJSONObject: ["not_sent": true, "id": id.uuidString, "lane": lane])
+        let wrongLane = try JSONSerialization.data(withJSONObject: ["not_sent": true, "id": id.uuidString, "lane": "instinct"])
+        let wrongID = try JSONSerialization.data(withJSONObject: ["not_sent": true, "id": UUID().uuidString, "lane": lane])
+        let falseReceipt = try JSONSerialization.data(withJSONObject: ["not_sent": false, "id": id.uuidString, "lane": lane])
+        for status in [409, 422] {
+            XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(status, data: good, id: id, lane: lane)) { error in
+                XCTAssertEqual(error as? InstinctClientError, .confirmedSendRefusal(status))
+            }
+            for unproven in [wrongLane, wrongID, falseReceipt, Data()] {
+                XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(status, data: unproven, id: id, lane: lane)) { error in
+                    XCTAssertEqual(error as? InstinctClientError, .server(status))
+                }
+            }
+        }
+        XCTAssertThrowsError(try InstinctChatClient.validateSendStatus(500, data: good, id: id, lane: lane)) { error in
+            XCTAssertEqual(error as? InstinctClientError, .server(500))
+        }
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: true), .restore)
+        XCTAssertEqual(ForegroundChatSendDecision.effect(confirmation: .notSent, ownsComposer: false), .unchanged)
     }
 
     func testConcurrentSendAndTransientStatusErrorStillReachReply() async throws {
