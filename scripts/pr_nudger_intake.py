@@ -154,10 +154,19 @@ class Intake:
         if self.db is None or self.row(key)["bootstrap"]:
             return None
         descriptor, name = tempfile.mkstemp(prefix="bootstrap-", suffix=".jsonl", dir=self.state)
-        os.close(descriptor)
-        attempt = dict(id=str(uuid4()), events_path=name, started_at=self.now,
-                       sha=expected[-1], identity=expected, enrollment=enrollment)
-        self.set(key, bootstrap=json.dumps(attempt), next_action="reconcile_bootstrap")
+        reserved = False
+        try:
+            os.close(descriptor)
+            attempt = dict(id=str(uuid4()), events_path=name, started_at=self.now,
+                           sha=expected[-1], identity=expected, enrollment=enrollment)
+            self.set(key, bootstrap=json.dumps(attempt), next_action="reconcile_bootstrap")
+            reserved = True
+        finally:
+            if not reserved:
+                try:
+                    Path(name).unlink(missing_ok=True)
+                except OSError:
+                    pass  # Preserve the reservation error if cleanup is unavailable.
         return Path(name)
 
     def bind(self, key, expected, owner):
