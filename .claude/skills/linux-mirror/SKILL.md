@@ -346,7 +346,8 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
   [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root 2>/dev/null || true)" = "$OUTPUT_ROOT" ] &&
   [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
     live_build_run "$OUTPUT_ROOT" "$PANE_PID" &&
-    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] || {
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] &&
+    [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || {
     echo "FAILED:$SESSION — session has no accepted live build lease" >&2
     exit 75
   }
@@ -366,7 +367,10 @@ finish_mirror() {
   local rc=$? outcome=abandoned
   # A retained supervisor is not a running CLI while its lease is finishing.
   if [ -n "${SESSION_ID:-}" ]; then
-    tmux set-option -t "$SESSION_ID" @mirror-running-root finished 2>/dev/null || true
+    if ! tmux set-option -t "$SESSION_ID" @mirror-running-root finished; then
+      # Never leave a stale running option authoritative during slow finish.
+      [ -d "$OUTPUT_ROOT/.mirror-closed" ] || mkdir -- "$OUTPUT_ROOT/.mirror-closed" || echo "Mirror close marker failed" >&2
+    fi
   fi
   if [ "$rc" = 0 ]; then outcome=completed; fi
   if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
@@ -449,6 +453,7 @@ done
 # tmux serializes set-if-absent. A cancellation published by the
 # bootstrap must prevent a delayed pane from executing the handoff.
 tmux set-option -o -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT" || exit 75
+[ ! -e "$OUTPUT_ROOT/.mirror-closed" ] && kill -0 "$9" 2>/dev/null || exit 75
 "${LAUNCH[@]}"
 }
 LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
@@ -557,7 +562,12 @@ fi
     exit 75
   }
   cancel_pending_dispatch() {
-    tmux set-option -o -t "$SESSION_ID" @mirror-running-root cancelled 2>/dev/null || true
+    # An existing claim is normal. A transport error with no recorded
+    # decision must also stop a late pane, even if tmux recovers.
+    if ! tmux set-option -o -t "$SESSION_ID" @mirror-running-root cancelled 2>/dev/null &&
+       [ -z "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root 2>/dev/null)" ]; then
+      [ -d "$OUTPUT_ROOT/.mirror-closed" ] || mkdir -- "$OUTPUT_ROOT/.mirror-closed" || echo "Mirror cancellation marker failed" >&2
+    fi
   }
   trap cancel_pending_dispatch EXIT
   tmux set-option -t "$SESSION_ID" @mirror-accepted-root "$OUTPUT_ROOT"
@@ -651,7 +661,8 @@ fi
     # Claim cancellation before testing readiness. This cannot replace a
     # running or finished state, and it closes the check-then-launch race.
     cancel_pending_dispatch
-    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] || {
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] &&
+    [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || {
       echo "FAILED:$SESSION — agent is not running" >&2
       exit 75
     }

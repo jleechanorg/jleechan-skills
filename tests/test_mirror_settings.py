@@ -261,8 +261,18 @@ if [ "$1" = scratch-finish ]; then
 fi
 exec "{diskm}" "$@"
 """)
+        tmux_shim = wrong_bin / "tmux"
+        tmux_shim.write_text(f"""#!/bin/bash
+if [[ "$1" = set-option && "$*" = *"@mirror-running-root finished" ]]; then
+  touch "{tmp}/failed-finish-write"
+  exit 1
+fi
+exec "{tmux}" "$@"
+""")
+        tmux_shim.chmod(0o755)
         failed = boot(failing_env, "branch-b")
         wait(finishing.exists, "slow lease finish")
+        case.assertTrue((tmp / "failed-finish-write").exists())
         during_finish = boot(failing_env, "branch-b")
         finish_gate.touch()
         case.assertNotEqual(failed.returncode, 0, failed.stdout)
@@ -277,6 +287,10 @@ exec "{diskm}" "$@"
         stall, unblock = tmp / "claim-stalled", tmp / "allow-claim"
         tmux_shim = wrong_bin / "tmux"
         tmux_shim.write_text(f"""#!/bin/bash
+if [[ "$1" = set-option && "$*" = *"@mirror-running-root cancelled" ]]; then
+  touch "{tmp}/failed-cancel-write"
+  exit 1
+fi
 if [[ -n "$TMUX_PANE" && "$1" = set-option && "$*" = *"@mirror-running-root /"* ]]; then
   touch "{stall}"
   while [ ! -e "{unblock}" ]; do sleep 0.05; done
@@ -286,6 +300,7 @@ exec "{tmux}" "$@"
         tmux_shim.chmod(0o755)
         stalled = boot(wrong_env, "branch-b")
         wait(stall.exists, "paused supervisor")
+        case.assertTrue((tmp / "failed-cancel-write").exists())
         case.assertNotEqual(stalled.returncode, 0)
         stalled_root = opt(wrong_env, b_sess)
         unblock.touch()
