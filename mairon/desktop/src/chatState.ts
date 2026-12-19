@@ -169,7 +169,10 @@ export function mergeTurn(
   const merged = { ...previous, ...next, id: previous.id, lane: previous.lane };
   const priorRank = STATES[previous.state];
   const nextState = next.state ?? previous.state;
-  if (STATES[nextState] < priorRank) merged.state = previous.state;
+  if (STATES[nextState] < priorRank) {
+    merged.state = previous.state;
+    merged.error = previous.error;
+  }
   if (previous.state === "replied") {
     merged.state = "replied";
     merged.reply = previous.reply;
