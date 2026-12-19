@@ -30,9 +30,12 @@ try:
 except ImportError:  # pragma: no cover - Python < 3.9
     ZoneInfo = None
 
-ENGINES = ("codex", "claude", "agy")
+ENGINES = ("codex", "claude", "agy", "pi")
 # User policy: agy always runs an explicit Gemini 4 Hydrogen model, never a Pro model.
 AGY_MODEL = "gemini-4-hydrogen-high"
+# Pi runs a pi CLI agent on the opencode-go DeepSeek flash tier (same seat as `pid`).
+PI_PROVIDER = "opencode-go"
+PI_MODEL = "deepseek-v4.1-flash"
 USAGE_LIMIT = re.compile(
     r"usage[ _]limit|(?:weekly|daily|hourly|session|5-hour|five[ -]hour) limit"
     r"|quota (?:exceeded|exhausted|reached)|RESOURCE_EXHAUSTED",
@@ -468,7 +471,7 @@ class Orchestrator:
             return False
         if not self.login_status():
             return False
-        if self.engine in ("claude", "agy"):
+        if self.engine in ("claude", "agy", "pi"):
             self.image_supported = False
             return {
                 "ok": True,
@@ -708,9 +711,24 @@ class Orchestrator:
         return {
             "claude": ["auth", "status"],
             "agy": ["usage"],
+            "pi": ["--version"],
         }.get(self.engine, ["login", "status"])
 
     def _command(self, output, thread_id, prompt=None):
+        if self.engine == "pi":
+            command = [
+                self.codex,
+                "--provider",
+                PI_PROVIDER,
+                "--model",
+                PI_MODEL,
+                "-p",
+                "--mode",
+                "json",
+            ]
+            if thread_id:
+                command.extend(["--session-id", thread_id])
+            return command
         if self.engine == "agy":
             # agy takes the prompt as the value of --print, not on stdin.
             command = [
@@ -765,6 +783,32 @@ class Orchestrator:
                         observed_thread = value
                 except (ValueError, TypeError, AttributeError):
                     pass
+        elif self.engine == "pi":
+            for line in (result.stdout or "").splitlines():
+                try:
+                    frame = json.loads(line)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(frame, dict):
+                    continue
+                if frame.get("type") == "session":
+                    value = frame.get("id")
+                    try:
+                        if str(uuid.UUID(value)) == value:
+                            observed_thread = value
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                elif frame.get("type") == "message_end":
+                    message = frame.get("message")
+                    if isinstance(message, dict) and message.get("role") == "assistant":
+                        parts = [
+                            item.get("text", "")
+                            for item in message.get("content", [])
+                            if isinstance(item, dict) and item.get("type") == "text"
+                        ]
+                        text = "".join(parts).strip()
+                        if text:
+                            reply = text
         elif self.engine == "claude":
             for line in reversed((result.stdout or "").splitlines()):
                 try:
