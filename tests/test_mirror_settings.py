@@ -46,10 +46,11 @@ EOF
 
 def test_linux_run_lease():
     """Lease each Linux mirror run through supervisor exit on a private Scratch fixture."""
-    import fcntl, json, os, shutil, sys, tempfile, time
+    import json, os, shutil, sys, tempfile, time
     case = unittest.TestCase()
     if sys.platform != "linux":
         raise unittest.SkipTest("linux-mirror run lease fixture requires Linux with diskm, tmux and fuse2fs")
+    import fcntl
     root = Path(__file__).resolve().parents[1]
     source = (root / ".claude/skills/linux-mirror/SKILL.md").read_text()
     step4 = source[source.index("### 4. Remote checkout"):]
@@ -107,7 +108,7 @@ def test_linux_run_lease():
             'while [ ! -e "$OUTPUT_ROOT/release" ]; do sleep 0.05; done\nexit 0\n')
         pi.chmod(0o755)
         host_env = tmp / "host-bash-env.sh"
-        host_env.write_text(f'export CLAUDE_CODE_TMPDIR="{tmp}/host-output"\nexport PYTEST_DEBUG_TEMPROOT="{tmp}/host-output"\n')
+        host_env.write_text(f'export OUTPUT_ROOT="{tmp}/host-output"\nexport CLAUDE_CODE_TMPDIR="{tmp}/host-output"\nexport PYTEST_DEBUG_TEMPROOT="{tmp}/host-output"\n')
         tmain = tmp / "tmux-main"
         tmain.mkdir(mode=0o700)
         base = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
@@ -158,6 +159,11 @@ def test_linux_run_lease():
         case.assertNotEqual(mismatch.returncode, 0)
         case.assertNotIn("RESUMED:", mismatch.stdout)
         tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", a_root)
+        tmx(base, "set-option", "-u", "-t", a_sess, "@mirror-accepted-root")
+        pending = boot(base, "branch-a")
+        case.assertNotEqual(pending.returncode, 0)
+        case.assertNotIn("RESUMED:", pending.stdout)
+        tmx(base, "set-option", "-t", a_sess, "@mirror-accepted-root", a_root)
         resumed = boot(base, "branch-a")
         case.assertEqual(ready(resumed)[3], a_root)
         case.assertIsNone(lease(a_root)["finish"])

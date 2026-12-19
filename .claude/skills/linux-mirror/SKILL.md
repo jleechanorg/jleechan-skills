@@ -248,7 +248,7 @@ MIRROR_KEY=$(printf '%s' "$REL_PATH" | cksum | cut -d' ' -f1)
 BRANCH_KEY=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 OUTPUT_SUBPATH="mirror-output/$MIRROR_KEY/$BRANCH_KEY"
 LOCK_ROOT="$(diskm scratch-dir "$OUTPUT_SUBPATH" 2>/dev/null)" || {
-  echo "FAILED:$REL_PATH — canonical Scratch output allocation failed" >&2
+  echo "FAILED:$REL_PATH — Scratch lock directory allocation failed" >&2
   exit 75
 }
 # Serialize cooperative bootstraps for this repository/branch without a new
@@ -341,9 +341,10 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
   }
   OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root 2>/dev/null || true)
   PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
+  [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root 2>/dev/null || true)" = "$OUTPUT_ROOT" ] &&
   [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
     live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
-    echo "FAILED:$SESSION — no recorded run directory" >&2
+    echo "FAILED:$SESSION — session has no accepted live build lease" >&2
     exit 75
   }
   echo "RESUMED:$SESSION:$TARGET:$OUTPUT_ROOT:$SESSION_HEAD"
@@ -356,8 +357,7 @@ mirror_supervisor() {
 set -e
 SCRATCH_ROOT=$1 TARGET=$2 SESSION=$3 AGENT_CLI=$4 CLAUDE_LAUNCHER=$5
 MODEL_ARG=$6 EFFORT_ARG=$7 CONTEXT=$8
-OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid "$$")
-live_build_run "$OUTPUT_ROOT" "$$" || exit 75
+OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid "$$" </dev/null)
 export OUTPUT_ROOT
 finish_mirror() {
   local rc=$? outcome=abandoned
@@ -366,6 +366,7 @@ finish_mirror() {
   exit "$rc"
 }
 trap finish_mirror EXIT
+live_build_run "$OUTPUT_ROOT" "$$" || exit 75
 # A child Bash reads BASH_ENV before its command. The host's BASH_ENV normally
 # sources ~/.bashrc, which resets the two output variables to Scratch/tmp.
 # Preserve that startup (including credentials), then restore this mirror's
@@ -379,6 +380,7 @@ HOST_BASH_ENV=${BASH_ENV:-}
   if [ -n "$HOST_BASH_ENV" ]; then
     printf 'if [ -f %q ]; then . %q; fi\n' "$HOST_BASH_ENV" "$HOST_BASH_ENV"
   fi
+  printf 'export OUTPUT_ROOT=%q\n' "$OUTPUT_ROOT"
   printf 'export CLAUDE_CODE_TMPDIR=%q\n' "$OUTPUT_ROOT"
   printf 'export PYTEST_DEBUG_TEMPROOT=%q\n' "$OUTPUT_ROOT"
   printf 'export BASH_ENV=%q\n' "$SCOPED_BASH_ENV"
@@ -393,7 +395,7 @@ LAUNCH_ENV=(env "DISKM_SCRATCH=$SCRATCH_ROOT" "CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT" 
 # Clear an inherited alternate config only for the explicitly selected default
 # launcher; claudewa remains responsible for its own verified profile selection.
 CLAUDE_LOGIN=(bash -l -c
-  'export DISKM_SCRATCH="$1" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
+  'export DISKM_SCRATCH="$1" OUTPUT_ROOT="$2" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
   mirror-launch "$SCRATCH_ROOT" "$OUTPUT_ROOT" "$SCOPED_BASH_ENV" "$TARGET")
 case "$AGENT_CLI" in
   pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
@@ -411,6 +413,7 @@ case "$AGENT_CLI" in
   codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
             -c "model_reasoning_effort=${EFFORT_ARG#x}"
             -c "shell_environment_policy.set.DISKM_SCRATCH=$SCRATCH_ROOT"
+            -c "shell_environment_policy.set.OUTPUT_ROOT=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.BASH_ENV=$SCOPED_BASH_ENV"
