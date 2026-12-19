@@ -45,7 +45,11 @@ def validate_top_level_commands(commands_dir: Path, skills_dir: Path) -> Validat
             ignored_paths.append(relative)
             continue
         valid = True
-        text = command.read_text(encoding="utf-8")
+        try:
+            text = command.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            errors.append(f"{relative}: cannot read UTF-8 command")
+            continue
         if not text.startswith("---\n"):
             errors.append(f"{relative}: missing YAML frontmatter")
             valid = False
@@ -90,7 +94,11 @@ def validate_commands(commands_dir: Path, skills_dir: Path, top_level_only: bool
             ignored_paths.append(relative)
             continue
         valid = True
-        text = command.read_text(encoding="utf-8")
+        try:
+            text = command.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            errors.append(f"{relative}: cannot read UTF-8 command")
+            continue
         if not text.startswith("---\n"):
             errors.append(f"{relative}: missing YAML frontmatter")
             valid = False
