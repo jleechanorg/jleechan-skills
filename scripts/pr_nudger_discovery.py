@@ -24,20 +24,36 @@ def _cmux_json(*args, strict=False, cmux="cmux"):
 def terminal_surfaces(cmux="cmux", strict=False):
     tree = _cmux_json("--id-format", "both", "tree", "--all", strict=strict, cmux=cmux)
     def children(node, key):
+        if not isinstance(node, dict):
+            raise ValueError(f"cmux {key} inventory unavailable")
         entries = node.get(key, None if strict else [])
         if not isinstance(entries, list):
             raise ValueError(f"cmux {key} inventory unavailable")
         return entries
 
-    return [
-        (workspace["ref"], surface["ref"], workspace.get("id"), surface.get("id"),
-         (surface.get("tty") or "").removeprefix("/dev/"))
-        for window in children(tree, "windows")
-        for workspace in children(window, "workspaces")
-        for pane in children(workspace, "panes")
-        for surface in children(pane, "surfaces")
-        if surface.get("type") == "terminal"
-    ]
+    def reference(node, label):
+        ref = node.get("ref")
+        if not isinstance(ref, str) or not ref.strip():
+            raise ValueError(f"cmux {label} reference unavailable")
+        return ref
+
+    terminals = []
+    for window in children(tree, "windows"):
+        for workspace in children(window, "workspaces"):
+            for pane in children(workspace, "panes"):
+                for surface in children(pane, "surfaces"):
+                    if not isinstance(surface, dict):
+                        raise ValueError("cmux surfaces inventory unavailable")
+                    if surface.get("type") != "terminal":
+                        continue
+                    tty = surface.get("tty")
+                    if tty is not None and not isinstance(tty, str):
+                        raise ValueError("cmux terminal tty unavailable")
+                    terminals.append((
+                        reference(workspace, "workspace"), reference(surface, "surface"),
+                        workspace.get("id"), surface.get("id"), (tty or "").removeprefix("/dev/"),
+                    ))
+    return terminals
 
 
 def surface_claims(roots, ws, sf, strict=False, cmux="cmux"):
