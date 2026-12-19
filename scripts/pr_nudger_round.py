@@ -89,7 +89,7 @@ CALLER_MODEL_ENV = (
 
 # Used only when the caller advertises neither a CLI nor a model. agy is the documented
 # default, and the fallback names an agy-served model.
-AGY_FALLBACK_MODEL = "gemini-4-hydrogen-high"
+AGY_FALLBACK_MODEL = "gemini-helium-high"
 DEFAULT_ENROLL_HOURS = 8.0
 
 SCOPE = """

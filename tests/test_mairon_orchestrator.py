@@ -633,7 +633,7 @@ class LatchAndEngineTests(unittest.TestCase):
         service.submit(ID1, "linux", "hello")
         self.assertEqual(self.wait(service, "replied")["reply"], "PONG")
         run = next(c for c in self.calls if any(a.startswith("--print=") for a in c))
-        self.assertEqual(run[run.index("--model") + 1], "gemini-4-hydrogen-high")
+        self.assertEqual(run[run.index("--model") + 1], "gemini-helium-high")
         self.assertEqual(run[run.index("--mode") + 1], "accept-edits")
         self.assertEqual(run[run.index("--output-format") + 1], "json")
         self.assertIn("--print=hello", run)

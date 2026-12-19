@@ -644,7 +644,7 @@ with r._managed_claim(r._managed_claim_path(cwd)) as claim:
 import json, sys
 assert sys.argv[1:] == [
     "--conversation", {SESSION!r}, "-p", {PROMPT!r},
-    "--output-format", "stream-json", "--model", "gemini-4-hydrogen-high",
+    "--output-format", "stream-json", "--model", "gemini-helium-high",
     "--add-dir", {str(profile)!r}, "--dangerously-skip-permissions",
 ]
 with open({str(transcript)!r}, "a") as stream:
@@ -657,7 +657,7 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": {SESSION!r}
         fake.chmod(0o700)
         enrollment = {
             "cwd": str(tmp_path), "cli": "agy", "cli_bin": str(fake),
-            "profile_dir": str(profile), "model": "gemini-4-hydrogen-high", "headless_only": True,
+            "profile_dir": str(profile), "model": "gemini-helium-high", "headless_only": True,
             "host": socket.gethostname(), "managed_exclusive": True,
             "launch_authorized": True, "head_repo": "owned/head", "branch": "feature-branch",
         }
@@ -673,7 +673,7 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": {SESSION!r}
             order.append("spawn")
             assert command[4:] == (
                 str(fake), "-p", bootstrap_prompt, "--output-format", "stream-json",
-                "--model", "gemini-4-hydrogen-high", "--disable-slash-commands",
+                "--model", "gemini-helium-high", "--disable-slash-commands",
                 "--add-dir", str(profile), "--dangerously-skip-permissions",
             )
             assert kwargs["start_new_session"] is True
@@ -696,11 +696,11 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": {SESSION!r}
             }) + "\n" +
             json.dumps({
                 "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
-                "model": "gemini-4-hydrogen-high", "content": BOOTSTRAP_ACK,
+                "model": "gemini-helium-high", "content": BOOTSTRAP_ACK,
             }) + "\n"
         )
         frames = [
-            {"event": "init", "conversation_id": SESSION, "init": {"model": "gemini-4-hydrogen-high", "cwd": str(tmp_path)}},
+            {"event": "init", "conversation_id": SESSION, "init": {"model": "gemini-helium-high", "cwd": str(tmp_path)}},
             {"event": "step_update", "step_update": {"conversation_id": SESSION, "step_index": 0, "state": "DONE", "step_type": "user_input"}},
             {"event": "step_update", "step_update": {"conversation_id": SESSION, "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": BOOTSTRAP_ACK}},
             {"event": "result", "result": {"conversation_id": SESSION, "status": "SUCCESS", "response": f"{BOOTSTRAP_ACK}\n"}},
@@ -724,7 +724,7 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": {SESSION!r}
             assert router.route(unmanaged, PROMPT, True) == "blocked_headless_exclusion_unverified"
             # A trailing SYSTEM_MESSAGE leaves an idle turn idle.
             with transcript.open("a") as stream:
-                stream.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-hydrogen-high"}) + "\n")
+                stream.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-helium-high"}) + "\n")
                 stream.write(json.dumps({"step_index": 4, "type": "SYSTEM_MESSAGE", "status": "DONE"}) + "\n")
             assert router._terminal_state("agy", transcript)[0] is True
             # Tool execution or wrong ack fails bootstrap inspection closed.
@@ -835,7 +835,7 @@ elif sys.argv[-3:] == ["mcp", "list", "--json"]:
         wrapper.chmod(0o755)
         enrollment = {
             "cwd": str(tmp_path), "cli": "agy", "cli_bin": str(wrapper),
-            "profile_dir": str(tmp_path), "model": "gemini-4-hydrogen-high",
+            "profile_dir": str(tmp_path), "model": "gemini-helium-high",
             "headless_only": True, "host": socket.gethostname(),
             "managed_exclusive": True, "launch_authorized": True,
             "head_repo": "owned/head", "branch": "feature-branch",
