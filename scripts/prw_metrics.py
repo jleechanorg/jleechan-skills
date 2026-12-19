@@ -576,7 +576,7 @@ def _stage_number(label):
 
 
 def _stage_intervals(record, cutoff):
-    """Return ({label: dwell_seconds clipped to the horizon}, set of labels applied at cutoff)."""
+    """Return dwell within the PR observation window and labels active at its end."""
     start = cutoff - timedelta(days=14)
     end = parse_iso_utc(record["closed_at"]) if record["closed_at"] else cutoff
     end = min(end, cutoff)
@@ -591,7 +591,7 @@ def _stage_intervals(record, cutoff):
     for ev in events:
         at = parse_iso_utc(ev["at"])
         label = ev.get("label") or ""
-        if at >= cutoff or not label.startswith("stage:"):
+        if at >= end or not label.startswith("stage:"):
             continue
         if ev["type"] == "labeled" and label not in opened:
             opened[label] = at
