@@ -37,7 +37,7 @@ Documentation-only changes use the CI exception immediately. **CI that does not 
 
 For checks queued/pending more than 10 minutes, follow the local-equivalent exception in `../pr-green-definition/SKILL.md` § Backlogged CI: run the workflow's actual command and post current-head proof. Failed checks, no-conflict verification and merge authorization remain separate requirements.
 
-**Fix failing test setup once.** When a test or verification run fails on setup/harness errors, fix the failing setup once and post a sanitized summary of the failure for the authorized PR audience (keeping raw logs, credentials, and private output out of PR comments) rather than looping broken test variants.
+**Fix failing test setup without looping.** When verification fails on a setup or harness error, diagnose and correct the identified cause before retrying. If the same failure persists, report the blocker or take a different step only when new evidence supports it; do not cycle through broken variants. Post a sanitized summary for the authorized PR audience, keeping raw logs, credentials, and private output out of PR comments.
 
 ## CodeRabbit/Bugbot — optional advisory reviewers
 
