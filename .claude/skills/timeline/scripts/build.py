@@ -5,7 +5,8 @@ Usage: build.py spec.json [out.html] [--branch B] [--pr N] [--no-publish]
 Spec: {title, snapshot, subtitle, branch, pr, bead, bead_db, done:[str], span,
   phases:[{title, rows:[{id, name, owner, bead, detail, start, lo, hi, label}]}],
   flow:[[group...] | "‖" | str]}
-Minutes throughout. hi=null means unknown (grey). Color is chosen from hi.
+Minutes throughout. Forecast rows: lo = 100% target (absolute fastest realistic), hi = max = 1.5 x lo
+(target + 50% flex). hi=null means unknown (grey). Color is chosen from hi.
 Without out.html the path is <scratch root>/timeline/<branch>-pr<N>.html, stable across
 rebuilds. --publish secret-scans the HTML, creates or edits one secret gist
 (id kept in <html>.gist), prints the direct preview URL, and creates or updates
@@ -41,12 +42,23 @@ def color(hi):
     return ("green", "green") if hi < 10 else ("yellow", "yellow") if hi <= 30 else ("red", "red")
 
 
+def round_half_up(x):
+    return int(math.floor(x + 0.5))
+
+
+def fmt_num(v):
+    return str(round_half_up(float(v)))
+
+
 def fmt_est(r):
     if r.get("label"):
         return r["label"]
     lo, hi = r["lo"], r.get("hi")
     if r.get("unknown"):
         return "unknown"
+    if r.get("forecast_rule") and hi is not None and hi > lo:
+        lo_r, hi_r = round_half_up(lo), max(round_half_up(lo), round_half_up(hi))
+        return f"{lo_r}m target + {hi_r - lo_r}m flex ({hi_r}m max)"
     if hi is None:
         return f"{lo}m+"
     return f"{lo}m" if hi == lo else f"{lo}–{hi}m"
@@ -200,6 +212,51 @@ def publish_bead(spec, path, gist_url, preview):
     return bid
 
 
+TRACK_PX = 730  # ~1100px body - 64px margins - 300px label column
+
+
+def fits_in_bar(r, span):
+    """True when the solid bar is wide enough for its estimate label (11px semibold ~6.6px/char + padding)."""
+    if not r.get("forecast_rule"):
+        return r["lo"] / span >= 0.12
+    need = len(fmt_est(r)) * 6.6 + 14
+    return r["lo"] / span * TRACK_PX >= need
+
+
+def print_summary(rows, lo_end):
+    """Per-row 100% target / +50% flex / max table plus critical-path totals (forecast mode)."""
+    cells = []
+    for _, r in rows:
+        name = f"{r.get('id', '')} {r['name']}".strip()
+        if r["unknown"]:
+            vals = ("unknown", "–", "unknown")
+        elif r["hi"] is None:
+            vals = (f"{fmt_num(r['lo'])}m", "unknown", "unknown")
+        else:
+            lo_r = round_half_up(r["lo"])
+            hi_r = max(lo_r, round_half_up(r["hi"]))
+            vals = (f"{lo_r}m", f"{hi_r - lo_r}m", f"{hi_r}m")
+            if (r.get("forecast_rule") and abs(r["hi"] - 1.5 * r["lo"]) > 1e-6
+                    and abs(r["hi"] - round_half_up(1.5 * r["lo"])) > 1e-6):
+                print(f"build.py: row {name} max {fmt_num(r['hi'])}m is not 1.5 x its 100% target "
+                      f"{fmt_num(r['lo'])}m; set hi = 1.5 x lo unless this is a recorded external bound",
+                      file=sys.stderr)
+        cells.append((name, str(r.get("owner", "")), *vals))
+    heads = ("row", "owner", "100% target", "+50% flex", "max")
+    widths = [max(len(h), *(len(c[i]) for c in cells)) for i, h in enumerate(heads)]
+    line = lambda c: " | ".join(v.ljust(w) for v, w in zip(c, widths)).rstrip()
+    print("\nCritical-path / summary table (100% target = absolute fastest realistic; flex = 50% of target)")
+    print(line(heads))
+    print("-+-".join("-" * w for w in widths))
+    for c in cells:
+        print(line(c))
+    eta = round_half_up(1.5 * lo_end)
+    print(f"Critical-path 100% target: {fmt_num(lo_end)} min (latest target end across rows, "
+          "scheduled from true dependencies)")
+    print(f"Flex-capped ETA: {fmt_num(eta)} min = 1.5 x critical-path target "
+          f"(+{fmt_num(eta - lo_end)} min flex)")
+
+
 def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
     spec = json.loads(Path(spec_path).read_text())
     if branch:
@@ -226,6 +283,7 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
             r["lo"], r["hi"] = 10, None
         r.setdefault("hi", r["lo"])
         r.setdefault("kind", "observed" if retrospective else "forecast")
+        r["forecast_rule"] = not retrospective and r["kind"] == "forecast"
         if r["kind"] not in ("observed", "forecast"):
             raise ValueError("row kind must be observed or forecast")
         if r["kind"] == "observed" and not r["unknown"] and r["hi"] != r["lo"]:
@@ -233,16 +291,19 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
     known = [r for _, r in rows if not r["unknown"]] or [r for _, r in rows]
     lo_end = max(r["start"] + r["lo"] for r in known)
     hi_end = max(r["start"] + (r["hi"] if r["hi"] is not None else r["lo"]) for r in known)
-    span = spec.get("span") or max(10, int(math.ceil(hi_end / 10.0) * 10))
+    span_end = hi_end if retrospective else max(hi_end, round_half_up(1.5 * lo_end))
+    span = spec.get("span") or max(10, int(math.ceil(span_end / 10.0) * 10))
     for _, r in rows:
         if r["unknown"]:
             r["lo"] = max(1, min(r["lo"], span - r["start"]))
     if retrospective:
         head = f"Observed window {spec['window_start']} → {spec['window_end']} · wall-clock intervals, not summed effort"
     else:
-        est = f"≈ {lo_end}–{hi_end} min" if hi_end != lo_end else f"≈ {lo_end} min"
-        f_lo, f_hi = finish_text(spec.get("snapshot"), lo_end), finish_text(spec.get("snapshot"), hi_end)
-        finish = f" → finish ~{f_lo}–{f_hi}" if f_lo else ""
+        eta = round_half_up(1.5 * lo_end)
+        est = (f"≈ {fmt_num(lo_end)} min 100% target + {fmt_num(eta - lo_end)} min flex"
+               f" ({fmt_num(eta)} min flex-capped ETA)")
+        f_lo, f_hi = finish_text(spec.get("snapshot"), lo_end), finish_text(spec.get("snapshot"), eta)
+        finish = f" → finish ~{f_lo}, flex-capped ~{f_hi}" if f_lo else ""
         head = f"Snapshot {spec.get('snapshot', '')} · estimate {est}{finish}"
     ticks_at = axis_ticks(span)
 
@@ -271,10 +332,10 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
         meta = " · ".join(str(r[k]) for k in ("owner", "bead", "detail") if r.get(k))
         if retrospective:
             meta = f"{r['kind']} · {fmt_est(r)}" + (f" · {meta}" if meta else "")
-        elif r["lo"] / span < 0.12:
+        elif not fits_in_bar(r, span):
             meta = f"{fmt_est(r)}" + (f" · {meta}" if meta else "")
         det = f"<small>{e(meta)}</small>" if meta else ""
-        bar_label = fmt_est(r) if r["lo"] / span >= 0.12 else ""
+        bar_label = fmt_est(r) if fits_in_bar(r, span) else ""
         out.append(f'<div class="lbl">{e(str(r.get("id", "")))} · {e(r["name"])}{det}</div>')
         bar = (f'<div class="bar" style="left:{pct(r["start"])};width:{pct(r["lo"])};'
                f'background:var(--{var})">{e(bar_label)}</div>')
@@ -287,7 +348,8 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
     out.append(f'<div class="axis"><div></div><div class="ticks">{ticks}</div></div>')
     sw = lambda v, t: f'<span><span class="sw" style="background:var(--{v})"></span>{t}</span>'
     legend = ("observed solid = wall interval; forecast solid = low, faded = up to high; color = duration/high"
-              if retrospective else "color = HIGH estimate · solid = low estimate, faded = up to high")
+              if retrospective else
+              "color = max (target + flex) · solid = 100% target (absolute fastest realistic), faded = +50% flex tail")
     origin = "window start" if retrospective else "snapshot time"
     out.append('<div class="legend">' + sw("green", "&lt; 10 min") + sw("yellow", "10–30 min")
                + sw("red", "30+ min") + sw("unk", "unknown")
@@ -328,8 +390,11 @@ def main(spec_path, out_path=None, branch=None, pr=None, publish=False):
         for i, ch in enumerate(s):
             axis[min(cell(t) + i, len(axis) - 1)] = ch
     print(" " * w + " |" + "".join(axis).rstrip() + " min")
-    print(("█ observed wall interval / forecast low  ░ forecast low→high" if retrospective else "█ low  ░ low→high")
-          + " | green <10m, yellow 10–30m, red 30+m (by high), grey unknown")
+    print(("█ observed wall interval / forecast low  ░ forecast low→high" if retrospective else "█ 100% target  ░ +50% flex")
+          + (" | green <10m, yellow 10–30m, red 30+m (by high), grey unknown" if retrospective
+             else " | green <10m, yellow 10–30m, red 30+m (by max), grey unknown"))
+    if not retrospective:
+        print_summary(rows, lo_end)
     print()
     if not publish:
         print(f"HTML (local): {dest}")
