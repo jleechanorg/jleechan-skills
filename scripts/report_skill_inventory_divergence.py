@@ -6,7 +6,7 @@ The 2026-10-13 consolidation audit found that portable/skills/** was NOT a dupli
 Any plan that assumes "portable == duplicate" is wrong; run this first.
 
 Usage: python3 scripts/report_skill_inventory_divergence.py [--json]
-Exit code 0 always (report only); the contract test pins the current counts.
+Exit code 0 for a report or absent manifest; invalid input exits 2.
 """
 from __future__ import annotations
 
@@ -35,7 +35,14 @@ def _pkg_files(base: Path) -> set[str]:
 def report() -> dict:
     if not MANIFEST.exists():
         return {"status": "no-portable-manifest"}
-    names = json.loads(MANIFEST.read_text())["skills"]
+    payload = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    names = payload.get("skills") if isinstance(payload, dict) else None
+    if (
+        not isinstance(names, list)
+        or any(not isinstance(name, str) or not name.strip() for name in names)
+        or len(names) != len(set(names))
+    ):
+        raise ValueError("expected a skills array of unique, non-blank names")
     missing, identical, differing = [], [], []
     detail = {}
     for name in names:
@@ -99,7 +106,10 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--write-ledger", action="store_true")
     a = ap.parse_args()
-    r = report()
+    try:
+        r = report()
+    except (OSError, ValueError) as exc:
+        ap.error(f"could not read portable/manifest.json or its skill inventory: {exc}")
     if a.write_ledger and r["status"] == "ok":
         doc = write_ledger(r)
         print(f"ledger written: {LEDGER} ({len(doc['entries'])} entries)")
