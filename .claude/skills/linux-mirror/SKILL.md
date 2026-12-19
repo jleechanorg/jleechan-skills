@@ -362,11 +362,14 @@ export OUTPUT_ROOT
 finish_mirror() {
   local rc=$? outcome=abandoned
   if [ "$rc" = 0 ]; then outcome=completed; fi
-  diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null || echo "Mirror lease finish failed" >&2
+  if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
+    echo "Mirror lease finish failed" >&2
+  fi
   exit "$rc"
 }
-trap finish_mirror EXIT
+# An allocation result is not proof of ownership. Never finish a foreign run.
 live_build_run "$OUTPUT_ROOT" "$$" || exit 75
+trap finish_mirror EXIT
 # A child Bash reads BASH_ENV before its command. The host's BASH_ENV normally
 # sources ~/.bashrc, which resets the two output variables to Scratch/tmp.
 # Preserve that startup (including credentials), then restore this mirror's

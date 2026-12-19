@@ -155,6 +155,7 @@ def test_linux_run_lease():
             case.assertEqual(wait(lambda: (Path(run) / "nested.txt").read_text().splitlines() if (Path(run) / "nested.txt").exists() else None, f"nested Bash output under {run}"), [run, run, run, str(tmpdir)])
         # An unfinished lease belonging to another live pane cannot authorize resume.
         tmx(base, "set-option", "-t", a_sess, "@mirror-output-root", b_root)
+        tmx(base, "set-option", "-t", a_sess, "@mirror-accepted-root", b_root)
         mismatch = boot(base, "branch-a")
         case.assertNotEqual(mismatch.returncode, 0)
         case.assertNotIn("RESUMED:", mismatch.stdout)
@@ -221,6 +222,18 @@ def test_linux_run_lease():
         shim.chmod(0o755)
         wrong_env = {**base, "PATH": f"{wrong_bin}:{base['PATH']}", "TMUX_TMPDIR": str(twrong)}
         envs.append(wrong_env)
+        original_shim = shim.read_text()
+        shim.write_text(original_shim.replace(str(wrong), a2_root))
+        foreign = boot(wrong_env, "branch-b")
+        case.assertIn("supervisor did not publish", foreign.stderr)
+        case.assertEqual(foreign.returncode, 75)
+        case.assertFalse(marker.exists())
+        case.assertIsNone(lease(a2_root)["finish"], "foreign lease was abandoned")
+        case.assertEqual(ready(boot(base, "branch-a"))[3], a2_root)
+        tmx(base, "send-keys", "-t", f"={a2_sess}:", "Enter")
+        case.assertEqual(wait(lambda: lease(a2_root)["finish"], "own finish")["outcome"], "abandoned")
+        subprocess.run([tmux, "kill-server"], env=wrong_env, check=True)
+        shim.write_text(original_shim)
         rejected = boot(wrong_env, "branch-b")
         case.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
         case.assertIn("supervisor did not publish", rejected.stderr)
@@ -246,7 +259,7 @@ exec "{diskm}" "$@"
     finally:
         for env in envs:
             subprocess.run([tmux, "kill-server"], env=env, capture_output=True)
-        if mounted:
+        if mounted or os.path.ismount(mnt):
             for _ in range(50):
                 if subprocess.run([fusermount, "-u", str(mnt)], capture_output=True).returncode == 0:
                     break
