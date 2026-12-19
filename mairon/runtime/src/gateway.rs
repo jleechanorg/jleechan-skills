@@ -90,6 +90,10 @@ fn loopback_auth_and_permissions() {
         ("fixture", "handoff", 403),
         ("fixture", "verify", 403),
         ("fixture", "instinct-note", 403),
+        ("fixture", "decision-intake", 403),
+        ("fixture", "decision-list", 403),
+        ("fixture", "decision-answer", 403),
+        ("fixture", "decision-source-readback", 403),
         ("fixture", "list", 200),
     ] {
         let mut socket = TcpStream::connect(addr).unwrap();
