@@ -16,7 +16,7 @@ The `/luna` skill orchestrates automated reviews of open, non-draft pull request
 
 - When auditing stale open PRs to determine what fixes, rebases, or evidence updates are required.
 - When unblocking CI failures on PRs that haven't been touched in over 8 hours.
-- When checking merge readiness, conflicts with `origin/main`, and evidence compliance (`/es`, `/er`).
+- When checking merge readiness, conflicts with the PR's actual GitHub base branch, and evidence compliance (`/es`, `/er`).
 
 ---
 
@@ -36,7 +36,7 @@ script exits non-zero naming `GITHUB_REPOSITORY`.
 
 This immediately parses all open non-draft PRs older than 8 hours, evaluates their CI status via GitHub check rollups and mergeability in parallel, and categorizes them into:
 1. **CI Failed**: Dispatches `codexl` for test failure diagnosis.
-2. **Conflicting / Dirty**: Flags for rebase onto `origin/main` after reviewing the conflicts.
+2. **Conflicting / Dirty**: Uses the PR’s GitHub `baseRefName` after reviewing conflicts. If the base is unavailable, do not recommend a rebase target.
 3. **Clean & Green**: Lists PRs awaiting final evidence signoff or operator `MERGE APPROVED`.
 
 To review a specific PR immediately with ultra-fast triage:
@@ -49,7 +49,7 @@ To review a specific PR immediately with ultra-fast triage:
 #### A. Fast Diagnostic Pass (`pil`) with `-nc`
 For checking diff size, syntax, and basic rule conformance with zero context bloat (<2s latency):
 ```bash
-gh pr diff <PR_NUMBER> | pil -nc -p "Review this diff against main. Identify any obvious syntax errors, unreceipted deltas, or missing test coverage."
+gh pr diff <PR_NUMBER> | pil -nc -p "Review this diff against the PR’s actual base as represented by this diff. Identify any obvious syntax errors, unreceipted deltas, or missing test coverage."
 ```
 
 #### B. Agentic Tool & Planning Review (`pig`)
@@ -70,7 +70,7 @@ For every audited PR, output a structured summary table:
 
 | PR # | Title | Stale Age | CI Status | Mergeable | Primary Blocker | Recommended Action | Engine |
 |---|---|---|---|---|---|---|---|
-| #1234 | fix: <title>... | 28h | ❌ Failed | CONFLICT | CI test failure & rebase needed | Rebase on main, fix exception mapping | `codexl` |
+| #1234 | fix: <title>... | 28h | ❌ Failed | CONFLICT | CI test failure & rebase needed | Verify the reported PR base, then fix exception mapping | `codexl` |
 
 Each item must specify:
 1. **Root Cause**: Why the PR stalled or failed.

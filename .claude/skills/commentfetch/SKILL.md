@@ -266,7 +266,7 @@ fi
 
 ## Integration
 
-This command is typically the first step in the `/copilot` workflow, providing fresh comment data AND CI status to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
+This standalone command provides fresh comment data AND CI status to `"$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json"` (referencing `~/.claude/skills/scratch-space/SKILL.md`) for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
 
 ## CI Status Integration
 

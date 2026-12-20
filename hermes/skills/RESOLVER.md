@@ -168,11 +168,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 **File:** `skills/ao-babysit/SKILL.md`
 **Triggers:** babysit, watch ao worker, monitor agent, ao session died, keep watch on agent, steer agent
 
-## ao-spawn-minimax-worker
-
-**File:** `skills/ao-spawn-minimax-worker/SKILL.md`
-**Triggers:** spawn minimax worker, use minimax CLI, use M3 model, use MiniMax M3, ao spawn minimax, minimax agent, use minimax for AO, M3 worker, minimax PR, minimax branch
-
 ## x-to-skill
 
 **File:** `skills/x-to-skill/SKILL.md`

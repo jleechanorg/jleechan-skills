@@ -49,7 +49,7 @@ Profiles live in `shared/install-profiles.json`; `--help` lists them. Closure
 never adds a skill on that file's `closure_excluded` list (`dot`,
 `dot-coordinator`, `agy-dot-coordinator`, `web-advice`, `browser-control`,
 `slack-media-upload`, `github-cli-reference`, `claw-dispatch`,
-`ao-operator-discipline`, `aside-browser-default`, `browser-testing`): they read browser cookies or depend on personal
+`aside-browser-default`, `browser-testing`): they read browser cookies or depend on personal
 infrastructure, so they install only under `--all`, a profile that names them,
 or `--with`. `--with` adds only the excluded skill it names, not other excluded
 skills it links to (`--with browser-control` also needs `--with aside-browser-default

@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -16,6 +17,25 @@ SPEC.loader.exec_module(audit_prs)
 
 REPO = "acme/widgets"
 SLUG = "acme__widgets"  # Scratch folder keeps the owner: acme/widgets -> acme__widgets
+
+
+class LunaBaseRefTests(unittest.TestCase):
+    def test_conflict_target_matches_the_reported_base(self):
+        raw = json.dumps([
+            {"number": 7, "title": "release fix", "url": "https://example.invalid/7",
+             "updatedAt": "2020-01-01T00:00:00Z", "headRefName": "fix",
+             "baseRefName": "release/2026.12"},
+            {"number": 8, "title": "missing base", "url": "https://example.invalid/8",
+             "updatedAt": "2020-01-01T00:00:00Z", "headRefName": "other"},
+        ])
+        with mock.patch.object(audit_prs, "run_cmd", return_value=raw) as gh:
+            release, missing = audit_prs.get_stale_prs(REPO)
+        self.assertIn("baseRefName", gh.call_args.args[0][-1].split(","))
+        self.assertEqual(release["baseRefName"], "release/2026.12")
+        self.assertIn("origin/release/2026.12", audit_prs._conflict_action(release))
+        self.assertIsNone(missing["baseRefName"])
+        self.assertIn("target unavailable", audit_prs._conflict_action(missing))
+        self.assertNotIn("origin/main", audit_prs._conflict_action(missing))
 
 
 class LunaReportContainmentTests(unittest.TestCase):

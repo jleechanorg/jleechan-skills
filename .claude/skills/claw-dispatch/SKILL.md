@@ -30,8 +30,6 @@ The shared catalog preserves host-installed `/advice` and `/web-advice` integrat
 ## Overview
 
 `/claw` routes work to AO workers by default. Use:
-- `~/.claude/commands/ao.md`
-- `~/.claude/skills/ao-operator-discipline/SKILL.md`
 
 User-specified AO parameters remain mandatory.
 
