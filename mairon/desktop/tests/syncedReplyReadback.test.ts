@@ -101,16 +101,33 @@ test("a returned envelope cannot be mutated after verification to replace the pa
   flat({ ...await input(), verifiedPage });
 });
 
-test("a placeholder alias does not shadow the canonical child on authenticated readback", async () => {
-  for (const alias of [`turn:${child}`, "placeholder:child"]) {
-    const p = page();
-    p.transcript_proof.same_row_receipts = [...claims,
+test("only the producer-reserved turn alias is ignored before ambiguity checks", async () => {
+  const exercise = async (alias: string) => {
+    const raw = page();
+    raw.transcript_proof.same_row_receipts = [...claims,
       { ...claims[1], canonical_guid: alias, receipt: "d".repeat(64) }];
-    const result = projectReadback(await input(p));
-    assert.deepEqual(result.childrenByParent.get("parent")?.map(row => row.guid), ["child"]);
-    assert.equal(result.replyTargets.has("child"), true);
-    assert.equal(result.replyTargets.has(alias), false);
-  }
+    return projectReadback(await input(raw));
+  };
+  const synthetic = await exercise(`turn:${child}`);
+  assert.deepEqual(synthetic.childrenByParent.get("parent")?.map(row => row.guid), ["child"]);
+  assert.equal(synthetic.replyTargets.has("child"), true);
+  assert.equal(synthetic.replyTargets.has(`turn:${child}`), false);
+
+  const ambiguous = await exercise("placeholder:child");
+  assert.equal(ambiguous.childrenByParent.size, 0);
+  assert.equal(ambiguous.replyTargets.has("child"), false);
+  assert.equal(ambiguous.replyTargets.has("placeholder:child"), false);
+});
+
+test("a uniquely verified opaque provider GUID is eligible regardless of an unreserved prefix", async () => {
+  const raw = page();
+  const opaqueGuid = "placeholder:child";
+  raw.items = [items[0], { ...items[1], guid: opaqueGuid }];
+  raw.transcript_proof.same_row_receipts = [claims[0], { ...claims[1], canonical_guid: opaqueGuid }];
+  const candidate = { ...await input(raw), rows: parseThreadPage(raw).items };
+  const result = projectReadback(candidate);
+  assert.deepEqual(result.childrenByParent.get("parent")?.map(row => row.guid), [opaqueGuid]);
+  assert.deepEqual(result.replyTargets.get(opaqueGuid), { lane: "instinct", kind: "message_id", id: child });
 });
 
 test("a malformed revision is rejected before a transport fetch", async () => {

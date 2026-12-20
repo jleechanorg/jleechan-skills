@@ -216,17 +216,22 @@ test("invalid final edge snapshot cannot return Reply targets from otherwise val
   }
 });
 
-test("placeholder bindings are ignored before target collision counting", () => {
-  for (const alias of [`turn:${child}`, "placeholder:child"]) {
+test("local bindings mirror the producer reservation and count other opaque identifiers", () => {
+  const exercise = (alias: string) => {
     const raw = page();
     raw.transcript_proof.same_row_receipts.push({ ...raw.transcript_proof.same_row_receipts[1],
       canonical_guid: alias, receipt: "e".repeat(64) });
     const candidate = input(raw);
     candidate.bindings = [...bindings, proof(alias, child, "message_id")];
-    const result = projectSyncedReplies(candidate);
-    assert.deepEqual(result.childrenByParent.get("row-parent")?.map(row => row.guid), ["row-child"]);
-    assert.equal(result.replyTargets.has(alias), false);
-  }
+    return projectSyncedReplies(candidate);
+  };
+  const synthetic = exercise(`turn:${child}`);
+  assert.deepEqual(synthetic.childrenByParent.get("row-parent")?.map(row => row.guid), ["row-child"]);
+  assert.equal(synthetic.replyTargets.has(`turn:${child}`), false);
+  const ambiguous = exercise("placeholder:child");
+  assert.equal(ambiguous.childrenByParent.size, 0);
+  assert.equal(ambiguous.replyTargets.has("row-child"), false);
+  assert.equal(ambiguous.replyTargets.has("placeholder:child"), false);
 });
 
 test("proof uses canonical lowercase ledger UUIDs without case folding", () => {

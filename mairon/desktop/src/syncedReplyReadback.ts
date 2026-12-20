@@ -38,9 +38,8 @@ const guid = (value: unknown): value is string => typeof value === "string" && G
 const seal = (value: unknown): boolean => typeof value === "string" && SEAL.test(value);
 const kind = (value: unknown): value is ReplyKind => value === "message_id" || value === "reply_id";
 const key = (turnId: string, k: ReplyKind) => `${k}:${turnId}`;
-// chatState.itemKey gives synthetic turn rows their logical identity. Both
-// reserved client prefixes are never physical rows and must not enter counts.
-const placeholder = (value: string) => value.startsWith("turn:") || value.startsWith("placeholder:");
+// The producer rejects turn GUIDs before building same-row receipts.
+const isSyntheticTurnGuid = (value: string) => value.startsWith("turn:");
 const targetId = (turnId: string, k: ReplyKind) => k === "reply_id" ? `${turnId}:reply` : turnId;
 function sameScope(a: Scope, b: Scope): boolean {
   return !!a && !!b && a.lane === LANE && seal(a.revision) && seal(a.provenanceBinding) &&
@@ -76,7 +75,7 @@ function snapshot(raw: unknown, scope: Scope) {
     const e = object(candidate);
     if (!e || !uuid(e.logical_id) || !guid(e.canonical_guid) ||
         typeof e.receipt !== "string" || !seal(e.receipt) || (e.direction !== "in" && e.direction !== "out")) return null;
-    if (placeholder(e.canonical_guid)) continue;
+    if (isSyntheticTurnGuid(e.canonical_guid)) continue;
     const k = e.direction === "in" ? "reply_id" : "message_id";
     const identity = key(e.logical_id, k);
     const binding = { guid: e.canonical_guid, turnId: e.logical_id, kind: k, id: targetId(e.logical_id, k) } as const;
@@ -121,7 +120,7 @@ function project(display: Display, raw: unknown, receipt: NegotiatedReadback, lo
   const localGUIDs = new Map<string, number>(), localTargets = new Map<string, number>();
   for (const b of local ?? []) {
     if (!sameScope(scope, b.scope) || b.request !== newestRequest || !uuid(b.turnId) || !kind(b.kind) ||
-        !guid(b.guid) || placeholder(b.guid)) continue;
+        !guid(b.guid) || isSyntheticTurnGuid(b.guid)) continue;
     const id = key(b.turnId, b.kind);
     add(localGUIDs, b.guid); add(localTargets, id);
     scoped.set(id, b);
