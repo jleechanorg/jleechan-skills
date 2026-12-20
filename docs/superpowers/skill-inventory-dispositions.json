@@ -95,6 +95,18 @@
       "resolved": false
     },
     {
+      "name": "critic-loop",
+      "evidence": {
+        "status": "divergent",
+        "changed_files": [
+          "SKILL.md"
+        ]
+      },
+      "disposition": null,
+      "reason": null,
+      "resolved": false
+    },
+    {
       "name": "diagnosing-bugs",
       "evidence": {
         "status": "portable-only",
@@ -179,6 +191,19 @@
         "status": "divergent",
         "changed_files": [
           "SKILL.md"
+        ]
+      },
+      "disposition": null,
+      "reason": null,
+      "resolved": false
+    },
+    {
+      "name": "ironclad",
+      "evidence": {
+        "status": "divergent",
+        "changed_files": [
+          "SKILL.md",
+          "scripts/verify_pr_claims.py"
         ]
       },
       "disposition": null,
