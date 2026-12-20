@@ -805,11 +805,9 @@ gh api -X PATCH repos/<OWNER>/<REPO>/pulls/<M> -f state=open \
 # Verify state changed to "OPEN" before proceeding:
 gh pr view <M> --json state --jq .state
 
-# 5. Now `ao spawn --claim-pr <M>` works:
-ao spawn --project <project> --claim-pr <M> --no-takeover --harness agy --prompt "..."
+# 5. Return the verified PR number to the existing branch owner.
 ```
 
-**Why this matters for `ao spawn`:** `ao spawn --claim-pr <N>` runs `gh api repos/<owner>/<repo>/pulls/<N>` to verify ownership before creating a session. The API returns 422 (`PR_NOT_OPEN`) for closed PRs even when they were just closed moments ago. The verifier path has NO automatic reopen — the agent must reopen manually before the spawn succeeds.
 
 **Edge case — the supersede was legit:** if `gh pr view <M>` and `gh pr view <N>` show 80%+ file overlap and the same bead ID, the supersede is real. The right move is to drive #N instead, with a one-line acknowledgment to the user: *"`/green PR #M` → #M was legitimately superseded by #N (same files + bead). Driving #N instead."* Don't blindly reopen a PR that's already been replaced.
 
@@ -868,7 +866,7 @@ gh api repos/$GITHUB_REPOSITORY/issues/<N>/comments --jq \
 1. For each PR in the batch, run all four lookups in parallel (3 curl commands + 1 `gh pr view --json`). This is read-only and fast.
 2. For each PR, build a 3-row verdict table (`/green: PASS/FAIL`, `/er: PASS/FAIL/NA`, `/advice: PASS/FAIL/NA`).
 3. Only PRs where ALL THREE are PASS are merge candidates. Stop. Report to the user.
-4. For PRs where any verdict is FAIL or NA, do NOT merge. Report the missing/failed verdict explicitly and offer the next-action (drive-to-green AO spawn, or "user handles themselves").
+4. For PRs where any verdict is FAIL or NA, do NOT merge. Report the missing/failed verdict explicitly and offer the next-action (drive-to-green handoff, or "user handles themselves").
 5. Never merge a PR where you have to *guess* at any of the three verdicts. The user invoked the conditional for a reason.
 
 **Verified session 2026-07-24 (PR #8462, #8544):** user asked to "review and merge approved if /green and /er and /advice approved". PR #8462 had an existing `/er FAIL Green Gate + Gates 1-6 fail; CodeRabbit rate-limited; canonical **Evidence**: <gist> (head <sha>) line absent` comment from 2026-07-21, plus 2 of 3 self-hosted MVP test shards FAILING on the latest commit, plus no `/advice` comment. PR #8544 had `Function LOC Ratchet` FAILING, no CodeRabbit review (rate-limited only), no `/er` or `/advice` comment. NEITHER met the conditional. Neither was merged; both were reported with the exact missing verdict and a "next action" recommendation. This is the canonical example of the pattern.

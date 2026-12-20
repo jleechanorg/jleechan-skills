@@ -60,7 +60,7 @@ A structured multi-agent architecture for autonomous coding tasks that would ove
 ## Quick Start
 
 ```bash
-# Run the full harness from CLI
+# Prepare the first brief. No worker is launched.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   run --task "Add cursor-based pagination to the list endpoint" \
   --repo /path/to/repo
@@ -70,7 +70,9 @@ python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   research --task "..." --repo /path/to/repo
 
-# 2. Plan (after reviewing research.md)
+# The existing owner follows research-task.md and writes .hermes/plans/research.md.
+# Check that it covers this task before reusing any earlier findings.
+# 2. Prepare the plan brief after reviewing the current research.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   plan --task "..." --repo /path/to/repo
 

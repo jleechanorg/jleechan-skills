@@ -234,7 +234,7 @@ def inspect_pr_status(pr_item, repo=None):
     for attempt in range(2):
         raw = run_cmd([
             "gh", "pr", "view", str(num), "--repo", repo,
-            "--json", "mergeable,mergeStateStatus,statusCheckRollup,files"
+            "--json", "mergeable,mergeStateStatus,statusCheckRollup,files,baseRefName"
         ], check=False)
         if raw:
             try:
@@ -298,6 +298,7 @@ def inspect_pr_status(pr_item, repo=None):
         category = "PENDING_OR_BLOCKED"
 
     pr_item.update({
+        "baseRefName": _base_ref(data),
         "mergeable": mergeable,
         "mergeStateStatus": merge_state,
         "failed_checks": failed_checks,
@@ -329,6 +330,7 @@ def dispatch_review(pr_num, repo=None):
     print(f"Running /luna fast diff triage via pil on PR #{pr_num} (base: {base_label})...")
     prompt = (
         f"You are an expert pair-programming reviewer. Review this PR diff (GitHub base: {base_label}).\n"
+        "Do not infer a rebase target if the base is unavailable.\n"
         "Check: 1. Obvious bugs, unhandled exceptions, and regressions 2. Invariants: no hasattr/getattr on GameState, non-zero clamp rules, ZFC ban on regex parsing 3. Missing test coverage.\n"
         "Provide a concise, actionable verdict with specific code pointers."
     )
@@ -426,10 +428,10 @@ def main():
 
     candidates = get_stale_prs(repo=args.repo, hours=args.hours, limit=args.limit)
     if not candidates:
-        print(f"No non-draft PRs found unmodified for >={args.hours}h in {args.repo}.")
+        print("[]" if args.json else f"No non-draft PRs found unmodified for >={args.hours}h in {args.repo}.")
         return
 
-    print(f"Discovered {len(candidates)} non-draft PRs unmodified for >={args.hours}h. Evaluating status...")
+    print(f"Discovered {len(candidates)} non-draft PRs unmodified for >={args.hours}h. Evaluating status...", file=sys.stderr if args.json else sys.stdout)
     with ThreadPoolExecutor(max_workers=6) as pool:
         audited = list(pool.map(lambda c: inspect_pr_status(c, repo=args.repo), candidates))
 
@@ -439,7 +441,7 @@ def main():
         report_dir = get_luna_review_dir(args.repo)
         master_report_name = "MASTER_TRIAGE_REPORT.md"
         _safe_report_path(report_dir, master_report_name)
-        print(f"\nLaunching parallel tri-engine reviews across {len(audited)} PRs...")
+        print(f"\nLaunching parallel tri-engine reviews across {len(audited)} PRs...", file=sys.stderr if args.json else sys.stdout)
         with ThreadPoolExecutor(max_workers=4) as pool:
             audited = list(pool.map(lambda p: review_single_pr(
                 p, repo=args.repo, report_dir=report_dir
@@ -463,7 +465,7 @@ def main():
                 master_content += f"- **Detailed Report**: `{p.get('review_report_file', '')}`\n\n"
         master_report = _write_report_file(report_dir, master_report_name, master_content)
 
-        print(f"\nMaster triage report generated: {master_report}")
+        print(f"\nMaster triage report generated: {master_report}", file=sys.stderr if args.json else sys.stdout)
 
     if args.json:
         print(json.dumps(audited, indent=2))

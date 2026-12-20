@@ -15,7 +15,7 @@ metadata:
 
 For current Gemini model selection or an upgrade target, use Gemini 4 Hydrogen or later only; never select Gemini Pro or an earlier Gemini model. Older identifiers elsewhere are historical survey context.
 
-When a user asks to upgrade a model in a project-app (e.g. `jleechanorg/ai_universe`, `$GITHUB_REPOSITORY`), survey the available models across every provider the project uses, build a cost-vs-quality matrix, and dispatch an AO worker to land the upgrade PR. This skill is the **research + decision** phase; the **execution** phase is `always-pr-never-local-edit` + `drive-pr-to-green` + the AO dispatch path.
+When a user asks to upgrade a model in a project-app (e.g. `$GITHUB_REPOSITORY`), survey the available models across every provider the project uses, build a cost-vs-quality matrix, and dispatch an AO worker to land the upgrade PR. This skill is the **research + decision** phase; the **execution** phase is `always-pr-never-local-edit` + `drive-pr-to-green` + the handoff brief.
 
 The class-level survey has three principles:
 
@@ -144,7 +144,7 @@ The user wants a structured response, not a flowing narrative. Use this exact sh
 
 The deliverable is research, not code. The user approving "Option 1 — apply now" triggers the dispatch. Per `always-pr-never-local-edit` + `finish-the-job`, the right move is:
 
-1. **Spawn the AO worker** with the full task description + the cost-vs-quality matrix + the exact file paths to edit. The worker handles the worktree + PR + push.
+1. Provide the approved task, cost and quality matrix, and affected paths to the existing owner. Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 2. **The worker touches** (canonical 4-5 file touch list for an AI-Universe style upgrade):
    - `shared-libs/packages/config-utils/src/ConfigManager.ts` — update `gemini.model` string
    - `shared-libs/packages/mcp-server-utils/src/CostCalculator.ts` — add new pricing entry + `modelMappings` entry
@@ -216,9 +216,9 @@ For second-opinion workloads (the same prompt sent to N models), the cache_read 
 
 When the matrix shows "the new model is 5% better at 2× the cost," the right answer is "stay on the current model." The deliverable should explicitly say so when the trade-off is unfavorable. The user wants a recommendation, not a sales pitch.
 
-### P7. The dispatch decision is "apply now" vs "AO worker" vs "research only"
+### P7. Separate research from implementation
 
-Per `always-pr-never-local-edit` + `finish-the-job`, the default is "AO worker on a fresh worktree from `origin/main`" — never inline edits. The deliverable's menu should default to this option. Inline edits are only OK if the change is single-file and <10 lines and the user has explicitly said "do it now, don't bother with a PR."
+Research alone does not authorize implementation. Route approved changes to the existing owner.
 
 ## Verification
 
@@ -239,7 +239,7 @@ Before posting the deliverable:
 ## Related skills
 
 - `always-pr-never-local-edit` — the PR lifecycle that the dispatch step calls.
-- `finish-the-job` — the end-state contract for the dispatched AO worker.
+- `finish-the-job` — the end-state contract for the implementation owner.
 - `drive-pr-to-green` — when the upgrade PR needs to navigate your-project.com's Design Doc Grep Gate (Gate 0) or equivalent.
 - `swap-hermes-provider` — the sibling skill for `~/.hermes/config.yaml` provider swaps. NOT this skill.
 - `eval-vendor-tooling` — the sibling skill for evaluating a third-party vendor ML repo. NOT this skill.

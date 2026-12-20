@@ -97,15 +97,7 @@ its account usage limit before editing anything. The worker reported
 model now, or try again at Jul 29th, 2026 4:22 PM."* and the session
 went idle with no commits.
 
-**Correct retry recipe (no time spent debugging the Codex harness):**
-
-1. `ao session kill <old-id>` (clean up the orphan)
-2. Re-`ao spawn` with `--harness agy --model gemini-helium-high`
-   (mid-tier; originally verified 2026-07-24 with `gemini-3.8-flash-high`). `--harness codex` was the
-   failure mode; switching to antigravity/agy's Gemini path bypassed it.
-3. Preserve the verbatim user task and memory context in `/tmp/...AO-TASK-BRIEF.md`
-   so the second worker has the same brief without re-deriving it.
-4. After the worker pushes, audit PR #N before posting completion.
+**Recovery**: retain the original request, evidence and session identity. Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 Anti-pattern: spending 10+ minutes debugging `codex --full-auto` /
 `codex` plugin args, or upgrading Codex quota, when the user explicitly

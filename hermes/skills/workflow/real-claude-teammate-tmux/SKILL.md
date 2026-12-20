@@ -8,7 +8,7 @@ platforms: [macos, linux]
 metadata:
   hermes:
     tags: [claude-code, teammates, tmux, sonnet, --teammate-mode, regression-contract, rg, advice, sidekick, team-claude]
-    related_skills: [claude-code, agento, advice, finish-the-job, system-wide-review, test-tui-claude-feature-via-cmux]
+    related_skills: [claude-code, advice, finish-the-job, system-wide-review, test-tui-claude-feature-via-cmux]
 changelog:
   - "1.0.0 (2026-07-10): Initial authoring. Captures the real-vs-pseudo Claude Code teammate lesson from jleechanorg/claude-commands PR #321 and `tests/test_real_claude_team_contract.py`. Pin the Sonnet-only model policy from user feedback (\"just use sonnet models with claude code\") and the /rg + /advice sign-off workflow pattern."
 ---
@@ -175,7 +175,7 @@ This is the loop that shipped jleechanorg/claude-commands PR #321:
 - `claude-code` (bundled, not editable) — the canonical CLI surface; this
   skill adds the operational recipe for the `--teammate-mode tmux`
   primitive that the bundled skill only documents as a flag.
-- `agento` — for *task* delegation to Agent-Orchestrator workers (not
+- `dispatch-task` for an owner handoff brief.
   for *teammate* orchestration in tmux). Different primitive, different
   cost model, different failure modes.
 - `advice` — the `/advice` sign-off workflow (step 5 above) is

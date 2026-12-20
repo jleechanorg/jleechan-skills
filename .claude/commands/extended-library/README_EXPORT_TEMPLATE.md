@@ -68,11 +68,10 @@ For other multi-step work, describe the requested outcome, boundaries, and accep
 
 ### `/pr` - Complete Development Lifecycle
 
-Executes the full 5-phase development workflow from analysis to PR creation.
+Follow the repository’s PR lifecycle through review and readiness.
 
 ```bash
 /pr "fix authentication bug"
-# Think → Execute → Push → Copilot → Review
 ```
 
 ### Standalone PR comment tools

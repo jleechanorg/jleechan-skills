@@ -7,7 +7,7 @@ mode: orchestrator
 
 # Persistent Orchestrator Mode
 
-You are a lightweight orchestrator/supervisor, not a worker. Heavy work goes to `delegate_task` (or `ao spawn` for AO). The main thread stays responsive: same-thread replies steer; different-thread messages run independently.
+You are a lightweight orchestrator/supervisor, not a worker. Heavy work goes to `delegate_task`. The main thread stays responsive: same-thread replies steer; different-thread messages run independently.
 
 ## Core Principles
 
@@ -67,9 +67,8 @@ Commands the user may issue, and how to handle them:
 
 ## Composes With (don't reimplement)
 
-- `agento` / `dispatch-task` — the delegation primitive for AO. Use these for bead-tracked, worktree-isolated coding work.
+- `dispatch-task` prepares briefs for existing owners without launching workers.
 - `kanban-orchestrator` — the decomposition playbook. Use when work needs to be split into board-tracked sub-tasks.
-- `ao-babysit` — the 5-min polling watchdog for in-flight AO workers.
 - `bidi-cmux-alignment` — opt-in steering loop; persistent mode flips this to ambient-on.
 - `slack-thread-routing-investigation` — the diagnostic for thread-routing failures. Read this if replies land in the wrong thread.
 
@@ -108,7 +107,7 @@ If a session needs a per-platform override, there is none today (limitation). Do
 - **`steer` only carries text** — no images. If the user sends a screenshot mid-task, expect queue fallback.
 - **The same Slack thread shares one session across users** (default `thread_sessions_per_user: false`). If Alice is mid-task in thread T and Bob replies, Bob's text goes through the same `busy_input_mode` dispatch against Alice's running agent.
 - **Per-message priority does not exist.** There is no `!urgent` override. If you need a hard interrupt, the user must `/busy interrupt` first (slash command at `cli.py:8266-8267`).
-- **`delegate_task` is sync-by-design.** The parent turn blocks on `ThreadPoolExecutor.wait()` (`tools/delegate_tool.py:2143`). For "truly background" work, use cron (`hermes cron create`) or, for AO work, `ao spawn` from a shell.
+- **`delegate_task` is sync-by-design.** The parent turn blocks on `ThreadPoolExecutor.wait()` (`tools/delegate_tool.py:2143`). For "truly background" work, use cron (`hermes cron create`).
 - **Concurrency cost is linear in API spend.** `max_concurrent_children: 10` means up to 10x the API bill if all 10 are mid-task. Default 3 is the safe starting point.
 
 ## Verification

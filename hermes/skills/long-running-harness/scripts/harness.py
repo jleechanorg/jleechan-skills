@@ -79,7 +79,7 @@ Read the relevant parts of this codebase deeply. Write your findings to `.hermes
     task_file = write_artifact(plans_dir, "research-task.md", prompt)
     print(f"[harness] Research prompt written to: {task_file}")
     print("[harness] Next: review the research brief. No worker was launched.")
-    print(f"[harness] After agent completes, review .hermes/plans/research.md")
+    print(f"[harness] The task owner must complete research-task.md and write current findings to .hermes/plans/research.md.")
     print(f"[harness] Add inline notes (prefixed with '> NOTE:') to research.md, then re-run this cycle if needed.")
 
     return plans_dir / "research.md"
@@ -91,7 +91,7 @@ def phase_plan(task: str, repo: str) -> Path:
     research_path = plans_dir / "research.md"
 
     if not research_path.exists():
-        print("ERROR: research.md not found. Run 'research' phase first.", file=sys.stderr)
+        print("ERROR: research.md not found. Complete the research brief and save the findings before planning.", file=sys.stderr)
         sys.exit(1)
 
     research = research_path.read_text()
@@ -251,7 +251,7 @@ def phase_run(task: str, repo: str) -> None:
 
     # Remaining phases require human approval (annotation cycle)
     print(f"[harness] ─── Awaiting Human Review ───")
-    print(f"[harness] Review .hermes/plans/research.md")
+    print(f"[harness] Verify .hermes/plans/research.md covers this task before planning.")
     print(f"[harness] Add notes, then run:")
     print(f"  harness.py plan --task '{task}' --repo {repo}")
     print()

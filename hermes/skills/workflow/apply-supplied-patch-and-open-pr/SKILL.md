@@ -8,7 +8,7 @@ description: |
   only after the fresh base/drift check below, run the user's listed test
   suites verbatim, push, and open the PR with the title/body the user
   supplied. Distinct from `always-pr-never-local-edit`
-  (which dispatches fix-X work to AO), and from `github-pr-workflow` (general
+  (which prepares a fix brief for the owner), and from `github-pr-workflow` (general
   PR lifecycle); this is the bounded "land this patch" workflow where the
   intent, title, body, and verification gates are pre-specified.
 
@@ -887,7 +887,7 @@ might already be in progress" + 2 file attachments:
  Bead `$USER-pm8f` closed as resolved-via-deletion.
 
 - **No patch attached.** If the user said "fix this bug" with no diff, you
-  need `always-pr-never-local-edit` + AO dispatch — that's a fix-X task, not
+  need `always-pr-never-local-edit` + an owner handoff — that's a fix-X task, not
   an apply-supplied-patch task.
 - **No instructions file.** If the user just sent a patch with no
   structured instructions, the workflow is much more flexible — you have to

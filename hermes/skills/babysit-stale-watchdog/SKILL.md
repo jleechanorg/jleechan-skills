@@ -80,8 +80,8 @@ python3 ~/.hermes/skills/ao-babysit/scripts/test_babysit_pr_exit.py  # 19 tests
   1. `ao session ls 2>&1 | grep <expected-session-name>` — zero hits means worker never spawned.
   2. `gh pr list --repo <repo> --head <expected-branch> --json url,state,headRefName,additions,changedFiles` — empty means no PR exists.
   3. If both 1 and 2 hit AND the originating thread has zero user replies since the A/B/C hand-off was posted, the previous session's caller went silent → state is `worker_not_spawned_parked_handoff`.
-  4. Post the standard 1-line status to the originating thread (`Worker still iterating; no PR yet. (Cron <id> — no <expected-session-name> AO session exists; <root-cause-from-prior-session>; user A/B/C decision never received. Self-cancelling this cron.)`) and `hermes cron rm <id>` immediately. Do NOT loop. Do NOT re-spawn. Do NOT post a separate "investigation" message. The cron firing IS the investigation; the parked-handoff is the end-state.
-  5. The PR-watching baby still has value if the operator manually re-spawns — but that is a fresh `ao spawn` invocation, not a babysit continuation. New work = new cron, not the old one reanimated.
+  4. Report that no live session or PR was found. Preserve any held resources.
+  5. Return the current state and remaining task to the owner without starting a replacement.
   This is distinct from the "auto-merge superseded by human-approval gate" pitfall: there the PR is alive and mergeable. Here the worker and PR both never existed. The silent-operator signal is the same — both recipes pivot on zero user replies since the last hand-off question — but the cancel reason and the in-thread message text differ. Bug-ref: cron `5a771c731157` self-cancelled cleanly after posting ts `1784763797.688999` with the parked-handoff text; AO daemon pool had later recovered (no ghost sessions in DB; 12 sessions created since restart but none matching `fix-daily-0722`), but the originating hand-off question was already 26h old with zero replies.
 
 ## Companion pattern — no-agent hermes cron PR watchdog

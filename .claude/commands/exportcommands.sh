@@ -124,10 +124,31 @@ canonical_claude_retirement_path() {
 }
 
 HERMES_RETIRED_SKILL_EXCLUDES=(
-  '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/scripts/'
+  '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
   '/agentf/' '/agento/' '/agento_report/' '/hermes-imports/agento/'
   '/hermes-imports/agento_report/' '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
   '/diagnose-lifecycle-worker.md' '/dispatch-task/' '/hermes-imports/dispatch-task/'
+  '/advice/SKILL.md'
+  '/agent-methodology-install-audit/SKILL.md'
+  '/babysit-stale-watchdog/SKILL.md'
+  '/claude-code-claudem/references/subprocess-vs-interactive-shell.md'
+  '/cmux-surface-report-4h/SKILL.md'
+  '/devops/claude-codex-provider-routing/SKILL.md'
+  '/devops/hermes-health-check/SKILL.md'
+  '/devops/llm-model-upgrade-survey/SKILL.md'
+  '/devops/scripted-multi-agent-review-cron-failure-diagnosis/SKILL.md'
+  '/finish-the-job/SKILL.md'
+  '/github/pr-triage-and-next-steps/SKILL.md'
+  '/god-mode-generic-mechanic-handoff/SKILL.md'
+  '/jleechanclaw-eloop.md'
+  '/persistent-orchestrator-mode/SKILL.md'
+  '/roadmap/SKILL.md'
+  '/wa-green-gate-pr-shape/SKILL.md'
+  '/workflow/always-pr-never-local-edit/SKILL.md'
+  '/workflow/apply-supplied-patch-and-open-pr/SKILL.md'
+  '/workflow/real-claude-teammate-tmux/SKILL.md'
+  '/worldarchitect/wa-daily-cron-failure-diagnosis/SKILL.md'
+  '/worldarchitect/worldarchitect-campaign-tier-redesign/SKILL.md'
   '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 

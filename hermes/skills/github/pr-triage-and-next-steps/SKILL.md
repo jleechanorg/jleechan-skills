@@ -183,7 +183,6 @@ When a user message — or a Slack thread you've been pulled into — cites an i
 ## Related skills
 
 - `hermes-imports/cmux` - full cmux CLI shape, socket resolution, multi-app probe
-- `hermes-imports/agento_report` - AO-status + per-PR CI/code review check shape (lower-level; this skill extends it for cross-repo + cmux + next steps)
 - `roadmap` - different (48h Slack sweep + /nextsteps); this skill is for **on-demand** cross-repo pulls, not recurring sweeps
 - `cmux-surface-report-4h` - recurring 4h inventory cron; this skill is **on-demand** for direct user requests
 - `hermes-imports/finish-the-job` - drives chosen PRs through green after triage; this skill produces the triage report, that one drives the response

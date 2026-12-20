@@ -175,7 +175,7 @@ Per `diagnosis-requires-followthrough-or-handoff`, every diagnosis must end with
 
 1. **"apply now"** — fix is ≤10 lines, single-file, reversible (e.g. broaden FAILURE_WARNING gate). Apply inline in same turn. Reply: "Diagnosis complete. Applied the fix inline — <summary + file:line + verification>."
 
-2. **"dispatch now"** — multi-file or needs PR (the script fix + pytest). `ao spawn` with a one-line brief OR `bring-to-green` babysit cron. Reply: "Diagnosis complete. Dispatched <worker> on branch <branch> with the recipe."
+2. **Multi-file or PR repair** — Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 3. **"hand off explicitly"** — fix is destructive/expensive (data migration, schema, billing, prod deploy) OR user has been upset by auto-fixes. Paste exact 3-5 line shell block + offer to dispatch. Reply: "Diagnosis complete. NOT applying because <reason>. To finish: <shell block>."
 
@@ -237,7 +237,7 @@ Per SOUL.md `proof-before-claim`, the diagnostic reply must include raw terminal
 - `~/.hermes/skills/devops/gh-rate-limit-and-transient-failures/SKILL.md` — the GraphQL rate-limit-and-recovery playbook that Bucket A relies on.
 - `~/.hermes/skills/dropped-messages/SKILL.md` — Bucket D detection (silent launchd death).
 - `~/.hermes/skills/devops/slack-thread-routing-investigation/SKILL.md` — Pitfall 7 (wrong-thread post) recovery.
-- `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — AO worker dispatch mechanics for the "dispatch now" end-state.
+- `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — handoff brief for the current owner.
 - `~/.claude/skills/drive-pr-to-green/SKILL.md` — for driving the resulting PR through to merge.
 - `~/.claude/skills/advice/SKILL.md` — for `/advice` second-opinion on the script fix.
 - `~/.cursor/rules/pr-hyperlink.mdc` — for the PR-hyperlink rule when reporting the missed PR list to the user.

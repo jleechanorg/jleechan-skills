@@ -39,16 +39,6 @@ launchctl list | grep <label>
 launchctl error <pid> 2>/dev/null  # decode exit code
 ```
 
-**Step 5 — AO dashboard**
-```bash
-# Plist location vs registered location
-ls -la ~/Library/LaunchAgents/ai.agento.dashboard.plist
-launchctl list | grep dashboard
-# If plist exists in ~/.hermes/launchd/ but not in ~/Library/LaunchAgents/:
-ln -sf ~/.hermes/launchd/ai.agento.dashboard.plist ~/Library/LaunchAgents/
-launchctl load -w ~/Library/LaunchAgents/ai.agento.dashboard.plist
-```
-
 ## Common Fixes
 
 ### Missing script (exit 127)
@@ -852,7 +842,7 @@ memory_output="$(timeout "$memory_timeout" bash -lc 'export NVM_DIR="$HOME/.nvm"
 - `curl -s http://localhost:8643/health` → prod gateway (65745, `.hermes_prod/` state dir)
 
 **What each gateway owns:**
-- **Prod (8643):** Slack E2E probe handling, AO worker spawning, main agent sessions
+- **Prod (8643):** Slack E2E probe handling, main agent sessions
 - **Staging (8644):** Memory lookup probe execution (via `hermes mem0 search`)
 
 **Key diagnostic commands:**
@@ -881,14 +871,6 @@ grep "HERMES_STATE_DIR\|HERMES_CONFIG_PATH" ~/.hermes_prod/launchd/ai.hermes.gat
 
 - `scripts/probe-socket-mode-gateway.sh` — 30-second decision script: is the watchdog's "port 8643 DOWN" a real outage or a Socket-Mode-only false-positive? Returns 0 (false positive / port-binding issue / real outage) with explanation. Run before any launchctl restart to avoid unnecessary churn.
 - `scripts/hermes-gateway-quick-check.sh` — one-shot dual-profile health snapshot: both gateway ports, process+port bindings, Qdrant, Ollama, memory probe, latest errors.
-
-## AO Dashboard Plist Gotcha
-The plist lives in `~/.hermes/launchd/` (repo-tracked) but launchd only reads from `~/Library/LaunchAgents/`. If you see "AO dashboard plist missing" in doctor output:
-```bash
-ln -sf ~/.hermes/launchd/ai.agento.dashboard.plist ~/Library/LaunchAgents/
-launchctl load -w ~/Library/LaunchAgents/ai.agento.dashboard.plist
-launchctl list | grep dashboard  # confirm PID is now registered
-```
 
 ## Health check commands
 ```bash

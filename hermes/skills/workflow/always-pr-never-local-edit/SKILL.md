@@ -1,7 +1,7 @@
 ---
 name: always-pr-never-local-edit
 version: 1.6.0
-description: Never just make local edits and stop. Always create a GH issue + bead, dispatch via ao spawn for a PR, and skillify the pattern. Local exploration is fine; local edits without a PR are a process violation.
+description: Never just make local edits and stop. Always create a GH issue + bead, prepare an owner handoff for a PR, and skillify the pattern. Local exploration is fine; local edits without a PR are a process violation.
 changelog:
   - "1.6.0 (2026-07-28): New section 'Dirty-checkout pre-flight — refuse to dispatch onto a dirty or conflicted worktree'. Before any claudem / ao / opencode / Codex dispatch, scan every candidate worktree + the main checkout for clean state. Dispatching onto a dirty worktree silently mixes your PR's commits with someone else's WIP; dispatching onto a conflicted worktree (`UU`/`AA`/`DD` rows in `git status --short`) makes the worker's first patch land on top of an unresolved merge. Verified 2026-07-28 on $GITHUB_REPOSITORY: the available main checkout had 3 modified `analysis/*` files + 2 modified `$PROJECT_ROOT/*.py` + multiple untracked files (dirty); the alternate checkout had unresolved `UU .claude/commands/code-standards.md` (conflicted). Both are no-go; correct move is `git worktree add -B <topic> <path> origin/main` for a fresh clean branch."
   - "1.5.0 (2026-07-18): New section 'Worktree-silent-edit trap — when the worktree has no ./venv/' covering the dual-CWD silent failure where `patch` or `cp` from the wrong CWD lands edits in the main checkout instead of the worktree, with NO error message. Verified on $GITHUB_REPOSITORY PR #8446 (2026-07-18, SHA 4524525569692db3e5a5b36a818a7248b65fae09): the prompt edits + test file landed in the main checkout (on branch `docs/bq-cost-spike-2026-07-08-findings`) instead of the worktree's `fix/aegon-rejoin-co-presence-8444` because the worktree had no `./venv/` and I `cd`'d to the main checkout to run `pytest`. Detection heuristic: after every `patch` on a worktree, run `git status --short` on BOTH the worktree AND the main checkout — the main checkout MUST be empty. Recovery recipe: `cp` the file to the worktree, `git checkout -- <file>` in the main checkout to revert, then verify with the dual-status check. Cross-references skill `repro` §'Git worktree pitfall → Worktree-silent-edit trap' and `references/prompt-fix-deliverable-shape-2026-07-18.md` §Pitfall 1."
@@ -14,7 +14,7 @@ changelog:
 # always-pr-never-local-edit
 
 ## Trigger
-Any time you find yourself editing files locally (outside an ao worktree) without a PR in progress.
+Any time you find yourself editing files locally (outside the designated worktree) without a PR in progress.
 
 ## Rule
 
@@ -22,7 +22,7 @@ Any time you find yourself editing files locally (outside an ao worktree) withou
 
 1. **Investigate locally** — read files, search code, understand the problem. This is fine.
 2. **Create GH issue + bead** — `gh issue create` + `br create`. Mandatory before any edits.
-3. **Dispatch via `ao spawn`** — let the worker do the edits in its own worktree and create a PR.
+3. **Prepare the PR handoff** — Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 4. **Skillify the pattern** — if you learned something reusable, create/update a skill.
 
 ### What counts as "local edits and stop"
@@ -60,7 +60,7 @@ If you catch yourself making local edits:
 1. Stop immediately
 2. `git stash` or `git checkout -- .` to undo
 3. Create the GH issue + bead
-4. Dispatch via `ao spawn` with the full task description
+4. Provide the full task description to the existing PR owner.
 5. Don't resume local edits
 
 ## PR-topology pre-flight — iterate, don't proliferate (added 2026-07-12)
@@ -332,7 +332,7 @@ git rev-parse origin/main  # should now show the post-#774 SHA, not the stale on
 
 ## Dirty-checkout pre-flight — refuse to dispatch onto a dirty or conflicted worktree (added 2026-07-28)
 
-Before dispatching a worker (ao spawn / claudem / opencode) onto an existing checkout, **scan every candidate worktree + the main checkout for clean state**. A "clean" worktree is one where `git status --short` returns empty AND there are no merge/rebase conflicts. Dispatching onto a dirty worktree silently mixes your PR's commits with someone else's WIP, and dispatching onto a conflicted worktree (state `UU` / `AA` / `DD` rows in `git status --short`) makes the worker's first patch land on top of an unresolved merge — a guarantee the next rebase or merge will produce conflicts the agent never saw.
+Before dispatching a worker (claudem / opencode) onto an existing checkout, **scan every candidate worktree + the main checkout for clean state**. A "clean" worktree is one where `git status --short` returns empty AND there are no merge/rebase conflicts. Dispatching onto a dirty worktree silently mixes your PR's commits with someone else's WIP, and dispatching onto a conflicted worktree (state `UU` / `AA` / `DD` rows in `git status --short`) makes the worker's first patch land on top of an unresolved merge — a guarantee the next rebase or merge will produce conflicts the agent never saw.
 
 **Recipe (run BEFORE `git worktree add` OR before reusing an existing worktree):**
 

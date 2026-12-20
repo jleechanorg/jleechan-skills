@@ -104,22 +104,16 @@ For each dropped thread (newest first, stopping at `processedCount >= 50`):
    - If it's a question/comment with no clear work → mark `abandoned` with reason
    - If it's already handled by an existing open PR or bead → mark `abandoned` with reference
 
-3. **For dispatch**: Create a bead, then dispatch:
+3. **Prepare the handoff**: create a bead for the existing owner.
    ```bash
    BEAD_OUTPUT=$(br create "Process dropped Slack thread: <summary>" --type task --priority 2)
    BEAD_ID=$(echo "$BEAD_OUTPUT" | grep -oEi 'orch-[a-z0-9]+' | head -1)
    if [[ -z "$BEAD_ID" ]]; then echo "ERROR: could not parse bead ID from: $BEAD_OUTPUT"; return 1; fi
-   # Write task description to tmp file
-   cat > /tmp/claw-backlog-${BEAD_ID}.txt <<'TASK'
-   <full thread content and context>
-   TASK
-   SPAWN_OUTPUT=$(ao spawn "$BEAD_ID" -p jleechanclaw 2>&1)
-   SESSION_NAME=$(echo "$SPAWN_OUTPUT" | grep -oEi 'jc-[0-9]+' | tail -1)
-   if [[ -z "$SESSION_NAME" ]]; then echo "ERROR: could not parse session name from spawn output: $SPAWN_OUTPUT"; return 1; fi
-   ao send "$SESSION_NAME" --file /tmp/claw-backlog-${BEAD_ID}.txt
    ```
 
-4. **Update state**: Add `thread_ts → bead_id` to `dispatched`, increment `processedCount`:
+   Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+
+4. **Update state only after confirmed pickup**. Leave an unclaimed thread pending.
   ```bash
   python3 -c "
   import json
@@ -130,7 +124,7 @@ For each dropped thread (newest first, stopping at `processedCount >= 50`):
       json.dump(state, f)
   "
 
-5. **Respect concurrency**: Don't dispatch more than 3 new sessions per cycle (lifecycle-worker will queue the rest). Check active sessions only (exclude dead/stopped): `ao session ls -p jleechanclaw 2>/dev/null | grep -E '^\s*jc-[0-9]+\s' | grep -vE 'dead|stopped|done' | wc -l` — if result >= 5, skip dispatching this cycle.
+  ```
 
 ## Phase 4: Fix hermes issues
 

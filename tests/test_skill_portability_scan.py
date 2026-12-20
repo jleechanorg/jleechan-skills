@@ -520,8 +520,13 @@ class DocumentedShellExamplesTest(unittest.TestCase):
         home = self.tmp_path / "dispatch home"
         home.mkdir()
         task = "/orchconverge repair the selected task"
+        pr_task = "/orchconverge https://github.com/acme/widgets/pull/7"
+        prefix = None
         cases = (
             (task, None, "", "false||false", task),
+            (pr_task, None, "", "false||false", pr_task),
+            ("--bidi " + pr_task, None, "", "true||false", pr_task),
+            ("--hermes " + pr_task, None, "", "false||true", pr_task),
             ("--max-attempts 7 " + task, None, "7", "false||false", task),
             (task + " --max-attempts=12", None, "12", "false||false", task),
             (task, "4", "4", "false||false", task),
@@ -567,9 +572,12 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                 actual_controls = result.stdout.split("CONTROLS:", 1)[1].splitlines()[0]
                 self.assertEqual(actual_controls, controls)
                 payload = result.stdout.split("DISPATCH:" + expected + "\n", 1)[1]
-                self.assertTrue(
-                    payload.startswith("The user asked: " + requested + "\n")
-                )
+                before, separator, _ = payload.partition("The user asked: " + requested + "\n")
+                self.assertTrue(separator)
+                self.assertTrue(before.strip())
+                if prefix is None:
+                    prefix = before
+                self.assertEqual(before, prefix)
                 self.assertIn("\n---\n" + definition.rstrip("\n") + "\n---", payload)
                 directive = "This worker invocation has an explicitly configured limit"
                 self.assertEqual(payload.count(directive), 1 if expected else 0)

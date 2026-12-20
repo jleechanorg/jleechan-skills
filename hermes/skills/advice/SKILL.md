@@ -275,7 +275,7 @@ When the user says "fix X as needed and use /advice to review first", the defaul
 1. `/advice` review of the existing PR/diff against the supplied context (Slack bug report, issue body, doc, etc.).
 2. Map every claim in the supplied context to a concrete diff hunk + test in the existing branch. The Evidence table above is built from this mapping.
 3. **Stop with no dispatch** if every claim is already addressed and the reviewers converged. This is a first-class outcome, not a failure mode — the user wants the question answered, not necessarily new code.
-4. Dispatch via `ao spawn` (NOT `agento` — see Known Pitfalls) only when the Evidence table has unresolved rows.
+4. For unresolved evidence rows, Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 **Anti-pattern to avoid:** dispatching an `ao spawn` worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
 
@@ -383,7 +383,7 @@ See [`references/cross-cli-hook-schema-verification.md`](references/cross-cli-ho
 
 ## Known pitfalls (extended 2026-07-15)
 
-6. **`agento` is not a CLI on this machine** (verified 2026-07-15, jleechanorg/merge_train PR #43 triage). The `agento` SKILL.md description claims it's the entrypoint, but `command -v agento` returns not-found. The actual dispatcher is `ao` (`$HOME/.local/bin/ao`). When you need to dispatch a coding worker, use `ao spawn --project <id> --claim-pr <N> --prompt "..."`, not `agento`. If `ao project list` doesn't show the target repo, run `ao project add <path>` first (interactive prompt — preflight that the path exists before spawning). The `agento` keyword in user messages still routes here, but the underlying command is `ao`.
+6. A prepared repair brief is not proof that work was dispatched or completed.
 7. **Treating "fix X as needed" as license to dispatch unconditionally** — see the "no-fix-is-a-valid-answer" section above. Dispatch burns quota and produces noisy PRs; the Evidence table tells you whether dispatch is warranted.
 8. **Quoting absence as fact** — see the verification recipe's "What this does NOT give" caveat. Reviewer B must explicitly downgrade confidence when external verification is incomplete.
 9. **Skipping state-corruption pre-flight on patch reviews** (learned 2026-07-15, sidekick-swarm-trim): when the artifact is a patch / diff, verify `md5 + size + mtime` of every file the patch targets BEFORE fanning out reviewers. If on-disk state has been replaced with unrelated content (verified failure mode: sidekick/SKILL.md was byte-identical to swarm/SKILL.md since 2026-07-14), the patch will produce `.rej` files when applied, reviewers will quote line numbers from a corrupted source, and you'll spend quota to ship a verdict against the wrong file. Phase -0 takes 5 seconds and prevents 30+ minutes of reviewer churn. Full recipe: [`references/patch-review-taxonomy.md`](references/patch-review-taxonomy.md) § "State-corruption pre-flight".

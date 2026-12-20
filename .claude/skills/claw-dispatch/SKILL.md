@@ -207,20 +207,6 @@ if m:
   TASK_DESCRIPTION="$TASK_WITH_RESOLVED"
 fi
 
-# PR URL augmentation: when the task contains a GitHub PR URL, inject an explicit
-# autonomy directive so Hermes acts without asking for confirmation.
-PR_URL=$(printf '%s' "$TASK_DESCRIPTION" | python3 -c "
-import sys, re
-m = re.search(r'https://github\.com/[\w-]+/[\w-]+/pull/\d+', sys.stdin.read())
-if m:
-    print(m.group(0))
-" 2>/dev/null)
-if [ -n "$PR_URL" ]; then
-  TASK_WITH_RESOLVED="${TASK_DESCRIPTION}
-
-IMPORTANT: Keep ownership with the designated writer; report scoped blockers and do not launch or select a replacement runner."
-fi
-
 SLASH_CMD=$(printf '%s' "$TASK_DESCRIPTION" | python3 -c "
 import sys, re
 text = sys.stdin.read().strip()
@@ -271,14 +257,14 @@ if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
 This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation."
 fi
 
-# End task-payload preparation (no dispatch above)
-# Apply the same ownership policy to freeform gateway requests.
-if [ "$BIDI_MODE" != true ] && [ "$FORCE_HERMES" != true ] && [ -z "${PR_URL:-}" ]; then
-  TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
+# Preserve ownership ahead of expanded definitions, including truncated messages.
+if [[ "$TASK_WITH_RESOLVED" != --status* ]]; then
+  TASK_WITH_RESOLVED="Keep ownership with the designated writer. Use only the authorized route. Report blockers without launching or selecting a replacement.
 
-IMPORTANT — ownership policy: use only the already-authorized route and existing writer. If it cannot take the task, report the boundary rather than launching a replacement."
+${TASK_WITH_RESOLVED}"
 fi
 
+# End task-payload preparation (no dispatch above)
 if [ "$BIDI_MODE" = true ]; then
   echo "Bidi mode: streaming Hermes response (synchronous)"
   hermes chat \

@@ -279,9 +279,9 @@ Classify the user's goal into ONE of:
 
 For PR fixes: load `workflow/drive-pr-to-green` and follow its full sequence (worktree at explicit SHA → fix → push → watch CI → clear review → self-merge when authorized).
 
-For new features: dispatch via `dispatch-task` skill (`ao spawn`) so the worker gets its own tool-call budget. Inline gateway sessions cap at ~25 tool calls; AO workers have their own budget.
+For new features: Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
-**When `ao spawn` returns `Internal server error`** despite a healthy daemon (`ao doctor` shows ready + active workers), do NOT keep retrying. Pivot to inline execution per `references/ao-spawn-internal-error-pivot-2026-07-12.md`. For the conflict-resolution variant (stale PR branch, must preserve PR identity), see `references/stale-pr-branch-rebase-conflict-2026-07-14.md` — verified on PR #8290.
+If the handoff cannot proceed, preserve the brief and report the missing route.
 
 For new PR from local branch: `workflow/always-pr-never-local-edit` → fresh worktree from `origin/main` → port the local diff if needed → push → `gh pr create`.
 
@@ -406,7 +406,7 @@ If items 1-7 land in the same turn as the rollout and 8-9 land within the next d
 1. `write-goal` (only if Phase 1 needs a spec)
 2. `drive-pr-to-green` (only if goal shape is PR-fix)
 3. `always-pr-never-local-edit` (only if goal shape is new-PR or local-changes-exist)
-4. `dispatch-task` (only if Phase 2 decides to dispatch via `ao spawn`)
+4. `dispatch-task` for handoff preparation only.
 5. `dropped-messages` (only if the goal was itself a dropped-thread recovery — meta-finish)
 6. `session-history-search` (only if the user's question is "is X finished?" — reconstruct from prior session before redoing work; see `references/reconstruct-from-prior-session-2026-06-28.md`)
 8. `pr-cleanup-replay` (added 2026-07-14 — only if goal is a polluted-PR cleanup; Phase -1 prevention + Strategy A/B recovery + `references/gitleaks-pre-push-hook-bypass.md` for the 4259-leaks hook bug)
