@@ -4,6 +4,8 @@
 
 A completed `/sq` design has independent passing `/ironclad` and `/critic-loop` reviews of the saved design and an upfront proof plan for implementation. Both the canonical and fresh portable installs can run these design-only reviews.
 
+`/ironclad` invokes `/critic-loop` on the saved specification, criteria and proof plan. `/sq` invokes both design gates directly and may reference one matching critic panel receipt from both calls, while keeping ironclad's criteria check independent from the critics. For medium and large specs, Ironclad runs a separate critic panel at implementation evaluation. It checks each exit criterion against the actual evidence for that revision. Missing evidence blocks completion even if the design passed. This later evaluation runs outside `/sq`.
+
 ## Non-goals
 
 No product implementation, tracker or cmux execution, deployment, or change to PR reviewer or merge authority. This does not make critic review a standing requirement for other PRs.

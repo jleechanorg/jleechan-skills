@@ -48,6 +48,13 @@ Before implementing an applicable plan, obtain independent plan review; `/advice
 
 The single planning and verification passes do not waive mandatory plan review. Plan approval does not satisfy runtime evidence, code-review, deployment, or merge gates. Expensive final evidence stays last, but plan review is never postponed until after implementation. Drafting the plan and review packet is preparation and is not itself gated.
 
+## Critic review of exit criteria
+
+- **Design.** When reviewing a saved spec, invoke `/critic-loop` on the spec, exit criteria, proof plan and pinned examples or mocks. Keep the independent Ironclad check separate from the three critics’ verdicts. If `/sq` requests the same panel, record it once and reuse it only for the identical design hash and inputs.
+- **Implementation evidence.** For medium and large specs, when evaluating completion, run `/critic-loop` again. Give critics the saved criteria, the implementation revision and the actual evidence for each criterion. Require all three critics to approve the match. Missing or contradictory evidence leaves the criterion unverified. Design approval never satisfies this check.
+
+Keep both reviews read-only. Bind each verdict to its phase and inputs. Recheck affected verdicts after material changes. A missing critic or unresolved blocker leaves that phase incomplete.
+
 ## Procedure
 
 1. Restate the literal goal in one line.
