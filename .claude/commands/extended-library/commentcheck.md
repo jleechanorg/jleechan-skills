@@ -3,6 +3,10 @@ description: /commentcheck Command
 type: llm-orchestration
 execution_mode: immediate
 ---
+For a consolidated reply, use the [canonical ID coverage workflow](../../skills/commentcheck/SKILL.md)
+with fresh GitHub data. The report below counts activity only. It cannot
+establish coverage or authorize repeat publication.
+
 ## ⚡ EXECUTION INSTRUCTIONS FOR CLAUDE
 **When this command is invoked, YOU (Claude) must execute these steps immediately:**
 **This is NOT documentation - these are COMMANDS to execute right now.**

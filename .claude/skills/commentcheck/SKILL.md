@@ -54,7 +54,7 @@ If `/commentcheck` finds issues:
 1. **Report specific problems** - List missing/poor responses
 2. **Suggest fixes** - Indicate what needs improvement
 3. **Prevent completion** - Workflow should not proceed until fixed
-4. **Re-run commentreply** - Address missing/poor responses
+4. Inspect the posted summary, responder identity and footer before addressing missing IDs. A failed check does not authorize another post.
 
 ## 📋 REFERENCE DOCUMENTATION
 

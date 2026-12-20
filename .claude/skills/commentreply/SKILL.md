@@ -77,6 +77,28 @@ requiring no change, or `NOT_DONE` for an unresolved request. Explain each
 classification in `tracking_reason`. A response to an unresolved request
 counts as a reply, never as a fix. Report missing IDs separately.
 
+## Format the consolidated summary
+
+Start the first line with the literal `[AI responder]` prefix. Link each
+response to its original comment. Use the fetched `html_url` exactly. End
+the file with one single-line HTML comment as shown below. This existing
+coverage format lets the canonical checker attribute responses to the
+verified GitHub actor.
+
+```text
+[AI responder] PR feedback
+
+[Comment 123](https://github.com/example/widgets/pull/7#discussion_r123)
+The import now preserves the existing guide. I verified both source directories with the copy-loop test.
+
+<!-- COPILOT_COVERAGE_V1 {"schema":"copilot-coverage/v1","repo":"example/widgets","pr":"7","responses":[{"comment_id":"123","url":"https://github.com/example/widgets/pull/7#discussion_r123"}]} -->
+```
+
+Replace the sample repository, PR, original IDs, URLs and text with current
+values. Generate the footer JSON from the verified original records for
+**only the replies included**. Never use quoted text as a receipt. Check
+the whole file, including its footer, before publication.
+
 ## Publish only with authorization
 
 For a draft, return the proposed text and stop. For one authorized consolidated
@@ -92,8 +114,10 @@ gh pr comment "$PR_NUMBER" --repo "$OWNER/$REPO" --body-file "$REPLY_FILE"
 
 Read back the returned URL and verify the intended text before reporting
 delivery. Check for an existing post before retrying an uncertain result.
-Use `/commentcheck` to audit coverage. A single summary does not establish
-individual thread replies.
+Use the [canonical coverage check](../commentcheck/SKILL.md) on refreshed
+GitHub data with the verified responder login. Confirm the posted prefix,
+footer and IDs. A missing receipt calls for diagnosis, never an automatic
+repeat post. A single summary does not establish individual thread replies.
 
 Keep `commentreply.py` for its file-reading and selection helpers. Do not run
 its legacy posting entry point for this workflow. It can request additional

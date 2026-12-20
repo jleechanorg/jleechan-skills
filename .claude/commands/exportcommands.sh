@@ -93,10 +93,11 @@ retired_claude_export_path() {
     commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
   esac
   case "$path" in
-    commands/backup-*/*|commands/*/backup-*/*) return 0 ;;
+    commands/backup-*/team-mini.md|commands/*/backup-*/team-mini.md) return 0 ;;
     commands/*/_copilot_modules/*|commands/_copilot_modules/*) return 1 ;;
     commands/*.md) name="${path##*/}"; name="${name%.md}" ;;
     skills/devops/babysit-ao-pr-loop/*|skills/devops/babysit-ao-pr-loop.md) return 0 ;;
+    skills/*/SKILL.md) name="${path%/SKILL.md}"; name="${name##*/}" ;;
     skills/*/*) name="${path#skills/}"; name="${name%%/*}" ;;
     skills/*.md) name="${path#skills/}"; name="${name%.md}" ;;
   esac
@@ -197,7 +198,7 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/copilot-lite/' '/copilotc/' '/copilotl/' '/batchcopilot/' '/copilot-expanded/'
   '/copilot_backup_v1/' '/copilot-backup-v1/' '/copilotsuper/' '/fixprc/'
   '/ao-agent-shorthands/' '/agent-orchestrator/' '/copilot/' '/copilot-pr-processing/'
-  '/devops/babysit-ao-pr-loop/'
+  '/babysit-ao-pr-loop/' '/devops/babysit-ao-pr-loop/'
   '/hermes-deploy-pipeline/SKILL.md'
   '/workflow/drive-pr-to-green/SKILL.md'
   '/dropped-messages/SKILL.md'
@@ -248,12 +249,16 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
 
 # Hermes imports mirror the same skill tree. Protect loose and packaged
 # layouts from the same list, including categorized skills and references.
-HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/' '_copilot_reference.md' 'copilot_inline_reply_example.sh')
+HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/team-mini.md' '*/backup-*/team-mini.md' '_copilot_reference.md' 'copilot_inline_reply_example.sh')
 for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
   HERMES_RETIRED_SKILL_EXCLUDES+=("/hermes-imports$rule")
   case "$rule" in
     */)
       loose="${rule%/}.md"
+      # Retired package names can also live under a category.
+      if [[ "${rule#/}" != */*/* ]]; then
+        HERMES_RETIRED_SKILL_EXCLUDES+=("${rule#/}" "${loose#/}")
+      fi
       # Match retired command filenames at any depth, including extended libraries.
       HERMES_RETIRED_COMMAND_EXCLUDES+=("${loose##*/}")
       ;;

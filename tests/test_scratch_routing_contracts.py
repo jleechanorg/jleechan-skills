@@ -180,6 +180,35 @@ class ScratchRoutingContracts(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertNotIn("scratch-dir.sh tmp", content)
 
+    def test_documented_reply_summary_round_trips_through_coverage(self):
+        skills = ROOT / ".claude/skills"
+        guide = (skills / "commentreply/SKILL.md").read_text()
+        body = guide.split("```text", 1)[1].split("```", 1)[0].strip()
+        checker = (skills / "commentcheck/SKILL.md").read_text()
+        start = checker.index("set -o pipefail")
+        block = checker[start:checker.index("\n```", start)]
+        url = "https://github.com/example/widgets/pull/7#discussion_r123"
+        original = {"id": 123, "author": "reviewer", "body": "Check imports.",
+                    "type": "inline", "html_url": url}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "comments.json"
+            for message, author, expected in (
+                (body, "writer", 0),
+                (body.rsplit("\n", 1)[0], "writer", 1),
+                (body.replace("discussion_r123", "discussion_r124"), "writer", 1),
+                (body, "another-user", 1),
+            ):
+                with self.subTest(author=author, message=message):
+                    posted = {"id": 456, "author": author, "body": message, "type": "general"}
+                    path.write_text(json.dumps({"comments": [original, posted],
+                                                "metadata": {"repo": "example/widgets"}}))
+                    result = subprocess.run(
+                        ["bash", "-c", block], cwd=tmp, text=True, capture_output=True,
+                        env={"PATH": os.environ["PATH"], "COMMENTS_FILE": str(path),
+                             "PR_NUMBER": "7", "COPILOT_RESPONDER_LOGIN": "writer"},
+                    )
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
     def test_reply_example_matches_the_response_reader(self):
         commands = ROOT / ".claude/commands"
         alias = commands / "extended-library/commentreply.md"

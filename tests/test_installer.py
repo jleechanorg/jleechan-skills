@@ -42,6 +42,8 @@ class InstallerIntegrationTest(unittest.TestCase):
             "skills/hermes-imports/devops/babysit-ao-pr-loop/SKILL.md",
             "skills/hermes-imports/agento/SKILL.md",
             "skills/devops/babysit-ao-pr-loop/SKILL.md",
+            "skills/devops/ao-spawn-minimax-worker/SKILL.md",
+            "commands/backup-2026-06-27-team-claude-no-teamcreate/team-mini.md",
             "commands/extended-library/copilot_inline_reply_example.sh",
         )
         protected = (
@@ -57,6 +59,9 @@ class InstallerIntegrationTest(unittest.TestCase):
             "commands/_copilot_modules/utils.py", "agents/reviewer.md",
             "hooks/monitor.sh", "scripts/status.py", "skills/generic-monitor/SKILL.md",
             "skills/hermes-imports/generic-monitor/SKILL.md",
+            "commands/backup-verification/monitor.md",
+            "commands/ops/backup-database/check.md",
+            "commands/backup-2026-06-27-team-claude-no-teamcreate/team-claude.md",
         )
         # Only run the copy functions. The exporter entry point can publish a PR.
         harness = "\n".join(functions) + """
