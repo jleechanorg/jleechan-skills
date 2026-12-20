@@ -71,10 +71,6 @@ If `/commentcheck` finds issues:
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
 
-## Universal Composition Integration
-
-**Enhanced with /execute**: `/commentcheck` benefits from universal composition when called through `/execute`, which automatically provides intelligent optimization for large-scale comment verification while preserving systematic coverage analysis.
-
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
 **MANDATORY**: This command MUST compare original comment IDs with attributable response IDs:
@@ -401,16 +397,14 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 ### When to Run
 
 - **After** `/commentreply` completes
-- **Before** final `/pushl` in copilot workflow
+- **Before** the final push in copilot workflow
 - **Verify** comment coverage is complete
 
 ## Command Flow Integration
 
-```
-/commentfetch → /fixpr → /pushl → /commentreply → /commentcheck → /pushl (final)
-                                                        ↓
-                                               [100% coverage verified]
-```
+After fetching feedback, address the assigned blockers. For standalone replies,
+verify coverage after `/commentreply`. In a Copilot workflow, use its existing
+consolidated reply and coverage step without posting a duplicate.
 
 ## Architectural Benefits
 

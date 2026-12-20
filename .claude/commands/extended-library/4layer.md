@@ -26,5 +26,4 @@ MCP fail → server protocol; browser fail → UI/frontend.
 
 ## References
 
-- `.claude/skills/pr-blocker-min-repro/SKILL.md` — BYOK-specific starter commands
 - `.claude/skills/integration-verification/SKILL.md` — minimum evidence completeness

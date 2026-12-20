@@ -30,8 +30,10 @@ class RenderingTests(unittest.TestCase):
 
     def test_forecast_default(self):
         html, text = self.render()
-        self.assertIn("estimate ≈ 10–20 min → finish ~12:10 PDT–12:20 PDT", text)
-        self.assertIn("solid = low estimate, faded = up to high", html)
+        self.assertIn("estimate ≈ 10 min 100% target + 5 min flex (15 min flex-capped ETA)"
+                      " → finish ~12:10 PDT, flex-capped ~12:15 PDT", text)
+        self.assertIn("solid = 100% target (absolute fastest realistic), faded = +50% flex tail", html)
+        self.assertIn("█ 100% target  ░ +50% flex", text)
         self.assertEqual(build.axis_ticks(70), list(range(0, 71, 10)))
 
     def test_retrospective_is_not_a_finish_prediction(self):
@@ -233,5 +235,82 @@ class LegacySidecarMigrationTests(unittest.TestCase):
             self.assertFalse((scratch / "timeline" / f"{stem}.gist").exists())
 
 
+class TargetFlexTests(unittest.TestCase):
+
+    def build(self, rows, **fields):
+        data = {"title": "Flex", "snapshot": "2026-12-18 20:07 PST", "phases": [{"title": "P", "rows": rows}]}
+        data.update(fields)
+        with tempfile.TemporaryDirectory(prefix="timeline-test-", dir="/tmp") as tmp:
+            source, dest = Path(tmp) / "spec.json", Path(tmp) / "out.html"
+            source.write_text(json.dumps(data))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                build.main(source, dest)
+            return dest.read_text(), out.getvalue(), err.getvalue()
+
+    def test_row_labels_and_summary_table(self):
+        html, text, err = self.build([
+            {"id": "1", "name": "Build", "owner": "main", "start": 0, "lo": 20, "hi": 30},
+            {"id": "2", "name": "Review", "owner": "sub", "start": 20, "lo": 10, "hi": 15},
+            {"id": "3", "name": "Later", "owner": "ci", "start": 0, "lo": None}])
+        self.assertIn("20m target + 10m flex (30m max)", text)
+        self.assertIn("20m target + 10m flex (30m max)", html)
+        self.assertIn("1 Build  | main  | 20m         | 10m       | 30m", text)
+        self.assertIn("3 Later  | ci    | unknown     | –         | unknown", text)
+        # Critical path target is the latest target end (30); flex-capped ETA is 1.5 x that (45).
+        self.assertIn("Critical-path 100% target: 30 min", text)
+        self.assertIn("Flex-capped ETA: 45 min = 1.5 x critical-path target (+15 min flex)", text)
+        self.assertIn("estimate ≈ 30 min 100% target + 15 min flex (45 min flex-capped ETA)"
+                      " → finish ~20:37 PST, flex-capped ~20:52 PST", text)
+        self.assertEqual(err, "")
+
+    def test_half_minute_eta_rounds_half_up(self):
+        _, text, _ = self.build([{"name": "Odd", "owner": "main", "start": 0, "lo": 15, "hi": 22.5}])
+        self.assertIn("Flex-capped ETA: 23 min", text)
+
+    def test_noncompliant_max_warns_but_renders(self):
+        _, text, err = self.build([{"name": "Padded", "owner": "main", "start": 0, "lo": 10, "hi": 20}])
+        self.assertIn("max 20m is not 1.5 x its 100% target 10m", err)
+        self.assertIn("10m target + 10m flex (20m max)", text)
+
+    def test_retrospective_keeps_recorded_ranges(self):
+        _, text, err = self.build(
+            [{"name": "Baseline", "owner": "main", "kind": "forecast", "start": 0, "lo": 10, "hi": 20}],
+            mode="retrospective", window_start="Yesterday", window_end="Today", span=60)
+        self.assertIn("forecast 10–20m", text)
+        self.assertNotIn("Critical-path", text)
+        self.assertEqual(err, "")
+
+    def test_half_minute_row_values_round_half_up_for_display(self):
+        _, text, err = self.build([{"name": "Odd", "owner": "main", "start": 0, "lo": 15, "hi": 22.5}])
+        self.assertIn("15m target + 8m flex (23m max)", text)
+        self.assertIn("15m         | 8m        | 23m", text)
+        self.assertEqual(err, "")
+
+    def test_open_ended_max_is_not_shown_as_zero_flex(self):
+        _, text, _ = self.build([{"name": "Open", "owner": "main", "start": 0, "lo": 15, "hi": None}])
+        self.assertIn("15m+", text)
+        self.assertIn("| 15m         | unknown   | unknown", text)
+
+    def test_observed_row_in_forecast_mode_does_not_warn(self):
+        _, _, err = self.build([{"name": "Done", "owner": "main", "kind": "observed", "start": 0, "lo": 10, "hi": 10},
+                                {"name": "Next", "owner": "main", "start": 10, "lo": 20, "hi": 30}])
+        self.assertEqual(err, "")
+
+    def test_default_span_covers_flex_capped_eta(self):
+        html, text, _ = self.build([
+            {"name": "Build", "owner": "main", "start": 0, "lo": 20, "hi": 30},
+            {"name": "Review", "owner": "sub", "start": 20, "lo": 10, "hi": 15}])
+        self.assertIn('>50 min</span>', html)
+
+    def test_long_label_moves_to_row_detail_when_bar_is_narrow(self):
+        html, _, _ = self.build([{"name": "Mid", "owner": "main", "start": 0, "lo": 20, "hi": 30}], span=150)
+        self.assertIn("<small>20m target + 10m flex (30m max) · main</small>", html)
+        self.assertNotIn('">20m target + 10m flex (30m max)</div>', html)
+        html, _, _ = self.build([{"name": "Wide", "owner": "main", "start": 0, "lo": 20, "hi": 30}], span=40)
+        self.assertIn('">20m target + 10m flex (30m max)</div>', html)
+
+
 if __name__ == "__main__":
     unittest.main()
+

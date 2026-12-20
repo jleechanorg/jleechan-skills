@@ -12,4 +12,8 @@
 
 Preserve task IDs, priorities, owners, checkpoints, approvals, holds and STOPs. Use existing owners, start no duplicate writer and stay within the six shared active slots per Dot across overlapping runs and delegated workers. A paused account stays paused; this reminder cannot resume it. Route review-policy drift to the existing review owner and backlog item without redefining severity.
 
-Reconfirm **6.3 Astra Max** and six configured slots in the live Dot view each hourly reminder and before dispatch; also reconfirm **6.3 Astra Max** for each Dot worker before admission. Report any unverified setting and do not substitute another model. Configured slots are not proof of active work.
+Use the best model available to Dot internal coding workers, never Codex, without blocking on a specific model name. Confirm six configured slots in the live Dot view each hourly reminder and before dispatch; report any unverified slot setting. Configured slots are not proof of active work.
+
+CONTINUOUS REFILL RULE: Whenever any of your 6 internal worker slots finishes, immediately backfill it from your priority backlog BEFORE replying — never batch-and-wait or drop to 0/6.
+
+Turn Receipt: include a `Refill: N/6 active` line (N = internal worker slots actually executing now) in every reply, so any empty slot is immediately visible.

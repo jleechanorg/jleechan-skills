@@ -1,48 +1,38 @@
 ---
 name: grokbot
-description: Read or send an explicitly authorized message to an existing Grok bot conversation using verified browser controls; grokb is an alias.
+description: Find, read or steer an existing Grok bot by name or URL through /browser in background Aside. Aliases are /grok and /grokb.
 ---
 
 # /grokbot
 
-Use the existing authenticated browser and supported browser-control tools,
-analogous to /dot. This skill owns conversation/identity checks and send policy;
-it does not install a browser, create bots, dispatch source work by default,
-call a provider API or use another model as a transport.
+## Find the requested bot
 
-## Resolve the requested operation
+Default to read-only. A request to steer a named bot authorizes only the
+specified message. Finding a bot never authorizes a test send or a new bot.
 
-Default to read-only unless the user requested a send. Resolve the exact existing
-`https://grok.com/bot/<bot-id>` conversation from the user's request or their
-private `~/.config/grokbot/config.json` route mapping. Keep actual bot IDs,
-account names and private work inventory out of this public package. Do not
-create a replacement bot, guess a route from a title, reuse another service's
-login, or switch accounts to get around a limit. Missing mapping is a precise
-blocker; continue unrelated authorized work.
-
-Transport: `scripts/grok_chrome.mjs` (nvm Node 22) drives a dedicated Chrome
-profile at `~/.config/grokbot-chrome`, never a Dot or personal profile. `login`
-opens a visible window once for the user to sign in; `list` prints the signed-in
-account's `/bot/<id>` links and titles (use it to resolve routes when no config
-mapping exists); `read <bot-url>` prints the conversation tail; `send <bot-url>
-<file>` types the file body, verifies the full text in the composer, submits once,
-and prints `GROKBOT_SENT_VERIFIED` or `GROKBOT_SENT_UNVERIFIED`. `read` and `list`
-are read-only. An empty `list` means the profile is signed out: ask the user to
-run `login`.
-
-The send path is mechanical only. It refuses to overwrite an existing draft
-(`GROKBOT_DRAFT_PRESENT`, exit 3) unless `GROKBOT_CLEAR_DRAFT=1`, verifies the
-whole normalised body before submitting, and never re-sends. `GROKBOT_DRY_RUN=1`
-checks the composer without sending. Exit 4 means unverified or an unloaded bot
-page; exit 6 means the composer or send control could not be confirmed.
-
-Otherwise use the runtime's directly supported browser-control interface. Honor its
-instructions and the user's browser preference. On a host with an installed
-browser-default workflow, follow it; do not substitute browser-side inference,
-shell HTTP, internal APIs or unsupported DOM/browser hooks. In an app with
-computer-use browser tools, select the requested browser/tab through that API,
-read its current documentation and inspect the rendered UI before each action.
-Never assume a locator or selector from an old run still exists.
+1. Follow `/browser` with [browser-control](../browser-control/SKILL.md) and
+   [aside-browser-default](../aside-browser-default/SKILL.md). Use only
+   `aside-mcp` or `aside repl --account <id>` in the background on a verified
+   agent-owned Aside profile. Record the frontmost app before and immediately
+   after the first interaction. Stop on missing checks, focus drift, unavailable
+   Aside or unverified isolation. Never show or activate a window, use the
+   legacy Chrome helper, transfer sessions, call private APIs or fall back
+   to another browser. The stricter boundary applies even on older installs.
+2. Use the supplied `https://grok.com/bot/<bot-id>` or a matching private
+   `~/.config/grokbot/config.json` route when available. Otherwise, after
+   verifying the account below, find the requested name in Grok’s rendered
+   bot list or search. Inspect only relevant bot links. Match the full
+   displayed name and an exact HTTPS grok.com bot path. Never infer an ID
+   from a title, select a regular chat or assume a default bot.
+3. With the CLI, use `await listBrowserTabs()` to locate a background
+   candidate and `attachBrowserTab(tab.targetId)` to inspect it. If no such
+   tab exists, use a task-owned background tab under the same safeguards.
+   Recheck the final URL, visible bot name and message destination before
+   composing. Hold on conflicting identifiers, ambiguous matches, no match
+   or an unexpected redirect. Request the exact bot link if needed.
+4. Keep names, IDs and account details private. Do not switch accounts to
+   bypass limits. A dry run is read-only. Inspect the current UI controls
+   each time and close only tabs created for this task.
 
 ## Identity, destination and one writer
 
@@ -92,10 +82,12 @@ For an authorized send:
    Immediately before submit persist UNCERTAIN and verify that write succeeded.
    Only positive delivery readback may transition it to DELIVERED; a crash leaves
    the uncertainty hold intact. This uses the existing checkpoint, not a new ledger.
-   Revalidate identity, target, one writer and send authority. Inspect the composer
-   for a peer draft. Fill through the supported UI only, read back the complete
-   text and compare it to the exact payload before submitting. If a supported
-   control cannot preserve the text, stop before submission.
+   Revalidate identity, target, one writer and send authority. Before typing,
+   require an empty composer. Preserve every existing draft, even your own or
+   a matching draft on resume. Stop without editing, clearing or submitting it.
+   Fill only through the supported UI. Immediately before sending, recheck
+   background focus and the complete composer against the exact payload.
+   If either check fails, stop without submitting or changing the draft.
 4. Submit once using the observed enabled send control. Verify the exact outgoing
    message rendered in the intended conversation and a cleared composer. A click,
    URL, process exit or changed Working badge is not verified delivery.

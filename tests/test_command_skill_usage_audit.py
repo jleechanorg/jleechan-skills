@@ -43,7 +43,7 @@ def build_audit_fixture(
         (tmp_path / "browserclaw.md").write_text("# /browserclaw\nRead `skills/browserclaw/SKILL.md`\n")
         (tmp_path / "repro.md").write_text("---\ndescription: /repro\n---\n# /repro\nRead `.claude/skills/repro-evidence/SKILL.md`\n")
         (tmp_path / "backend-first.md").write_text("---\ndescription: /backend-first\n---\nRead `~/.claude/skills/backend-first/SKILL.md`\n")
-        (tmp_path / "4layer.md").write_text("---\ndescription: /4layer\n---\nRead `~/.claude/skills/4layer/SKILL.md`\n- `.claude/skills/pr-blocker-min-repro/SKILL.md`\n- `.claude/skills/integration-verification/SKILL.md`\n")
+        (tmp_path / "4layer.md").write_text("---\ndescription: /4layer\n---\nRead `~/.claude/skills/4layer/SKILL.md`\n- `.claude/skills/integration-verification/SKILL.md`\n")
         (tmp_path / "aar.md").write_text("---\ndescription: Alias for /accept-adapt-reject\n---\nShortcut alias for `/accept-adapt-reject`. Read `~/.hermes/skills/accept-adapt-reject/SKILL.md`\n")
         (tmp_path / "callpath.md").write_text("---\ndescription: /callpath\n---\nFull rules: `~/.claude/skills/callpath/SKILL.md`\n")
         (tmp_path / "README.md").write_text("# Documentation\nNot callable.\n")
@@ -56,7 +56,6 @@ def build_audit_fixture(
             {"skill": "repro-evidence", "path": str(tmp_path / "skills" / "repro-evidence" / "SKILL.md")},
             {"skill": "backend-first", "path": str(tmp_path / "skills" / "backend-first" / "SKILL.md")},
             {"skill": "4layer", "path": str(tmp_path / "skills" / "4layer" / "SKILL.md")},
-            {"skill": "pr-blocker-min-repro", "path": str(tmp_path / "skills" / "pr-blocker-min-repro" / "SKILL.md")},
             {"skill": "integration-verification", "path": str(tmp_path / "skills" / "integration-verification" / "SKILL.md")},
             {"skill": "accept-adapt-reject", "path": str(tmp_path / "skills" / "accept-adapt-reject" / "SKILL.md")},
             {"skill": "callpath", "path": str(tmp_path / "skills" / "callpath" / "SKILL.md")},
@@ -149,7 +148,6 @@ class CommandSkillUsageAuditTest(unittest.TestCase):
 
         self.assertIn("4layer", skills_map)
         self.assertIn("extended-library:4layer", skills_map["4layer"]["reachable_from_commands"])
-        self.assertIn("extended-library:4layer", skills_map["pr-blocker-min-repro"]["reachable_from_commands"])
         self.assertIn("extended-library:4layer", skills_map["integration-verification"]["reachable_from_commands"])
 
         self.assertIn("browserclaw", skills_map)

@@ -247,14 +247,14 @@ SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
 MIRROR_KEY=$(printf '%s' "$REL_PATH" | cksum | cut -d' ' -f1)
 BRANCH_KEY=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 OUTPUT_SUBPATH="mirror-output/$MIRROR_KEY/$BRANCH_KEY"
-OUTPUT_ROOT="$(diskm scratch-dir "$OUTPUT_SUBPATH" 2>/dev/null)" || {
-  echo "FAILED:$REL_PATH — canonical Scratch output allocation failed" >&2
+LOCK_ROOT="$(diskm scratch-dir "$OUTPUT_SUBPATH" 2>/dev/null)" || {
+  echo "FAILED:$REL_PATH — Scratch lock directory allocation failed" >&2
   exit 75
 }
 # Serialize cooperative bootstraps for this repository/branch without a new
-# lock file. The existing Scratch output directory is the lock inode; fd 9 is
+# lock file. The stable coordination directory is the lock inode; fd 9 is
 # held through session preflight, Git mutation, and tmux creation.
-exec 9<"$OUTPUT_ROOT" || {
+exec 9<"$LOCK_ROOT" || {
   echo "FAILED:$REL_PATH — cannot open Scratch coordination directory" >&2
   exit 75
 }
@@ -271,11 +271,28 @@ TARGET="$(diskm scratch-dir "$TARGET_SUBPATH" 2>/dev/null)" || {
 BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c 'a-zA-Z0-9_-' '-')
 BRANCH_HASH=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 SESSION="mirror-${MIRROR_KEY}-${BRANCH_SAFE}-${BRANCH_HASH}"
+# Validate the canonical path and the original producer incarnation together.
+live_build_run() {
+  local run=$1 owner=$2
+  [[ "$run" == "$SCRATCH_ROOT"/runs/* && -d "$run" && "$(realpath -e -- "$run")" == "$run" ]] || return 1
+  local lease_json
+  lease_json=$(diskm scratch-lease "$run") || return 1
+  python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+lease = data["lease"]
+valid = (data["finish"] is None and data["owner_process_state"] == "live"
+         and lease["kind"] == "build" and lease["filepath"] == sys.argv[1]
+         and lease["root"] == sys.argv[2] and lease["owner"]["pid"] == int(sys.argv[3]))
+sys.exit(0 if valid else 1)' "$run" "$SCRATCH_ROOT" "$owner" <<<"$lease_json"
+}
 # Check an existing session before any clone, fetch, checkout, pull, or output
 # mkdir. A matching branch in another repository cannot reuse this repo-keyed
 # session name; a mismatched target is a hard failure, never a RESUMED claim.
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
-  SESSION_CWD=$(tmux display-message -p -t "=$SESSION" '#{pane_current_path}' 2>/dev/null || true)
+  SESSION_ID=$(tmux display-message -p -t "=$SESSION:" '#{session_id}')
+  [ -n "$SESSION_ID" ] || exit 75
+  SESSION_CWD=$(tmux display-message -p -t "=$SESSION:" '#{pane_current_path}' 2>/dev/null || true)
   [ -n "$SESSION_CWD" ] || { echo "FAILED:$SESSION — cannot inspect existing session cwd" >&2; exit 75; }
   SESSION_CWD_REAL=$(cd "$SESSION_CWD" 2>/dev/null && pwd -P) || {
     echo "FAILED:$SESSION — existing session cwd is unreadable" >&2
@@ -299,7 +316,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     echo "FAILED:$SESSION — existing session branch mismatch" >&2
     exit 75
   }
-  SESSION_AGENT_CLI=$(tmux show-option -qv -t "=$SESSION" @mirror-agent-cli 2>/dev/null || true)
+  SESSION_AGENT_CLI=$(tmux show-option -qv -t "$SESSION_ID" @mirror-agent-cli 2>/dev/null || true)
   [ -n "$SESSION_AGENT_CLI" ] || {
     echo "FAILED:$SESSION — existing session has no recorded CLI; refusing RESUMED" >&2
     exit 75
@@ -309,7 +326,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     exit 75
   }
   if [ "$AGENT_CLI" = "claude" ]; then
-    SESSION_CLAUDE_LAUNCHER=$(tmux show-option -qv -t "=$SESSION" @mirror-claude-launcher 2>/dev/null || true)
+    SESSION_CLAUDE_LAUNCHER=$(tmux show-option -qv -t "$SESSION_ID" @mirror-claude-launcher 2>/dev/null || true)
     [ -n "$SESSION_CLAUDE_LAUNCHER" ] || {
       echo "FAILED:$SESSION — existing session has no recorded Claude profile; refusing RESUMED" >&2
       exit 75
@@ -324,10 +341,46 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     echo "FAILED:$SESSION — active checkout SHA $SESSION_HEAD differs from intended source $INTENDED_SHA; preserving it" >&2
     exit 75
   }
+  OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root 2>/dev/null || true)
+  PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
+  [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root 2>/dev/null || true)" = "$OUTPUT_ROOT" ] &&
+  [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
+    live_build_run "$OUTPUT_ROOT" "$PANE_PID" &&
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] &&
+    [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || {
+    echo "FAILED:$SESSION — session has no accepted live build lease" >&2
+    exit 75
+  }
   echo "RESUMED:$SESSION:$TARGET:$OUTPUT_ROOT:$SESSION_HEAD"
   exit 0
 fi
 
+# The pane shell owns the lease through CLI exit. Only this static function
+# becomes shell source. Caller settings and handoff text stay in argv.
+mirror_supervisor() {
+set -e
+SCRATCH_ROOT=$1 TARGET=$2 SESSION=$3 AGENT_CLI=$4 CLAUDE_LAUNCHER=$5
+MODEL_ARG=$6 EFFORT_ARG=$7 CONTEXT=$8
+OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid "$$" </dev/null)
+export OUTPUT_ROOT
+finish_mirror() {
+  local rc=$? outcome=abandoned
+  # A retained supervisor is not a running CLI while its lease is finishing.
+  if [ -n "${SESSION_ID:-}" ]; then
+    if ! tmux set-option -t "$SESSION_ID" @mirror-running-root finished; then
+      # Never leave a stale running option authoritative during slow finish.
+      [ -d "$OUTPUT_ROOT/.mirror-closed" ] || mkdir -- "$OUTPUT_ROOT/.mirror-closed" || echo "Mirror close marker failed" >&2
+    fi
+  fi
+  if [ "$rc" = 0 ]; then outcome=completed; fi
+  if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
+    echo "Mirror lease finish failed" >&2
+  fi
+  exit "$rc"
+}
+# An allocation result is not proof of ownership. Never finish a foreign run.
+live_build_run "$OUTPUT_ROOT" "$$" || exit 75
+trap finish_mirror EXIT
 # A child Bash reads BASH_ENV before its command. The host's BASH_ENV normally
 # sources ~/.bashrc, which resets the two output variables to Scratch/tmp.
 # Preserve that startup (including credentials), then restore this mirror's
@@ -341,6 +394,7 @@ HOST_BASH_ENV=${BASH_ENV:-}
   if [ -n "$HOST_BASH_ENV" ]; then
     printf 'if [ -f %q ]; then . %q; fi\n' "$HOST_BASH_ENV" "$HOST_BASH_ENV"
   fi
+  printf 'export OUTPUT_ROOT=%q\n' "$OUTPUT_ROOT"
   printf 'export CLAUDE_CODE_TMPDIR=%q\n' "$OUTPUT_ROOT"
   printf 'export PYTEST_DEBUG_TEMPROOT=%q\n' "$OUTPUT_ROOT"
   printf 'export BASH_ENV=%q\n' "$SCOPED_BASH_ENV"
@@ -355,7 +409,7 @@ LAUNCH_ENV=(env "DISKM_SCRATCH=$SCRATCH_ROOT" "CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT" 
 # Clear an inherited alternate config only for the explicitly selected default
 # launcher; claudewa remains responsible for its own verified profile selection.
 CLAUDE_LOGIN=(bash -l -c
-  'export DISKM_SCRATCH="$1" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
+  'export DISKM_SCRATCH="$1" OUTPUT_ROOT="$2" CLAUDE_CODE_TMPDIR="$2" PYTEST_DEBUG_TEMPROOT="$2" BASH_ENV="$3"; cd -- "$4" || exit 75; shift 4; if [ "$1" = claude ]; then unset CLAUDE_CONFIG_DIR; fi; "$@"'
   mirror-launch "$SCRATCH_ROOT" "$OUTPUT_ROOT" "$SCOPED_BASH_ENV" "$TARGET")
 case "$AGENT_CLI" in
   pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
@@ -373,6 +427,7 @@ case "$AGENT_CLI" in
   codex)  LAUNCH=("${LAUNCH_ENV[@]}" codex --model "${MODEL_ARG#x}"
             -c "model_reasoning_effort=${EFFORT_ARG#x}"
             -c "shell_environment_policy.set.DISKM_SCRATCH=$SCRATCH_ROOT"
+            -c "shell_environment_policy.set.OUTPUT_ROOT=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT"
             -c "shell_environment_policy.set.BASH_ENV=$SCOPED_BASH_ENV"
@@ -386,6 +441,25 @@ Mirror shell contract: set login:false on every exec_command Bash call so BASH_E
 
 esac
 
+
+SESSION_ID=$(tmux display-message -p -t "$TMUX_PANE" '#{session_id}')
+[ -n "$SESSION_ID" ] || exit 75
+tmux set-option -t "$SESSION_ID" @mirror-output-root "$OUTPUT_ROOT"
+# Never start a handoff after the bootstrap gave up on allocation.
+while [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root)" != "$OUTPUT_ROOT" ]; do
+  kill -0 "$9" 2>/dev/null || exit 75
+  sleep 0.05
+done
+# tmux serializes set-if-absent. A cancellation published by the
+# bootstrap must prevent a delayed pane from executing the handoff.
+kill -0 "$9" 2>/dev/null || exit 75
+tmux set-option -o -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT" || exit 75
+# After the claim the bootstrap may already have returned READY and exited.
+[ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || exit 75
+"${LAUNCH[@]}"
+}
+LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
+  "$SCRATCH_ROOT" "$TARGET" "$SESSION" "$AGENT_CLI" "$CLAUDE_LAUNCHER" "$MODEL_ARG" "$EFFORT_ARG" "$CONTEXT" "$$")
 
 if [ ! -e "$TARGET/.git" ]; then
   mkdir -p "$(dirname "$TARGET")"
@@ -474,6 +548,31 @@ if [ "$AGENT_CLI" = "claude" ]; then
 else
   tmux new-session -d -s "$SESSION" -c "$TARGET" "${LAUNCH[@]}" \; set-option -t "$SESSION" remain-on-exit on \; set-option -t "$SESSION" @mirror-agent-cli "$AGENT_CLI" 9>&-
 fi
+  SESSION_ID=$(tmux display-message -p -t "=$SESSION:" '#{session_id}')
+  [ -n "$SESSION_ID" ] || exit 75
+  # The pane publishes the run only after setup succeeds.
+  OUTPUT_ROOT=
+  for _ in $(seq 1 200); do
+    OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root || true)
+    [ -n "$OUTPUT_ROOT" ] && break
+    [ "$(tmux display-message -p -t "=$SESSION:" '#{pane_dead}')" = 0 ] || break
+    sleep 0.05
+  done
+  PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
+  live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
+    echo "FAILED:$SESSION — supervisor did not publish a Scratch run" >&2
+    exit 75
+  }
+  cancel_pending_dispatch() {
+    # An existing claim is normal. A transport error with no recorded
+    # decision must also stop a late pane, even if tmux recovers.
+    if ! tmux set-option -o -t "$SESSION_ID" @mirror-running-root cancelled 2>/dev/null &&
+       [ -z "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root 2>/dev/null)" ]; then
+      [ -d "$OUTPUT_ROOT/.mirror-closed" ] || mkdir -- "$OUTPUT_ROOT/.mirror-closed" || echo "Mirror cancellation marker failed" >&2
+    fi
+  }
+  trap cancel_pending_dispatch EXIT
+  tmux set-option -t "$SESSION_ID" @mirror-accepted-root "$OUTPUT_ROOT"
   # Poll for the trust dialog and accept it with fixed navigation keys
   # (Down, Enter) — never $CONTEXT — so this carries none of the
   # injection risk the original send-keys-typed-$CONTEXT bug had. This
@@ -561,6 +660,15 @@ fi
       echo "FAILED:$SESSION:$TARGET — pi is waiting at its project-trust prompt; inspect it before reporting READY" >&2
       exit 1
     fi
+    # Claim cancellation before testing readiness. This cannot replace a
+    # running or finished state, and it closes the check-then-launch race.
+    cancel_pending_dispatch
+    [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] &&
+    [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || {
+      echo "FAILED:$SESSION — agent is not running" >&2
+      exit 75
+    }
+    trap - EXIT
     echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
   else
     echo "FAILED:$SESSION:$TARGET — session did not survive launch (check that \`$AGENT_CLI\` is on the remote PATH); pane retained by remain-on-exit for inspection: tmux capture-pane -p -t $SESSION" >&2

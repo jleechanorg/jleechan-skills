@@ -46,8 +46,7 @@ FALLBACK: if an AGY lane concretely fails, retry that same bounded lane with a C
 
 Values for the Gemini Model Invariant in the entry file:
 
-- AGY CLI (`agy`): pass `--model gemini-4-hydrogen-high` (or
-  `gemini-4-hydrogen-medium` / `gemini-4-hydrogen-low` per `agy models`; alias
-  `gemini-4-hydrogen`).
-- Antigravity native subagents (`invoke_subagent`): pass `Model: "flash"` (or
-  `Model: "flash_lite"` for simple lookups/reads).
+- AGY CLI (`agy`): pass `--model gemini-helium-high` (or
+  `gemini-helium-medium` / `gemini-helium-low` / `gemini-helium-xhigh` per `agy models`).
+- Antigravity native subagents (`invoke_subagent`): pass `Model: "Gemini Helium (Medium)"` (or
+  `Model: "Gemini Helium (Low)"` for simple lookups/reads, `Model: "Gemini Helium (High)"` for heavy coding/verification).

@@ -48,10 +48,10 @@ Run these commands from the resolved `jleechan-skills` source root (or seat work
    that dispatched it: the caller's model comes from `PR_NUDGER_MODEL`, `PI_MODEL`,
    `CLAUDEWA_MODEL`, `CLAUDE_MODEL`, `CODEX_MODEL`, `AGY_MODEL` or `GEMINI_MODEL`, and its family
    chooses the CLI (`gemini-*` → `agy`, Claude-family `claude*`/`opus*`/`sonnet*`/`haiku*` have no
-   enrolled CLI and fall back to `agy` + `gemini-4-hydrogen-high` when inherited, else `codex`).
+   enrolled CLI and fall back to `agy` + `gemini-helium-high` when inherited, else `codex`).
    An explicit `--model` without `--cli` derives the CLI (and refuses Claude-family models unless
    `--cli` is passed); an explicit `--cli` keeps the caller model only when it fits, else `agy`
-   falls back to `gemini-4-hydrogen-high` and `codex` refuses. Both flags given are used as-is.
+   falls back to `gemini-helium-high` and `codex` refuses. Both flags given are used as-is.
 
    Pass `--headless-only` when enrolling on a headless host without `cmux` (such as Linux). For `agy`, bootstrap runs in print mode (`-p ... --output-format stream-json --model <model> --dangerously-skip-permissions`) and binds `conversation_id` from the final `{"event":"result"}` line; later wakes resume with `--conversation <id> -p` with `--add-dir <profile>` and the per-PR scope included in the wake prompt.
 4. **First tick:** for an explicit nudge, maintain exclusive control of membership through activation and kick. For reuse, if exclusivity or isolation is unavailable, follow the superseded-enrollment procedure and stage a dedicated lane instead. Treat enabling, loading and kicking as possible dispatch points.

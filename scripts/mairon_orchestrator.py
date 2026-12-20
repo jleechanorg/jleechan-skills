@@ -31,8 +31,8 @@ except ImportError:  # pragma: no cover - Python < 3.9
     ZoneInfo = None
 
 ENGINES = ("codex", "claude", "agy")
-# User policy: agy always runs an explicit Gemini 4 Hydrogen model, never a Pro model.
-AGY_MODEL = "gemini-4-hydrogen-high"
+# User policy: agy always runs an explicit Gemini Helium model, never a Pro model.
+AGY_MODEL = "gemini-helium-high"
 USAGE_LIMIT = re.compile(
     r"usage[ _]limit|(?:weekly|daily|hourly|session|5-hour|five[ -]hour) limit"
     r"|quota (?:exceeded|exhausted|reached)|RESOURCE_EXHAUSTED",

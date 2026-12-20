@@ -16,8 +16,7 @@ Git worktrees create isolated workspaces sharing the same repository, allowing w
 ## Location and safety
 
 Create worktrees with `diskm worktree-new` under the shared canonical root
-`~/.worktrees/<repo>/<name>`, as required by
-[worktree-protection](../worktree-protection/SKILL.md). The shared creator owns
+`~/.worktrees/<repo>/<name>`. The shared creator owns
 path selection and worktree registration. Do not select project-local paths,
 create a temporary worktree directory, edit `info/exclude`, or call raw
 `git worktree add`.

@@ -379,13 +379,13 @@ Commands and skills compose naturally in a single prompt:
 
 ```bash
 # Plan, review, and execute
-"/research OAuth2 PKCE flows then /advice on the approach then /execute the implementation"
+"/research OAuth2 PKCE flows then /advice on the approach then implement the approved approach"
 
 # Test and autonomous repair
-"/smoke and if any test fails /repro the failure then /execute the fix"
+"Run the project smoke tests. If a test fails, /repro the failure and fix it."
 
 # Full feature lifecycle
-"/thinku about user notifications /design the schema /execute with tests /green"
+"/thinku about user notifications /design the schema, implement it with tests, then check /green"
 ```
 
 ---

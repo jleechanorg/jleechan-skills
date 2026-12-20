@@ -270,11 +270,11 @@ ORCHESTRATION MODE: You are an autonomous orchestration agent.
 Execute the complete /copilot workflow by running these commands:
 
 Phase 0: Fetch and analyze PR comments
-/commentfetch {pr_number}
+/commentfetch PR{pr_number}
 /gstatus
 
 Phase 1: Categorize comments and identify issues
-- Analyze all comments from /tmp cache
+- Analyze the current fetch for {REPO_SLUG} PR #{pr_number}
 - Categorize as CRITICAL/BLOCKING/IMPORTANT/ROUTINE
 - Identify fixes needed
 
@@ -290,14 +290,13 @@ Phase 3: Post consolidated response
 Phase 4: Verify coverage
 /commentcheck {pr_number}
 
-Phase 5: Push changes if needed
-/pushl
+Phase 5: If changes are needed, review the scoped commits and push the branch within the current request.
 
 IMPORTANT:
 - Run ALL phases autonomously without stopping
 - Do not ask user questions - execute the workflow
-- Follow .codex/skills/copilot-pr-processing/SKILL.md for detailed instructions
-- Use existing slash commands (/commentfetch, /commentreply, /commentcheck, /pushl)
+- Use the installed copilot-pr-processing guidance for triage. Phase 3 is the sole posting route for this script. Do not also post a direct summary.
+- Use existing slash commands (/commentfetch, /commentreply, /commentcheck)
 - Post consolidated summary comment (not individual responses per comment)
 
 COMMENT URL TRACKING (MANDATORY):

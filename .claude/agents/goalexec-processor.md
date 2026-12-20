@@ -183,7 +183,7 @@ Output:
 1. Parse: Multiple deliverables (auth system + tests + docs)
 2. Criteria: 8 specific outcomes covering implementation, testing, docs
 3. Complexity: High (multi-system, security concerns, integration)
-4. Commands: /execute, cerebras_direct.sh, focused test runs, /pr workflow
+4. Commands: cerebras_direct.sh, focused test runs, /pr workflow
 
 **Output**: goal-spec.json with 8 success criteria, high complexity
 ```

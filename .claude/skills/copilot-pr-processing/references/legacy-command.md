@@ -363,7 +363,7 @@ This check prevents stale "all addressed" summaries when reviewers/bots post new
 
 ### Step 9: Push Changes
 
-If any code changes were made, run `/extended-library:pushl` to push. (Commits were created in Step 6 before the consolidated reply was posted in Step 7)
+If any code changes were made, review the scoped commits and push the branch within the current request. (Commits were created in Step 6 before the consolidated reply was posted in Step 7)
 
 ### Step 9.5: Verify Run Quality (Blocking Gate)
 
