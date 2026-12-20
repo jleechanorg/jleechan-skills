@@ -398,7 +398,7 @@ class ScratchRoutingContracts(unittest.TestCase):
         end = document.index("\n```", start)
         step = document[start:end]
 
-        def run_step(comments, responses):
+        def run_step(comments, responses, pr="1"):
             with tempfile.TemporaryDirectory(dir="/var/tmp") as directory:
                 responses_path = Path(directory) / "responses.json"
                 responses_path.write_text(json.dumps({"responses": responses}))
@@ -417,7 +417,7 @@ class ScratchRoutingContracts(unittest.TestCase):
                         **os.environ,
                         "COMMENTS_FILE": str(comments_path),
                         "RESPONSES_FILE": str(responses_path),
-                        "PR_NUMBER": "1",
+                        "PR_NUMBER": pr,
                         "COPILOT_RESPONDER_LOGIN": "verified-bot",
                         "COMMENT_COMMANDS_DIR": str(ROOT / ".claude/commands"),
                         "PATH": f"{fake_bin}:/usr/bin:/bin",
@@ -426,6 +426,36 @@ class ScratchRoutingContracts(unittest.TestCase):
                     text=True,
                     check=False,
                 )
+
+        # Exercise the direct producer template against the same readback gate.
+        workflow = (ROOT / ".claude/skills/copilot-pr-processing/references/legacy-command.md").read_text()
+        template = next(
+            block.split("\n```", 1)[0] for block in workflow.split("```markdown\n")[1:]
+            if "<!-- COPILOT_COVERAGE_V1 " in block.split("\n```", 1)[0]
+        )
+        body, footer = template.rsplit("\n", 1)
+        receipt = json.loads(footer.removeprefix("<!-- COPILOT_COVERAGE_V1 ").removesuffix(" -->"))
+        originals = [
+            {"id": i, "body": "Review point", "author": "reviewer", "type": kind,
+             "html_url": "https://github.com/owner/repo/pull/42#" + fragment}
+            for i, kind, fragment in (
+                (101, "inline", "discussion_r101"),
+                (102, "general", "issuecomment-102"),
+                (103, "review", "pullrequestreview-103"),
+            )
+        ]
+
+        def verify_summary(text):
+            summary = {"id": 200, "body": text, "author": "verified-bot", "type": "general"}
+            return run_step(originals + [summary], [], pr="42")
+
+        accepted = verify_summary(template)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertEqual(verify_summary(body).returncode, 1)
+        receipt["responses"] = [r for r in receipt["responses"] if str(r["comment_id"]) != "103"]
+        partial = verify_summary(body + "\n<!-- COPILOT_COVERAGE_V1 " + json.dumps(receipt) + " -->")
+        self.assertEqual(partial.returncode, 1)
+        self.assertIn("Missing original comment ID: 103", partial.stdout)
 
         original = {
             "id": 7,

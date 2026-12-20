@@ -2,7 +2,6 @@
 description: Plan-Execute Command - Execute with Approval
 type: llm-orchestration
 execution_mode: immediate
-aliases: [plan]
 ---
 ## ⚡ EXECUTION INSTRUCTIONS FOR CLAUDE
 **When this command is invoked, YOU (Claude) must execute these steps immediately:**

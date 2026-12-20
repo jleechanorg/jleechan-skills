@@ -54,7 +54,7 @@ If `/commentcheck` finds issues:
 1. **Report specific problems** - List missing/poor responses
 2. **Suggest fixes** - Indicate what needs improvement
 3. **Prevent completion** - Workflow should not proceed until fixed
-4. **Re-run commentreply** - Address missing/poor responses
+4. Correct missing responses in the originating workflow. For Copilot, update the single consolidated summary and verify fresh readback. Do not post a second reply.
 
 ## 📋 REFERENCE DOCUMENTATION
 

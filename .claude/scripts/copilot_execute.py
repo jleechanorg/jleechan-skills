@@ -274,7 +274,7 @@ Phase 0: Fetch and analyze PR comments
 /gstatus
 
 Phase 1: Categorize comments and identify issues
-- Analyze all comments from /tmp cache
+- Analyze the current commentfetch output
 - Categorize as CRITICAL/BLOCKING/IMPORTANT/ROUTINE
 - Identify fixes needed
 
@@ -285,10 +285,12 @@ Phase 2: Generate responses for ALL comments
   (Note: /pair sessions already launched by copilot_execute.py before this agent started)
 
 Phase 3: Build and post one consolidated response directly from responses.json.
-Follow the single-comment template and arithmetic checks in the copilot workflow.
+Use Step 7 of copilot-pr-processing, including its final COPILOT_COVERAGE_V1
+receipt with the real repository, PR, original comment IDs and GitHub URLs.
+Check for an existing matching summary before posting to prevent duplicates.
 Do not invoke commentreply or post individual replies.
 
-Phase 4: Verify coverage with /commentcheck {pr_number}, then report remaining gaps.
+Phase 4: Verify fresh GitHub readback with the canonical commentcheck skill for PR {pr_number}. Report remaining gaps.
 
 Phase 5: Review the scoped changes and push the branch when authorized.
 
@@ -296,7 +298,7 @@ IMPORTANT:
 - Run ALL phases autonomously without stopping
 - Do not ask user questions - execute the workflow
 - Follow the installed copilot-pr-processing skill for detailed instructions
-- Use existing slash commands (/commentfetch, /commentcheck)
+- Use /commentfetch and the installed commentcheck skill
 - Post consolidated summary comment (not individual responses per comment)
 
 COMMENT URL TRACKING (MANDATORY):

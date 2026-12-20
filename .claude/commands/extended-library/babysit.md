@@ -85,10 +85,11 @@ ScheduleWakeup(
 )
 ```
 
-On each wakeup iteration, run a lightweight status sweep for each open PR.
-Report PRs that are green and ready under the shared merge-authorization rule.
-Never merge from this loop. Recheck PRs that are not ready and stop polling
-those already reported ready.
+On each wakeup, run the lightweight status sweep for unfinished PRs.
+Repeat the full `/green` and draft-quality checks only when the PR head has
+changed since the last audit and CI has settled (no failed or pending checks).
+Report PRs that are ready under the shared merge-authorization rule. Never
+merge from this loop or keep polling a PR already reported ready.
 
 Exit when no PRs remain open or every remaining PR has been fully reported as
 ready.

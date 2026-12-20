@@ -138,7 +138,15 @@ fetch.execute()
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
 # Use copilot subdirectory for all copilot workflow files
-COPILOT_DIR="/tmp/$REPO_NAME/$BRANCH_NAME/copilot"
+SCRATCH_ROOT="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)" || {
+  echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
+  exit 2
+}
+if [ -z "$SCRATCH_ROOT" ]; then
+  echo "🚨 CRITICAL: Scratch resolver returned no path; refusing comment cache path" >&2
+  exit 2
+fi
+COPILOT_DIR="$SCRATCH_ROOT/$REPO_NAME/$BRANCH_NAME/copilot"
 COMMENTS_FILE="$COPILOT_DIR/comments.json"
 # REV-qcu3t-counting: Also read responses.json for standardized counts
 RESPONSES_FILE="$COPILOT_DIR/responses.json"
@@ -360,7 +368,8 @@ current PR lifecycle owner.
 
 ## Command Flow Integration
 
-Run `/commentcheck` after a standalone `/commentreply`. When `/copilot` has
+For Copilot processing use the installed `commentcheck` skill to verify fresh readback.
+Run this advisory report after a standalone `/commentreply`. When `/copilot` has
 already posted its consolidated reply and checked coverage, do not post a second
 reply. Report the coverage from that workflow.
 
