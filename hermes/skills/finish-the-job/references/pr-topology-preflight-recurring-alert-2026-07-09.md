@@ -73,10 +73,8 @@ whether to use the existing PR or spawn a new one.
 - **`one-time-status-cron-after-every-task`** (SOUL.md `## COMMIT`) — when pivoting to an
   existing PR awaiting external verdicts (skeptic, MERGE APPROVED), schedule a one-time
   cron per this commit to fire at +30 min and post a state-check update.
-  load this skill for the AO worker brief + env -i wrapper + bead-tracked dispatch.
-- **`agento` v1.22.0 PR-topology pre-flight** — the underlying rule this extends. The
-  agento rule fires on PR-remediation triggers; this pitfall extends to investigation-
-  shaped triggers.
+
+Historical context: this check extended an earlier PR remediation rule to investigations.
 
 ## Worked reply shape (verified 2026-07-09)
 

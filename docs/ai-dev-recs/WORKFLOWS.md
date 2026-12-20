@@ -196,6 +196,10 @@ User: /orch fix all PR comments
 
 ---
 
+### Historical PR tool references
+
+The earlier survey counted 2,440 references to `/commentfetch`, 4,007 to `/commentreply`, 1,269 to `/commentcheck`, and 5,124 to `/fixpr`. These are historical counts.
+
 ## 🛠️ `/fixpr` - Intelligent PR Fixing
 
 ### Evidence

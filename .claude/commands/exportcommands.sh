@@ -79,6 +79,7 @@ COMMON_RSYNC_EXCLUDES=(
   'gsd-*'
   '.gsd*'
   'super.md'
+  'copilotsuper.md'
   'superpowers*'
   'exportcommands.sh.bak-20260720-super-exclude'
 )
@@ -490,7 +491,7 @@ for d in dirs:
   for root, dirs_list, files in os.walk(d, topdown=False):
     for name in files:
       filepath = os.path.join(root, name)
-      is_allowed = name.endswith(allowed_exts) and not ('.bak' in name or name.endswith('.orig') or name.endswith('.log') or name.endswith('.jsonl') or name == '.bundled_manifest' or name.startswith('gsd-') or 'gsd-' in name or name.startswith('.gsd') or name == 'super.md' or name.startswith('superpowers'))
+      is_allowed = name.endswith(allowed_exts) and not ('.bak' in name or name.endswith('.orig') or name.endswith('.log') or name.endswith('.jsonl') or name == '.bundled_manifest' or name.startswith('gsd-') or 'gsd-' in name or name.startswith('.gsd') or name in ('super.md', 'copilotsuper.md') or name.startswith('superpowers'))
       if not is_allowed:
         try:
           os.remove(filepath)
