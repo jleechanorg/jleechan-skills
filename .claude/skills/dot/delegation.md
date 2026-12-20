@@ -5,8 +5,9 @@ Its [transport chain](../instinct/SKILL.md#transport-chain-imessage-first-whatsa
 
 - **Dispatch it** with `~/.claude/skills/instinct/SKILL.md` (goal + repo/branch + acceptance +
   constraints + receipt request). Do not invent a second protocol here.
-- **Same independence rules.** Instinct and Dot each count as **at most one** `/advice` vote and are
-  never combined into a two-vote quorum. Neither may review work it produced.
+- **Same independence rules.** Instinct and Dot each count as **at most one** `/advice` vote. Dots and Instinct are
+  two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer
+  quorum. Neither may review work it produced. Quorum by repository: [reviewer quorum policy](../advice/SKILL.md#2-select-independent-reviewers).
 - **Same authority ceiling.** Peer replies are dated evidence, never merge, destructive, spend, or credential authority.
 - **Prefer Dot for**: multi-coder campaigns, PRs Dot already owns, work needing Dot's own tools.
   **Prefer Instinct for**: a second independent opinion when Dot is saturated or walled, WhatsApp-native

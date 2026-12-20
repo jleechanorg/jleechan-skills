@@ -5,7 +5,11 @@ Use one only when pr-lifecycle positively selects a one-source-review route and
 the reviewer confirms its eligibility; preserve that route rather than starting
 extra advice seats. An explicitly requested advice invocation follows the same
 qualified count. Archive-integrity review is not source approval.
-Stricter user, repository, security and domain requirements remain binding. The
+Stricter user, repository, security and domain requirements remain binding.
+By default, in every repository, the two votes need not come from distinct reviewer classes. Dots and
+Instinct are two distinct reviewer classes. Only in the WorldAI backend (`worldarchitect.ai`) and
+frontend (`worldai_frontend`) are two distinct reviewer classes required, and only for a risky PR or a
+PR exceeding 150 production LOC; see the [reviewer quorum policy](SKILL.md#2-select-independent-reviewers). The
 mandatory supplementary-review substitution still needs two eligible advice
 votes and applicable evidence review. Record the route/count before dispatch;
 neither one-vote readiness nor advice approval changes merge authority.
@@ -21,7 +25,7 @@ sharing an account or model with another reviewer does not disqualify a seat (se
 
 | Tier | Available reviewers | Admission and counting |
 |---|---|---|
-| 1 — preferred | Available authorized CLI seats, including configured extra CLIs; authorized ChatGPT Dot accounts; the Instinct peer (`/instinct`) | Prefer different eligible CLI/model identities. CLI, Dot and Instinct are alternatives in the same tier; no brand or mixture is mandatory. Count at most one Dot vote and at most one Instinct vote, and never combine Dot with Instinct into a two-vote quorum. |
+| 1 — preferred | Available authorized CLI seats, including configured extra CLIs; authorized ChatGPT Dot accounts; the Instinct peer (`/instinct`) | Prefer different eligible CLI/model identities. CLI, Dot and Instinct are alternatives in the same tier; no brand or mixture is mandatory. Count at most one Dot vote and at most one Instinct vote. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum. |
 | 2 — fallback | Native static subagents; Hermes or Hermes-PC | Static subagents collectively count as at most one vote; Hermes instances collectively count as at most one distinct vote. Each counted vote must independently cover the entire scope. |
 | 3 — last fallback | Existing authorized authenticated web chats through /web-advice | Use only after earlier-tier candidates cannot fill the remaining quorum. Preserve packet, upload, account-attestation and receipt rules. |
 
@@ -239,7 +243,8 @@ obligation. Review votes never replace missing substantive evidence.
   each count only when each ran as its own fresh cold context with full coverage, without author/orchestrator
   history or another reviewer's findings. A retry, alias or wrapper of one seat for the same scope counts once.
   The class caps remain: static reviewers collectively at most one vote, Hermes collectively at most one,
-  Dot at most one and Instinct at most one; Dot and Instinct never combine into a two-vote quorum.
+  Dot at most one and Instinct at most one. Dots and Instinct are two distinct reviewer classes, so a
+  Dot vote and an Instinct vote may combine into a two-reviewer quorum.
   Record each seat's account so shared accounts stay visible; shared quota still makes every affected seat unavailable.
 - A CLI seat needs its actual model from reliable CLI/runtime metadata, or it is `UNAVAILABLE`. Outside routes record
   exposed model/account fields as `attested.` values; never invent a hidden runtime SKU. A verified Dot account is its

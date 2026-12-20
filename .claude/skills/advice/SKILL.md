@@ -19,7 +19,9 @@ Each approver covers the entire scope; recover truncation within its deadline, n
 ## 2. Select independent reviewers
 
 Record route/count before dispatch. Default: two independent full-scope source votes. Use one only when pr-lifecycle positively selects a one-source route and the reviewer confirms eligibility; explicit advice uses the same count.
-Stricter requirements bind. Mandatory supplementary-review substitution still requires two eligible advice votes and applicable evidence review. Archive integrity is not source approval; votes never change merge authority.
+Stricter requirements bind.
+**Reviewer quorum policy (2026-12-19).** By default, in every repository, two independent full-scope reviewers satisfy the two-reviewer quorum; they do not need to come from distinct reviewer classes. Dots (the authorized ChatGPT Dot accounts, collectively) and Instinct are two distinct reviewer classes, so one Dot vote plus one Instinct vote is two independent reviewers and also two distinct classes. Only in the WorldAI backend (`worldarchitect.ai`) and frontend (`worldai_frontend`) do two distinct reviewer classes become required, and only for a risky PR or a PR exceeding 150 production LOC (added + deleted production lines); a WorldAI PR that is neither risky nor over 150 production LOC needs only two independent reviewers. Risky means the high-risk row of [pr-lifecycle review routing](../pr-lifecycle/review-routing.md#review-obligations-by-changed-claim-and-risk) or the repository's gated classes (security, permissions, approval or merge authority, destructive operations, credentials, shared or game-state integrity, prompt/schema contracts, and deploy, signing or release controls). Stricter repository or user requirements still bind. This policy does not change merge authority.
+Mandatory supplementary-review substitution still requires two eligible advice votes and applicable evidence review. Archive integrity is not source approval; votes never change merge authority.
 
 ### Capability profile and tier selection
 
@@ -27,7 +29,7 @@ Read [selection/admission](reviewer-selection.md#capability-profile-and-tier-sel
 
 | Tier | Candidates | Counting |
 |---|---|---|
-| 1 | Authorized CLI/model seats including extras, Dot accounts, Instinct | Alternatives; no mandatory brand/pair. At most one Dot and one Instinct; never combine them into a two-vote quorum. |
+| 1 | Authorized CLI/model seats including extras, Dot accounts, Instinct | Alternatives; no mandatory brand/pair. At most one Dot and one Instinct. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum (see the reviewer quorum policy above). |
 | 2 | Native static reviewers; Hermes/Hermes-PC | Static reviewers collectively at most one vote; Hermes instances collectively at most one. |
 | 3 | Authorized authenticated web chats via /web-advice | Only when earlier tiers cannot fill remaining quorum. |
 
