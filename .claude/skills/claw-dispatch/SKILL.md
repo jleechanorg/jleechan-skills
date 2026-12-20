@@ -1,6 +1,6 @@
 ---
 name: claw-dispatch
-description: Use when dispatching work through the Hermes gateway with /claw, especially when the task may resolve slash commands or hand off into AO worker orchestration.
+description: Use /claw for an already-authorized Hermes gateway task, status check, or interactive continuation.
 ---
 
 # Claw Dispatch
@@ -10,9 +10,9 @@ description: Use when dispatching work through the Hermes gateway with /claw, es
 The shared catalog preserves host-installed `/advice` and `/web-advice` integrations instead of installing them. Before invoking either, resolve its `../advice/SKILL.md` or `../web-advice/SKILL.md` relative to this package and read the existing skill. For a remote invocation, check the corresponding skill on the target host. If absent, report that integration as `UNAVAILABLE` and identify the missing package; do not invent a replacement runner, claim an approval, or treat a required gate as passed. Continue independent authorized work, but leave any dependent readiness or plan-approval gate unmet. Existing review quorum, external-disclosure authorization, and optional-review rules still apply.
 
 
-## Default behavior — AO workers first
+## Authorized Hermes routes
 
-**`/claw` defaults to spawning AO workers directly. Hermes gateway is the fallback, not the default.**
+**`/claw` uses the existing Hermes route only when that route and the task are authorized. It does not start an orchestrated worker or select a replacement.**
 
 | Input | Default action |
 |-------|---------------|
@@ -25,17 +25,15 @@ The shared catalog preserves host-installed `/advice` and `/web-advice` integrat
 
 **Project auto-detection for PR tasks:** resolve from current git remote (`git remote get-url origin`).
 
-**When to use Hermes instead of AO:** only when the user explicitly says `--hermes`, uses `--bidi` for interactive output, or the task is explicitly a Hermes-native operation (routing config, gateway status, etc.).
+`--hermes` selects the existing gateway; `--bidi` selects interactive output. Neither expands the task scope.
 
 ## Overview
 
-`/claw` routes work to AO workers by default. Use:
-
-User-specified AO parameters remain mandatory.
+Keep the existing writer, recorded task boundaries, and worktree. If the authorized gateway cannot take the task, report that without switching routes.
 
 ## Requirements
 
-- For Hermes fallback: gateway must be healthy via `hermes gateway status`
+- For a Hermes request: gateway must be healthy via `hermes gateway status`
 - Slash command resolution must search `.claude/commands` first, then `.claude/skills`
 
 ## Execution
@@ -273,12 +271,7 @@ if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
 This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation."
 fi
 
-# General AO-dispatch directive (the documented "AO workers first" default).
-# For freeform tasks — no PR URL (those already carry their own AO remediation
-# directive above), not --bidi (interactive), not --hermes (forced inline) — tell
-# the gateway to delegate to an AO worker unless the task is small enough to finish
-# inline. The trivial-vs-AO judgment is the gateway LLM's to make (ZFC: the model
-# decides, the skill only states the policy) — we never classify the task in code.
+# Apply the same ownership policy to freeform gateway requests.
 if [ "$BIDI_MODE" != true ] && [ "$FORCE_HERMES" != true ] && [ -z "${PR_URL:-}" ]; then
   TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
 
@@ -441,17 +434,9 @@ echo "   Re-check: /claw --status <logfile>"
 
 ## Post-dispatch output (MANDATORY)
 
-After **every** `/claw` dispatch — AO or Hermes — always print these lines in your reply:
+After a successful Hermes request, report the observed receipt for that route.
 
-### AO spawn path
-```
-✅ AO worker spawned: <session-name>
-   tmux:      tmux attach-session -t <container-id>-<session-name>
-   Dashboard: http://localhost:3030
-```
-Use the existing receipt from the approved runner to identify the worker. Do not create a replacement or guess its status.
-
-### Hermes chat path (fallback)
+### Hermes chat path
 ```
 ✅ Hermes worker dispatched (PID: <pid>)
    Log:     <logfile>
@@ -478,7 +463,6 @@ Always emit the exact logfile path so the user can monitor or kill.
 - slash commands are resolved before dispatch
 - `/claw` sessions are hidden from normal Hermes session lists via `--source tool`
 - `--yolo` bypasses tool approvals for autonomous runs
-- when `/claw` leads to AO dispatch, spawned AO sessions must still be verified post-spawn
 
 ## Modes
 

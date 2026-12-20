@@ -275,7 +275,7 @@ fi
 
 ## Integration
 
-This command is typically the first step in the `/copilot` workflow, providing fresh comment data AND CI status to `/tmp/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
+This standalone command provides fresh comment data AND CI status to `/tmp/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
 
 ## CI Status Integration
 

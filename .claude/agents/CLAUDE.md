@@ -127,7 +127,7 @@ Task({
 - **Anti-Pattern**: Agents providing self-analysis instead of using specified tools
 
 ### **Protocol Compliance**
-- **File Justification**: copilot-fixpr must document necessity for all file changes
+- **File Justification**: the designated writer must document necessity for all file changes
 - **Integration-First**: Prefer existing file modification over new file creation
 - **Evidence-Based**: testvalidator requires proof files for all claims
 - **Independence**: testvalidator gets zero context from testexecutor
@@ -161,8 +161,8 @@ Task({
 | Task Type | Agent | Reason |
 |-----------|--------|---------|
 | Code Review | code-review | Comprehensive analysis with severity categorization |
-| Implement Fixes | copilot-fixpr | Actual file modifications with protocol compliance |
-| Copilot Run Audit | copilot-verifier | Post-run quality verification (sonnet for judgment, haiku for mechanical) |
+| Implement Fixes | Designated PR writer | Actual file modifications with protocol compliance |
+| PR Comment Check | `/commentcheck` | Verify the standalone comment handling result |
 | Complex Research | long-runner | Extended analysis with timeout management |
 | Test Evidence | testexecutor | Systematic evidence collection without judgment |
 | Test Validation | testvalidator | Independent assessment with fresh context |
@@ -193,7 +193,7 @@ Task({
 - Consider if task requires different agent or direct execution
 
 ### **File Modification Not Happening**
-- Verify copilot-fixpr is being used for actual implementations
+- Verify actual implementations are assigned to the designated writer
 - Check that agent has proper tool access (Edit, MultiEdit capabilities)
 - Ensure File Justification Protocol is being followed
 

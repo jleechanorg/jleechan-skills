@@ -102,12 +102,29 @@ retired_claude_export_path() {
   esac
 }
 
+# These canonical files are intentionally changed by the retirement. Keep the
+# checkout's versions rather than importing older local instructions by mtime.
+canonical_claude_retirement_path() {
+  case "$1" in
+    commands/exportcommands.sh|commands/extended-library/babysit.md|\
+    commands/extended-library/converge.md|commands/extended-library/polish.md|\
+    commands/extended-library/pr.md|commands/extended-library/status.md|\
+    commands/extended-library/README_EXPORT_TEMPLATE.md|commands/extended-library/commentfetch.md|\
+    agents/CLAUDE.md|skills/auto/references/legacy-command.md|\
+    skills/claw-dispatch/SKILL.md|skills/commentfetch/SKILL.md|\
+    skills/disk-root-cause/SKILL.md|skills/luna/SKILL.md|\
+    skills/luna/scripts/audit_prs.py|skills/write-goal/SKILL.md|\
+    skills/zero-touch/SKILL.md) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 HERMES_RETIRED_SKILL_EXCLUDES=(
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/scripts/'
   '/agentf/' '/agento/' '/agento_report/' '/hermes-imports/agento/'
   '/hermes-imports/agento_report/' '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
   '/diagnose-lifecycle-worker.md' '/dispatch-task/' '/hermes-imports/dispatch-task/'
-  '/long-running-harness/' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
+  '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 
 HERMES_RSYNC_EXTRAS=(
@@ -298,6 +315,7 @@ union_dir() {
   for relpath in "${all_relpaths[@]:-}"; do
     [[ -z "$relpath" ]] && continue
     retired_claude_export_path "$dir/$relpath" && continue
+    canonical_claude_retirement_path "$dir/$relpath" && continue
     local gfile="$global_src/$relpath"
     local pfile="$project_src/$relpath"
     local outfile="$dst/$relpath"
