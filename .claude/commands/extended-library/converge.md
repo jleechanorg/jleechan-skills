@@ -147,7 +147,7 @@ execution_mode: immediate
 **Action Steps:**
 **Command Selection Protocol**: Choose appropriate slash command for each task type:
 1. **Code/Script Generation**: run `cerebras/cerebras_direct.sh` in the commands directory - fast high-quality code generation via the direct Cerebras API - NOT Gemini MCP
-2. **PR Review Processing**: **Command**: `/copilot` - Complete PR comment processing
+2. **PR Review Processing**: **Workflow**: `/commentfetch`, triage relevant findings, and `/commentreply` when authorized
 3. **Test Suite Management**: run the repository's focused test command and fix failing tests
 4. **Complex Multi-Step**: **Command**: `/orch` - Delegate to orchestration agents
 5. **Planning & Analysis**: Break down complex goals into verifiable steps
@@ -254,7 +254,7 @@ Until: Success criteria fully met
 **System Architecture Patterns**:
 - **OODA Loop**: Observe → Orient (Plan/Review) → Decide (Approve) → Act (Execute/Validate) → Learn (Guidelines)
 - **Autopoietic Systems**: Self-maintaining and self-improving through recursive loops
-- **Multi-Agent Orchestration**: Delegates to specialized tools and slash commands (the Cerebras direct script, /copilot, /orch)
+- **Multi-Agent Orchestration**: Delegates to specialized tools and slash commands (the Cerebras direct script, /commentfetch, /orch)
 - **Emergent Intelligence**: System intelligence emerges from iterative feedback loops
 - **Memory Persistence**: Memory MCP provides persistent learning and pattern evolution
 
@@ -415,7 +415,7 @@ Result: Builds feature incrementally with validation at each step
 
 - Task planning: planning, analysis, validation, and coordination
 - **`cerebras_direct.sh`**: High-speed code/script/document generation via the direct Cerebras API script (`cerebras/cerebras_direct.sh` in the commands directory) - NOT Gemini MCP
-- **`/copilot`**: Complete PR review and comment processing
+- **`/commentfetch`**: Retrieve PR review findings for triage
 - **Focused test runs**: Test execution and failure resolution
 - **`/orch`**: Complex multi-agent task orchestration
 - **Git and GitHub CLI**: Git operations and PR creation
@@ -425,7 +425,7 @@ Result: Builds feature incrementally with validation at each step
 ```
 Goal Type → Command Selection:
 - Code generation → cerebras_direct.sh
-- PR processing → /copilot
+- PR feedback → /commentfetch, then triage
 - Test management → focused test run
 - Multi-step automation → /orch
 - Planning/validation → state the requested outcome and acceptance criteria
@@ -601,6 +601,6 @@ Implement PR #1307 roadmap with 18 PR operations
 
 **Measurable Success**: Verifies completion objectively, not through assumption
 
-**Command Integration**: Uses appropriate specialist tools and commands (the Cerebras direct script, /copilot, focused test runs, /orch) based on goal type
+**Command Integration**: Uses appropriate specialist tools and commands (the Cerebras direct script, /commentfetch, focused test runs, /orch) based on goal type
 
 **Remember**: /converge achieves goals by orchestrating other slash commands intelligently, not by trying to do everything itself. It's a meta-command that coordinates specialized tools until convergence is achieved.

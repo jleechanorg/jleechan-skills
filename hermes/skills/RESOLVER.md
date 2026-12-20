@@ -14,16 +14,6 @@ Routes user phrases to skill entries. Each section is a skill with its canonical
 **Triggers:** /sk, /sk this, /sk the workflow, /sk the recipe, skillify alias
 **Note:** Thin pointer to the canonical `skillify` skill. Resolves to the same 10-item checklist and the same Hermes self-mod Phase 0 contract.
 
-## agento
-
-**File:** `skills/agento/SKILL.md`
-**Triggers:** agento, ao, agent orchestrator
-
-## agento_report
-
-**File:** `skills/agento_report/SKILL.md`
-**Triggers:** agento report, ao report, agent orchestrator status
-
 ## bidi-cmux-alignment
 
 **File:** `skills/bidi-cmux-alignment/SKILL.md`

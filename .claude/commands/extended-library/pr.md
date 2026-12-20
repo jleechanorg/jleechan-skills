@@ -23,7 +23,7 @@ destructive-action, credential or publication gate.
 
 `/pr` previously declared a mandatory five-phase pipeline: Think → Execute →
 Push → Copilot → Review, composing a thinking step, implementation and tests, a push step,
-`/copilot` and `/review` and stating that a push plus automatic Copilot feedback handling
+the standalone PR comment tools and `/review` and stating that a push plus automatic Copilot feedback handling
 was required before the task counted as done.
 
 That contract is retired because it contradicted the canonical lifecycle:

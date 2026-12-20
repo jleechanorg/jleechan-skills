@@ -71,7 +71,7 @@ Always classify into ONE of these five buckets before recommending a fix. The bu
 1. Read the `.err` files: `cat /tmp/hermes/bug_reports/bug-hunt-<agent>-<TS>.err`.
 2. Identify the failure class (auth → re-login; quota → switch tier per SOUL.md `subagent model routing`; binary → reinstall).
 3. Retry with a different model tier (`BUG_HUNT_REVIEW_MODEL=...`) or different agent fleet.
-4. If the underlying cause is quota exhaustion on the cheapest tier, escalate per `ao-spawn-minimax-worker` (mid-tier fallback).
+4. If the underlying cause is quota exhaustion on the cheapest tier, report the exhausted quota; use only an explicitly authorized available reviewer route.
 
 ### Bucket D: Fail-closed-not-armed (cron disabled / plist not loaded)
 

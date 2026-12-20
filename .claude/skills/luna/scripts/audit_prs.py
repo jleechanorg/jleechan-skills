@@ -318,9 +318,17 @@ def dispatch_review(pr_num, repo=None):
         print(f"Error: could not fetch diff for PR #{pr_num}")
         return
 
-    print(f"Running /luna fast diff triage via pil on PR #{pr_num}...")
+    base_info = run_cmd([
+        "gh", "pr", "view", str(pr_num), "--repo", repo, "--json", "baseRefName",
+    ], check=False, timeout=30)
+    try:
+        base = _base_ref(json.loads(base_info or "{}"))
+    except (ValueError, AttributeError):
+        base = None
+    base_label = base or "unavailable"
+    print(f"Running /luna fast diff triage via pil on PR #{pr_num} (base: {base_label})...")
     prompt = (
-        "You are an expert pair-programming reviewer. Review this PR diff.\n"
+        f"You are an expert pair-programming reviewer. Review this PR diff (GitHub base: {base_label}).\n"
         "Check: 1. Obvious bugs, unhandled exceptions, and regressions 2. Invariants: no hasattr/getattr on GameState, non-zero clamp rules, ZFC ban on regex parsing 3. Missing test coverage.\n"
         "Provide a concise, actionable verdict with specific code pointers."
     )
@@ -340,6 +348,7 @@ def dispatch_review(pr_num, repo=None):
         report_name,
         f"# /luna Triage Review: PR #{pr_num}\n\n"
         f"Generated: {datetime.datetime.now(datetime.timezone.utc).isoformat()}\n\n"
+        f"Base: {base_label}\n\n"
         f"{review_content}\n",
     )
 
@@ -360,6 +369,8 @@ def review_single_pr(item, repo=None, report_dir=None):
 
     prompt = (
         f"You are reviewing PR #{pr_num}: {item['title']}.\n"
+        f"GitHub base: {_base_ref(item) or 'unavailable'}.\n"
+        "Do not infer a rebase target if the base is unavailable.\n"
         "Analyze the diff and state:\n"
         "1. Core Purpose (1 sentence)\n"
         "2. Key Invariants / Risks (GameState, clamp rules, test coverage)\n"

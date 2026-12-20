@@ -2269,6 +2269,7 @@ class InstallerRealProfileTest(unittest.TestCase):
             plain_result = self.install(plain)
             self.install(named, "--profile", "highlights")
             self.assertIn("Profile: highlights", plain_result.stdout)
+            self.assert_retired_dispatch_absent(plain)
             for component in ("skills", "commands", "agents", "scripts"):
                 self.assertEqual(installed_tree(plain, component), installed_tree(named, component), component)
 
@@ -2443,11 +2444,20 @@ class InstallerRealProfileTest(unittest.TestCase):
                 self.assertFalse((target / "commands" / workflow).exists(), workflow)
         self.assertLessEqual(self.expected_skills("prw"), self.expected_skills("highlights-prw"))
 
+    def assert_retired_dispatch_absent(self, target):
+        for skill in ("copilot-pr-processing", "agent-orchestrator", "ao-operator-discipline",
+                      "ao-model-override", "agento-report"):
+            self.assertFalse((target / "skills" / skill).exists(), skill)
+        for command in ("copilot.md", "ao.md", "agento_report.md"):
+            for folder in (target / "commands", target / "commands" / "extended-library"):
+                self.assertFalse((folder / command).exists(), folder / command)
+
     def test_all_installs_every_skill_package(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "home"
             result = self.install(target, "--all")
             installed = {p.name for p in (target / "skills").iterdir()}
+            self.assert_retired_dispatch_absent(target)
             self.assertEqual(installed, self.skill_names)
             self.assertTrue(DOT_FAMILY <= installed)
             self.assertIn(f"Installed --all (full library): {len(self.skill_names)} skills,", result.stdout)
