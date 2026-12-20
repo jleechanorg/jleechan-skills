@@ -12,7 +12,7 @@ No product implementation, tracker or cmux execution, deployment, or change to P
 
 ## Acceptance
 
-- Mandatory gate verdicts identify the actual saved design and pinned artifacts. A missing gate or unresolved finding stops design completion. A material edit needs a fresh pass, and changed criteria return to the implementation plan and its TDD check before Advice.
+- Mandatory gate verdicts identify the actual saved design and pinned artifacts. A missing gate or unresolved blocker stops design completion. A material edit needs a fresh pass, and changed criteria return to the implementation plan and its TDD check before Advice.
 - A medium UI-only design supplies a detailed user story and a pinned visual mock. A medium mixed design also includes the complete realistic backend request and response, and any claimed persistence before and after. Planned targets are not proof of built behavior.
 - A fresh portable install resolves `/sq`, its wrapper and both gate entry points. The manifest verifies their bytes and the inventory records both as unresolved portable derivatives, without deciding a future catalog consolidation.
 
@@ -22,7 +22,7 @@ A developer preparing a design can see what reviewers must approve and what the 
 
 ## Proof plan
 
-Run `git diff --check`, `python3 scripts/verify_portable_skills.py portable`, the portable installer and its tests, and the inventory disposition contract. Independently trace the UI-only and mixed scenarios through both wrappers. Verify hosted contract tests on the candidate.
+Verify that both `highlights` and `highlights-prw` resolve the two review dependencies and that a clean default install contains them. Run `git diff --check`, `python3 scripts/verify_portable_skills.py portable`, the portable installer and its tests, and the inventory disposition contract. Independently trace the UI-only and mixed scenarios through both wrappers. Verify hosted contract tests on the candidate.
 
 ## Mock
 
