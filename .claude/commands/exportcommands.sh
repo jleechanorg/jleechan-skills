@@ -86,30 +86,34 @@ COMMON_RSYNC_EXCLUDES=(
 # Prevent stale installed copies from reintroducing retired dispatch code.
 # These patterns are scoped to active files; independent comment and monitor tools remain.
 retired_claude_export_path() {
-  local path="$1" name=""
-  # A mirrored Hermes package can also be present in the Claude catalog.
+  local path="$1" rest="" name=""
   case "$path" in
-    skills/hermes-imports/*) path="skills/${path#skills/hermes-imports/}" ;;
     commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
   esac
   case "$path" in
     commands/backup-*/team-mini.md|commands/*/backup-*/team-mini.md) return 0 ;;
     commands/*/_copilot_modules/*|commands/_copilot_modules/*) return 1 ;;
-    commands/*.md) name="${path##*/}"; name="${name%.md}" ;;
-    skills/devops/babysit-ao-pr-loop/*|skills/devops/babysit-ao-pr-loop.md) return 0 ;;
-    skills/*/SKILL.md) name="${path%/SKILL.md}"; name="${name##*/}" ;;
-    skills/*/*) name="${path#skills/}"; name="${name%%/*}" ;;
-    skills/*.md) name="${path#skills/}"; name="${name%.md}" ;;
+    commands/*.md) rest="${path##*/}" ;;
+    skills/*) rest="${path#skills/}" ;;
   esac
-  case "$name" in
-    ao|agent-orchestrator|agento|agentor|agentf|babysit-ao-pr-loop|\
-    agento_report|agento-report|auton|ao-spawn-minimax-worker|ao-agent-shorthands|\
-    ao-worker-dispatch|ao-parameter-fidelity|ao-operator-discipline|ao-model-override|ao-spawn-gate|\
-    ao-spawn-safety|ao-session-monitor|ao-lifecycle-triage|ao-worker-ground-truth|ao-babysit|\
-    diagnose-lifecycle-worker|gemini-ao-plugin|cursor-ao-plugin|copilot|copilotc|\
-    copilot-expanded|copilot-backup-v1|copilot_backup_v1|copilot-lite|copilotl|\
-    batchcopilot|copilotsuper|fixprc|copilot-pr-processing) return 0 ;;
-  esac
+  # A package may be nested under arbitrary categories. Check each whole
+  # directory name and the final loose-file stem, never a partial match.
+  while [[ -n "$rest" ]]; do
+    case "$rest" in
+      */*) name="${rest%%/*}"; rest="${rest#*/}" ;;
+      *.md) name="${rest%.md}"; rest="" ;;
+      *) break ;;
+    esac
+    case "$name" in
+      ao|agent-orchestrator|agento|agentor|agentf|babysit-ao-pr-loop|\
+      agento_report|agento-report|auton|ao-spawn-minimax-worker|ao-agent-shorthands|\
+      ao-worker-dispatch|ao-parameter-fidelity|ao-operator-discipline|ao-model-override|ao-spawn-gate|\
+      ao-spawn-safety|ao-session-monitor|ao-lifecycle-triage|ao-worker-ground-truth|ao-babysit|\
+      diagnose-lifecycle-worker|gemini-ao-plugin|cursor-ao-plugin|copilot|copilotc|\
+      copilot-expanded|copilot-backup-v1|copilot_backup_v1|copilot-lite|copilotl|\
+      batchcopilot|copilotsuper|fixprc|copilot-pr-processing) return 0 ;;
+    esac
+  done
   case "$path" in
     commands/_copilot_reference.md|commands/copilot_inline_reply_example.sh|\
     hooks/enforce-claudeaf-agentf.sh|hooks/enforce-gh-account-agentf.sh|hooks/enforce-gitidentity-agentf.sh|\
@@ -133,9 +137,12 @@ canonical_claude_retirement_path() {
       # nested imports and entire retired package directories.
       legacy="/${legacy#skills/}"
       for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
-        if [[ "$legacy" == "$rule" || ( "$rule" == */ && "$legacy" == "$rule"* ) ]]; then
-          return 0
-        fi
+        case "$rule" in
+          /*/) [[ "$legacy" == "$rule"* ]] && return 0 ;;
+          /*)  [[ "$legacy" == "$rule" ]] && return 0 ;;
+          */)  [[ "$legacy" == *"/$rule"* ]] && return 0 ;;
+          *)   [[ "$legacy" == *"/$rule" ]] && return 0 ;;
+        esac
       done
       return 1 ;;
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
@@ -217,8 +224,8 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp''-fallback.md'
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
   '/agentf/' '/agento/' '/agento_report/'
-  '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
-  '/diagnose-lifecycle-worker.md' '/dispatch-task/'
+  '/gemini-ao-plugin/' '/cursor-ao-plugin/'
+  '/diagnose-lifecycle-worker/' '/dispatch-task/'
   '/advice/SKILL.md'
   '/agent-methodology-install-audit/SKILL.md'
   '/babysit-stale-watchdog/SKILL.md'
@@ -266,10 +273,6 @@ for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
     */references/*|*/templates/*|/RESOLVER.md) continue ;;
     /*.md)
       loose="${rule%.md}/SKILL.md"
-      case "$rule" in
-        /diagnose-lifecycle-worker.md|/gemini-ao-plugin.md|/cursor-ao-plugin.md)
-          HERMES_RETIRED_COMMAND_EXCLUDES+=("${rule##*/}") ;;
-      esac
       ;;
     *) continue ;;
   esac

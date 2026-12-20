@@ -46,6 +46,11 @@ class InstallerIntegrationTest(unittest.TestCase):
             "commands/backup-2026-06-27-team-claude-no-teamcreate/team-mini.md",
             "commands/extended-library/copilot_inline_reply_example.sh",
         )
+        for prefix in ("devops/", "hermes-imports/devops/", "custom/tools/"):
+            for name in ("agento", "ao-model-override", "ao-spawn-minimax-worker",
+                         "ao-babysit", "dispatch-task", "copilot"):
+                package = "skills/" + prefix + name
+                retired += (package + ".md", package + "/SKILL.md", package + "/scripts/run.sh")
         protected = (
             "skills/roadmap/SKILL.md", "skills/advice/SKILL.md",
             "skills/finish-the-job/SKILL.md", "skills/jleechanclaw-eloop.md",
@@ -59,6 +64,8 @@ class InstallerIntegrationTest(unittest.TestCase):
             "commands/_copilot_modules/utils.py", "agents/reviewer.md",
             "hooks/monitor.sh", "scripts/status.py", "skills/generic-monitor/SKILL.md",
             "skills/hermes-imports/generic-monitor/SKILL.md",
+            "skills/devops/generic-monitor.md", "skills/devops/generic-monitor/scripts/run.sh",
+            "skills/custom/tools/ao-monitor/SKILL.md",
             "commands/backup-verification/monitor.md",
             "commands/ops/backup-database/check.md",
             "commands/backup-2026-06-27-team-claude-no-teamcreate/team-claude.md",

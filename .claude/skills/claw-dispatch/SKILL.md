@@ -440,7 +440,7 @@ Report the returned channel and thread link. Distinguish delivery from acknowled
 
 | Prefix | Behavior |
 |--------|----------|
-| *(none)* | Async fire-and-forget with ack detection (✅ ACK / ❌ RATE_LIMITED / ❌ FAILED) |
+| *(none)* | Post to Slack and observe thread activity. Verify the sender before attributing acknowledgment. |
 | `--bidi` | Synchronous streaming — blocks until Hermes finishes, shows session ID for follow-up |
 | `--continue <name>` | Resume a previous `--bidi` session interactively |
 | `--status <logfile>` | Read the tail of the specified log |

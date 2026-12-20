@@ -5,6 +5,10 @@ description: Prepare a consolidated PR reply from current feedback and verified 
 
 # Reply to pull request feedback
 
+This standalone workflow requires the full installation (`--all`) with the
+comment commands, Python helpers and Scratch resolver. Selecting only the
+reply skill does not install all of those dependencies.
+
 Work from the target repository and branch. Use the same installation as
 `/commentfetch` and `/commentcheck`. These tools share a cache named
 `copilot`. It works independently of the retired local dispatcher.
@@ -117,7 +121,9 @@ delivery. Check for an existing post before retrying an uncertain result.
 Use the [canonical coverage check](../commentcheck/SKILL.md) on refreshed
 GitHub data with the verified responder login. Confirm the posted prefix,
 footer and IDs. A missing receipt calls for diagnosis, never an automatic
-repeat post. A single summary does not establish individual thread replies.
+repeat post. The checker audits the entire PR. For a scoped reply, report
+delivery of the authorized IDs separately from any other uncovered comments.
+A single summary does not establish individual thread replies.
 
 Keep `commentreply.py` for its file-reading and selection helpers. Do not run
 its legacy posting entry point for this workflow. It can request additional
