@@ -69,6 +69,8 @@ Use the [selected route](review-routing.md) and repository policy to identify re
 
 ## Canonical lifecycle
 
+Cloud-assistant drivers: use the [pre-push and handoff checklist](cloud-assistant-driver.md) alongside this lifecycle.
+
 ```
 DRAFT
   → Route selection & exemptions (qualified Markdown instruction-only route skips separate /es and /er; documentation allowlist exempts /er but retains applicable /es)

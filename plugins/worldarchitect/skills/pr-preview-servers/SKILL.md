@@ -9,7 +9,7 @@ Reference for the rotating preview server pool used to deploy PR branches.
 
 ## Pool Configuration
 
-- **Pool size**: 10 servers (`mvp-site-app-s1` through `mvp-site-app-s10`)
+- **Pool size**: 20 servers (`mvp-site-app-s1` through `mvp-site-app-s20`)
 - **Service prefix**: `mvp-site-app`
 - **GCP project**: `$GCP_PROJECT_ID`
 - **Region**: `us-central1`
@@ -23,7 +23,7 @@ Reference for the rotating preview server pool used to deploy PR branches.
 https://mvp-site-app-s{N}-{hash}-uc.a.run.app
 ```
 
-Where `{N}` is 1–10 and `{hash}` is Cloud Run's stable unique URL segment.
+Where `{N}` is 1–20 and `{hash}` is Cloud Run's stable unique URL segment.
 
 ### Finding the Current PR's Preview URL
 
@@ -44,6 +44,15 @@ gcloud run services describe mvp-site-app-s{N} \
 ```
 
 ## Deployment Details
+
+For a paired backend/frontend preview, pin both full commit SHAs. Use the authorized `deploy-dev.yml` route with explicit `backend_sha`, `frontend_sha`, `preview_service` and `preview_pr`. Before dispatch, check for an active run or verified usable deployment for the same PR, service, and SHA pair; use it rather than dispatching a duplicate. Do not push over a valid in-flight preview.
+
+Use the receipt from the route that ran:
+
+- **Automatic `pr-preview.yml`:** Use the PR comment linked to the current workflow run for the pinned pair. Read its **Backend** and **Bundled frontend** fields.
+- **Direct `deploy-dev.yml` with an explicit pair:** Use the candidate `receipt.json` (not the prime/rollback receipt) in the `combined-dev-rollout-<run-id>-<run-attempt>` artifact from that exact workflow run and attempt. Read its `backend_sha` and `frontend_sha`. Do not substitute an old automatic PR comment. A no-op or reused deployment may have no fresh rollout receipt; rely on verified live identity of both SHAs and do not claim a fresh deployment.
+
+Separately verify both actually served revision identifiers against the pinned pair before running or crediting tests. A preview URL, successful build, artifact, or comment alone does not establish what the URL currently serves. If either served SHA is unavailable or mismatched, mark preview evidence unverified. No deploy without the applicable authorization.
 
 The preview server is deployed with:
 - `FLASK_ENV=production`
@@ -91,7 +100,7 @@ python3 testing_mcp/test_openclaw_gateway_url_preview.py \
 
 ## Pool Eviction Policy
 
-When all 10 slots are taken, the oldest assignment is evicted to make room.
+When all 20 slots are taken, the oldest assignment is evicted to make room.
 The evicted PR loses its preview URL. Check PR #N's comments for current status.
 
 ## Known Preview Server URLs by PR
