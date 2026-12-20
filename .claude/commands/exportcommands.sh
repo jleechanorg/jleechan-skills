@@ -88,13 +88,16 @@ COMMON_RSYNC_EXCLUDES=(
 retired_claude_export_path() {
   case "$1" in
     commands/copilot.md|commands/ao.md|commands/agento_report.md|commands/auton.md|\
+    commands/copilotc.md|commands/copilot-expanded.md|\
+    commands/extended-library/copilotc.md|commands/extended-library/copilot-expanded.md|\
     commands/extended-library/copilot.md|commands/extended-library/ao.md|\
     commands/extended-library/agento_report.md|commands/extended-library/auton.md|\
     agents/copilot-fixpr.md|agents/copilot-verifier.md|\
     scripts/copilot_execute.py|scripts/agento-report.sh|\
     hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
     hooks/enforce-agento-prefix-extract.py|\
-    skills/copilot-pr-processing/*|skills/agent-orchestrator/*|skills/agento-report/*|\
+    skills/copilot-pr-processing/*|skills/copilot-expanded/*|skills/copilot-backup-v1/*|\
+    skills/agent-orchestrator/*|skills/agento-report/*|\
     skills/ao-operator-discipline/*|skills/ao-model-override/*|skills/ao-worker-dispatch/*|\
     skills/ao-spawn-gate/*|skills/ao-spawn-safety/*|skills/ao-session-monitor/*|\
     skills/ao-lifecycle-triage/*|skills/auton/*) return 0 ;;
@@ -114,7 +117,7 @@ canonical_claude_retirement_path() {
     skills/claw-dispatch/SKILL.md|skills/commentfetch/SKILL.md|\
     skills/disk-root-cause/SKILL.md|skills/luna/SKILL.md|\
     skills/luna/scripts/audit_prs.py|skills/write-goal/SKILL.md|\
-    skills/zero-touch/SKILL.md) return 0 ;;
+    skills/write-goal/templates/goal-spec.md|skills/zero-touch/SKILL.md) return 0 ;;
     *) return 1 ;;
   esac
 }
