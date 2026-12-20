@@ -2,11 +2,11 @@
 """Long-Running Harness — CLI orchestrator for multi-agent coding tasks.
 
 Usage:
-  harness.py research   --task "..." --repo /path/to/repo [--project-id ID]
+  harness.py research   --task "..." --repo /path/to/repo
   harness.py plan       --task "..." --repo /path/to/repo
   harness.py implement --repo /path/to/repo --todo-file .hermes/plans/todo.md
   harness.py evaluate   --repo /path/to/repo --plan-file .hermes/plans/plan.md
-  harness.py run        --task "..." --repo /path/to/repo --project-id ID
+  harness.py run        --task "..." --repo /path/to/repo
 
 Phases:
   research  — Haiku agent deep-reads codebase → research.md
@@ -18,10 +18,8 @@ Phases:
 
 import argparse
 import json
-import os
 import subprocess
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,42 +57,7 @@ def write_artifact(plans_dir: Path, filename: str, content: str) -> Path:
     return path
 
 
-def spawn_ao_agent(
-    task_prompt: str,
-    project_id: str,
-    model: str = "sonnet",
-    bead_id: str | None = None,
-) -> str:
-    """Spawn an AO agent and return the session name."""
-    # Create task file
-    task_file = tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False)
-    task_file.write(task_prompt)
-    task_file.close()
-
-    try:
-        # Spawn session
-        spawn_cmd = f"ao spawn {bead_id or 'harness-task'} -p {project_id}"
-        result = run_cmd(spawn_cmd)
-        if result.returncode != 0:
-            print(f"ERROR: ao spawn failed: {result.stderr}", file=sys.stderr)
-            sys.exit(1)
-
-        # Extract session name from output
-        session_name = result.stdout.strip().split("\n")[-1].strip()
-        if not session_name:
-            print("ERROR: could not determine session name from ao spawn output", file=sys.stderr)
-            sys.exit(1)
-
-        # Send task
-        send_cmd = f"ao send {session_name} --file {task_file.name}"
-        run_cmd(send_cmd)
-
-        return session_name
-    finally:
-        os.unlink(task_file.name)
-
-
-def phase_research(task: str, repo: str, project_id: str | None = None) -> Path:
+def phase_research(task: str, repo: str) -> Path:
     """Phase 1: Research agent deep-reads codebase."""
     plans_dir = ensure_plans_dir(repo)
     template = load_template("researcher-prompt.md")
@@ -113,13 +76,9 @@ Read the relevant parts of this codebase deeply. Write your findings to `.hermes
 
     print(f"[harness] Phase 1: RESEARCH — deep-reading codebase")
 
-    # For research, we use a simpler approach — write the prompt and let the
-    # human spawn the agent (or use ao if project_id provided)
     task_file = write_artifact(plans_dir, "research-task.md", prompt)
     print(f"[harness] Research prompt written to: {task_file}")
-    print(f"[harness] Next: review the prompt, then run:")
-    print(f"  ao spawn harness-research -p {project_id or '<project-id>'}")
-    print(f"  ao send <session> --file {task_file}")
+    print("[harness] Next: review the research brief. No worker was launched.")
     print(f"[harness] After agent completes, review .hermes/plans/research.md")
     print(f"[harness] Add inline notes (prefixed with '> NOTE:') to research.md, then re-run this cycle if needed.")
 
@@ -164,7 +123,7 @@ Write a detailed implementation plan to `.hermes/plans/plan.md` and a granular t
     return plans_dir / "plan.md"
 
 
-def phase_implement(repo: str, todo_file: str, project_id: str | None = None) -> None:
+def phase_implement(repo: str, todo_file: str) -> None:
     """Phase 3: Executor agent implements one todo at a time."""
     plans_dir = ensure_plans_dir(repo)
     todo_path = Path(repo) / todo_file
@@ -229,10 +188,7 @@ Implement the current todo item. Follow the plan exactly. Write handoff.md when 
 
     task_file = write_artifact(plans_dir, "implement-task.md", prompt)
     print(f"[harness] Implementation prompt written to: {task_file}")
-    print(f"[harness] Spawn executor with:")
-    print(f"  ao spawn harness-exec -p {project_id or '<project-id>'}")
-    print(f"  ao send <session> --file {task_file}")
-    print(f"[harness] Use ao-babysit to monitor for context resets.")
+    print("[harness] Next: review the implementation brief. No worker was launched.")
 
 
 def phase_evaluate(repo: str, plan_file: str) -> None:
@@ -275,24 +231,22 @@ Evaluate the code changes against the plan specification. Write your evaluation 
 
     task_file = write_artifact(plans_dir, "eval-task.md", prompt)
     print(f"[harness] Evaluation prompt written to: {task_file}")
-    print(f"[harness] Spawn evaluator with Opus:")
-    print(f"  ao spawn harness-eval -p <project-id> --model opus")
-    print(f"  ao send <session> --file {task_file}")
+    print("[harness] Next: review the evaluation brief. No worker was launched.")
 
 
-def phase_run(task: str, repo: str, project_id: str) -> None:
+def phase_run(task: str, repo: str) -> None:
     """Full pipeline: research → plan → implement → evaluate."""
     print(f"[harness] ═══════════════════════════════════════")
     print(f"[harness] LONG-RUNNING HARNESS — Full Pipeline")
     print(f"[harness] Task: {task}")
     print(f"[harness] Repo: {repo}")
-    print(f"[harness] Project: {project_id}")
+
     print(f"[harness] ═══════════════════════════════════════")
     print()
 
     # Phase 1: Research
     print(f"[harness] ─── Phase 1: RESEARCH ───")
-    phase_research(task, repo, project_id)
+    phase_research(task, repo)
     print()
 
     # Remaining phases require human approval (annotation cycle)
@@ -314,7 +268,7 @@ def main():
     p_research = subparsers.add_parser("research", help="Research phase")
     p_research.add_argument("--task", required=True, help="Task description")
     p_research.add_argument("--repo", required=True, help="Path to repo")
-    p_research.add_argument("--project-id", help="AO project ID")
+    p_research.add_argument("--project-id", help=argparse.SUPPRESS)
 
     # plan
     p_plan = subparsers.add_parser("plan", help="Planning phase")
@@ -325,7 +279,7 @@ def main():
     p_impl = subparsers.add_parser("implement", help="Implementation phase")
     p_impl.add_argument("--repo", required=True, help="Path to repo")
     p_impl.add_argument("--todo-file", default=".hermes/plans/todo.md")
-    p_impl.add_argument("--project-id", help="AO project ID")
+    p_impl.add_argument("--project-id", help=argparse.SUPPRESS)
 
     # evaluate
     p_eval = subparsers.add_parser("evaluate", help="Evaluation phase")
@@ -336,20 +290,20 @@ def main():
     p_run = subparsers.add_parser("run", help="Full pipeline")
     p_run.add_argument("--task", required=True, help="Task description")
     p_run.add_argument("--repo", required=True, help="Path to repo")
-    p_run.add_argument("--project-id", required=True, help="AO project ID")
+    p_run.add_argument("--project-id", help=argparse.SUPPRESS)
 
     args = parser.parse_args()
 
     if args.phase == "research":
-        phase_research(args.task, args.repo, args.project_id)
+        phase_research(args.task, args.repo)
     elif args.phase == "plan":
         phase_plan(args.task, args.repo)
     elif args.phase == "implement":
-        phase_implement(args.repo, args.todo_file, getattr(args, "project_id", None))
+        phase_implement(args.repo, args.todo_file)
     elif args.phase == "evaluate":
         phase_evaluate(args.repo, args.plan_file)
     elif args.phase == "run":
-        phase_run(args.task, args.repo, args.project_id)
+        phase_run(args.task, args.repo)
 
 
 if __name__ == "__main__":

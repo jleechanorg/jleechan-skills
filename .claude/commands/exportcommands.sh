@@ -83,6 +83,33 @@ COMMON_RSYNC_EXCLUDES=(
   'superpowers*'
   'exportcommands.sh.bak-20260720-super-exclude'
 )
+# Prevent stale installed copies from reintroducing retired dispatch code.
+# These patterns are scoped to active files; independent comment and monitor tools remain.
+retired_claude_export_path() {
+  case "$1" in
+    commands/copilot.md|commands/ao.md|commands/agento_report.md|commands/auton.md|\
+    commands/extended-library/copilot.md|commands/extended-library/ao.md|\
+    commands/extended-library/agento_report.md|commands/extended-library/auton.md|\
+    agents/copilot-fixpr.md|agents/copilot-verifier.md|\
+    scripts/copilot_execute.py|scripts/agento-report.sh|\
+    hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
+    hooks/enforce-agento-prefix-extract.py|\
+    skills/copilot-pr-processing/*|skills/agent-orchestrator/*|skills/agento-report/*|\
+    skills/ao-operator-discipline/*|skills/ao-model-override/*|skills/ao-worker-dispatch/*|\
+    skills/ao-spawn-gate/*|skills/ao-spawn-safety/*|skills/ao-session-monitor/*|\
+    skills/ao-lifecycle-triage/*|skills/auton/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+HERMES_RETIRED_SKILL_EXCLUDES=(
+  '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/scripts/'
+  '/agentf/' '/agento/' '/agento_report/' '/hermes-imports/agento/'
+  '/hermes-imports/agento_report/' '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
+  '/diagnose-lifecycle-worker.md' '/dispatch-task/' '/hermes-imports/dispatch-task/'
+  '/long-running-harness/' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
+)
+
 HERMES_RSYNC_EXTRAS=(
   '.mcp_config*'
   'plugin.json'
@@ -270,6 +297,7 @@ union_dir() {
 
   for relpath in "${all_relpaths[@]:-}"; do
     [[ -z "$relpath" ]] && continue
+    retired_claude_export_path "$dir/$relpath" && continue
     local gfile="$global_src/$relpath"
     local pfile="$project_src/$relpath"
     local outfile="$dst/$relpath"
@@ -381,6 +409,7 @@ for dir in ${HERMES_DIRS[@]+"${HERMES_DIRS[@]}"}; do  # bash 3.2: empty array is
   mkdir -p "$dst"
   hermes_excludes=("${COMMON_RSYNC_EXCLUDES[@]}" "${HERMES_RSYNC_EXTRAS[@]}")
   if [[ "$dir" == "skills" ]]; then
+    hermes_excludes+=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
     for shared_skill in ${shared_hermes_skills[@]+"${shared_hermes_skills[@]}"}; do
       hermes_excludes+=("/$shared_skill/")
     done

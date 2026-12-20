@@ -17,7 +17,7 @@ Routes user phrases to skill entries. Each section is a skill with its canonical
 ## bidi-cmux-alignment
 
 **File:** `skills/bidi-cmux-alignment/SKILL.md`
-**Triggers:** steer ao-primary, bidi cmux, bidirectional alignment, operator prompts
+**Triggers:** bidi cmux, bidirectional alignment, operator prompts
 
 ## browser-headless-default
 
@@ -60,7 +60,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 **Note:** Thin wrapper over the bundled `claude-code` skill. Same two modes (print + tmux) but binary = `claudem` (your bashrc-routed Minimax M3 variant) instead of `claude`. Confirmed 2026-07-24: `claudem -p` round-trips to MiniMax M3 in ~6-8s.
 **Common Confusions:**
 - **vs `claude-code`** — `claude-code` is the bundled general skill (binary = `claude`, routes to Anthropic first-party, real Claude Opus/Sonnet quality). This wrapper exists only to swap the binary. Use `claude-code` when you need real Claude judgment; use this skill for routine coding delegation routed through Minimax.
-- **vs `agento` / `dispatch-task`** — those spawn AO workers for PR-sized multi-turn work. `claudem` is a one-shot print-mode or tmux-orchestrated local subprocess; lighter weight, no PR plumbing. Use this for small/medium local delegations; use agento for PR work.
 - **Anti-pattern: `claude -p` with `ANTHROPIC_BASE_URL` set manually** — never override env vars by hand to force Minimax routing. Always call `claudem`, which sets the env vars at the right scope and exits cleanly.
 
 ## daily-task-prep
@@ -80,7 +79,7 @@ WebSearch/WebFetch are not `/web-advice` transports.
 ## dispatch-task
 
 **File:** `skills/dispatch-task/SKILL.md`
-**Triggers:** dispatch, ao spawn, ao send, delegate to agent
+**Triggers:** prepare a task handoff, record scope and ownership
 
 ## dogfood
 
@@ -152,11 +151,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 
 **File:** `skills/workflow/drive-pr-to-green/SKILL.md`
 **Triggers:** green this PR, /green, green up, drive to green, stop stopping halfway, why did you stop halfway, dont ask me just finish, next time finish the work, actually fix and then merge, do it directly, self merge the PR, fix coderabbit and merge, fix PR comments and merge, finish the PR
-
-## ao-babysit
-
-**File:** `skills/ao-babysit/SKILL.md`
-**Triggers:** babysit, watch ao worker, monitor agent, ao session died, keep watch on agent, steer agent
 
 ## x-to-skill
 

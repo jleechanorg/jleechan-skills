@@ -35,7 +35,6 @@ User-specified AO parameters remain mandatory.
 
 ## Requirements
 
-- For AO tasks: `ao session ls` must not show ≥30 active sessions (spawn cap)
 - For Hermes fallback: gateway must be healthy via `hermes gateway status`
 - Slash command resolution must search `.claude/commands` first, then `.claude/skills`
 
@@ -221,7 +220,7 @@ if m:
 if [ -n "$PR_URL" ]; then
   TASK_WITH_RESOLVED="${TASK_DESCRIPTION}
 
-IMPORTANT: You are acting as an autonomous agent. If you find that CI checks are failing, review threads are unresolved, or the PR needs remediation, automatically route to AO for remediation (ao spawn --claim-pr N). Do NOT ask 'Would you like me to route to AO?' — just do it. The user invoked /claw to get autonomous action, not a status report."
+IMPORTANT: Keep ownership with the designated writer; report scoped blockers and do not launch or select a replacement runner."
 fi
 
 SLASH_CMD=$(printf '%s' "$TASK_DESCRIPTION" | python3 -c "
@@ -283,7 +282,7 @@ fi
 if [ "$BIDI_MODE" != true ] && [ "$FORCE_HERMES" != true ] && [ -z "${PR_URL:-}" ]; then
   TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
 
-IMPORTANT — dispatch policy: unless this is a very small task you can fully complete inline in a few steps, dispatch it to an AO worker (e.g. \`ao spawn\` / \`ao spawn --claim-pr N\`) rather than doing the whole thing inline in this gateway session. Default to AO for multi-file changes, PR/CI/build/deploy work, or anything beyond a few minutes; handle only genuinely small asks inline. You decide which side of that line this task is on. Act autonomously — do not ask whether to dispatch to AO, just route it."
+IMPORTANT — ownership policy: use only the already-authorized route and existing writer. If it cannot take the task, report the boundary rather than launching a replacement."
 fi
 
 if [ "$BIDI_MODE" = true ]; then
@@ -447,12 +446,10 @@ After **every** `/claw` dispatch — AO or Hermes — always print these lines i
 ### AO spawn path
 ```
 ✅ AO worker spawned: <session-name>
-   Attach:    ao attach <session-name>
-   Status:    ao status <session-name>
    tmux:      tmux attach-session -t <container-id>-<session-name>
    Dashboard: http://localhost:3030
 ```
-Get the session name from `ao session ls --project <project>` immediately after spawn. The dashboard URL is the live AO web UI (next.js on :3030 in prod, :3020 in dev).
+Use the existing receipt from the approved runner to identify the worker. Do not create a replacement or guess its status.
 
 ### Hermes chat path (fallback)
 ```

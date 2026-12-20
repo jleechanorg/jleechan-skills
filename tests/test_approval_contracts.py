@@ -140,7 +140,8 @@ class ApprovalContractsTest(unittest.TestCase):
 
 class WorkspaceSpecificIdentifierTest(unittest.TestCase):
     def test_agento_report_has_no_workspace_specific_slack_channel(self):
-        report = (SKILLS / "agento-report" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertFalse((SKILLS / "agento-report" / "SKILL.md").exists())
+        report = (SKILLS.parent / "skills_archive/2026-12-20-ao-retirement/agento-report/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("#ai-slack-test", report)
 
 

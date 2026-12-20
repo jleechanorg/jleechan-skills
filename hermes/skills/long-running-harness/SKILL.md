@@ -64,7 +64,7 @@ A structured multi-agent architecture for autonomous coding tasks that would ove
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   --task "Add cursor-based pagination to the list endpoint" \
   --repo /path/to/repo \
-  --project-id agent-orchestrator
+ 
 
 # Or step-by-step (more control):
 # 1. Research
@@ -88,7 +88,7 @@ python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
 
 ### Why context resets over compaction
 
-Anthropic's finding: Sonnet 4.5's context anxiety persisted even with compaction. A reset + structured handoff gives a clean slate. Trade-off: orchestration complexity + token overhead for handoff artifacts. In our stack, `ao-babysit` detects context fill and triggers resets.
+Anthropic's finding: Sonnet 4.5's context anxiety persisted even with compaction. A reset + structured handoff gives a clean slate. Trade-off: orchestration complexity + token overhead for handoff artifacts. Preserve handoff artifacts at checkpoints; this harness does not start or reset workers.
 
 ### Why separate evaluator
 
@@ -126,13 +126,13 @@ Boris Tane's insight: the plan document is a shared working surface. Inline note
 
 | Harness Component | Hermes Equivalent |
 |-------------------|-------------------|
-| Research Agent | `ao spawn` with Haiku, writes to worktree |
-| Planner Agent | `ao spawn` with Sonnet, outputs `plan.md` |
-| Executor Agent | `ao spawn` with Sonnet + advisor tool, `ao-babysit` for context monitoring |
-| Evaluator Agent | `ao spawn` with Opus, skeptic-evidence-capture skill |
+| Research Agent | Review the research brief with the designated owner |
+| Planner Agent | Prepare `plan.md` for operator review |
+| Executor Agent | Use the approved plan within the designated ownership boundary |
+| Evaluator Agent | Use the evaluation brief through an already-authorized independent reviewer |
 | Orchestrator | Hermes gateway session + `bidi-cmux-alignment` for steering |
-| Context resets | `ao-babysit` detects context fill → kills session → fresh spawn reads `handoff.md` |
-| Annotation cycle | Human in Slack thread + `dispatch-task` for sending agent back to artifact |
+| Context resets | Preserve `handoff.md`; no process is restarted by this harness |
+| Annotation cycle | Operator review of the artifact before work continues |
 
 ## Anti-Patterns
 

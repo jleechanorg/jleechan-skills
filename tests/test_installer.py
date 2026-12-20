@@ -2446,11 +2446,16 @@ class InstallerRealProfileTest(unittest.TestCase):
 
     def assert_retired_dispatch_absent(self, target):
         for skill in ("copilot-pr-processing", "agent-orchestrator", "ao-operator-discipline",
-                      "ao-model-override", "agento-report"):
+                      "ao-model-override", "agento-report", "ao-worker-dispatch",
+                      "ao-spawn-gate", "ao-spawn-safety", "ao-session-monitor",
+                      "ao-lifecycle-triage", "auton"):
             self.assertFalse((target / "skills" / skill).exists(), skill)
-        for command in ("copilot.md", "ao.md", "agento_report.md"):
+        for command in ("copilot.md", "ao.md", "agento_report.md", "auton.md"):
             for folder in (target / "commands", target / "commands" / "extended-library"):
                 self.assertFalse((folder / command).exists(), folder / command)
+
+        for name in ("copilot-fixpr.md", "copilot-verifier.md"):
+            self.assertFalse((target / "agents" / name).exists(), name)
 
     def test_all_installs_every_skill_package(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2460,4 +2465,7 @@ class InstallerRealProfileTest(unittest.TestCase):
             self.assert_retired_dispatch_absent(target)
             self.assertEqual(installed, self.skill_names)
             self.assertTrue(DOT_FAMILY <= installed)
+            self.assertTrue((target / "commands" / "extended-library" / "babysit.md").is_file())
+            for tool in ("commentfetch", "commentreply", "commentcheck"):
+                self.assertTrue((target / "skills" / tool / "SKILL.md").is_file(), tool)
             self.assertIn(f"Installed --all (full library): {len(self.skill_names)} skills,", result.stdout)
