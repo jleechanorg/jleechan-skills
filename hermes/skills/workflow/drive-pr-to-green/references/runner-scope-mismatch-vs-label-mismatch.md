@@ -71,12 +71,12 @@ RUNNER_ENV_FILE=~/.ao-runner.d/jleechanorg--<repo>/.env ~/.local/share/ao-runner
 gh api repos/jleechanorg/<repo>/actions/runners --jq '.total_count'   # now 2
 docker ps --filter "name=ao-runner-jleechanorg--<repo>" --format '{{.Names}}\t{{.Status}}'
 
-# LAYER B — dispatch via ao spawn on jleechanclaw (unprotected, self-merge)
+# LAYER B — give the probe changes to the existing automation owner
 # Add probe function to ~/.hermes/scripts/doctor.sh
 # Add daily 09:30 PT launchd plist
 # Pattern verified by 2026-07-09 babysit watching jc-2009
 
-# LAYER C — dispatch via ao spawn, lands on protected repo via skeptic-cron
+# LAYER C — give protected-repository changes to the designated PR owner
 # Author ~/.hermes/skills/jleechanorg-self-hosted-runner-registration/SKILL.md
 # Add rule to the repo's AGENTS.md
 ```

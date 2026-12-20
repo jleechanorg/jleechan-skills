@@ -42,7 +42,7 @@ NAME="${REPO_FULL##*/}"
 PR="<PR_NUMBER>"
 
 for iteration in 1..N:
-  1. Run /copilot <PR_NUMBER>   # fetch + triage all comments, fix blocking issues
+  1. Run /commentfetch PR <PR_NUMBER>, triage the findings, and fix blockers within scope.
   2. Check the triage results and address any remaining blockers within scope.
   3. Run /er                    # check evidence bundle (skip if none present)
   4. If changes made → review, commit and push the scoped changes
@@ -108,7 +108,7 @@ gh pr view --json number,title,url,headRefName --jq '{number, title, url, headRe
 
 Run the loop algorithm above up to N times (default 5).
 
-Apply intelligence: if /copilot finds no blocking issues and CI is already green, skip to evaluation immediately rather than making unnecessary changes.
+Apply intelligence: if triage finds no blocking issues and CI is already green, skip to evaluation immediately rather than making unnecessary changes.
 
 **IMPORTANT — Uncommitted changes guard**: Before evaluating green conditions (Step 6), verify there are no uncommitted changes with `git status --porcelain` (covers staged, unstaged, AND untracked files). If any output exists, do NOT report the PR as green — review the worktree and commit only in-scope changes before Step 7 evaluation.
 

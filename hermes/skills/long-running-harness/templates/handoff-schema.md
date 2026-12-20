@@ -8,7 +8,7 @@ When an executor session ends (either by completing its todo or by hitting a con
 # Handoff: [Task Title]
 
 ## Session Info
-- **Session ID**: [ao session name or tmux session]
+- **Session ID**: [existing session identifier]
 - **Timestamp**: [ISO 8601]
 - **Todo item**: [which T-number was being worked on]
 - **Reason**: completed | context_reset | blocked

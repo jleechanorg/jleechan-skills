@@ -37,77 +37,60 @@ Task({
 - **Integration**: Uses Context7 MCP for up-to-date API documentation
 - **When to Use**: Comprehensive code review, security analysis, quality assessment
 
-### **2. `copilot-fixpr.md` - PR Issue Implementation Specialist**
-- **Focus**: **Actual code fixes** for GitHub PR blockers (NOT just acknowledgment)
-- **CRITICAL**: The parent checks for merge conflicts and CI failures. The agent resolves only assigned blockers.
-- **Protocol**: File Justification Protocol compliance mandatory for all changes
-- **Anti-Pattern**: Prevents "performative fixes" - requires actual file modifications
-- **When to Use**: Implementing fixes for security, runtime errors, test failures, merge conflicts
-
-### **3. `copilot-verifier.md` - Copilot Run Quality Auditor**
-- **Focus**: Independent post-run verification of `/copilot` work against KPIs (REV-962a7)
-- **Independence**: Zero execution context from copilot - only artifacts and git history
-- **Tools**: Read-only (Read, Glob, Grep, Bash for git/gh, WebFetch) - cannot modify files
-- **Checks**: 7 verification checks: closure rate, scope discipline, tracking_reason quality, status truthfulness, pair-workflow compliance, STYLE budget, reply consistency
-- **Output**: `verification_report.json` with PASS/FAIL/PARTIAL verdict per check
-- **Model**: Sonnet recommended (judgment checks 3/4), haiku acceptable for mechanical-only checks (1/2/5/6/7)
-- **When to Use**: After `/copilot` Step 9 (push) as a blocking gate before tracking table update
-- **Pattern**: Mirrors testexecutor → testvalidator separation applied to the copilot workflow
-
-### **4. `long-runner.md` - Extended Task Execution Specialist**
+### **2. `long-runner.md` - Extended Task Execution Specialist**
 - **Focus**: Tasks >5 minutes with 10-minute timeout enforcement and forced summarization
 - **Output**: File-based results in `/tmp/long-runner/{branch}/task_{timestamp}_{uuid}.md`
 - **Timeout**: Hard 10-minute limit with progress tracking and partial result preservation
 - **Context Optimization**: Detailed logs to files, 3-sentence summaries to main conversation
 - **When to Use**: Complex analysis, research, multi-step workflows, large codebase operations
 
-### **5. `testexecutor.md` - Evidence Collection Testing Specialist**
+### **3. `testexecutor.md` - Evidence Collection Testing Specialist**
 - **Focus**: **Evidence collection ONLY** - NO success/failure judgments
 - **Constraint**: Pure documentation robot - captures observations without interpretation
 - **Tools**: Playwright MCP browser automation, real authentication testing
 - **Output**: Structured JSON evidence packages with screenshots, logs, console output
 - **When to Use**: Systematic testing with evidence collection for later validation
 
-### **6. `testvalidator.md` - Independent Test Assessment Specialist**
+### **4. `testvalidator.md` - Independent Test Assessment Specialist**
 - **Focus**: Critical auditor analyzing evidence against original specifications
 - **Independence**: Zero context from TestExecutor - fresh eyes evaluation only
 - **Authority**: Validator assessment is final in case of disagreements
 - **Output**: Pass/Fail decisions with confidence ratings based on evidence quality
 - **When to Use**: Independent validation of test results, evidence quality assessment
 
-### **7. `codex-consultant.md` - External AI Analysis Specialist**
+### **5. `codex-consultant.md` - External AI Analysis Specialist**
 - **Focus**: Deep code analysis using external Codex CLI (`codex exec`)
 - **CRITICAL**: Must execute actual `codex exec` command - no self-analysis allowed
 - **Methodology**: Multi-stage analysis (static, security, performance, architectural)
 - **When to Use**: Claude gets stuck, needs alternative perspective, complex pattern analysis
 
-### **8. `gemini-consultant.md` - External Consultation Specialist**
+### **6. `gemini-consultant.md` - External Consultation Specialist**
 - **Focus**: External AI guidance using Gemini CLI (`gemini -p`)
 - **CRITICAL**: Must execute actual `gemini -p` command - no self-analysis allowed
 - **Analysis**: Correctness, architecture, security, performance, PR goal alignment
 - **When to Use**: User explicitly requests Gemini opinion, technical decision validation
 
-### **9. `opencode-pair-coder.md` - OpenCode CLI Coder (Wafer)**
+### **7. `opencode-pair-coder.md` - OpenCode CLI Coder (Wafer)**
 - **Focus**: Delegates implementation to OpenCode CLI via `opencodew()` wrapper
 - **Backend**: Wafer API (`https://pass.wafer.ai/v1`), model `wafer.ai/GLM-5.2`
 - **CLI Routing**: Mirrors `opencodew()` case statement — subcommands pass through, `run` mode uses `--dangerously-skip-permissions`, flags use interactive mode
 - **Requires**: `WAFER_API_KEY` env var, `opencode` binary at `~/.opencode/bin/`
 - **When to Use**: Pair programming with Wafer-powered OpenCode as coder teammate
 
-### **10. `opencode-pair-verifier.md` - OpenCode CLI Verifier (Wafer)**
+### **8. `opencode-pair-verifier.md` - OpenCode CLI Verifier (Wafer)**
 - **Focus**: Delegates verification to OpenCode CLI via `opencodew()` wrapper
 - **Backend**: Same Wafer API as coder, runs independently
 - **Fallback**: Falls back to native verification if CLI unavailable
 - **When to Use**: Pair programming with Wafer-powered OpenCode as verifier teammate
 
-### **11. `openw-pair-coder.md` - OpenCode CLI Coder via openw()**
+### **9. `openw-pair-coder.md` - OpenCode CLI Coder via openw()**
 - **Focus**: Delegates implementation to OpenCode CLI via `openw()` / `opencodew()` wrapper
 - **Backend**: Wafer API (`https://pass.wafer.ai/v1`), model `wafer.ai/GLM-5.2`
 - **CLI Routing**: Mirrors `openw()` / `opencodew()` case statement from `~/.bashrc` exactly
 - **Requires**: `WAFER_API_KEY` env var, `opencode` binary at `~/.opencode/bin/`
 - **When to Use**: Pair programming with Wafer-powered OpenCode — prefer this over `opencode-pair-coder` for bashrc-native routing
 
-### **12. `openw-pair-verifier.md` - OpenCode CLI Verifier via openw()**
+### **10. `openw-pair-verifier.md` - OpenCode CLI Verifier via openw()**
 - **Focus**: Delegates verification to OpenCode CLI via `openw()` / `opencodew()` wrapper
 - **Backend**: Same Wafer API as coder, runs independently
 - **Fallback**: Falls back to native verification if CLI unavailable
@@ -116,14 +99,12 @@ Task({
 ## 🔄 Agent Coordination Patterns
 
 ### **Parallel Execution**
-- **copilot-fixpr + analysis agents**: Implementation and communication coordination
 - **testexecutor + testvalidator**: Evidence collection → independent validation pipeline
 - **Multiple review agents**: code-review, codex-consultant, gemini-consultant work simultaneously
 
 ### **Sequential Workflows**
 - **Testing Pipeline**: testexecutor (evidence) → testvalidator (assessment)
-- **Copilot Pipeline**: /copilot (fix + respond) → copilot-verifier (audit) → tracking table update
-- **PR Review**: code-review → copilot-fixpr → external consultants (if needed)
+- **PR Review**: code-review → designated implementation owner → external consultants (if needed)
 - **Complex Analysis**: long-runner → specialized agents for deep investigation
 
 ### **Timeout Behavior**
@@ -141,12 +122,12 @@ Task({
 
 ### **Tool Execution Requirements**
 - **External Consultants**: MUST use `codex exec` and `gemini -p` commands
-- **File Modifications**: copilot-fixpr MUST use Edit/MultiEdit tools for actual changes
+- **File Modifications**: the designated implementation owner must use Edit/MultiEdit tools for actual changes
 - **Evidence Collection**: testexecutor MUST use Playwright MCP for real browser testing
 - **Anti-Pattern**: Agents providing self-analysis instead of using specified tools
 
 ### **Protocol Compliance**
-- **File Justification**: copilot-fixpr must document necessity for all file changes
+- **File Justification**: the designated writer must document necessity for all file changes
 - **Integration-First**: Prefer existing file modification over new file creation
 - **Evidence-Based**: testvalidator requires proof files for all claims
 - **Independence**: testvalidator gets zero context from testexecutor
@@ -180,8 +161,8 @@ Task({
 | Task Type | Agent | Reason |
 |-----------|--------|---------|
 | Code Review | code-review | Comprehensive analysis with severity categorization |
-| Implement Fixes | copilot-fixpr | Actual file modifications with protocol compliance |
-| Copilot Run Audit | copilot-verifier | Post-run quality verification (sonnet for judgment, haiku for mechanical) |
+| Implement Fixes | Designated PR writer | Actual file modifications with protocol compliance |
+| PR Comment Check | `/commentcheck` | Verify the standalone comment handling result |
 | Complex Research | long-runner | Extended analysis with timeout management |
 | Test Evidence | testexecutor | Systematic evidence collection without judgment |
 | Test Validation | testvalidator | Independent assessment with fresh context |
@@ -212,7 +193,7 @@ Task({
 - Consider if task requires different agent or direct execution
 
 ### **File Modification Not Happening**
-- Verify copilot-fixpr is being used for actual implementations
+- Verify actual implementations are assigned to the designated writer
 - Check that agent has proper tool access (Edit, MultiEdit capabilities)
 - Ensure File Justification Protocol is being followed
 

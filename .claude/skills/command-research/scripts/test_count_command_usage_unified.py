@@ -22,7 +22,7 @@ class TestCountCommandUsageUnified(unittest.TestCase):
     def setUp(self):
         self.known_cmds = {
             "fixpr",
-            "copilot",
+            "samplecmd",
             "es",
             "er",
             "execute",
@@ -73,12 +73,12 @@ class TestCountCommandUsageUnified(unittest.TestCase):
     def test_readme_export_prompt_not_counted(self):
         msg = (
             "You are updating the README for example-org/claude-commands\n"
-            "- /copilot: Autonomous PR pairing orchestrator\n"
+            "- /samplecmd: Sample command\n"
             "- /fixpr: Automated PR remediation agent\n"
             "- /es: Evidence standards"
         )
         h, a = self._write_session_and_scan(msg, is_subagent=True)
-        self.assertEqual(a["copilot"], 0)
+        self.assertEqual(a["samplecmd"], 0)
 
     def test_report_listing_not_counted(self):
         msg = "Most agent-driven: /es, /er, /green, /advice, /repro"
@@ -92,11 +92,11 @@ class TestCountCommandUsageUnified(unittest.TestCase):
             "| Rank | Command | Total |\n"
             "|---|---|---|\n"
             "| 1 | /execute | 7136 |\n"
-            "| 2 | /copilot | 6203 |"
+            "| 2 | /samplecmd | 6203 |"
         )
         h, a = self._write_session_and_scan(msg, is_subagent=True)
         self.assertEqual(a["execute"], 0)
-        self.assertEqual(a["copilot"], 0)
+        self.assertEqual(a["samplecmd"], 0)
 
     def test_stray_mention_not_counted(self):
         msg = "...stale Green Gate — need fresh push. /fixpr codex automation present in #7592 history..."
@@ -123,9 +123,9 @@ class TestCountCommandUsageUnified(unittest.TestCase):
         self.assertEqual(a["fixpr"], 1)
 
     def test_command_at_start_of_line_counted(self):
-        msg = "/copilot review this branch"
+        msg = "/samplecmd review this branch"
         h, a = self._write_session_and_scan(msg, is_subagent=True)
-        self.assertEqual(a["copilot"], 1)
+        self.assertEqual(a["samplecmd"], 1)
 
     def test_archived_commands_are_known_scan_targets(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -13,7 +13,7 @@ Authentication of a fix requires proving that the bug or gap existed *immediatel
 
 ## The Workflow
 
-All AO workers and agents MUST follow these steps for every bug fix or feature implementation:
+All workers and agents MUST follow these steps for every bug fix or feature implementation:
 
 ### 1. Identify and Reproduce (The "Red" Phase)
 - **Action**: Write a new test case (unit, integration, or E2E) that fails due to the missing feature or existing bug.

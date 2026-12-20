@@ -37,7 +37,7 @@ if [ -z "$PR_NUM" ]; then
   PR_NUM=$(gh pr status --json number --jq '.current.number // empty')
 fi
 
-BODY=$(gh api repos/jleechanorg/agent-orchestrator/pulls/"$PR_NUM" --jq '.body')
+BODY=$(gh pr view "$PR_NUM" --json body --jq '.body')
 
 echo "=== Evidence Gate Local Check ==="
 echo "PR #$PR_NUM"

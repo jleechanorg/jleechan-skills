@@ -40,4 +40,4 @@ Fix each mechanism in its own scope, and require real request/response evidence 
 
 ## Known operational recovery
 
-A worker may finish the code and push both branches while hanging at `gh pr create` because the GraphQL path is rate-limited. Do not retry blindly. Verify branches, search PRs with REST, create with `gh api -X POST .../pulls -F draft=true`, and verify via REST `pulls?state=all&head=...`. Full command recipe: `../dispatch-task/references/rest-pr-create-rate-limit-fallback.md`.
+A worker may finish the code and push both branches while hanging at `gh pr create` because the GraphQL path is rate-limited. Do not retry blindly. Verify branches, search PRs with REST, create with `gh api -X POST .../pulls -F draft=true`, and verify via REST `pulls?state=all&head=...`.

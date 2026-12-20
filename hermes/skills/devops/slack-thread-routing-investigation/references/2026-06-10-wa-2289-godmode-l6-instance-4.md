@@ -40,6 +40,5 @@ The recovery is fully recipe-ified. The recipe hasn't changed across 4 instances
 
 - `slack-thread-routing-investigation/SKILL.md` — Path B recipe used verbatim
 - `slack-messaging` skill — "send_message 3-part form" pitfall, now with 4 confirmed instances
-- `dispatch-task` skill — Step 4a "posting the in-thread ack" guidance, which this instance followed
 - `~/.hermes_prod/SOUL.md` — `## COMMIT: slack-reply-inherit-thread-ts` (the rule that triggered the failed 3-part attempt)
 - `~/.hermes_prod/SOUL.md` — `## COMMIT: dispatched-task-acks` (the rule that required the dispatch ack in the first place)

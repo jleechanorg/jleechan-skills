@@ -1,6 +1,6 @@
 ---
 name: jleechanclaw-eloop
-description: Custom evolve loop for jleechanclaw orchestrator — drains dropped Slack thread backlog via /claw, fixes hermes issues, proposes new work items. Max 50 items, newest-first.
+description: Review dropped Slack threads, prepare owner handoffs, check service health and propose work items. Process at most 50 items, newest first.
 type: skill
 ---
 
@@ -10,10 +10,10 @@ type: skill
 
 ## Purpose
 
-This is the evolve loop for the jleechanclaw AO orchestrator. On each poll cycle:
+For each backlog review cycle:
 
-1. **Drain the dropped-thread backlog** — find Slack threads that got no response from Hermes, dispatch each as a `/claw` work item (newest first, max 50 total)
-2. **Fix hermes issues** — check for system health problems and dispatch fixes
+1. **Review the dropped-thread backlog** — identify unanswered requests and prepare handoffs, newest first, up to 50 total.
+2. **Check service health** and record necessary repairs.
 3. **Propose new work items** — create beads for patterns observed
 
 ## State file
@@ -22,6 +22,7 @@ Persist loop state at `~/.hermes/workspace/claw-backlog-progress.json`:
 
 ```json
 {
+  "pending": {},
   "dispatched": {"<thread_ts>": "<bead_id>"},
   "abandoned": ["<thread_ts>"],
   "processedCount": 0,
@@ -37,7 +38,7 @@ Load this file at the start of each cycle. Create it if missing.
 STATE_FILE="$HOME/.hermes/workspace/claw-backlog-progress.json"
 python3 -c "
 import json, os
-state = {'dispatched': {}, 'abandoned': [], 'processedCount': 0, 'lastRunAt': ''}
+state = {'pending': {}, 'dispatched': {}, 'abandoned': [], 'processedCount': 0, 'lastRunAt': ''}
 if os.path.exists('$STATE_FILE'):
     state.update(json.load(open('$STATE_FILE')))
 # Persist so Phase 6 can load even on first run
@@ -94,61 +95,41 @@ Search the hermes Slack channels for threads that Jeffrey or other humans posted
 
 **Limit**: Stop collecting when total would exceed 50 items.
 
-## Phase 3: Dispatch backlog items
+## Phase 3: Prepare backlog handoffs
 
 For each dropped thread (newest first, stopping at `processedCount >= 50`):
 
 1. **Read the thread content** to understand what Jeffrey was asking
 2. **Classify**:
-   - If it's a task/request → dispatch via `/claw`: create a bead, spawn a jc session
+   - If it is a task or request, prepare a bead and a brief for the existing owner. Reuse the bead for a pending thread.
    - If it's a question/comment with no clear work → mark `abandoned` with reason
-   - If it's already handled by an existing open PR or bead → mark `abandoned` with reference
+   - If independently handled by another PR or bead (excluding this thread’s pending handoff) → mark `abandoned` with reference
 
-3. **For dispatch**: Create a bead, then dispatch:
-   ```bash
-   BEAD_OUTPUT=$(br create "Process dropped Slack thread: <summary>" --type task --priority 2)
-   BEAD_ID=$(echo "$BEAD_OUTPUT" | grep -oEi 'orch-[a-z0-9]+' | head -1)
-   if [[ -z "$BEAD_ID" ]]; then echo "ERROR: could not parse bead ID from: $BEAD_OUTPUT"; return 1; fi
-   # Write task description to tmp file
-   cat > /tmp/claw-backlog-${BEAD_ID}.txt <<'TASK'
-   <full thread content and context>
-   TASK
-   SPAWN_OUTPUT=$(ao spawn "$BEAD_ID" -p jleechanclaw 2>&1)
-   SESSION_NAME=$(echo "$SPAWN_OUTPUT" | grep -oEi 'jc-[0-9]+' | tail -1)
-   if [[ -z "$SESSION_NAME" ]]; then echo "ERROR: could not parse session name from spawn output: $SPAWN_OUTPUT"; return 1; fi
-   ao send "$SESSION_NAME" --file /tmp/claw-backlog-${BEAD_ID}.txt
-   ```
+3. **Prepare the handoff**: Reuse the thread’s pending bead before checking for unrelated existing work. Only create a bead when no association exists.
+   For a new request, use `br create --silent "Process dropped thread: <summary>" --type task --priority 2` and record the returned ID. Save the thread-to-bead association in `pending` before handing off. On retry, reuse that ID. A pending bead does not establish completion.
 
-4. **Update state**: Add `thread_ts → bead_id` to `dispatched`, increment `processedCount`:
-  ```bash
-  python3 -c "
-  import json
-  state = json.load(open('$STATE_FILE'))
-  state['dispatched']['$THREAD_TS'] = '$BEAD_ID'
-  state['processedCount'] = state.get('processedCount', 0) + 1
-  with open('$STATE_FILE', 'w') as f:
-      json.dump(state, f)
-  "
+   Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
-5. **Respect concurrency**: Don't dispatch more than 3 new sessions per cycle (lifecycle-worker will queue the rest). Check active sessions only (exclude dead/stopped): `ao session ls -p jleechanclaw 2>/dev/null | grep -E '^\s*jc-[0-9]+\s' | grep -vE 'dead|stopped|done' | wc -l` — if result >= 5, skip dispatching this cycle.
+4. **Update state only after confirmed pickup**. Leave an unclaimed thread pending.
+   Move the thread and bead ID from `pending` to `dispatched` in one state-file update. Count the thread once on closure in Phase 1. Neither preparation nor pickup increments `processedCount`.
 
 ## Phase 4: Fix hermes issues
 
-After dispatching threads, run a quick health check:
+After reviewing threads, run a quick health check:
 
 ```bash
 bash ~/.hermes/scripts/staging-canary.sh --port 8644; RC=$?
 if [[ "$RC" -ne 0 ]]; then
   echo "STAGING CANARY FAILED (rc=$RC)"
-  # Fix or dispatch a jc session to remediate
+  # Record the failure for the existing service owner.
 fi
 ```
 
 If any check FAILS:
 - Log the failure
-- Determine if it's fixable autonomously (config-edit scope) or needs a jc session (claw-dispatch)
+- Distinguish authorized configuration changes from code work that requires a handoff.
 - For config issues: fix via `config.yaml` surgical edit
-- For code issues: dispatch a jc session with `/claw fix: <issue description>`
+- For code issues, include the diagnostic output and requested repair in the owner brief.
 
 **Common hermes issues to check proactively**:
 - Multiple gateway processes: `pgrep -x hermes gateway | wc -l != 1`
@@ -188,7 +169,7 @@ body: summary of what was dispatched, what issues found, what beads created
 
 ## Loop termination
 
-Stop the loop (set processedCount to 50 to suppress future dispatches) when:
+Stop the loop without changing the recorded completion count when:
 - `processedCount >= 50`
 - No more dropped threads found across all channels
 - All channels return empty results 3 cycles in a row

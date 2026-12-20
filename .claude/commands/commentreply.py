@@ -687,7 +687,7 @@ def compute_metrics(responses: List[Dict]) -> Dict[str, int]:
             elif category == "IMPORTANT":
                 important += 1
             elif category == "STYLE":
-                style += 1  # STYLE renamed from ROUTINE in copilot.md
+                style += 1
             elif category == "ROUTINE":
                 routine += 1
                 style += 1  # Also count ROUTINE in style for backwards compatibility

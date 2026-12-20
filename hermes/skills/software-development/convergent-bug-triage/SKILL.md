@@ -77,17 +77,17 @@ All five share the same family: LLM emits correct structured field, downstream p
 
 Without these refs the next dispatcher will re-investigate from scratch.
 
-### 4. Dispatch ONE AO worker per sibling, not a fan-out
+### 4. Prepare one handoff per sibling issue
 
-Even when the family is clear, dispatch **one AO worker per sibling issue** — do NOT fan out N workers for N siblings in one shot. Why:
+Keep each issue with its designated owner. Review one proposed fix before advancing to the next:
 
 - Each PR's GREEN fix is in a different file (`living_world_instruction.md` vs `game_state_instruction.md` vs `world_logic.py` vs `game_state.py`). Parallel workers will step on each other's edits.
 - Each PR has its own `/es` evidence requirement (real-LLM replay with the new prompt on a copy campaign). Two parallel `/es` replays on the same campaign compete for the same test copy.
 - The operator can read the first PR's GREEN before deciding whether the second sibling's fix recipe is even right.
 
-**Order of dispatch:** file the issue → spawn the worker → wait for the worker's PR to reach a verdictable state → then dispatch the next sibling. Use a 1-worker babysit cron, not N workers in parallel.
+**Order:** file the issue, provide a scoped brief, and check the resulting PR before proceeding. Report an unavailable route without starting a replacement.
 
-### 5. In the AO worker brief, force a "step around siblings" clause
+### 5. Keep sibling changes separate in each brief
 
 When the new symptom is a sibling, the worker MUST NOT touch files owned by sibling PRs. Encode this in the brief:
 
@@ -190,7 +190,7 @@ If the bug surface looks like prompt-discipline but the actual root is a backend
 - `~/.hermes/skills/repro/references/npc-status-persistence-bug.md` — 6 sub-classes of the NPC-status persistence family; canonical worked examples A/B; scene-by-scene table diagnostic; Option C fix shape (structured `## NPC Status` block in system prompt)
 - `~/.hermes/skills/repro/references/repro-llm-invented-lore-artifacts-2026-07-18.md` — the bug-class-4 (LLM-prose invention) durable fix (NPC Development section in `narrative_system_instruction.md`); the canonical-state-anchor family's magic-sensor sub-class is the same root cause
 - `~/.hermes/skills/repro/references/repro-planning-block-and-campaign-cluster-2026-07-18.md` — the 5-anchor taxonomy for planning_block canonical-state violations (NPC co-presence / God-Mode Directive Compliance / NPC Reachability / NPC Status Alignment); the planning-block emit side of the canonical-state-anchor family
-- `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — AO worker dispatch mechanics (now patched with 20-session-cap and GitHub-rate-limit preflight gates)
+- Prepare handoff instructions for the existing owner.
 - `~/.claude/skills/root-cause-first/SKILL.md` — backend-enforcement avoidance for prompt-discipline fixes
 
 ### Pitfall 4: Confusing campaign convergence with daily-cron regression

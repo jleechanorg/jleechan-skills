@@ -1,6 +1,6 @@
 ---
 name: repo-and-infra-locations
-description: Template for looking up this machine's repository checkouts, ao CLI build path, AO YAML config rules, port assignments, and Hermes edit rules from machine-local configuration
+description: Template for looking up this machine's repository checkouts, port assignments, and Hermes edit rules from machine-local configuration
 type: reference
 ---
 
@@ -27,48 +27,8 @@ path, host, or repository.
 
 | Variable | Meaning | If unset |
 |---|---|---|
-| `AO_REPO_ROOT` | Local Agent Orchestrator checkout used to build `ao` | stop: `AO_REPO_ROOT not configured` |
-| `AO_GITHUB_REPO` | GitHub `owner/repo` that `AO_REPO_ROOT`'s `origin` must match | stop |
-| `AO_CONFIG_PATH` | Agent Orchestrator YAML | `${HERMES_HOME:-$HOME/.hermes}/agent-orchestrator.yaml` when it exists |
 | `HERMES_HOME` | Hermes agent home (a live git checkout) | `$HOME/.hermes`; skip Hermes steps when absent |
 | `CLAUDE_HOME` / `CODEX_HOME` | Agent homes | `$HOME/.claude` / `$HOME/.codex` |
-
-## Key repositories
-
-Verify a checkout before using it, rather than trusting a remembered path:
-
-```bash
-: "${AO_REPO_ROOT:?AO_REPO_ROOT not configured: path to your Agent Orchestrator checkout}"
-: "${AO_GITHUB_REPO:?AO_GITHUB_REPO not configured: owner/repo of that checkout}"
-git -C "$AO_REPO_ROOT" remote get-url origin   # must point at $AO_GITHUB_REPO
-```
-
-- Create Agent Orchestrator worktrees from `$AO_REPO_ROOT` and reset them to
-  `origin/main` before use.
-- Do not use a clone whose `origin` points at a different owner than
-  `AO_GITHUB_REPO` (for example a direct upstream clone) for agent work.
-
-## ao CLI
-
-- **Binary**: resolve with `command -v ao`; it should point at
-  `$AO_REPO_ROOT/packages/cli/dist/index.js` when you build from source.
-- **Rebuild after updates**: `cd "$AO_REPO_ROOT" && npm run build`.
-- **If broken with `ERR_MODULE_NOT_FOUND`** for an `ao-core` package: stale `dist/`;
-  rebuild with `npm run build`.
-- Install from npm only if your setup documents that package (`AO_NPM_PACKAGE`);
-  otherwise build from `$AO_REPO_ROOT`.
-
-## AO YAML config — no shell-style env var syntax
-
-AO's YAML loader does **not** expand `${VAR:-default}` shell syntax. Config files
-must contain literal values. Before editing the AO config, check for `${` patterns
-and replace them with actual values:
-
-```bash
-AO_CONFIG="${AO_CONFIG_PATH:-${HERMES_HOME:-$HOME/.hermes}/agent-orchestrator.yaml}"
-[ -f "$AO_CONFIG" ] || { echo "AO_CONFIG_PATH not configured: AO YAML not found at $AO_CONFIG" >&2; exit 2; }
-grep -n '\${' "$AO_CONFIG"   # any hit = broken config
-```
 
 ## Port assignments — never pick random ports
 

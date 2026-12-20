@@ -47,20 +47,7 @@ First `ao spawn --harness codex --branch fix/cmux-report-daily-8am` returned `sp
 
 It never edited anything. Recovery recipe that worked:
 
-```bash
-ao session kill jleechanclaw-19
-# Preserve the brief verbatim
-cat > /tmp/cmux-daily-8am-AO-TASK-BRIEF.md <<'EOF'
-Make this a daily report only at 8am
-... (full preserved user text + memory expansion) ...
-EOF
-GH_TOKEN_VAL="$(gh auth token)"
-env -i HOME="$HOME" USER="$USER" \
-  PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin" \
-  GH_TOKEN="$GH_TOKEN_VAL" AO_BOT_GH_TOKEN="$GH_TOKEN_VAL" \
-  bash -c 'exec $HOME/bin/ao spawn --project jleechanclaw --issue $USER-zes1 --name cmux-daily-8am --branch fix/cmux-report-daily-8am --harness agy --prompt "..."'
-# Spawn jleechanclaw-20 with --harness agy (defaults to gemini-3.5-flash-high, mid-tier)
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 The second worker took ~6 minutes to commit, push, open PR #799, then took the Green Gate FAIL steer from the `ci-failed` reaction, fixed the stale 4h cron comment in scripts/cmux-surface-report-4h.sh, and pushed `83f3891564`. No top-tier model was needed for this class of work.
 

@@ -1,6 +1,6 @@
 ---
 name: evolve_loop
-description: Generalized autonomous loop — observe environment, measure health, diagnose friction, fix harness gaps, drive tasks to completion. Repo-agnostic. Use /eloop in any repo. For AO agent-orchestrator-specific patterns, also check the repo-local eloop skill.
+description: Generalized autonomous loop — observe environment, measure health, diagnose friction, fix harness gaps, drive tasks to completion. Repo-agnostic. Use /eloop in any repo. For AO the target repository-specific patterns, also check the repo-local eloop skill.
 type: skill
 ---
 
@@ -8,7 +8,6 @@ type: skill
 
 **Purpose:** Autonomous self-improving loop that observes the local environment, measures health, diagnoses friction in the harness, drives tasks to completion, and records findings. Repo-agnostic — runs in any working directory.
 
-**Cross-reference:** If working in `agent-orchestrator` specifically, also consult the repo-local `eloop` skill at `.claude/skills/eloop/SKILL.md` for AO-specific PR tracking, worker management, and zero-touch metrics.
 
 ## Autonomous Continuation
 

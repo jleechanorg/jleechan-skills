@@ -35,13 +35,13 @@ This command creates a Claude team that uses ONLY:
 
 ### Pre-spawn verification for AO workers (CRITICAL)
 
-If the task involves `ao spawn` for a PR-targeted worker, you MUST verify clone-before-spawn:
+If a worker will handle a specific PR, you MUST verify clone-before-spawn:
 
 1. **Check if PR clone exists**: If spawning for a specific PR number, verify an isolated clone branch exists via `git fetch origin refs/pull/<PR>/head:<clone-branch>` before spawning
-2. **Verify current branch**: Before `ao spawn`, confirm `git branch --show-current` is the CLONE branch, not the original PR branch
-3. **Spawn AFTER clone**: `ao spawn` must come AFTER `git fetch` + `git checkout <clone>`, not before
+2. **Verify current branch**: Before starting the worker, confirm `git branch --show-current` is the CLONE branch, not the original PR branch
+3. **Spawn AFTER clone**: The worker must start AFTER `git fetch` + `git checkout <clone>`, not before
 
-**Why**: `ao spawn` does NOT create isolated PR clones — it lands on the current worktree branch. Without cloning first, workers push commits directly to live PRs.
+**Why**: A worker may inherit the current worktree branch. Without cloning first, workers push commits directly to live PRs.
 
 ### Execution Steps:
 

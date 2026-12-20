@@ -17,12 +17,11 @@ The loop is driven by a **system profile** — a set of parameters that describe
 ```
 SYSTEM_NAME:        AO + Antigravity
 QUALITY_METRIC:     [agento] zero-touch rate (autonomous PR merges / total PR merges)
-REPOS:              jleechanorg/agent-orchestrator-ts, jleechanorg/worldai_claw, jleechanorg/jleechanclaw
+REPOS:              jleechanorg/worldai_claw, jleechanorg/jleechanclaw
 WORKER_PATTERN:     tmux sessions matching (ao|jc|wa|cc|ra|wc)-[0-9]+
 IDE_MONITOR:        Antigravity (via /antig skill)
 ISSUE_TRACKER:      br (beads, .beads/issues.jsonl)
 FINDINGS_LOG:       roadmap/evolve-loop-findings.md
-AUTOMATION_CODE:    .github/workflows/skeptic-cron.yml, packages/core/src/lifecycle-manager.ts, ~/.openclaw/agent-orchestrator.yaml
 HEALTHY_THRESHOLD:  20% (below = chronic problem, triggers code-level diagnosis)
 ```
 
@@ -248,8 +247,6 @@ touch /tmp/evolve_loop_last_run
 
 - `roadmap/evolve-loop-findings.md` — cumulative findings log
 - `.beads/issues.jsonl` — bead tracker
-- `~/.openclaw/SOUL.md` — zero-touch convention ([agento] prefix)
-- `~/.openclaw/agent-orchestrator.yaml` — agentRules config
 - `novel/` — worker friction narratives
 se cycle summary:
 ```
@@ -295,6 +292,4 @@ The `/loop` wrapper handles the 12-hour max and 10-minute interval. Each `/eloop
 
 - `roadmap/evolve-loop-findings.md` — cumulative findings log
 - `.beads/issues.jsonl` — bead tracker
-- `~/.openclaw/SOUL.md` — zero-touch convention ([agento] prefix)
-- `~/.openclaw/agent-orchestrator.yaml` — agentRules config
 - `novel/` — worker friction narratives

@@ -47,7 +47,7 @@ When reviewing or producing evidence, identify the **claim class** before issuin
 |---|---|---|
 | **Unit test coverage** | Test file path, pass/fail counts, coverage % | "27 unit tests pass" |
 | **Integration test** | Test log with real I/O, API calls shown, timing | "Real GitHub API call to PR #300" |
-| **Pipeline E2E** | Session spawn proof, event routing proof, outcome recording proof | "AO session jc-421 routed RetryAction" |
+| **Pipeline E2E** | Session spawn proof, event routing proof, outcome recording proof | "Worker session jc-421 routed RetryAction" |
 | **PR-lifecycle E2E** | PR creation (URL+timestamp+actor), transition proof (CI/review timeline), merge outcome, cleanup proof | "PR created → CI green → CR approved → merged → branch deleted" |
 | **`/green`** | Required current-head checks pass through CI or an applicable documented local exception, and the PR is mergeable | Follow the current `/green` owner for backlog and documentation-only exceptions |
 

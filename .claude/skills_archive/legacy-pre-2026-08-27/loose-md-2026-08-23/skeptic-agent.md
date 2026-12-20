@@ -109,11 +109,6 @@ Overall: PASS / FAIL
 - Coder: `codex exec` with task prompt
 - Skeptic: separate `codex exec` with skeptic prompt + workspace access
 
-### AO (Agent Orchestrator)
-- Coder: `ao spawn` worker session
-- Skeptic: `ao spawn --skeptic` (new flag, spawns with skeptic agentRules)
-- Feedback loop: orchestrator mediates, injects skeptic findings into coder tmux
-
 ### Ralph/Pair
 - Modify `/pair` verifier phase to use skeptic LLM instead of `verifyCommand` bash
 - Best of both: run `verifyCommand` first (fast, deterministic), then skeptic for nuanced criteria

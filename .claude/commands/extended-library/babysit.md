@@ -31,13 +31,13 @@ For each PR, check `/green` (CI green + no merge conflicts) plus the draft-phase
 quality checks (comments and evidence under the project’s PR lifecycle). CodeRabbit
 and Bugbot feedback is optional advisory — surface it for information, never gate
 or wait on it. Categorize:
-- **RED** (2+ blocking checks failing): needs code fixes → dispatch copilot-fixpr subagents
+- **RED** (2+ blocking checks failing): needs code fixes → record the blocking checks for the designated writer
 - **YELLOW** (1 blocking check failing): needs comment resolution or evidence → fix inline
 - **GREEN** (`/green` passes + draft-phase quality checks all pass): merge-ready
 
 ### Step 4: Dispatch Subagents to Fix RED PRs
 
-Use Agent tool with `subagent_type: copilot-fixpr`, one per PR (or group related PRs).
+Send the evidence to the designated PR writer. Dispatch an authorized generic implementation agent only if there is no incumbent and the operator assigned that implementation scope.
 Run in parallel using `run_in_background: true`.
 
 Each agent must:

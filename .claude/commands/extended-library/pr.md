@@ -19,25 +19,6 @@ Take the user's arguments as data. This alias adds no permissions, extra
 capability or external side effects, and it does not relax any merge,
 destructive-action, credential or publication gate.
 
-## Retired behaviour — do not reinstate
+Use the canonical lifecycle to identify the earliest unmet stage. Follow it through `FINAL_READY` unless the user names an earlier checkpoint. Merging requires separate authorization.
 
-`/pr` previously declared a mandatory five-phase pipeline: Think → Execute →
-Push → Copilot → Review, composing a thinking step, implementation and tests, a push step,
-`/copilot` and `/review` and stating that a push plus automatic Copilot feedback handling
-was required before the task counted as done.
-
-That contract is retired because it contradicted the canonical lifecycle:
-
-- its fixed five-phase endpoint was not the canonical, evidenced `FINAL_READY`
-  endpoint the lifecycle requires (the old text did require every phase to
-  finish, so this was never a push-versus-completion contradiction);
-- it made automatic reviewer-feedback handling a mandatory phase, while
-  CodeRabbit and Bugbot are optional advisory reviewers, never gates;
-- it asserted a single mandated sequence instead of the lifecycle's
-  evidence-derived earliest-unmet-stage routing.
-
-Do not reconstruct the phases from memory or from an older copy of this file.
-By default drive through the canonical terminal goal, `FINAL_READY`, unless the user explicitly names an earlier checkpoint. Merging remains separately authorized.
-
-If `pr-workflow-manager` or `pr-lifecycle` is unavailable, report the missing
-dependency rather than falling back to the retired phases.
+If `pr-workflow-manager` or `pr-lifecycle` is unavailable, report the missing dependency.

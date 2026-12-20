@@ -15,7 +15,6 @@ run_local_server.sh
 run_test_server.sh
 tools/localserver.sh
 testi.sh
-copilot_inline_reply_example.sh
 run_ci_replica.sh
 
 # CI and testing infrastructure

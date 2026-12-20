@@ -179,7 +179,7 @@ These are typically GitHub App installations controlled from the app's dashboard
 
 ### Disable skeptic-cron trigger comments (without disabling the workflow)
 
-If you want skeptic-cron to keep running (for 7-green checks) but stop posting trigger comments, modify `skeptic-cron-reusable.yml` to skip the comment-posting step. This requires a PR to the `agent-orchestrator` repo.
+If you want skeptic-cron to keep running (for 7-green checks) but stop posting trigger comments, modify `skeptic-cron-reusable.yml` to skip the comment-posting step. Change the reusable workflow in its owning repository.
 
 ## Pitfalls
 
@@ -199,7 +199,7 @@ If you want skeptic-cron to keep running (for 7-green checks) but stop posting t
 | Skeptic Cron | `ai.hermes.schedule.pr-monitor-worldai` | 7-green monitor (read-only) | Hermes launchd |
 | PR Monitor (Python) | `ai.worldarchitect.pr-automation.pr-monitor` | `[AI automation]` comment poster | Local launchd + crontab |
 | Skeptic Cron (GHA) | `skeptic-cron.yml` | `SKEPTIC_CRON_TRIGGER` posts | GitHub Actions |
-| Skeptic Cron Reusable | `agent-orchestrator/.github/workflows/skeptic-cron-reusable.yml` | Comment + verdict logic | GitHub Actions (reusable) |
+| Skeptic Cron Reusable | `.github/workflows/skeptic-cron-reusable.yml` | Comment + verdict logic | GitHub Actions (reusable) |
 | Codex Connected App | `chatgpt-codex-connector[bot]` | Responds to triggers | External (OpenAI) |
 | CodeRabbit | `coderabbitai[bot]` | Responds to `@coderabbitai` | External (CodeRabbit) |
 

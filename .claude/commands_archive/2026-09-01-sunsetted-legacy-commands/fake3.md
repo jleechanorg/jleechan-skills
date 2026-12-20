@@ -260,7 +260,7 @@ Ready to create PR with all changes!
 
 - **Uses**: `/fake` for detection, `/learn` for knowledge capture
 - **Compatible with**: `/test`, `/orchestrate`, `/pr`
-- **Enhances**: `/copilot`, `/review`, `/integration`
+- **Enhances**: `/review`, `/integration`
 
 ## 🔧 CONFIGURATION
 

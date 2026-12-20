@@ -13,7 +13,7 @@ Full version history for [jleechan-skills](https://github.com/jleechanorg/jleech
 - New commands: bashrc.md, callpath.md, crash.md, mac.md, meta.md, repro_developer.md, soak.md, social.md
 - New hooks: warn-default-branch-bypass.sh
 - New scripts: check_autonomy_time_box.sh (removed 2026-11-02; the time-box is agent-honored AGENTS.md guidance, not a scripted gate)
-- New skills: agent-orchestrator/, aside-browser-default/, auto-factory/, bashrc.md, browserclaw/, callpath/, codex-evolve-loop/, crash.md, fetch-x-tweet.md
+- New skills: aside-browser-default/, auto-factory/, bashrc.md, browserclaw/, callpath/, codex-evolve-loop/, crash.md, fetch-x-tweet.md
 - Updated: automation-publish.md, automation.md, browser.md, exportcommands.md, f.md, playwright.md, automation-audit skill, self-hosted-runner-preflight skill, test-tui-claude-feature-via-cmux skill, test_install_native_scheduler.sh
 - Removed: exportcommands.py (2361 lines, legacy export script superseded by exportcommands.md/.sh)
 
@@ -30,22 +30,22 @@ Full version history for [jleechan-skills](https://github.com/jleechanorg/jleech
 - New agents: anti-gravity-pair-coder.md, anti-gravity-pair-verifier.md
 - New hooks: enforce-claudeaf-agentf.sh, enforce-gh-account-agentf.sh, enforce-gitidentity-agentf.sh
 - New skills: adjustment-proof/, disk-audit/, domain-lock-standards.md, factory-spec/
-- Updated: copilot.md, factory.md, wiki-evolve.md, wiki-search.md, zfclevel.md, ao.md, code-standards.md, 4layer.md, base.py, mem0_config.py, pre-commit-git-identity.sh, green-gate.yml, test.yml, daily-campaign-report.yml, and many more
+- Updated: factory.md, wiki-evolve.md, wiki-search.md, zfclevel.md, code-standards.md, 4layer.md, base.py, mem0_config.py, pre-commit-git-identity.sh, green-gate.yml, test.yml, daily-campaign-report.yml, and many more
 - Skills expansions: claw-dispatch, code-standards, dark-factory, evidence-standards, history-search, mem0, pr-green-definition, repro-twin-clone-evidence, wiki-assess, wiki-bfs, wiki-ingest, wiki-search, zero-framework-cognition
 
 ## v1.4.0 (2026-05-22)
 - New commands: archreview.md, cmux-backup.md, cmux-restore.md, code-standards.md, cs.md, end2end-testing.md, factory.md, goal_harness.md, h.md, thermo.md, thermo-nuclear-code-quality-review.md
 - New agents: opencode-pair-coder.md, opencode-pair-verifier.md, openw-pair-coder.md, openw-pair-verifier.md, thermo-nuclear-code-quality-review.md
 - New scripts: cmux-backup.sh, cmux-restore.sh
-- New skills: ao-model-override/, cmux-backup/, code-standards/
-- Updated: exportcommands.md, localexportcommands.md, history.md, copilot.md, evidence_review.md, green-gate.yml, skeptic-self-verify.yml, and many more
+- New skills: cmux-backup/, code-standards/
+- Updated: exportcommands.md, localexportcommands.md, history.md, evidence_review.md, green-gate.yml, skeptic-self-verify.yml, and many more
 - Skills expansions: claw-dispatch, cmux-socket-control, evidence-standards, nextsteps, root-cause-first, skillify, zero-framework-cognition
 
 ## v1.3.0 (2026-04-24)
-- New commands: ao.md, browserclaw.md, cmux-steer.md, es.md, green.md, loop_level_zfc.md, memory_search.md, ms.md, repro.md, repro_copy.md, wiki-evolve.md, wiki-search.md
+- New commands: browserclaw.md, cmux-steer.md, es.md, green.md, loop_level_zfc.md, memory_search.md, ms.md, repro.md, repro_copy.md, wiki-evolve.md, wiki-search.md
 - New hooks: allow-claude-dir.sh, autoapprove.py, block-merge.sh, openclaw-config-guard.sh, pre-commit-detached-guard.sh
 - New skills: 4layer.md
-- Updated: execute.md, copilot.md, claw.md, exportcommands.sh, git-header.sh, command_output_trimmer.py, skeptic-cron.yml
+- Updated: execute.md, claw.md, exportcommands.sh, git-header.sh, command_output_trimmer.py, skeptic-cron.yml
 - Removed: ralph.md, localexportcommands.md, compose-commands.sh
 - ZFC compliance updates across multiple files
 

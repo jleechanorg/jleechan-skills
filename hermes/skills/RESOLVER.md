@@ -14,20 +14,10 @@ Routes user phrases to skill entries. Each section is a skill with its canonical
 **Triggers:** /sk, /sk this, /sk the workflow, /sk the recipe, skillify alias
 **Note:** Thin pointer to the canonical `skillify` skill. Resolves to the same 10-item checklist and the same Hermes self-mod Phase 0 contract.
 
-## agento
-
-**File:** `skills/agento/SKILL.md`
-**Triggers:** agento, ao, agent orchestrator
-
-## agento_report
-
-**File:** `skills/agento_report/SKILL.md`
-**Triggers:** agento report, ao report, agent orchestrator status
-
 ## bidi-cmux-alignment
 
 **File:** `skills/bidi-cmux-alignment/SKILL.md`
-**Triggers:** steer ao-primary, bidi cmux, bidirectional alignment, operator prompts
+**Triggers:** bidi cmux, bidirectional alignment, operator prompts
 
 ## browser-headless-default
 
@@ -70,7 +60,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 **Note:** Thin wrapper over the bundled `claude-code` skill. Same two modes (print + tmux) but binary = `claudem` (your bashrc-routed Minimax M3 variant) instead of `claude`. Confirmed 2026-07-24: `claudem -p` round-trips to MiniMax M3 in ~6-8s.
 **Common Confusions:**
 - **vs `claude-code`** — `claude-code` is the bundled general skill (binary = `claude`, routes to Anthropic first-party, real Claude Opus/Sonnet quality). This wrapper exists only to swap the binary. Use `claude-code` when you need real Claude judgment; use this skill for routine coding delegation routed through Minimax.
-- **vs `agento` / `dispatch-task`** — those spawn AO workers for PR-sized multi-turn work. `claudem` is a one-shot print-mode or tmux-orchestrated local subprocess; lighter weight, no PR plumbing. Use this for small/medium local delegations; use agento for PR work.
 - **Anti-pattern: `claude -p` with `ANTHROPIC_BASE_URL` set manually** — never override env vars by hand to force Minimax routing. Always call `claudem`, which sets the env vars at the right scope and exits cleanly.
 
 ## daily-task-prep
@@ -86,11 +75,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 
 **File:** `skills/download-campaign/SKILL.md`
 **Triggers:** download campaign, fetch this campaign, pull from firestore, ingest campaign, get campaign by id, copy campaign X, batch download recent campaigns, scan last N days, scan for >50 entries, last 2 weeks of campaigns, walk a WA campaign, pull Vespera Thul, pull Itachi, download this gem, single campaign download, get the campaign
-
-## dispatch-task
-
-**File:** `skills/dispatch-task/SKILL.md`
-**Triggers:** dispatch, ao spawn, ao send, delegate to agent
 
 ## dogfood
 
@@ -163,16 +147,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 **File:** `skills/workflow/drive-pr-to-green/SKILL.md`
 **Triggers:** green this PR, /green, green up, drive to green, stop stopping halfway, why did you stop halfway, dont ask me just finish, next time finish the work, actually fix and then merge, do it directly, self merge the PR, fix coderabbit and merge, fix PR comments and merge, finish the PR
 
-## ao-babysit
-
-**File:** `skills/ao-babysit/SKILL.md`
-**Triggers:** babysit, watch ao worker, monitor agent, ao session died, keep watch on agent, steer agent
-
-## ao-spawn-minimax-worker
-
-**File:** `skills/ao-spawn-minimax-worker/SKILL.md`
-**Triggers:** spawn minimax worker, use minimax CLI, use M3 model, use MiniMax M3, ao spawn minimax, minimax agent, use minimax for AO, M3 worker, minimax PR, minimax branch
-
 ## x-to-skill
 
 **File:** `skills/x-to-skill/SKILL.md`
@@ -223,7 +197,7 @@ GitHub API rate-limit fallback — switch between GraphQL and REST buckets (whic
 - **vs `finish-the-job`** — `finish-the-job` drives the *original* task to a verifiable conclusion (green PR / local state / dry-run). `harness-postmortem` is meta: it analyzes the agent's failure to do `finish-the-job`-style work and patches the harness so the failure class stops recurring.
 - **vs `harness-engineering`** — `harness-engineering` is the umbrella / reference (SOUL.md rules, never-rewrite pitfalls, verify-CLI-before-quoting). `harness-postmortem` is the per-incident executor: input → MAST+ETCLOVG → Observe→Isolate→Simulate→Evaluate → fix. `harness-postmortem` calls `/harness` (`~/.claude/commands/harness.md`) for the protocol steps.
 - **vs `Refinex-Space harness-fix`** — Refinex's `harness-fix` covers bug/regression/incident debugging in general software; `harness-postmortem` is Hermes-runtime-specific (SOUL.md/skills/tests). Prior art is cited in the SKILL.md body, not duplicated.
-- **Anti-pattern: "fix the underlying task too while I'm at it"** — `harness-postmortem` is scope-locked. The underlying task is a separate `dispatch-task` job. Do not absorb it under any framing.
+- **Anti-pattern: "fix the underlying task too while I'm at it"** — `harness-postmortem` is scope-locked. Track the underlying task separately and do not absorb it under any framing.
 
 ## pr-cleanup-replay clean up this PR replay this PR fix PR scope minimal diff replay polluted PR PR has unrelated history branch from origin main never push onto someone else PR head don't push onto someone else PR head PR is not clean from origin main
 The `pr-cleanup-replay` skill (`~/.hermes/skills/pr-cleanup-replay/SKILL.md`) — recipe for replaying a polluted PR as a clean minimal-diff branch from origin/main. Triggered by SOUL.md `## COMMIT: pr-clean-branch-from-main-no-history-bloat` audit findings (diff > 2x load-bearing, commits like "Merge remote-tracking branch" / "[fixpr ...]" / "fix(beads)" in PR history). Phases: (0) confirm diagnosis with `git diff --shortstat origin/main...HEAD` + `git log --oneline origin/main..HEAD`; (1) identify load-bearing commits via cherry-pick strategy A (3-5 fix commits) or strategy B (extract file diff directly); (2) run tests in fresh worktree from origin/main; (3) commit + push + open new PR + close old PR with cross-reference; (4) verify diff stat + branch state. Pitfalls: do not force-push old branch, do not delete immediately, hidden test fixes may need separate commits.

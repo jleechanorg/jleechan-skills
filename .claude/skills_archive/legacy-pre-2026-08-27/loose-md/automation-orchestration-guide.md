@@ -21,7 +21,7 @@ orchestration/task_dispatcher.py
 orchestration/agent_system.py (A2A communication)
   → Spawns agents in tmux sessions
   ↓
-  Agents execute /fixpr or /copilot commands
+  Agents execute /fixpr commands
 ```
 
 ## Automation Library (`automation/`)

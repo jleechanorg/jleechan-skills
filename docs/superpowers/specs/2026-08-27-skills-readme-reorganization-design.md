@@ -12,7 +12,7 @@ The repository currently exports dozens of portable skills and thin slash comman
 
 1. **Flat Catalog Structure:** The "Skills at a Glance" table lists 19 skills in a single unranked table without clear functional groupings (e.g., planning, debugging, PR lifecycle, memory, multi-agent orchestration).
 2. **Under-Promoted Core Disciplines:** Critical operational skills defined in canonical policies (such as `ponytail`, `root-cause-first`, `zero-framework-cognition`, and `draft-first-pr`/`pr-green-definition`) are referenced in user baselines but missing or obscured in the primary README catalog.
-3. **Ambiguity in Dependency Tiers:** Readers and automated agents inspecting the catalog cannot immediately distinguish between zero-dependency portable prompts (e.g., `/advice`, `/redgreen`, `/superpowers-quick`), tool-dependent skills (e.g., `/browser` requiring Aside/Playwright, `/factory` requiring Dark Factory), and private/domain packages (`worldai-*`, `ao-*`).
+3. **Ambiguity in Dependency Tiers:** Readers and automated agents inspecting the catalog cannot immediately distinguish between zero-dependency portable prompts (e.g., `/advice`, `/redgreen`, `/superpowers-quick`), tool-dependent skills (e.g., `/browser` requiring Aside/Playwright, `/factory` requiring Dark Factory), and private/domain packages (`worldai-*`).
 4. **Shift Strategy Alignment:** While the Executive Summary introduces the 7-skill Left/Right Shift loop (`/superpowers-quick`, `/advice`, `/web-advice`, `/redgreen`, `/4layer`, `/evidence-review`, `/harness`), the subsequent catalog does not reinforce this workflow grouping.
 
 ---

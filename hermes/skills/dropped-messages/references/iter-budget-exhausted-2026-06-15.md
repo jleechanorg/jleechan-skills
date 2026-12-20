@@ -130,31 +130,12 @@ Wrong: the user did not ask for a status report. The user asked for the work to 
 
 - **`dropped-messages` SKILL.md new pitfall:** "Prior session ran out of tool-iterations mid-work" — the full recipe + anti-patterns + cross-references.
 - **`always-pr-never-local-edit` SKILL.md new pitfall:** "Cross-reference: when YOU are the iter-cap-cutoff session, leave clean recovery state" — the forward-looking version (push the branch, name the 3 next steps, state the meta-decision).
-- **Future `dispatch-task` reference:** when the user asks to "spawn AO worker after you get all requirements from me" (as the dropped-thread quote did), the recovery turn must surface the AO-spawn *as one of the recovery options*, not as an action to take pre-emptively. The 3-option menu in the prior session's terminal message listed "spawn AO worker" as step 3 — that step is *in the original session's last status*, not in the recovery turn's autonomous actions.
 
 ## What the next session should do after the user picks
 
 ### If user picks path 1 (ship PR now)
 
-```bash
-# In the recovery turn after the user's reply:
-
-# 1. Create the GATE-6 evidence gist
-gh gist create --public --desc "crash-capture: 30+33 tests, 63/63 PASS, pytest output" /tmp/test_output.log
-# → returns https://gist.github.com/<user>/<id>
-
-# 2. Open the PR with the 8-section body
-gh pr create --base main --head feat/crash-capture-to-bq \
-  --title "[antig] feat: intercept all crashes + user-facing errors to BigQuery error_events" \
-  --body-file /tmp/pr_body.md
-# → returns https://github.com/$GITHUB_REPOSITORY/pull/<N>
-
-# 3. Spawn the AO worker for bring-to-green
-ao spawn -p jleechanorg__your-project.com <bead-id>
-# → returns ao-<id>; steer with ao send to use the existing branch
-
-# 4. Echo PR URL + AO worker session in the Slack reply (the "verified merge-readiness" shape)
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 ### If user picks path 2 (re-run through /f + /fs)
 

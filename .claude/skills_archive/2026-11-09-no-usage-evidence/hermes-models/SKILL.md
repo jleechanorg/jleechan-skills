@@ -13,7 +13,6 @@ Never copy a dated model map or assume both hosts match. Never store or retrieve
 - Claude wrapper definitions and route enablement: live `~/.bashrc` (read-only unless the user explicitly authorizes edits).
 - Hermes model/provider: live `~/.hermes/config.yaml`.
 - Credentials: approved process environment or macOS Keychain; never `~/.hermes/.env`.
-- AO model shorthands: live `~/.hermes/agent-orchestrator.yaml`.
 
 The current Mac snapshot on 2026-07-31 has OpenRouter shell routes explicitly disabled in `~/.bashrc` and Hermes configured for provider `minimax`, model `MiniMax-M3`. Treat this only as a dated observation; re-read the live owners before every claim or change.
 
@@ -22,7 +21,6 @@ The current Mac snapshot on 2026-07-31 has OpenRouter shell routes explicitly di
 ```bash
 rg -n '^claude[a-z]*\\(\\)|OpenRouter|OR_PROXY_DISABLED' ~/.bashrc
 rg -n '^(model:|  default:|  provider:)' ~/.hermes/config.yaml
-rg -n 'modelByCli|provider' ~/.hermes/agent-orchestrator.yaml
 test -n "${MINIMAX_API_KEY:-}"
 security find-generic-password -s openrouter-pilot-api-key >/dev/null 2>&1
 ```

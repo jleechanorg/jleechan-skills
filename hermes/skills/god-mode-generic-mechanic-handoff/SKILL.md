@@ -1,10 +1,10 @@
 ---
 name: god-mode-generic-mechanic-handoff
-description: Use when handing a Jeff-approved, setting-agnostic god-mode/divine mechanic to AO — covers "generic" framing rules, the four-mechanic contract set (avatar partition/dual-sheet, original→shell interpolation, shell-vs-original separation, rank-anchored DHP), canonical formula-registry directive surface, TDD RED→GREEN harness, /es real-LLM capture, mandatory clean replay on origin/main, and forced-recovery from agent drift or untracked worktrees. Trigger phrases include "approve generic mechanic", "generalize avatar partition", "surface formula registry", "god mode directives / canonical formula registry", "/repro god mode", "issue 8538", "bead rev-ct974", "PR #8541".
+description: Use when handing an approved, setting-agnostic god-mode/divine mechanic to its owner — covers "generic" framing rules, the four-mechanic contract set (avatar partition/dual-sheet, original→shell interpolation, shell-vs-original separation, rank-anchored DHP), canonical formula-registry directive surface, TDD RED→GREEN harness, /es real-LLM capture, mandatory clean replay on origin/main, and forced-recovery from agent drift or untracked worktrees. Trigger phrases include "approve generic mechanic", "generalize avatar partition", "surface formula registry", "god mode directives / canonical formula registry", "/repro god mode", "issue 8538", "bead rev-ct974", "PR #8541".
 ---
 # god-mode-generic-mechanic-handoff
 
-Replay-safe handoff for a Jeff-approved, setting-agnostic god-mode/divine mechanic into `$GITHUB_REPOSITORY` via Agent-Orchestrator. Lessons learned during the 2026-07-22→2026-07-23 implementation cycle that drove PR #8541 (HEAD `0b0bc4ac7`) and audit failures on earlier failed workers (`wa-3380`, `wa-3382`, `wa-3384`).
+Replay-safe handoff for an approved, setting-agnostic god-mode/divine mechanic to the existing repository owner. Lessons learned during the 2026-07-22→2026-07-23 implementation cycle that drove PR #8541 (HEAD `0b0bc4ac7`) and audit failures on earlier failed workers (`wa-3380`, `wa-3382`, `wa-3384`).
 
 ## When to use
 - Jeffrey approves a generic (setting-agnostic, no campaign-specific names) god-mode/divine mechanic.
@@ -25,15 +25,8 @@ Replay-safe handoff for a Jeff-approved, setting-agnostic god-mode/divine mechan
 4. Recovery pattern when the agent already polluted history: `git checkout -B <branch> origin/main`, `git show <bad-sha> -- <four intended files> | git apply --include=<each path>`, commit cleanly, `git push --force-with-lease origin <branch>`.
 5. After force-push, verify with `git rev-parse origin/<branch>` and confirm `gh pr view <N> --json files` lists only the four intended paths. If PR #8541 already existed, the headRefOid will update on the same PR — do NOT close and re-open.
 
-## Spawn the right worker (lesson: MiniMax-M3 + agy gate)
-1. AO exposes 2-3 worker harnesses. Prefer mid-tier explicit override.
-   - MiniMax-M3 (`ao spawn ... --agent minimax`) — fastest path, but verify it has not silently hung with `kill -CONT $(pgrep -P <pane>)` if pane stalls.
-   - `agy --prompt-interactive ... --model gemini-helium-high --dangerously-skip-permissions --new-project` — works well for TDD cycles; needs `HOME=$HOME GEMINI_CLI_TRUST_WORKSPACE=true` in the env block.
-   - Codex harness — historical reliability issues; do NOT use it for prompt-only contracts.
-2. Heartbeat the agent before `ao spawn`: `agy --print --model <tier> --print-timeout 60s --prompt "pong"`. If it stalls >90s, kill and switch tiers. **Never** retry the same tier that failed.
-3. Provide the task brief via `env -i ... $AO spawn -p worldarchitect --agent minimax "<task text>"`. Pass full task brief as the task argument — never condense.
-4. Include in the brief, verbatim: `Issue 8538 / bead rev-ct974. Explicit mid-tier <tier>. Immediately implement via TDD; no broad research. Use current origin/main. Write RED tests, minimal generic loaded prompt/dynamic-delivery fix, GREEN, real /es, commit, push, clean draft PR. Do not stop before push + PR.`
-5. DO NOT trust `--agent agy` AO plugin flag without confirming with `ao spawn --help`; MiniMax plugin is currently the explicit mid-tier option.
+## Prepare the implementation handoff
+Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker. Include the issue, affected files, acceptance criteria and test plan.
 
 ## TDD contract tests (RED→GREEN)
 1. Write `$PROJECT_ROOT/tests/test_god_mode_formula_registry_contract.py` FIRST. Required assertions:
@@ -76,18 +69,18 @@ Replay-safe handoff for a Jeff-approved, setting-agnostic god-mode/divine mechan
 5. Real `/es` takes ~3–7 minutes per turn because of full server startup + real LLM call. Budget 10m timeout.
 
 ## Failures the agent WILL hit (and how to recover)
-1. **Worker over-researches**: it will spend 5–8 minutes on file inspection when the brief names the loaded files explicitly. Send `ao send <session-id> 'You are over-researching. Stop now and execute TDD. Write the RED contract test immediately, run it, implement minimal fix. Do not inspect more files.'` The MiniMax harness responds to `ao send`; agy responds to tmux send-keys.
-2. **Worker claims "pure prompt exception" for /es**: push back hard. Repo AGENTS.md is fail-closed for `$PROJECT_ROOT/**` non-test changes. Worker must run the real-LLM harness.
-3. **Worker attaches evidence to an unrelated PR** (e.g. PR 8539 was an MBTI fix when this task wanted PR 8541). Verify `gh pr list --head <branch> --json number,headRefName` immediately. If the worker created PR 8539 by accident, send a correction: `'Critical topology correction: PR 8539 is unrelated... Do not reference, update, push to, or attach evidence to PR 8539. Your branch currently has no PR. After real /es + tests + commit + push, create a NEW clean draft PR from <branch> to main, closing issue 8538.'`
+1. **Research stalls**: record the files examined and the remaining implementation question for the owner.
+2. **Evidence missing**: record the repository evidence requirements and the proof still needed.
+3. **Evidence points at a different PR**: verify the intended branch, PR and head, then record the mismatch for the owner. Do not claim unrelated proof.
 4. **Worker drift files**: 5 extra files land in the PR diff (`bq_logging.py`, `world_logic.py`, deleted unrelated test files, `roadmap/**`). Apply the recovery pattern under "Branching & clean-replay contract" §4.
-5. **Worker tmux exits but `ao send` keeps queuing**: if you see the worker output stream go quiet for >2 min AND tmux session no longer in `tmux list-sessions`, the lifecycle manager killed it. Treat as killed. Inspect `$HOME/.agent-orchestrator/<project-hash>-*/observability/processes/lifecycle-manager-*.json` for `lifecycle.transition` events with `newStatus:"killed"`.
+5. **Session unavailable**: preserve the branch and evidence. Report the missing route to the current owner.
 6. **Wdefunct agy.real pid blocking tmux pane**: when `kill -TERM` leaves a `<defunct>` zombie, do `kill -CONT <parent_tmux_pid>` to wake the tmux server so new sessions spawn. The zombie won't go away without sudo, but the parent tmux is the only thing you need for new sessions.
 
 ## Hard-coded paths the skill assumes
 - `$HOME/projects/your-project.com/.claude/worktrees/bq-llm-logging/scripts/bq_evidence_query.sql` — schema-stable BQ query template for god-mode turns.
 - `$HOME/.hermes/lib/outbound_secret_gate.py` — always run on PR body and any log artifacts before push.
 - `$HOME/.hermes/skills/finish-the-job/SKILL.md` — for the FINISH state contract.
-- `$HOME/.hermes/skills/agento/SKILL.md` — for AO spawn/send/review.
+- The scoped handoff brief for the existing owner.
 - `$HOME/.hermes/skills/eval-vendor-tooling/SKILL.md` — Pitfall P1 (directives must route via system_instruction, not contents[]) is what made this generic contract get lost in the first place.
 - `$HOME/.hermes/skills/workflow/always-pr-never-local-edit/SKILL.md` — the durable end-state contract.
 - `$HOME/.hermes/skills/workflow/pr-cleanup-replay/SKILL.md` — the recipe applied when the AO worker polluted the branch.

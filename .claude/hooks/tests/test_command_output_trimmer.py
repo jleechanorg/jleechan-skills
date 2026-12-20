@@ -81,15 +81,6 @@ class TestCommandOutputTrimmer(unittest.TestCase):
         """
         self.assertEqual(self.trimmer.detect_command_type(pushl_output), "pushl")
 
-    def test_detect_command_type_copilot(self):
-        """Test detection of copilot command output"""
-        copilot_output = """
-        Phase 1: Analysis
-        Copilot autonomous mode activated
-        Phase 2: Execution
-        """
-        self.assertEqual(self.trimmer.detect_command_type(copilot_output), "copilot")
-
     def test_detect_command_type_coverage(self):
         """Test detection of coverage command output"""
         coverage_output = """
@@ -211,31 +202,6 @@ class TestCommandOutputTrimmer(unittest.TestCase):
                 len(compression_indicator) >= 1,
                 "Should compress verbose git operations",
             )
-
-    def test_compress_copilot_output_preserve_phases(self):
-        """Test that copilot compression preserves phase information"""
-        copilot_lines = [
-            "=== Phase 1: Analysis ===",
-            "Analyzing codebase...",
-            "Duration: 1.2s",
-            "Elapsed: 500ms",
-            "=== Phase 2: Execution ===",
-            "Executing changes...",
-            "Duration: 2.1s",
-            "✅ Phase 2 complete",
-            "=== Phase 3: Validation ===",
-            "Validating results...",
-        ]
-
-        compressed = self.trimmer.compress_copilot_output(copilot_lines)
-
-        # Should preserve phase markers
-        phase_lines = [line for line in compressed if "Phase" in line and "===" in line]
-        self.assertTrue(len(phase_lines) >= 2, "Should preserve phase markers")
-
-        # Should preserve results
-        result_lines = [line for line in compressed if "✅" in line]
-        self.assertTrue(len(result_lines) >= 1, "Should preserve result indicators")
 
     def test_compress_coverage_output_preserve_percentages(self):
         """Test that coverage compression preserves percentage information"""

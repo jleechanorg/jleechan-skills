@@ -52,7 +52,7 @@ See [INSTALL.md](INSTALL.md) for detailed setup, troubleshooting, and platform-s
 ## 🎯 What's Included
 
 **195+ Commands** including powerful workflow orchestrators and cognitive tools:
-- **Workflow Orchestrators**: `/pr`, `/copilot`, `/orch` - Complete multi-step automation
+- **Workflow Orchestrators**: `/pr`, `/orch` - Complete multi-step automation
 - **Cognitive Commands**: `/thinku`, `/arch`, `/debugp`, `/learn` - Analysis and planning
 - **Testing**: `/tdd`, `/testui` - Comprehensive testing workflows
 
@@ -68,21 +68,15 @@ For other multi-step work, describe the requested outcome, boundaries, and accep
 
 ### `/pr` - Complete Development Lifecycle
 
-Executes the full 5-phase development workflow from analysis to PR creation.
+Follow the repository’s PR lifecycle through review and readiness.
 
 ```bash
 /pr "fix authentication bug"
-# Think → Execute → Push → Copilot → Review
 ```
 
-### `/copilot` - Autonomous PR Management
+### Standalone PR comment tools
 
-Targets current branch PR and autonomously handles analysis, fixes, testing, and communication.
-
-```bash
-/copilot  # Auto-targets current branch PR
-# → Analyze → Fix → Test → Document → Reply → Verify
-```
+Use `/commentfetch` to retrieve feedback, `/commentcheck` to verify what remains, and `/commentreply` for an authorized reply. Keep implementation with the designated PR writer.
 
 ### `/orch` - Multi-Agent Task Delegation
 

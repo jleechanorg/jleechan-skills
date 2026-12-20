@@ -20,7 +20,6 @@ Before executing ANY validation plan, the agent MUST present this to the user an
 **Anti-pattern to avoid:** LLMs have a training bias toward synthetic/safe experiments. They default to "run a command and capture metrics" when the right answer is often "create real test data and measure real operations." Always ask: "Can I just do the real thing?" before reaching for a synthetic substitute. Common real-test resources that are often available but overlooked:
 - Test repos (e.g., mctrl_test) for creating dummy PRs
 - Staging environments for real deployments
-- `ao spawn` for creating real worker sessions
 - Real CI triggers from real commits
 
 ```

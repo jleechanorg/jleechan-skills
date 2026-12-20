@@ -19,6 +19,7 @@ changelog:
   - "2.4.0 (2026-07-14) new addendum"
 ---
 
+
 v2.5.10 overlay (2026-07-23) — Merge-conflict treadmill + race-with-AO-worker + Evidence Gate freshness vs post-merge-main scope (verified on $GITHUB_REPOSITORY PR #8292). See addendum below.
 
 v2.5.9 overlay (2026-07-21) — Inline `/advice` subagent fan-out as Gate-3 substitute for rate-limited CodeRabbit + rebase-onto-`origin/main` + conflict-resolution for fork-divergent patch anchors (verified on jleechanorg/dark-factory PR #407). See addendum below.
@@ -45,6 +46,7 @@ That comment is NOT the `state=success` commit status that Gate-3 expects — th
 gh api repos/<OWNER>/<REPO>/issues/<PR>/comments --jq \
   '.[] | select(.user.login=="coderabbitai[bot]") | {id, body: (.body | .[0:200])}'
 # Look for: "rate limited" + "Next review available in N minutes"
+
 ```
 
 If present, CodeRabbit is in cooldown and any retry just re-extends the ETA. Per SOUL.md "Tavily is disabled" sibling CR-rate-limit commit, the throttle is account/org-wide, not per-PR — a fresh comment just resets the rolling 95th-percentile window.
@@ -108,7 +110,6 @@ v2.5.6 overlay over the v2.3.0 dispatch flow. **NEW v2.5.6 pre-flight data disci
 - **#8332/#8316/#8309/#8413:** "Combined status: success" with 1 status entry (CodeRabbit) but NO GH Actions checks. CI never ran. `mergeable_state=unstable` or `clean` was a function of "no checks to evaluate" — not "checks all passing."
 - **#8411:** `mergeable_state=dirty` = merge conflict on `$PROJECT_ROOT/prompts/dice_system_instruction.md` + `game_state_instruction.md`. Rebase required before any /green attempt.
 
-v2.5.4 overlay over the v2.3.0 dispatch flow. See linked references for the named pitfalls (ao-spawn-rate-limit-wedge, runner-scope-mismatch, ao-spawn-silent-zombie, evidence-gate freshness, same-name-rule-verify, coderabbit-commit-id-stale-review, **coderabbit-review-dismissal-via-api**, **slack-getclient-token-injection-pitfall**, etc.).
 
 **NEW v2.5.6 — `gh workflow run green-gate.yml` lands on `head_branch=main`, NOT the PR branch (verified 2026-07-17, $GITHUB_REPOSITORY PR #8316 + #8309):** When you `gh workflow run <workflow>.yml -f pr_number=<N> -f head_sha=<sha>` to re-trigger CI on an existing PR, the workflow checks out the **repository's default branch** (usually `main`), not the PR's `headRefName`. The dispatch run therefore evaluates against `origin/main`'s HEAD, not the PR's HEAD SHA, and the gate log will show jobs in_progress against the wrong tree. Two failure modes this hides:
 

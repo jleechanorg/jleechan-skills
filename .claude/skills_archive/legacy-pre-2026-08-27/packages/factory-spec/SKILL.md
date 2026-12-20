@@ -328,7 +328,6 @@ fix ──▶ test (loop)
 | `echo` | — | Deterministic mock, no LLM |
 | `claude` | `claude` | `claude --print --dangerously-skip-permissions` |
 | `codex` | `codex` | `codex exec --yolo` |
-| `ao` | `ao` | Agent Orchestrator `ao spawn` |
 | `agy` | `agy` | `agy --print --dangerously-skip-permissions` |
 
 ## Source files

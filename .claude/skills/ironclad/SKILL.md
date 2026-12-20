@@ -158,8 +158,8 @@ ZFC note: the harness command is mechanical dispatch; the judgment (which loopho
 
 **Rule:** for any goal with a *sustained-time* criterion ("free ≥ 100 GB sustained 60 min", "p99 latency < 200 ms for 1 h", "error rate < 0.1% for 24 h"), verify the structural precondition holds at goal-met time, not just at tool time. **Do not iterate safe-action reclaim when the rate of renewal exceeds the rate of reclaim.** Before any long-running cleanup / reclaim / sustain loop:
 
-1. Is there an *active producer* (AO auto-spawner, cron job, watch process, log writer) that can refill the resource faster than the planned reclaim rate?
+1. Is there an *active producer* (automatic worker, cron job, watch process, log writer) that can refill the resource faster than the planned reclaim rate?
 2. If yes, can I structurally stop the producer, or must I keep fighting it?
 3. If I must keep fighting it, the goal is **unachievable in safe-action time**: within about 5 minutes, not after a long grind, ask the user to pause the producer, accept a partial result, or extend authority (sudo / kill scope).
 
-Measure the *rate*, not the *level*. A user instruction to be thorough is not a reason to pursue a structurally impossible goal; surface the blocker. Incident: 2026-07-23, 25+ minutes of disk reclaim against an AO producer writing ~3 GB/min (memory `feedback_2026-07-23_ao_respawner_blocks_disk_reclaim.md`).
+Measure the *rate*, not the *level*. A user instruction to be thorough is not a reason to pursue a structurally impossible goal; surface the blocker. Incident: 2026-07-23, 25+ minutes of disk reclaim against an automatic producer writing ~3 GB/min (memory `feedback_2026-07-23_respawner_blocks_disk_reclaim.md`).

@@ -103,7 +103,7 @@ curl -fsS "https://slack.com/api/conversations.replies?channel=C0AH3RY3DK6&ts=17
 
 ## Recommendations from this session
 
-1. **MERGE APPROVED on PR #8290** — dispatch an `ao spawn` worker to drive rebase + re-evidence + re-skeptic + merge. ETA 2-4h wall-clock with babysit cron pattern. Cannot do this inline (per `env-preferences.mdc` and repo `AGENTS.md`).
+1. **PR #8290** — the incumbent must verify the base, evidence, approvals and merge authority.
 2. **Open follow-up beads** for the 2 NEW failure classes:
    - `POST_FINISH_FALLBACK_CHOICES` (`projected_level_up_button_text` secondary) — prompt-contract patch
    - `claudem leveling review timed out after 300 seconds` (`multi_level_organic_progression`) — increase timeout in `testing_mcp/lib/claudem_review.py` or rate-limit the scenario

@@ -50,7 +50,7 @@ Select the applicable checks from the repository instructions and user request:
 
 ## Dispatch routing
 - Inline if: single tool call OR tight sequence with no fork, <10 lines changed
-- AO worker (`ao spawn` via dispatch-task) if: multi-step code work, PR creation, worktree isolation needed, CI iteration loop
+- For multi-step code, retain the already-authorized owner and existing scoped worktree. This template does not launch a worker or select a replacement runner.
 - Use the installed `harness` skill when the user requests its adversarial loop.
 - `/a` (finish-the-job) if: user wants hands-off single-task drive to the end-state
 - Follow the current runtime and user instructions for execution and delegation; this template does not authorize a new worker or external action.

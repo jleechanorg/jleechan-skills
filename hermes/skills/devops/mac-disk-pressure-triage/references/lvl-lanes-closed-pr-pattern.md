@@ -69,6 +69,5 @@ Per `your-project.com` fleet, this pattern recurs across:
 
 - `~/.lvl-lanes/` — 5.3G observed (2026-07-15)
 - `~/.worktrees/<repo>/wa-NNNN-*/` — 5-15G per repo (estimated; wa-7715, wa-8408, wa-ci-fast-checkout, wa-precompute-deps observed at 300M each)
-- `~/.ao/data/worktrees/<org>/<repo>/<lane>/` — 1-3G per lane (load-bearing for live AO workers; check `ao status` first)
 
 Total fleet-wide reclaimable from this pattern alone: **10-25G** with low risk (every step is git-registry-confirmed + PR-cross-checked + upstream-sync-checked).

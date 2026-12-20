@@ -411,5 +411,5 @@ input takes precedence over PARTIAL or INCONCLUSIVE in the other.
 
 ## Historical Lessons (keep the bar high)
 
-- **2026-04-11 PR #6161**: GIFs hosted on private `your-project.com` release returned 404. Moved to public `agent-orchestrator` release. → Added mandatory check 5 (now deferring to evidence-standards hosting rules, with GCS as the default host).
+- **2026-04-11 PR #6161**: GIFs hosted on private `your-project.com` release returned 404. Moved to a public release. → Added mandatory check 5 (now deferring to evidence-standards hosting rules, with GCS as the default host).
 - **Pre-existing**: dirty GREEN captures (working tree dirty during the run that produced the artifact) require explicit exception in `verification_report.json` with rationale; a WARN/PARTIAL report affects the verdict when it identifies an issue with required claims, required proof, or evidence integrity under check 2.

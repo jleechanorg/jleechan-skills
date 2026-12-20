@@ -10,7 +10,7 @@ in the parent skill.
 
 The product is the instruction harness itself. Start from the named harness
 files and keep proposed edits inside those surfaces. Do not turn this task into
-an AO, beads, evaluation-corpus, notification, or general process project.
+a separate infrastructure, beads, evaluation-corpus, notification, or general process project.
 
 If most planned work does not directly inspect, test, or change instruction
 surfaces, stop: the task has drifted.
@@ -49,7 +49,7 @@ A weekly job may automate this mode. Keep it thin:
 - deliver the report and PR links through the already configured weekly
   Slack/email notification path;
 - never make direct user-scope harness-source edits from the scheduled run;
-- never require a frozen evaluation corpus, AO workers, or unrelated process
+- never require a frozen evaluation corpus, workers, or unrelated process
   changes as prerequisites. Step 7 is the same scoped closure after the work,
   not a prerequisite to inspection or permission for additional source edits.
 

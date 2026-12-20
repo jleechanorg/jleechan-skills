@@ -6,7 +6,7 @@ allowed-tools: [Bash, Read, Grep, Glob]
 when_to_use: |
   Use when (a) installing an agent methodology/CLI/plugin, (b) the user said "don't add default guidance" / "don't auto-fire" / "lean install", or (c) auditing what an installer just wrote.
 tags: [agent-cli, install, audit, hooks, settings.json, gsd-core, superpowers, grill-me, claude-code-plugins]
-related_skills: [hermes-agent, claude-code, claude-code-claudem, agento, harness-engineering]
+related_skills: [hermes-agent, claude-code, claude-code-claudem, harness-engineering]
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -201,7 +201,6 @@ After any agent-CLI install, verify:
 - `hermes-agent` — bundled, covers Claude Code plugin model at the meta level
 - `claude-code` — bundled, Claude Code CLI patterns
 - `claude-code-claudem` — the `claudem` wrapper for non-Anthropic providers
-- `agento` — Agent Orchestrator dispatch (different class: AO spawn, not CLI install)
 - `harness-engineering` — broader harness-level changes (SOUL.md / TOOLS.md / commit blocks)
 - `slash-command-layering` — when a CLI installs a slash command that mirrors a repo-local one
 - `browser-headless-default` — same "default = on; user said off" pattern, different surface

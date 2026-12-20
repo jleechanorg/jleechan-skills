@@ -1924,7 +1924,7 @@ COMMAND_TARGET = re.compile(r"skills/([A-Za-z0-9_.-]+)/SKILL\.md")
 DOT_FAMILY = {"dot", "dot-coordinator", "agy-dot-coordinator"}
 CLOSURE_DENYLIST = DOT_FAMILY | {
     "web-advice", "browser-control", "slack-media-upload", "github-cli-reference",
-    "claw-dispatch", "ao-operator-discipline", "aside-browser-default", "browser-testing",
+    "claw-dispatch", "aside-browser-default", "browser-testing",
 }
 COMMAND_COMPANION = re.compile(r"commands/([A-Za-z0-9_./-]+)")
 RELATIVE_SKILL_LINK = re.compile(r"(?<![\w.])((?:\.\./)+[A-Za-z0-9_.-]+/SKILL\.md)")
@@ -2450,4 +2450,6 @@ class InstallerRealProfileTest(unittest.TestCase):
             installed = {p.name for p in (target / "skills").iterdir()}
             self.assertEqual(installed, self.skill_names)
             self.assertTrue(DOT_FAMILY <= installed)
+            for tool in ("commentfetch", "commentreply", "commentcheck"):
+                self.assertIn(tool, installed)
             self.assertIn(f"Installed --all (full library): {len(self.skill_names)} skills,", result.stdout)

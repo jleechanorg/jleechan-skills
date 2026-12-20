@@ -150,7 +150,6 @@ contract for the SKILL.md patch:
   advisor)" — the patched section
 - `skills/roadmap/SKILL.md` Pitfall "Cron-mode (launchd) runs without
   `~/.bashrc`" — `codex exec` calls in cron-mode need the same source
-- `references/ao-spawn-serialization-2026-07-05.md` — sibling pitfall
   discovered in the same run (separate file because the cause and
   recovery are different, but they're co-discovered lessons)
 - `references/missing-critical-tasks-meta-incident-2026-06-27.md` —

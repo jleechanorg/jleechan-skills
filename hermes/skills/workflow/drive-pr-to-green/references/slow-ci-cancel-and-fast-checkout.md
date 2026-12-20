@@ -148,5 +148,5 @@ If a touched workflow still shows >20 min runs, the Checkout patch didn't take �
 ## Related references
 
 - `references/chainguard-python-entrypoint-deploy-debug.md` — sibling recipe for a different "slow CI" pattern (deploy failures, not checkout slowdowns)
-- `references/ao-spawn-cap-zombie-recovery.md` — when you DO want to dispatch an AO worker to ship the perf PR instead of doing it inline
+- Include the timing comparison in the current PR owner’s handoff.
 - `references/ao-spawn-rate-limit-wedge.md` — when the `gh api` calls themselves start failing mid-recovery

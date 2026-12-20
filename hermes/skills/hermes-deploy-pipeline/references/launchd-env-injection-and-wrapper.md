@@ -159,5 +159,4 @@ PR #218 fixed two orthogonal things:
 ## Reference skills
 
 - `hermes-deploy-pipeline` → "Launchd `EnvironmentVariables` and the login-env wrapper pattern" — umbrella-level summary
-- `dispatch-task` → "When to skip AO and implement inline" — why a small daemon PR like this was inline, not dispatched
 - `agento` → "Inline implementation for small daemon PRs" — the heuristic

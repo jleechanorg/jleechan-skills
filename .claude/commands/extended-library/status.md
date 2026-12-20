@@ -75,5 +75,5 @@ The command uses multiple GitHub API endpoints for authoritative data:
 ## Integration Points
 
 Works naturally with:
-- `/copilot` - PR workflow orchestration
+- `/commentfetch` - fetch PR feedback for triage
 - Testing commands - Verify status accuracy

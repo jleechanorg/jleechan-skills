@@ -66,7 +66,6 @@
 | Command | What It Is | Why We Recommend It |
 |---------|-----------|---------------------|
 | **[Obra Superpowers](https://superpowers.obra.dev/)** | Browser automation and control via Chrome extension | Direct browser control from Claude Code. Navigate, click, fill forms, screenshot - all from your AI workflow. Powerful for web testing and automation. |
-| **/copilot** | Autonomous PR processing command | Handles 100+ comment PRs automatically. 4-phase workflow with priority-based triage (CRITICAL → BLOCKING → IMPORTANT → ROUTINE). Requires [gh CLI](https://cli.github.com/). |
 | **/fixpr** | Intelligent PR fix automation | Analyzes failures, identifies root cause, makes minimal code changes. No gold-plating. Integrated verification. Requires [gh CLI](https://cli.github.com/). |
 | **/redgreen** | Test-driven development workflow | Enforces red-green pattern with evidence-based testing. Structured artifacts for reproducibility. |
 | **/fake** | Automatic code quality gate (hook) | Runs after EVERY Write operation. Catches 15% of code with issues (fake selectors, placeholder code). |
@@ -239,24 +238,6 @@ mcp-cli servers  # Verify active servers
 
 ### Automation Commands
 
-#### 8. /copilot
-**What it is:** Autonomous PR processing command
-
-**Why valuable:**
-- Handles 100+ comment PRs automatically
-- 4-phase workflow (Critical scan → Categorize → Implement → Verify)
-- Priority-based triage (CRITICAL → BLOCKING → IMPORTANT → ROUTINE)
-
-**How to use:**
-```bash
-/copilot  # Processes all open PR comments
-```
-
-
-**Detailed docs:** [WORKFLOWS.md](WORKFLOWS.md#-copilot---autonomous-pr-processing)
-
----
-
 #### 9. /fixpr
 **What it is:** Intelligent PR fix automation
 
@@ -343,7 +324,6 @@ export SMART_FAKE_TIMEOUT=180  # 3 minutes
 | **MCP servers active** | 10 of 17 installed |
 | **AI assistants** | 6 (Claude Code, MiniMax 2.5, Cursor, Antigravity, Codex, Warp) |
 | **Testing commits** | 3,308 (17.4% of all work) |
-| **PR automation** | 7,950 /copilot invocations |
 | **Multi-agent branches** | 4 agent prefixes (copilot/, cursor/, codex/, claude/) |
 | **mcp-cli usage** | 1,285 uses in last week |
 | **Docker mentions** | 475 in last week |
@@ -358,7 +338,7 @@ See [TOOLCHAIN.md](TOOLCHAIN.md) for complete tool inventory with evidence score
 
 **Tier 1 (Daily):** Claude Code, pytest, gh CLI, Gemini, beads, tmux
 
-**Tier 2 (Heavy):** /copilot, /fixpr, /cerebras, Cursor, MCP servers, comment automation
+**Tier 2 (Heavy):** /fixpr, /cerebras, Cursor, MCP servers, comment automation
 
 **Tier 3 (Regular):** Docker, Playwright, cloud services, /secondo, test generation
 

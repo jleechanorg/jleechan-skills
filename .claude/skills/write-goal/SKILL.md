@@ -183,10 +183,10 @@ Run the applicable gates at completion (from /harness). Applicability and timing
 
 ## Dispatch routing
 - Inline if: single tool call OR tight sequence with no fork, <10 lines changed
-- AO worker (`ao spawn` via dispatch-task) if: multi-step code work, PR creation, worktree isolation needed, CI iteration loop
+- For multi-step code, record the existing authorized owner and its scoped worktree; this goal does not launch workers.
 - `/harness` if: user wants the full 4-gate adversarial loop to wave the goal in
 - `/a` (finish-the-job) if: user wants hands-off single-task drive to the end-state
-- Do NOT self-execute anything that crosses the write/PR threshold inline (SOUL.md scope-pivot-to-ao commit)
+- Stay within the assigned authoring/execution boundary; report a handoff blocker rather than selecting a new runner.
 
 ## Definition of Done
 At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
@@ -212,7 +212,7 @@ At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
 
 ## Hand-off
 - Goal file written to: `.converge/goal.md` (this file)
-- To execute: `/harness` against this goal — or `/a` for hands-off single-task drive — or `ao spawn` via dispatch-task for raw worker dispatch
+- To execute: use the assigned authorized owner and existing scoped verification route.
 - This goal spec is consumable by finish-the-job and harness — both read `.converge/goal.md`
 ```
 
@@ -225,7 +225,7 @@ Before declaring the goal written, run these gates on your own draft:
 3. **Green-CI grounded** — does "Green-CI definition" list this repo's actual workflow names from Phase 2? If Phase 2 found none, write "first run — gates to be enumerated from `gh run list --workflow` on first execution" instead of inventing gate names.
 4. **Pitfalls sourced** — when Phase 2 finds matched history or memory, does every "Pitfalls" entry cite a real Phase 2 finding (date, session id, or memory key)? When no prior context exists, accept the explicit "No prior CLI sessions or memory matched; first run on this topic" statement. Invented pitfalls are fabrication — strike them.
 5. **Definition of Done includes the no-follow-up rule** — verbatim: "NO follow-up question" appears in the DoD section.
-6. **Dispatch routing references the real commits** — does it cite `scope-pivot-to-ao` / `pr-green-dispatch` so a worker reading the goal knows when to escalate inline→AO?
+6. **Ownership and handoff** — does it identify the authorized writer, verification route, and stop conditions?
 
 **If any gate fails → rewrite the goal section in question. Do not post a half-spec.**
 
@@ -239,7 +239,7 @@ Post a single reply containing:
 4. **Hand-off command** — one of:
    - `/harness` — to run the full adversarial 4-gate loop
    - `/a <topic>` — hands-off single-task drive (`finish-the-job`)
-   - `ao spawn --task "$(cat .converge/goal.md)"` — raw worker dispatch
+   - Prepare a handoff for the already-authorized writer; no worker is launched.
    - `gh issue create --title "<topic>" --body-file .converge/goal.md` — issue-track the goal for babysitting
 5. **What was decided mid-stream** — any judgment call you made (which outcome shape, which gates to include, which pitfalls to surface)
 6. **NO follow-up question** — finish-the-job's final-reply contract applies here too
@@ -250,7 +250,7 @@ Post a single reply containing:
 - ❌ **Activity-shaped outcomes** — "improve cold start", "investigate the BQ gap", "address reviewer feedback" are activities. Rewrite as "PR #N merged with cold-start p50 < Xs measured by <probe>, canonical /green, applicable final reviews, and separate merge authorization".
 - ❌ **Unit-only evidence for a live-boundary claim** — choose proof from actual claims and boundaries, not a production-path or line-count shortcut. Bounded deterministic unit proof is valid only for its self-contained claim; model, auth, persistence-race, and browser claims need matching boundary proof.
 - ❌ **`gh pr checks` as green proof** — env-preferences: `gh pr checks` can report stale passes; must verify current-head `statusCheckRollup` (CI green) and `mergeable == MERGEABLE` (no conflicts).
-- ❌ **Goal with no dispatch routing** — without an inline-vs-AO rule, a future agent will self-execute a 30-commit PR inline and drop it when the gateway session caps. Cite `scope-pivot-to-ao`.
+- ❌ **Goal with no owner or handoff boundary** — identify the incumbent, proof route, and owner-only decisions.
 - ❌ **Goal with no "no follow-up question" in DoD** — finish-the-job's contract requires the agent drive to conclusion. A goal that allows "want me to X?" mid-stream reproduces the silent-stop pattern.
 - ❌ **Skipping Phase 2 mining on a goal it applies to** — without history+memory grounding the goal is generic; the third failure mode (vague goal → vague outcome) recurs. **Specific failure mode (2026-06-28):** substituting `session_search` (a different tool that searches message summaries) for actual `/history` queries against the SQLite databases. `session_search` does NOT query `state.db` or `state_5.sqlite` — it has different scope and returns different results. Phase 2 MUST use `session-history-search` to query the actual session stores with the SQL patterns documented in that skill.
 - ❌ **Writing project-specific workflow names into the skill itself** — the SKILL.md stays general; the workflow names live in the generated `.converge/goal.md`. The skill is reusable across repos.
@@ -363,6 +363,6 @@ User invoked `/write-goal` after a month of recurring CI/deploy issues that neve
 - **Phase 3:** outcome_shape = `green-pr-merged` (the recipe is a destructive change to `_embed_texts`; user wants it on main, not a worktree dry-run).
 - **Phase 4:** goal doc names the exact EMBED_BATCH_SIZE change, the deploy.sh exit-137 detection, the current-head CI requirements, and the prior-failure pitfalls (recipe written twice, never pushed).
 - **Phase 5:** quality scaffold passes — outcome is verifiable, evidence is Layer 2 (real callstack on embed path), gates named from history, pitfalls cite session ids.
-- **Phase 6:** reply posts `file://.../.converge/goal.md` + hands off `/harness precompute OOM fix` or `ao spawn --task "$(cat .converge/goal.md)"`.
+- **Phase 6:** share the goal and evidence with the designated owner; no worker is launched.
 
 The goal became the input for the `/harness` (or `/a`) loop that finally drove the fix to a merged PR — closing a long-running "diagnosis written, fix never shipped" failure.

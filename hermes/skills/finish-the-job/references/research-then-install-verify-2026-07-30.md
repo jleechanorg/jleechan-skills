@@ -115,7 +115,7 @@ When the agent posts "research complete, want me to install?" — that violates 
 
 - `finish-the-job` skill — Phase 0 classification (research vs local-state-change), Phase 4.5 PR-draft truthfulness gate (same "verify before claiming complete" pattern).
 - SOUL.md `## COMMIT: proof-before-claim` — "raw terminal output from the actual commands MUST already be present in the current session before claiming completion."
-- SOUL.md `## COMMIT: dispatch-on-install` — install-needed verbs (`install`, `run`, `setup`, `build`, `startup`, `clone`) dispatch via `ao spawn`; for self-install of a CLI on this host, inline is fine but the audit phase is mandatory.
+- When installation is requested, continue within the authorized environment or give the existing owner the remaining steps.
 - The "research X + use X" goal shape is a sub-class of the 3-verb-goal anti-pattern (verified 2026-07-22, vendor-router eval, pitfall in `finish-the-job` v1.7.2). The new failure mode is that the verb `use` is the THIRD verb, but the agent only executed the first two (`research` + `synthesize`) and asked permission for the third (`install`).
 
 ## Verified receipts from this session
