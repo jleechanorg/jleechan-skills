@@ -228,7 +228,7 @@ Before coding begins, verify:
 
 **Usage**: `/design [feature-name] [--type=feature|bugfix|migration|refactor]` - Creates product spec and engineering design docs in `roadmap/`
 
-**Default Composition**: requirements gathering, then `/arch /tdd /thinku /research [current_date_search]` with principal product manager and principal engineer review perspectives, followed by implementation and tests
+**Default Composition**: requirements gathering, then `/arch /tdd /thinku /research [current_date_search]` with principal product manager and principal engineer review perspectives to produce the design documents. Implement and test only when separately requested.
 
 🚨 **MANDATORY CURRENT DATE RESEARCH**: Must include fresh internet searches using current date (**$(date +"%B %d, %Y")**) to validate against latest industry trends, frameworks, and best practices. Avoid using outdated research when evaluating modern solutions.
 **Parameters**:

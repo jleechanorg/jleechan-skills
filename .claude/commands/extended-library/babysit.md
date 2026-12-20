@@ -28,7 +28,7 @@ gh pr list --state open --json number,title,headRefName,headRefOid,mergeable \
 ### Step 3: Audit `/green` + Draft-Phase Status for Each PR
 
 For each PR, check `/green` (CI green + no merge conflicts) plus the draft-phase
-quality checks (comments, evidence — see SKILL.md for exact commands). CodeRabbit
+quality checks (comments and evidence under the project’s PR lifecycle). CodeRabbit
 and Bugbot feedback is optional advisory — surface it for information, never gate
 or wait on it. Categorize:
 - **RED** (2+ blocking checks failing): needs code fixes → dispatch copilot-fixpr subagents
@@ -71,27 +71,16 @@ PR #<N> — <title> — status: <RED|YELLOW|GREEN>
   Action: <what was done or what's pending>
 ```
 
-### Step 8: Hold Loop — Stay Alive Until All PRs Merge
+### Step 8: Monitor unfinished PRs
 
-After Step 7, if any PRs are still open:
+After reporting, stop when no PRs remain open or every remaining PR is ready
+and reported. A pending human merge decision does not require another poll.
+If status cannot be verified, report the gap without declaring readiness.
 
-**In `/loop` mode** (user ran `/loop /babysit`): call `ScheduleWakeup` so the next iteration fires while the REPL is idle — never during an active conversation.
-
-```python
-ScheduleWakeup(
-    delaySeconds=180,  # 3 min — within cache window, catches Design Doc bot commits quickly
-    prompt="<<autonomous-loop-dynamic>>",
-    reason="babysit hold: re-checking stale gate status"
-)
-```
-
-**In one-shot mode** (user ran just `/babysit`): set up a `CronCreate` job for the same re-check and tell the user it's running. Delete it with `CronDelete` once all PRs merge.
-
-Each wakeup iteration runs only a **lightweight stale-status sweep** (see Phase 8 in SKILL.md) — not a full re-audit. Re-check `/green` + draft-phase status only when both are true:
-- PR HEAD has moved since the last check (new commits pushed), and
-- CI is fully settled (`ci_failures == 0` and `ci_pending == 0` from `statusCheckRollup`).
-
-**Exit**: Stop scheduling when no open PRs remain.
+A one-shot request ends after the report. For an explicitly requested loop,
+use the established loop schedule to recheck unfinished PRs. Reassess a PR
+when its head, reviews or checks change, including CI settling on the same
+commit. End this monitoring job at the exit condition or user deadline.
 
 ## KEY RULES
 

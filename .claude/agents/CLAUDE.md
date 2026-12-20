@@ -39,7 +39,7 @@ Task({
 
 ### **2. `copilot-fixpr.md` - PR Issue Implementation Specialist**
 - **Focus**: **Actual code fixes** for GitHub PR blockers (NOT just acknowledgment)
-- **CRITICAL**: Must execute `/fixpr` command first to resolve merge conflicts/CI failures
+- **CRITICAL**: Check for merge conflicts and CI failures first, then resolve assigned blockers.
 - **Protocol**: File Justification Protocol compliance mandatory for all changes
 - **Anti-Pattern**: Prevents "performative fixes" - requires actual file modifications
 - **When to Use**: Implementing fixes for security, runtime errors, test failures, merge conflicts

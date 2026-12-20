@@ -2,6 +2,7 @@
 
 import re
 import unittest
+from itertools import chain
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ class CommandArchiveMigrationTest(unittest.TestCase):
         """Every explicitly namespaced reference must have an installed command file."""
         crossings: list[tuple[Path, str]] = []
         unresolved: set[str] = set()
-        for cmd_file in COMMANDS_DIR.glob("*.md"):
+        for cmd_file in chain(COMMANDS_DIR.rglob("*.md"), (REPO_ROOT / ".claude/skills").rglob("*.md")):
             text = cmd_file.read_text(encoding="utf-8")
             for ref in re.findall(r"/extended-library:([A-Za-z0-9_.-]+)", text):
                 crossings.append((cmd_file, ref))

@@ -192,7 +192,7 @@ fi
 This agent is designed to work in parallel with other review agents:
 - Provides external AI perspective during code reviews
 - Offers alternative viewpoints on architectural decisions
-- Can be called during `/reviewdeep` parallel execution
+- Can be called during code review parallel execution
 - Complements existing code-review and analysis agents
 
 ## Usage Context

@@ -122,7 +122,7 @@ Highlight real-time trends, benchmark comparisons, and any emerging risks we sho
 This agent complements other review workflows by supplying rapid, data-current insights:
 - Injects fresh trend analysis into code reviews, architecture consults, and planning sessions.
 - Works alongside other specialists by delivering up-to-the-minute Cursor guidance through the Cursor CLI.
-- Enhances `/reviewdeep` and `/arch` executions with live benchmarking and risk updates.
+- Enhances code review and `/arch` executions with live benchmarking and risk updates.
 
 ## Usage Context
 
