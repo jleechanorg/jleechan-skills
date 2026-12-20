@@ -31,6 +31,7 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
    - The product's hard constraints (conventions, invariants, performance/resource bounds, no-stubs policy).
    - Each critic opens the actual artifacts at that SHA (the diff, the running build, the rendered frames, or the raw logs). A verdict based only on the orchestrator's summary does not count.
    - A strict output contract: **`APPROVE` or `REVISE`**, score **`/10`**, **top 2 concrete strengths**, and **every blocker you would withhold approval for, ordered by severity**, kept separate from polish nits. In later rounds, raise a new blocker only if the fix introduced or exposed it, or say why it was missed earlier. Hold the same bar across rounds.
+   - **Auditable rationale and logs:** Require a concise, evidence-linked rationale for each verdict and every blocker. Preserve each critic's complete authored response in an immutable per-critic, per-round record keyed to the exact SHA. Record the critic seat/persona, model/runtime, round, prompt, UTC dispatch and return times, evidence inputs with hashes or stable references, and the full response. Record blocked or missing responses with their status and reason; do not invent a verdict. Treat “reasoning” as the critic's explicit final explanation: never request or persist hidden chain-of-thought or private scratchpad content. Keep full records in the approved private evidence output and include only sanitized, policy-permitted links and summaries in the PR handoff.
    - A separate list for requests outside the stated hard constraints (for example, "needs new art" when the constraint is no new art), kept apart from blockers. A critic may still return `REVISE` if the target cannot meet the bar inside the constraints.
 
 4. **Triage and adapt in a bounded loop.**
@@ -42,7 +43,7 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
 
 5. **Hand off to `/pr`.**
    Once all critics approve with real green verification on the final SHA:
-   - Report a compact summary table or list: final SHA, verification result, and each critic's verdict and score.
+   - Report a compact summary table or list: final SHA, verification result, and each critic's verdict, score, articulated rationale, and record reference.
    - Invoke `/pr` (or prepare the PR handoff per repo conventions) including the critic verdicts and real test evidence. Never push directly to `main`, force-push, or auto-merge without explicit user authorization.
 
 ## Gotchas
@@ -52,4 +53,3 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
 - **Evidence beats prose:** Re-running tests after every fix catches silent regressions (like type/compile errors or broken metrics) before critics re-review.
 - **Avoid infinite churn:** Non-blocking nits go into a short follow-up list; only real blockers force another iteration round.
 - **Respect repo guardrails:** Keep single-branch isolation, avoid touching unrelated files, and never claim verification succeeded until tool output confirms it.
-- **Protect main:** Before editing or committing, confirm that the intended working branch is checked out and is not `main`. **Authority (this repository):** `AGENTS.md:77-83` reserves direct pushes to protected branches for the owner.
