@@ -219,35 +219,7 @@ seconds; convert: `date -r <reset>`).
 When you have a 5.3KB brief that exceeds `ao spawn --prompt <string>`'s
 argv limit:
 
-```bash
-# 1. Save the brief to a stable path BEFORE spawning (worktrees can be
-#    wiped by the spawn):
-mkdir -p ~/.hermes/var
-cat > ~/.hermes/var/<topic>-brief.md <<'BRIEF'
-<full brief here>
-BRIEF
-
-# 2. Spawn with a tight <2KB initial prompt:
-PROMPT=$(cat /tmp/short-prompt.txt)
-ao spawn --harness claude-code \
-  --issue <bead-id> \
-  --branch fix/<topic> \
-  --name <short-name> \
-  --prompt "$PROMPT" \
-  --project <registered-project-id>
-
-# 3. Find the registered project id (NOT the GitHub owner/repo path):
-ao project list
-
-# 4. After spawn, push the full brief via tmux load-buffer +
-#    paste-buffer + Enter (per dispatch-task v1.5.0):
-tmux load-buffer ~/.hermes/var/<topic>-brief.md
-tmux paste-buffer -t <session-id>
-tmux send-keys -t <session-id> Enter
-
-# 5. Verify the worker is running:
-ao session ls | grep <session-id>   # status should be [working]
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 DO NOT pre-create the worktree with `git worktree add -b <branch>` and then
 spawn — `ao spawn` will fail with `BRANCH_CHECKED_OUT_ELSEWHERE`. Let AO

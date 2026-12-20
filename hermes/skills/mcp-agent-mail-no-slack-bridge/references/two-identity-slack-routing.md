@@ -106,22 +106,7 @@ The MCP Agent Mail bot (`U0A4G7LDJ4R`) posts a daily "AO Progress Report" thread
 
 Diagnostic recipe:
 
-```bash
-sqlite3 ~/.ao/data/ao.db \
-  "SELECT DISTINCT issue_id FROM sessions WHERE issue_id LIKE 'wa-%' OR issue_id LIKE 'ao-%' OR issue_id LIKE 'jc-%' OR issue_id LIKE 'cc-%';"
-# → 0 rows
-
-ao session ls --json | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-sessions = d.get('data', [])
-for s in sessions:
-    iid = s.get('issueId', '')
-    if iid and ('wa-' in iid or 'ao-' in iid or 'jc-' in iid or 'cc-' in iid):
-        print(f\"  {s['id']:30s} issueId={iid}\")
-"
-# → 0 rows
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 Real AO session IDs use the format `<project>-<N>` (e.g. `worldarchitect-88`, `jleechanclaw-13`); real `issue_id` values use the bead ID format `$USER-XXXX` (e.g. `$USER-ywab`, `$USER-tj88`, `$USER-w528`). The `wa-NNNN` format in the MCP Mail report is **fabricated** — likely a synthesis from a different source (sibling worker `--prompt-interactive` invocations? a stale cache? a different name-mapping scheme?) and does not match any canonical AO state.
 
@@ -140,17 +125,6 @@ Real AO session IDs use the format `<project>-<N>` (e.g. `worldarchitect-88`, `j
 
 **Workaround until fix lands:** when a user says "is AO working?" or "the daily report shows N stalled", do NOT trust the `wa-NNNN` IDs. Cross-reference via:
 
-```bash
-# 1. List live AO workers by project
-ao session ls --json | jq '[.data[] | select(.isTerminated == false)] | length'
-
-# 2. Get the PR numbers the live workers actually touch
-ps aux | grep -E "(claude|agy).*--prompt-interactive" | grep -v grep | grep -oE 'PR #[0-9]+|$USER-[a-z0-9]+'
-
-# 3. Cross-reference with GitHub: for each PR mentioned, check the latest commit timestamp
-for pr in <prs>; do
-  gh api "repos/$GITHUB_REPOSITORY/pulls/$pr/commits" | python3 -c "..."
-done
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 This is the canonical "ground truth from live processes + GitHub" diagnostic that bypasses the fabricated `wa-NNNN` namespace entirely. See the new `ao-worker-ground-truth` umbrella skill for the full recipe.

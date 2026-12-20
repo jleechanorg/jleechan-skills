@@ -77,7 +77,7 @@ Based on Memory MCP best practices research (via Perplexity API integration from
     "Discovery: Copilot suggestions appear as inline review comments only",
     "API Endpoint: gh api repos/owner/repo/pulls/PR#/comments required",
     "Missed Pattern: gh pr view --json comments doesn't include inline feedback",
-    "Implementation Fix: Added copilot comment retrieval to /copilot command",
+    "Implementation Fix: Added review comment retrieval to the comment fetcher",
     "Code Location: .claude/commands/copilot.md:45-67",
     "Testing: Validated with 3 PRs containing Copilot suggestions",
     "Impact: 100% coverage of automated feedback vs 60% previously"

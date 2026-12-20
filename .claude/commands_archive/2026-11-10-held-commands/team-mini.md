@@ -78,7 +78,7 @@ If blocked, STOP and report the blocker.
 
 - Confirm the target repo URL/branch first. Read `git remote -v` and
   `git log origin/main -1`.
-- If the user names a PR (`ao spawn` flow), still clone the repo locally
+- If the user names a PR, still clone the repo locally
   first; `isolation="worktree"` clones from the **current branch**, not
   from the PR head. Use `git fetch origin refs/pull/<N>/head:<clone>`
   then `git checkout <clone>` BEFORE the Agent call.

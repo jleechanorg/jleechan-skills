@@ -136,25 +136,7 @@ Wrong: the user did not ask for a status report. The user asked for the work to 
 
 ### If user picks path 1 (ship PR now)
 
-```bash
-# In the recovery turn after the user's reply:
-
-# 1. Create the GATE-6 evidence gist
-gh gist create --public --desc "crash-capture: 30+33 tests, 63/63 PASS, pytest output" /tmp/test_output.log
-# → returns https://gist.github.com/<user>/<id>
-
-# 2. Open the PR with the 8-section body
-gh pr create --base main --head feat/crash-capture-to-bq \
-  --title "[antig] feat: intercept all crashes + user-facing errors to BigQuery error_events" \
-  --body-file /tmp/pr_body.md
-# → returns https://github.com/$GITHUB_REPOSITORY/pull/<N>
-
-# 3. Spawn the AO worker for bring-to-green
-ao spawn -p jleechanorg__your-project.com <bead-id>
-# → returns ao-<id>; steer with ao send to use the existing branch
-
-# 4. Echo PR URL + AO worker session in the Slack reply (the "verified merge-readiness" shape)
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 ### If user picks path 2 (re-run through /f + /fs)
 
