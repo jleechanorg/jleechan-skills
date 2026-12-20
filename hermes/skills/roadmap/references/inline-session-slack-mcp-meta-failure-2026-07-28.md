@@ -129,7 +129,6 @@ Cron cadence: 9am PT + 5pm PT Mon-Fri. If the inline invocation is at 18:30Z (11
 ## Pitfalls to share with sibling skills
 
 - **`hermes-agent`** — should document the inline-vs-cron surface distinction for any other skills that depend on `mcp__slack__*` (e.g. `dropped-messages`, `slack-thread-token-watch`, `dark-factory-slack-ops`). The general lesson: inline sessions in operator DMs lose Hermes-bot Slack auth; cron sessions retain it.
-- **`agento`** / **`dispatch-task`** — `gh` + `git` + `ao` work in both surfaces. Don't add Slack-tool prerequisites to AO spawn recipes unless you've verified the auth.
 - **`slack-thread-routing-investigation`** — this skill already encodes the `mcp__slack__conversations_history` reachability failure mode; the Step 0 recipe here is a generalization of that pattern for any skill that uses `mcp__slack__*`.
 
 ## Verified anti-patterns

@@ -249,20 +249,20 @@ Write `~/Library/LaunchAgents/com.ao-runner.plist`:
   <string>com.ao-runner</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/USER/.local/share/ao-runner/launchd-start.sh</string>
+    <string>/Users/user/.local/share/ao-runner/launchd-start.sh</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/Users/USER/Library/Logs/ao-runner/stdout.log</string>
+  <string>/Users/user/Library/Logs/ao-runner/stdout.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/USER/Library/Logs/ao-runner/stderr.log</string>
+  <string>/Users/user/Library/Logs/ao-runner/stderr.log</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
     <key>HOME</key>
-    <string>/Users/USER</string>
+    <string>/Users/user</string>
   </dict>
 </dict>
 </plist>

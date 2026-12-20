@@ -36,7 +36,7 @@ hermes cron list | grep <CRON_ID>   # MUST return empty
 
 ## What NOT to do
 
-- **Do NOT** call `ao spawn` to retry the spawn. The previous session already tried multiple times; the AO daemon pool bug that ate those attempts is daemon-side state, not something retrying solves at the cron layer. If the pool has recovered, the operator will re-spawn manually with a fresh prompt.
+- **Do NOT** retry the launch. The previous session already tried multiple times; the AO daemon pool bug that ate those attempts is daemon-side state, not something retrying solves at the cron layer. If the pool has recovered, the operator will re-spawn manually with a fresh prompt.
 - **Do NOT** post a long investigation report. The cron firing IS the investigation. The 1-line status is the deliverable.
 - **Do NOT** create a new cron. The hand-off is parked; new work = new operator action, not a new babysit.
 - **Do NOT** post to `#ai-general` (home channel). Per SOUL.md `## COMMIT: slack-channel-routing-policy`, this is a direct reply to a user-originated thread → use the originating channel + thread_ts.

@@ -150,7 +150,7 @@ PATTERNS=(
     'tmux[[:space:]]+new-session.*claude'
     # 41ed fix: tmux+codex only blocks when the session name passed with
     # `-s` starts with "sidekick-". AO's tmux+codex workers (e.g.
-    # ao-worker-1) must NOT trigger the rule. The old broad codex pattern
+    # example-worker-1) must NOT trigger the rule. The old broad codex pattern
     # was overblocking any tmux+codex invocation. We allow arbitrary chars
     # between the -s arg and the "codex exec" payload (flags, quoting).
     'tmux[[:space:]]+new-session.*-s[[:space:]]+"?sidekick-[A-Za-z0-9_.-]+"?.*codex[[:space:]]+exec'

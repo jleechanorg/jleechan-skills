@@ -64,7 +64,7 @@
 
 **Why it's tier 1:**
 - Accessed daily (binary timestamps)
-- Core to /copilot, /fixpr workflows
+- Core to /fixpr workflows
 - 2,267 PR commits
 
 ---
@@ -96,19 +96,6 @@
 ---
 
 ## ⭐ Tier 2: Heavy Workflow Tools
-
-### `/copilot` Command
-- **Evidence:** 7,950 diff references, 68 file commits, 626 commit mentions
-- **Usage:** #1 slash command - autonomous PR processing
-- **File:** `.claude/commands/copilot.md` (293 lines)
-- **Workflow:** 4 phases (Critical scan → Categorization → Implementation → Verification)
-
-**Why tier 2:**
-- Most-referenced command (7,950 hits)
-- 68 commits = actively refined
-- Handles 100+ comment PRs autonomously
-
----
 
 ### `/fixpr` Command
 - **Evidence:** 5,124 diff refs, 1,299 commit mentions, 20 file commits
@@ -154,7 +141,6 @@
 
 **Why tier 2:**
 - Combined 7,716 references
-- Core to /copilot workflow
 - Autonomous comment handling
 
 ---
@@ -339,7 +325,6 @@
 5. beads (259 commits + daily access)
 
 ### Tier 2 (Heavy - 100-1,000 commits/refs)
-6. /copilot (7,950 refs)
 7. /fixpr (5,124 refs)
 8. /execute (6,332 refs)
 9. /cerebras (4,901 refs)

@@ -130,7 +130,6 @@ Wrong: the user did not ask for a status report. The user asked for the work to 
 
 - **`dropped-messages` SKILL.md new pitfall:** "Prior session ran out of tool-iterations mid-work" — the full recipe + anti-patterns + cross-references.
 - **`always-pr-never-local-edit` SKILL.md new pitfall:** "Cross-reference: when YOU are the iter-cap-cutoff session, leave clean recovery state" — the forward-looking version (push the branch, name the 3 next steps, state the meta-decision).
-- **Future `dispatch-task` reference:** when the user asks to "spawn AO worker after you get all requirements from me" (as the dropped-thread quote did), the recovery turn must surface the AO-spawn *as one of the recovery options*, not as an action to take pre-emptively. The 3-option menu in the prior session's terminal message listed "spawn AO worker" as step 3 — that step is *in the original session's last status*, not in the recovery turn's autonomous actions.
 
 ## What the next session should do after the user picks
 

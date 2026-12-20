@@ -117,7 +117,6 @@ A complete development lifecycle leveraging multiple AI models, automated review
 
 This workflow is visible in the git evidence:
 - **4 agent branch prefixes** (copilot/, cursor/, codex/, claude/)
-- **343 `/copilot` uses** (automated PR processing)
 - **268 Codex mentions** (verification role)
 - **1,285 mcp-cli uses** (multi-model coordination)
 - **3,308 testing commits** (17.4% of all work)
@@ -194,72 +193,6 @@ User: /orch fix all PR comments
 - `orchestration/agent_system.py` - Agent management
 - `orchestration/a2a_integration.py` - Agent-to-agent messaging
 - `orchestration/task_dispatcher.py` - Task distribution
-
----
-
-## 🔄 `/copilot` - Autonomous PR Processing
-
-### Evidence
-- **7,950 diff references** (#1 command)
-- **68 file commits** (actively refined)
-- **626 commit mentions**
-
-### 4-Phase Workflow
-
-**Phase 0: Critical Bug Scan**
-```
-Priority: CRITICAL, SECURITY
-Action: Immediate fix, no waiting
-Output: Critical issues resolved or flagged
-```
-
-**Phase 1: Comment Categorization**
-```
-Categories:
-- BLOCKING: Must fix before merge
-- IMPORTANT: Should fix before merge
-- ROUTINE: Nice to have
-
-Triage: Based on keywords, severity, file impact
-```
-
-**Phase 2: Implementation**
-```
-Hybrid execution:
-- Direct implementation: Simple fixes
-- Agent delegation: Complex changes
-
-Parallel work:
-- Multiple agents on independent issues
-- Sequential for dependent changes
-```
-
-**Phase 3: Verification**
-```
-- Run tests for each fix
-- Verify no new failures
-- Commit tracking
-- Evidence generation
-```
-
-### Usage
-```bash
-/copilot
-
-# Automatically:
-1. Fetches all PR comments
-2. Categorizes by priority
-3. Implements fixes
-4. Runs tests
-5. Commits changes
-6. Reports results
-```
-
-### Integration
-- Uses `/commentfetch` (2,440 refs)
-- Uses `/commentreply` (4,007 refs)
-- Uses `/commentcheck` (1,269 refs)
-- Uses `/fixpr` (5,124 refs) for complex fixes
 
 ---
 
@@ -542,7 +475,6 @@ Use primary AI (Claude Code) for implementation
 3. For each PR:
    - Fetch comments
    - Categorize issues
-   - Delegate to /copilot
    - Monitor progress
 4. Aggregate results
 5. Send summary notification

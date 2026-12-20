@@ -20,7 +20,7 @@ worktree, one AO session, one CodeRabbit round, and one merge-conflict window.
 |---|---|---|
 | None (one-off CI failure, no prior history) | 0 matches | Normal diagnose → AO spawn recipe |
 | Date-stamped work id (e.g. `daily-scheduled-2026-07-09`) | 1 match on `feat/daily-<date>-<scope>` | Pivot to existing PR — verify, report, schedule follow-up cron |
-| Same GCP execution prefix across multiple cron runs (≥2 in 7d) | ≥2 matches on different `feat/daily-<date>-*` branches | Load `dispatch-task` skill, triage canonical fix vs sibling investigations |
+| Same GCP execution prefix across multiple cron runs (≥2 in 7d) | ≥2 matches on different `feat/daily-<date>-*` branches | Triage canonical fix vs sibling investigations |
 | Bot alert references an issue number (e.g. "issue #8290") | 1 match on PR linked to that issue | Pivot to that PR |
 | Recurring alert + 0 matches | 0 matches | Either the alert is a new failure class OR a PR was opened in a different repo/worktree; broaden `gh pr list --state all --search "<keywords>"` |
 
@@ -73,7 +73,6 @@ whether to use the existing PR or spawn a new one.
 - **`one-time-status-cron-after-every-task`** (SOUL.md `## COMMIT`) — when pivoting to an
   existing PR awaiting external verdicts (skeptic, MERGE APPROVED), schedule a one-time
   cron per this commit to fire at +30 min and post a state-check update.
-- **`dispatch-task`** — when ≥2 PR matches and you need to triage which is canonical,
   load this skill for the AO worker brief + env -i wrapper + bead-tracked dispatch.
 - **`agento` v1.22.0 PR-topology pre-flight** — the underlying rule this extends. The
   agento rule fires on PR-remediation triggers; this pitfall extends to investigation-
