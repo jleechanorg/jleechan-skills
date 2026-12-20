@@ -651,7 +651,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                     self.assertNotEqual(res.returncode, 0)
                     self.assertNotIn("DISPATCH:", res.stdout)
 
-    def test_claw_optional_permalink_failure_keeps_receipt_and_ack_monitor(self):
+    def test_claw_optional_permalink_failure_keeps_receipt_and_activity_monitor(self):
         content = (REPO_ROOT / ".claude/skills/claw-dispatch/SKILL.md").read_text()
         execution = content.split("```bash\n", 1)[1].split("\n```", 1)[0]
         script = "# Extract ts + ask Slack" + execution.split(
@@ -678,6 +678,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
             "      printf '%s' \"$FIXTURE_PERMALINK_BODY\"\n"
             "      return \"$FIXTURE_PERMALINK_STATUS\" ;;\n"
             "    *reactions.get*)\n"
+            '      echo "$last" >> "$CALLS_FILE.reactions"\n'
             "      printf '%s' '{\"ok\": true, \"message\": {\"reactions\": [{\"name\": \"eyes\"}]}}' ;;\n"
             "    *conversations.replies*)\n"
             "      printf '%s' '{\"ok\": true, \"messages\": [{\"ts\": \"1\"}]}' ;;\n"
@@ -728,9 +729,12 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("THREAD:" + expected + "\n", result.stdout)
-                self.assertIn("PERMALINK_CALLS:1\n", result.stdout)
+                self.assertEqual(int(result.stdout.split("PERMALINK_CALLS:", 1)[1].strip()), 1)
                 self.assertIn("   channel: C0FIXTURE\n", result.stdout)
-                self.assertIn("Hermes acked (reaction at 1s)", result.stdout)
+                self.assertEqual(
+                    Path(str(calls_file) + ".reactions").read_text().splitlines(),
+                    ["https://slack.com/api/reactions.get?channel=C0FIXTURE&timestamp=1700000000.000100"],
+                )
                 self.assertIn("   Channel:  C0FIXTURE\n", result.stdout)
 
     def test_documented_gh_resolution_prefers_path_then_local_executable(self):

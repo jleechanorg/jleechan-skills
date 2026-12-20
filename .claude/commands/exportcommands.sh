@@ -86,37 +86,30 @@ COMMON_RSYNC_EXCLUDES=(
 # Prevent stale installed copies from reintroducing retired dispatch code.
 # These patterns are scoped to active files; independent comment and monitor tools remain.
 retired_claude_export_path() {
-  local path="$1"
+  local path="$1" name=""
   case "$path" in
-    commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
-    skills/*/*) ;;  # Already a package path.
-    skills/*.md) path="${path%.md}/SKILL.md" ;;
+    commands/backup-*/*|commands/*/backup-*/*) return 0 ;;
+    commands/*/_copilot_modules/*|commands/_copilot_modules/*) return 1 ;;
+    commands/*.md) name="${path##*/}"; name="${name%.md}" ;;
+    skills/*/*) name="${path#skills/}"; name="${name%%/*}" ;;
+    skills/*.md) name="${path#skills/}"; name="${name%.md}" ;;
+  esac
+  case "$name" in
+    ao|agent-orchestrator|agento|agentor|agentf|\
+    agento_report|agento-report|auton|ao-spawn-minimax-worker|ao-agent-shorthands|\
+    ao-worker-dispatch|ao-parameter-fidelity|ao-operator-discipline|ao-model-override|ao-spawn-gate|\
+    ao-spawn-safety|ao-session-monitor|ao-lifecycle-triage|ao-worker-ground-truth|ao-babysit|\
+    diagnose-lifecycle-worker|gemini-ao-plugin|cursor-ao-plugin|copilot|copilotc|\
+    copilot-expanded|copilot-backup-v1|copilot_backup_v1|copilot-lite|copilotl|\
+    batchcopilot|copilotsuper|fixprc|copilot-pr-processing) return 0 ;;
   esac
   case "$path" in
-    commands/ao-agent-shorthands.md|commands/ao-worker-dispatch.md|commands/ao-spawn-gate.md|\
-    commands/copilot_backup_v1.md|commands/copilot-lite.md|commands/copilotl.md|\
-    commands/batchcopilot.md|commands/copilotsuper.md|commands/fixprc.md|\
     commands/_copilot_reference.md|commands/copilot_inline_reply_example.sh|\
-    skills/copilot_backup_v1/*|skills/copilot-lite/*|skills/copilotl/*|skills/batchcopilot/*|\
-    skills/copilotsuper/*|skills/fixprc/*|skills/ao-agent-shorthands/*|\
     hooks/enforce-claudeaf-agentf.sh|hooks/enforce-gh-account-agentf.sh|hooks/enforce-gitidentity-agentf.sh|\
-    commands/agentor.md|commands/agento-report.md|commands/agent-orchestrator.md|\
-    commands/agento.md|commands/agentf.md|commands/copilot-backup-v1.md|\
-    skills/agentor/*|skills/agento_report/*|skills/agento/*|skills/agentf/*|\
-    skills/ao-parameter-fidelity/*|skills/ao-spawn-minimax-worker/*|\
-    skills/ao/*|\
-    commands/copilot.md|commands/ao.md|commands/agento_report.md|commands/auton.md|\
-    commands/copilotc.md|commands/copilot-expanded.md|\
     agents/copilot-fixpr.md|agents/copilot-verifier.md|\
     scripts/copilot_execute.py|scripts/agento-report.sh|\
     hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
     hooks/enforce-agento-prefix-extract.py|\
-    skills/copilot/*|skills/copilotc/*|skills/copilot-pr-processing/*|\
-    skills/copilot-expanded/*|skills/copilot-backup-v1/*|\
-    skills/agent-orchestrator/*|skills/agento-report/*|\
-    skills/ao-operator-discipline/*|skills/ao-model-override/*|skills/ao-worker-dispatch/*|\
-    skills/ao-spawn-gate/*|skills/ao-spawn-safety/*|skills/ao-session-monitor/*|\
-    skills/ao-lifecycle-triage/*|skills/auton/*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -161,7 +154,7 @@ canonical_claude_retirement_path() {
 }
 
 HERMES_RETIRED_SKILL_EXCLUDES=(
-  '/ao-spawn-gate/' '/ao-spawn-safety/' '/ao-lifecycle-triage/' '/ao-session-monitor/'
+  '/ao/' '/ao-spawn-gate/' '/ao-spawn-safety/' '/ao-lifecycle-triage/' '/ao-session-monitor/'
   '/ao-model-override/' '/ao-operator-discipline/' '/ao-worker-dispatch/'
   '/ao-parameter-fidelity/' '/agento-report/' '/agentor/' '/auton/'
   '/copilot-lite/' '/copilotc/' '/copilotl/' '/batchcopilot/' '/copilot-expanded/'
@@ -213,16 +206,29 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/software-development/convergent-bug-triage/SKILL.md'
   '/autonomous-ai-agents/codex-exec-pitfalls/SKILL.md'
   '/executive-assistant/SKILL.md' '/harness-postmortem/SKILL.md'
-  '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
+  '/long-running-harness/SKILL.md' '/long-running-harness/scripts/harness.py' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 
 # Hermes imports mirror the same skill tree. Protect loose and packaged
 # layouts from the same list, including categorized skills and references.
+HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/' '_copilot_reference.md' 'copilot_inline_reply_example.sh')
 for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
   HERMES_RETIRED_SKILL_EXCLUDES+=("/hermes-imports$rule")
   case "$rule" in
-    */) loose="${rule%/}.md" ;;
+    */)
+      loose="${rule%/}.md"
+      # Match retired command filenames at any depth, including extended libraries.
+      HERMES_RETIRED_COMMAND_EXCLUDES+=("${loose##*/}")
+      ;;
     */SKILL.md) loose="${rule%/SKILL.md}.md" ;;
+    */references/*|*/templates/*|/RESOLVER.md) continue ;;
+    /*.md)
+      loose="${rule%.md}/SKILL.md"
+      case "$rule" in
+        /diagnose-lifecycle-worker.md|/gemini-ao-plugin.md|/cursor-ao-plugin.md)
+          HERMES_RETIRED_COMMAND_EXCLUDES+=("${rule##*/}") ;;
+      esac
+      ;;
     *) continue ;;
   esac
   HERMES_RETIRED_SKILL_EXCLUDES+=("$loose" "/hermes-imports$loose")
@@ -528,8 +534,7 @@ for dir in ${HERMES_DIRS[@]+"${HERMES_DIRS[@]}"}; do  # bash 3.2: empty array is
   mkdir -p "$dst"
   hermes_excludes=("${COMMON_RSYNC_EXCLUDES[@]}" "${HERMES_RSYNC_EXTRAS[@]}")
   if [[ "$dir" == "commands" ]]; then
-    hermes_excludes+=('/ao.md' '/agento_report.md' '/agentor.md' '/agentf.md' '/agento.md'
-      '/copilot.md' '/copilot-lite.md' '/copilotl.md' '/batchcopilot.md' '/copilot_backup_v1.md')
+    hermes_excludes+=("${HERMES_RETIRED_COMMAND_EXCLUDES[@]}")
   fi
   if [[ "$dir" == "skills" ]]; then
     hermes_excludes+=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
