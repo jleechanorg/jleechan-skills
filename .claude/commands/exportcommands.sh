@@ -96,7 +96,8 @@ retired_claude_export_path() {
     scripts/copilot_execute.py|scripts/agento-report.sh|\
     hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
     hooks/enforce-agento-prefix-extract.py|\
-    skills/copilot-pr-processing/*|skills/copilot-expanded/*|skills/copilot-backup-v1/*|\
+    skills/copilot/*|skills/copilotc/*|skills/copilot-pr-processing/*|\
+    skills/copilot-expanded/*|skills/copilot-backup-v1/*|\
     skills/agent-orchestrator/*|skills/agento-report/*|\
     skills/ao-operator-discipline/*|skills/ao-model-override/*|skills/ao-worker-dispatch/*|\
     skills/ao-spawn-gate/*|skills/ao-spawn-safety/*|skills/ao-session-monitor/*|\

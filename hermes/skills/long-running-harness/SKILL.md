@@ -62,9 +62,8 @@ A structured multi-agent architecture for autonomous coding tasks that would ove
 ```bash
 # Run the full harness from CLI
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
-  --task "Add cursor-based pagination to the list endpoint" \
-  --repo /path/to/repo \
- 
+  run --task "Add cursor-based pagination to the list endpoint" \
+  --repo /path/to/repo
 
 # Or step-by-step (more control):
 # 1. Research
