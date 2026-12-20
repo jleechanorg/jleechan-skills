@@ -51,15 +51,12 @@ python3 ~/.hermes/scripts/babysit_stale_watchdog.py
 
 # Run unit + e2e tests
 python3 ~/.hermes/scripts/tests/test_babysit_stale_watchdog.py    # 9 tests
-python3 ~/.hermes/skills/ao-babysit/scripts/test_babysit_pr_exit.py  # 19 tests
 ```
 
 ## Files
 
 - `~/.hermes/scripts/babysit_stale_watchdog.py` — the watchdog
 - `~/.hermes/scripts/tests/test_babysit_stale_watchdog.py` — 9 tests
-- `~/.hermes/skills/ao-babysit/scripts/babysit.py` — restored + patched with `is_pr_terminal()`
-- `~/.hermes/skills/ao-babysit/scripts/test_babysit_pr_exit.py` — 19 tests
 - `~/.hermes/launchd/ai.hermes.schedule.babysit-stale-watchdog.plist.template` — committed plist template
 
 ## Pitfalls
@@ -77,10 +74,10 @@ python3 ~/.hermes/skills/ao-babysit/scripts/test_babysit_pr_exit.py  # 19 tests
 - **Echo-loop + stale babysit recovery (added 2026-07-31, thread C09GRLXF9GR/p1784235989.925899, cron `124ad03896f5`)**: When a stale babysit cron is actively polluting the user's Slack thread AND the user's recent messages are gateway echoes of prior assistant turns with no new imperative content, **cancel the babysit IMMEDIATELY** via `cronjob action=remove job_id=<id>`. Do not wait for "go." The user's silence IS the answer because they cannot see new messages while the babysit is spamming. Then post ONE short closeout reply and stop replying. Full recipe + verification: see `references/echo-loop-stale-babysit-recovery.md`. Companion skill: `slack-thread-echo-loop-recognition` Tier 2 covers the echo-loop detection half.
 
 - **Worker never spawned — three-way end-state check (added 2026-07-22, thread C0AH3RY3DK6/p1784721612.183329, cron `5a771c731157`)**: A babysit cron can fire while the worker it was supposed to be polling was never actually created. This is the third end-state the watchdog cares about — neither "PR MERGED" nor "PR CLOSED" but `worker_not_spawned_parked_handoff`. Symptom pattern: previous session left re-spawn attempts in `/tmp/wa-failures/2026-07-22/ao-spawn.log` showing `INTERNAL_ERROR` / `PROMPT_TOO_LONG` / daemon executor pool hard-fault, with a stale `/tmp/wa-failures/2026-07-22/ao-spawn-cmd.sh` re-spawn script on disk; the worker was supposed to be named `fix-daily-0722` but `ao session ls | grep fix-daily-0722` returned zero rows; the matching PR with head `fix-daily-0722` did not exist (`gh pr list --head <branch>` empty); and the originating thread had no `U09GH5BR3QU` reply to the previous session's "your call" A/B/C question. **Recipe — three-way end-state check before posting the babysit status reply:**
-  1. `ao session ls 2>&1 | grep <expected-session-name>` — zero hits means worker never spawned.
+  1. Check the existing session inventory for the expected worker. Absence alone does not establish what happened.
   2. `gh pr list --repo <repo> --head <expected-branch> --json url,state,headRefName,additions,changedFiles` — empty means no PR exists.
   3. If both 1 and 2 hit AND the originating thread has zero user replies since the A/B/C hand-off was posted, the previous session's caller went silent → state is `worker_not_spawned_parked_handoff`.
-  4. Report that no live session or PR was found. Preserve any held resources.
+  4. For a confirmed parked handoff, report once and cancel only this watcher with `hermes cron rm <id>` using its verified cron ID. Preserve other jobs and resources.
   5. Return the current state and remaining task to the owner without starting a replacement.
   This is distinct from the "auto-merge superseded by human-approval gate" pitfall: there the PR is alive and mergeable. Here the worker and PR both never existed. The silent-operator signal is the same — both recipes pivot on zero user replies since the last hand-off question — but the cancel reason and the in-thread message text differ. Bug-ref: cron `5a771c731157` self-cancelled cleanly after posting ts `1784763797.688999` with the parked-handoff text; AO daemon pool had later recovered (no ghost sessions in DB; 12 sessions created since restart but none matching `fix-daily-0722`), but the originating hand-off question was already 26h old with zero replies.
 

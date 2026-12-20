@@ -1,7 +1,7 @@
 ---
 name: long-running-harness
 version: 1.0.0
-description: "Run multi-hour autonomous coding tasks using a 5-agent harness: Researcher, Planner, Executor (with Opus advisor), Evaluator, and Orchestrator. Combines Anthropic's advisor strategy, GAN-inspired generator/evaluator design, and Boris Tane's annotation-cycle workflow."
+description: "Prepare research, planning, implementation and evaluation briefs for long-running coding tasks. The CLI does not launch workers."
 when_to_use: "When $USER asks to build a complex feature, refactor a system, or tackle any multi-step coding task that will take >30 min of autonomous agent time. Also when he says 'long running', 'harness', 'multi-agent', or references the advisor-strategy/harness-design/annotation-cycle posts."
 ---
 
@@ -59,6 +59,8 @@ A structured multi-agent architecture for autonomous coding tasks that would ove
 
 ## Quick Start
 
+The roles above describe the workflow. The CLI writes briefs under `.hermes/plans/`. The existing owner performs the work and checks that each output belongs to the current task.
+
 ```bash
 # Prepare the first brief. No worker is launched.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
@@ -76,11 +78,12 @@ python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   plan --task "..." --repo /path/to/repo
 
-# 3. Implement (after approving plan.md)
+# The owner follows plan-task.md and writes plan.md and todo.md.
+# 3. Prepare the implementation brief after approving the plan.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   implement --repo /path/to/repo --todo-file .hermes/plans/todo.md
 
-# 4. Evaluate
+# 4. Prepare the evaluation brief after the owner implements the changes.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   evaluate --repo /path/to/repo --plan-file .hermes/plans/plan.md
 ```

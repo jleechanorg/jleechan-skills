@@ -8,19 +8,14 @@ Usage:
   harness.py evaluate   --repo /path/to/repo --plan-file .hermes/plans/plan.md
   harness.py run        --task "..." --repo /path/to/repo
 
-Phases:
-  research  — Haiku agent deep-reads codebase → research.md
-  plan      — Sonnet agent writes plan.md + todo.md
-  implement — Sonnet+Opus agent implements one todo at a time
-  evaluate  — Opus agent grades output against plan spec
-  run       — Full pipeline: research → plan → implement → evaluate
+This CLI writes phase briefs. The existing owner produces the research,
+plan, implementation and evaluation. The run command starts with the research
+brief and prints the subsequent steps. It does not launch agents.
 """
 
 import argparse
-import json
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -112,11 +107,11 @@ def phase_plan(task: str, repo: str) -> Path:
 Write a detailed implementation plan to `.hermes/plans/plan.md` and a granular todo list to `.hermes/plans/todo.md`.
 """
 
-    print(f"[harness] Phase 2: PLAN — writing implementation plan")
+    print(f"[harness] Phase 2: PLAN — preparing the planning brief")
 
     task_file = write_artifact(plans_dir, "plan-task.md", prompt)
     print(f"[harness] Plan prompt written to: {task_file}")
-    print(f"[harness] After agent completes, review .hermes/plans/plan.md")
+    print(f"[harness] No worker was launched. The owner must complete plan-task.md and write plan.md and todo.md before review.")
     print(f"[harness] Add inline notes to plan.md, then re-run this cycle until satisfied.")
     print(f"[harness] When satisfied, proceed to 'implement' phase.")
 
@@ -237,7 +232,7 @@ Evaluate the code changes against the plan specification. Write your evaluation 
 def phase_run(task: str, repo: str) -> None:
     """Full pipeline: research → plan → implement → evaluate."""
     print(f"[harness] ═══════════════════════════════════════")
-    print(f"[harness] LONG-RUNNING HARNESS — Full Pipeline")
+    print(f"[harness] LONG-RUNNING HARNESS — Prepare Research Brief")
     print(f"[harness] Task: {task}")
     print(f"[harness] Repo: {repo}")
 

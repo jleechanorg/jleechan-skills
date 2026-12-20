@@ -240,7 +240,7 @@ section: the report push is the MIDDLE of the run, not the END.
 - ❌ "MERGEABLE PRs found; want me to spawn agents?" (text-only confirmation gate)
 - ❌ "Codex advisor pattern ready for § F items." (queues instead of executes)
 - ❌ "Audit complete. 5 PRs MERGEABLE, 3 incidents active." (describes state without driving it)
-- ❌ "Issues #7963–#7967 filed for the experience findings, deferring thread to next cycle." (filed an issue but didn't drive the PR — the issue IS the artifact, not a follow-up action; verify issue body has the actual fix proposed, then spawn the PR-implementation worker. Verified 2026-06-27: 0228 PT run had this exact trap.)
+- Filing an issue alone leaves the handoff incomplete. Record its owner, current evidence and any missing execution route.
 - ✅ Report pushed + owner status recorded in § I + Codex verdicts in § F + Slack reply with URLs
 
 ## Verified meta-incident instance — 2026-06-27 03:42 PT (this thread)

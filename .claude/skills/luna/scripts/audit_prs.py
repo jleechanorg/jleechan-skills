@@ -404,7 +404,7 @@ def review_single_pr(item, repo=None, report_dir=None):
         f"{review_text}\n",
     )
 
-    item["review_report_file"] = report_file
+    item["review_report_file"] = str(report_file)
     item["review_summary"] = review_text
     return item
 

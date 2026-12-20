@@ -70,8 +70,8 @@ Prepare a scoped brief with `dispatch-task` for the existing authorized owner. I
 
 ## Failures the agent WILL hit (and how to recover)
 1. **Research stalls**: record the files examined and the remaining implementation question for the owner.
-2. **Worker claims "pure prompt exception" for /es**: push back hard. Repo AGENTS.md is fail-closed for `$PROJECT_ROOT/**` non-test changes. Worker must run the real-LLM harness.
-3. **Worker attaches evidence to an unrelated PR** (e.g. PR 8539 was an MBTI fix when this task wanted PR 8541). Verify `gh pr list --head <branch> --json number,headRefName` immediately. If the worker created PR 8539 by accident, send a correction: `'Critical topology correction: PR 8539 is unrelated... Do not reference, update, push to, or attach evidence to PR 8539. Your branch currently has no PR. After real /es + tests + commit + push, create a NEW clean draft PR from <branch> to main, closing issue 8538.'`
+2. **Evidence missing**: record the repository evidence requirements and the proof still needed.
+3. **Evidence points at a different PR**: verify the intended branch, PR and head, then record the mismatch for the owner. Do not claim unrelated proof.
 4. **Worker drift files**: 5 extra files land in the PR diff (`bq_logging.py`, `world_logic.py`, deleted unrelated test files, `roadmap/**`). Apply the recovery pattern under "Branching & clean-replay contract" §4.
 5. **Session unavailable**: preserve the branch and evidence. Report the missing route to the current owner.
 6. **Wdefunct agy.real pid blocking tmux pane**: when `kill -TERM` leaves a `<defunct>` zombie, do `kill -CONT <parent_tmux_pid>` to wake the tmux server so new sessions spawn. The zombie won't go away without sudo, but the parent tmux is the only thing you need for new sessions.

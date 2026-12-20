@@ -275,7 +275,7 @@ When the user says "fix X as needed and use /advice to review first", the defaul
 1. `/advice` review of the existing PR/diff against the supplied context (Slack bug report, issue body, doc, etc.).
 2. Map every claim in the supplied context to a concrete diff hunk + test in the existing branch. The Evidence table above is built from this mapping.
 3. **Stop with no dispatch** if every claim is already addressed and the reviewers converged. This is a first-class outcome, not a failure mode — the user wants the question answered, not necessarily new code.
-4. For unresolved evidence rows, Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+4. For unresolved evidence rows, prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 **Anti-pattern to avoid:** dispatching an `ao spawn` worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
 

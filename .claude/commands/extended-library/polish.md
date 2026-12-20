@@ -42,7 +42,7 @@ NAME="${REPO_FULL##*/}"
 PR="<PR_NUMBER>"
 
 for iteration in 1..N:
-  1. Run /commentfetch <PR_NUMBER>, triage the findings, and fix blockers within scope.
+  1. Run /commentfetch PR <PR_NUMBER>, triage the findings, and fix blockers within scope.
   2. Check the triage results and address any remaining blockers within scope.
   3. Run /er                    # check evidence bundle (skip if none present)
   4. If changes made → review, commit and push the scoped changes

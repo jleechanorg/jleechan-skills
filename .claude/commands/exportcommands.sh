@@ -149,6 +149,9 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/workflow/real-claude-teammate-tmux/SKILL.md'
   '/worldarchitect/wa-daily-cron-failure-diagnosis/SKILL.md'
   '/worldarchitect/worldarchitect-campaign-tier-redesign/SKILL.md'
+  '/security/outbound-secret-redaction-gate/SKILL.md'
+  '/software-development/convergent-bug-triage/SKILL.md'
+  '/autonomous-ai-agents/codex-exec-pitfalls/SKILL.md'
   '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 

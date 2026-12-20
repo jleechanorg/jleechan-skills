@@ -1,13 +1,13 @@
 ---
 name: llm-model-upgrade-survey
-description: "Survey available LLM models across the project-app's configured providers (Gemini, Claude, OpenAI, Grok, Perplexity, Cerebras, etc.) and produce a cost-vs-quality upgrade matrix for a specific model upgrade request. Then dispatch an AO worker to land the upgrade PR — never edit the project repo inline. Trigger when the user says 'upgrade <model> in <project-app>', 'bump gemini/anthropic/openai to <new>', 'investigate model upgrades for our providers', 'check cost vs quality on benchmarks', 'is <new model> worth switching to', 'upgrade from <old> to <new>', or pairs a project name with a 'model upgrade' / 'investigate model upgrade' verb."
+description: "Survey available LLM models across the project-app's configured providers (Gemini, Claude, OpenAI, Grok, Perplexity, Cerebras, etc.) and produce a cost-vs-quality upgrade matrix for a specific model upgrade request. Then prepare an upgrade brief for the designated owner — never edit the project repo inline. Trigger when the user says 'upgrade <model> in <project-app>', 'bump gemini/anthropic/openai to <new>', 'investigate model upgrades for our providers', 'check cost vs quality on benchmarks', 'is <new model> worth switching to', 'upgrade from <old> to <new>', or pairs a project name with a 'model upgrade' / 'investigate model upgrade' verb."
 version: 1.0.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos]
 metadata:
   hermes:
-    tags: [llm, provider, model-upgrade, benchmark, cost-analysis, ai-universe, project-app, ao-dispatch]
+    tags: [llm, provider, model-upgrade, benchmark, cost-analysis, ai-universe, project-app, handoff]
     related_skills: [always-pr-never-local-edit, drive-pr-to-green, finish-the-job, swap-hermes-provider, eval-vendor-tooling, real-claude-teammate-tmux]
 ---
 
@@ -15,7 +15,7 @@ metadata:
 
 For current Gemini model selection or an upgrade target, use Gemini 4 Hydrogen or later only; never select Gemini Pro or an earlier Gemini model. Older identifiers elsewhere are historical survey context.
 
-When a user asks to upgrade a model in a project-app (e.g. `$GITHUB_REPOSITORY`), survey the available models across every provider the project uses, build a cost-vs-quality matrix, and dispatch an AO worker to land the upgrade PR. This skill is the **research + decision** phase; the **execution** phase is `always-pr-never-local-edit` + `drive-pr-to-green` + the handoff brief.
+When a user asks to upgrade a model in a project-app (e.g. `$GITHUB_REPOSITORY`), survey the available models across every provider the project uses, build a cost-vs-quality matrix, and give the approved upgrade brief to the designated owner. This skill is the **research + decision** phase; the **execution** phase is `always-pr-never-local-edit` + `drive-pr-to-green` + the handoff brief.
 
 The class-level survey has three principles:
 

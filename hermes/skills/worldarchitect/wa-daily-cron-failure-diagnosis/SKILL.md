@@ -149,7 +149,7 @@ Per `diagnosis-requires-followthrough-or-handoff`, every diagnosis must end with
 
 3. **"hand off explicitly"** — fix is destructive/expensive (data migration, schema, billing, prod deploy) OR user has been upset by auto-fixes. Paste exact 3-5 line shell block + offer to dispatch. Reply: "Diagnosis complete. NOT applying because <reason>. To finish: <shell block>."
 
-Bare "Investigate" / "look at this email" (no `/a`, `/finish`, `/auto`) means **diagnose-then-hand-off**: do NOT auto-dispatch. Reply with the diagnosis + end-state ask: "Reply `/a` to spawn AO worker on the recipe; `apply now` to do the inline fix; `hand off` to paste the exact shell block for you to run."
+For a diagnosis request, report the cause and the appropriate outcome. For a multi-file repair, include the owner handoff brief. Never claim a worker was started.
 
 ### Step 7 — Always create a status-cron
 

@@ -78,6 +78,8 @@ WebSearch/WebFetch are not `/web-advice` transports.
 
 ## dispatch-task
 
+Agent Orchestrator is retired. Treat earlier AO commands in examples, troubleshooting notes and references as history. Never use them to launch, steer, stop or replace workers. For a handoff, preserve the current owner, record the task and its evidence, and report any missing execution route.
+
 **File:** `skills/dispatch-task/SKILL.md`
 **Triggers:** prepare a task handoff, record scope and ownership
 
