@@ -18,7 +18,7 @@ worktree, one AO session, one CodeRabbit round, and one merge-conflict window.
 
 | Alert recurrence signal | `gh pr list` match | Action |
 |---|---|---|
-| None (one-off CI failure, no prior history) | 0 matches | Normal diagnose → AO spawn recipe |
+| None (one-off CI failure, no prior history) | 0 matches | Diagnose the failure. Continue with the existing authorized owner or report that ownership is unavailable. Do not launch a replacement. |
 | Date-stamped work id (e.g. `daily-scheduled-2026-07-09`) | 1 match on `feat/daily-<date>-<scope>` | Pivot to existing PR — verify, report, schedule follow-up cron |
 | Same GCP execution prefix across multiple cron runs (≥2 in 7d) | ≥2 matches on different `feat/daily-<date>-*` branches | Triage canonical fix vs sibling investigations |
 | Bot alert references an issue number (e.g. "issue #8290") | 1 match on PR linked to that issue | Pivot to that PR |
@@ -49,22 +49,9 @@ The `$PROJECT_ROOT/rewards_engine.py` change is the canonical fix for the reward
 response closes the level-up modal ... explicitly set level_up_available = False"*).
 Match confirmed.
 
-## GitHub actor audit (zero-touch check)
+## Check the existing owner
 
-If the existing PR has zero `$USER` actor actions (created + pushed by `jleechan2015`
-or an AO bot, no human reviews in GitHub, no `MERGE APPROVED` in PR comments), it's
-already zero-touch AO-managed. Pivoting is the only correct move — re-spawning would
-race the existing AO worker.
-
-```bash
-gh api "repos/<OWNER>/<REPO>/issues/<N>/timeline?per_page=100" \
-  --jq '.[] | select(.actor.login == "jleechan2015" or .actor.login == "$USER") | {event, actor: .actor.login, ts: .created_at}'
-```
-
-If any `$USER` action is on the timeline (besides the PR creator), the PR is NOT
-zero-touch-managed and the user may be steering it manually. In that case, post the
-investigation result to the user's thread (do NOT auto-pivot), let the user decide
-whether to use the existing PR or spawn a new one.
+Verify the current head, author and latest activity before continuing. Preserve the existing writer. If ownership is unclear, report the investigation and the gap without starting another worker or opening a competing PR.
 
 ## Companion skills
 
