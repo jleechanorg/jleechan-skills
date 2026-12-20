@@ -111,7 +111,7 @@ For each dropped thread (newest first, stopping at `processedCount >= 50`):
    Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 4. **Update state only after confirmed pickup**. Leave an unclaimed thread pending.
-   Move the thread and bead ID from `pending` to `dispatched` and increment `processedCount` once in the same state-file update. Do not count an unconfirmed handoff.
+   Move the thread and bead ID from `pending` to `dispatched` in one state-file update. Count the thread once on closure in Phase 1. Neither preparation nor pickup increments `processedCount`.
 
 ## Phase 4: Fix hermes issues
 
@@ -169,7 +169,7 @@ body: summary of what was dispatched, what issues found, what beads created
 
 ## Loop termination
 
-Stop the loop (set processedCount to 50 to suppress future dispatches) when:
+Stop the loop without changing the recorded completion count when:
 - `processedCount >= 50`
 - No more dropped threads found across all channels
 - All channels return empty results 3 cycles in a row

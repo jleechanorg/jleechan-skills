@@ -21,6 +21,9 @@ related_skills:
   - skillify
 ---
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 ## v1.3.0 — cadence flipped to daily 08:00 PT (2026-07-24, user request)
 
 User said "Make this a daily report only at 8am" in Slack thread
@@ -63,8 +66,6 @@ LABEL="com.$USER.cmux-surface-report-4h"
 DOMAIN="gui/$(id -u)"
 
 # 1. Edit the rendered plist (NOT just the .template — that lives in the
-
-> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
 
 #    git repo; the LaunchAgent under ~/Library/LaunchAgents is the live file)
 #    Re-render from the new template:

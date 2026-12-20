@@ -89,24 +89,22 @@ retired_claude_export_path() {
   local path="$1"
   case "$path" in
     commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
+    skills/*/*) ;;  # Already a package path.
+    skills/*.md) path="${path%.md}/SKILL.md" ;;
   esac
   case "$path" in
+    commands/ao-agent-shorthands.md|commands/ao-worker-dispatch.md|commands/ao-spawn-gate.md|\
     commands/copilot_backup_v1.md|commands/copilot-lite.md|commands/copilotl.md|\
     commands/batchcopilot.md|commands/copilotsuper.md|commands/fixprc.md|\
     commands/_copilot_reference.md|commands/copilot_inline_reply_example.sh|\
     skills/copilot_backup_v1/*|skills/copilot-lite/*|skills/copilotl/*|skills/batchcopilot/*|\
     skills/copilotsuper/*|skills/fixprc/*|skills/ao-agent-shorthands/*|\
-    skills/ao-lifecycle-triage.md|skills/ao-session-monitor.md|skills/ao-spawn-gate.md|\
-    skills/ao-agent-shorthands.md|skills/ao-model-override.md|skills/ao-parameter-fidelity.md|\
-    skills/ao-operator-discipline.md|skills/ao-spawn-safety.md|\
     hooks/enforce-claudeaf-agentf.sh|hooks/enforce-gh-account-agentf.sh|hooks/enforce-gitidentity-agentf.sh|\
     commands/agentor.md|commands/agento-report.md|commands/agent-orchestrator.md|\
     commands/agento.md|commands/agentf.md|commands/copilot-backup-v1.md|\
     skills/agentor/*|skills/agento_report/*|skills/agento/*|skills/agentf/*|\
     skills/ao-parameter-fidelity/*|skills/ao-spawn-minimax-worker/*|\
-    skills/agent-orchestrator.md|skills/agento_report.md|skills/agento-report.md|\
-    skills/ao-worker-dispatch.md|skills/copilot.md|skills/copilotc.md|\
-    skills/ao/*|skills/ao.md|skills/agentor.md|skills/agento.md|skills/agentf.md|\
+    skills/ao/*|\
     commands/copilot.md|commands/ao.md|commands/agento_report.md|commands/auton.md|\
     commands/copilotc.md|commands/copilot-expanded.md|\
     agents/copilot-fixpr.md|agents/copilot-verifier.md|\
@@ -131,12 +129,14 @@ canonical_claude_retirement_path() {
   local legacy="$1"
   case "$legacy" in
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
+    skills/*/*) ;;  # Already a package path.
+    skills/*.md) legacy="${legacy%.md}/SKILL.md" ;;
   esac
   case "$legacy" in
     commands/eloop.md|commands/fake3.md|commands/harness.md|commands/processmsgs.md|\
-    commands/reviewstatus.md|commands/fixpr/*|commands/api-reduction-design.md|\
-    skills/pr/SKILL.md|skills/pr-automation-workflows.md|skills/hermes-models.md|\
-    skills/swarm/SKILL.md|skills/pr-driver-protocol/SKILL.md|hooks/compose-commands.sh|\
+    commands/reviewstatus.md|commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
+    skills/pr/SKILL.md|skills/hermes-models/SKILL.md|\
+    skills/swarm/SKILL.md|skills/auto/SKILL.md|skills/pr-driver-protocol/SKILL.md|hooks/compose-commands.sh|\
     commands/auto.md|commands/automation.md|commands/babysit.md|commands/converge.md|\
     commands/pr.md|commands/polish.md|commands/status.md|commands/exportcommands.md|\
     commands/README.md|commands/README_EXPORT_TEMPLATE.md|commands/fixpr.md|\
@@ -161,8 +161,13 @@ canonical_claude_retirement_path() {
 }
 
 HERMES_RETIRED_SKILL_EXCLUDES=(
+  '/ao-spawn-gate/' '/ao-spawn-safety/' '/ao-lifecycle-triage/' '/ao-session-monitor/'
+  '/ao-model-override/' '/ao-operator-discipline/' '/ao-worker-dispatch/'
+  '/ao-parameter-fidelity/' '/agento-report/' '/agentor/' '/auton/'
+  '/copilot-lite/' '/copilotc/' '/copilotl/' '/batchcopilot/' '/copilot-expanded/'
+  '/copilot_backup_v1/' '/copilot-backup-v1/' '/copilotsuper/' '/fixprc/'
   '/ao-agent-shorthands/' '/agent-orchestrator/' '/copilot/' '/copilot-pr-processing/'
-  '/devops/babysit-ao-pr-loop/' '/hermes-imports/devops/babysit-ao-pr-loop/'
+  '/devops/babysit-ao-pr-loop/'
   '/hermes-deploy-pipeline/SKILL.md'
   '/workflow/drive-pr-to-green/SKILL.md'
   '/dropped-messages/SKILL.md'
@@ -180,9 +185,9 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
   '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp-fallback.md'
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
-  '/agentf/' '/agento/' '/agento_report/' '/hermes-imports/agento/'
-  '/hermes-imports/agento_report/' '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
-  '/diagnose-lifecycle-worker.md' '/dispatch-task/' '/hermes-imports/dispatch-task/'
+  '/agentf/' '/agento/' '/agento_report/'
+  '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
+  '/diagnose-lifecycle-worker.md' '/dispatch-task/'
   '/advice/SKILL.md'
   '/agent-methodology-install-audit/SKILL.md'
   '/babysit-stale-watchdog/SKILL.md'
@@ -210,6 +215,18 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/executive-assistant/SKILL.md' '/harness-postmortem/SKILL.md'
   '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
+
+# Hermes imports mirror the same skill tree. Protect loose and packaged
+# layouts from the same list, including categorized skills and references.
+for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
+  HERMES_RETIRED_SKILL_EXCLUDES+=("/hermes-imports$rule")
+  case "$rule" in
+    */) loose="${rule%/}.md" ;;
+    */SKILL.md) loose="${rule%/SKILL.md}.md" ;;
+    *) continue ;;
+  esac
+  HERMES_RETIRED_SKILL_EXCLUDES+=("$loose" "/hermes-imports$loose")
+done
 
 HERMES_RSYNC_EXTRAS=(
   '.mcp_config*'

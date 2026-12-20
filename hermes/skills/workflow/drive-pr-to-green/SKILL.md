@@ -19,6 +19,9 @@ changelog:
   - "2.4.0 (2026-07-14) new addendum"
 ---
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 v2.5.10 overlay (2026-07-23) — Merge-conflict treadmill + race-with-AO-worker + Evidence Gate freshness vs post-merge-main scope (verified on $GITHUB_REPOSITORY PR #8292). See addendum below.
 
 v2.5.9 overlay (2026-07-21) — Inline `/advice` subagent fan-out as Gate-3 substitute for rate-limited CodeRabbit + rebase-onto-`origin/main` + conflict-resolution for fork-divergent patch anchors (verified on jleechanorg/dark-factory PR #407). See addendum below.
@@ -45,8 +48,6 @@ That comment is NOT the `state=success` commit status that Gate-3 expects — th
 gh api repos/<OWNER>/<REPO>/issues/<PR>/comments --jq \
   '.[] | select(.user.login=="coderabbitai[bot]") | {id, body: (.body | .[0:200])}'
 # Look for: "rate limited" + "Next review available in N minutes"
-
-> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
 
 ```
 

@@ -33,7 +33,7 @@ Keep the existing writer, recorded task boundaries, and worktree. If the authori
 
 ## Requirements
 
-- For a Hermes request: gateway must be healthy via `hermes gateway status`
+- For a Hermes request, verify the gateway health endpoint. A local log check needs no gateway.
 - Slash command resolution must search `.claude/commands` first, then `.claude/skills`
 
 ## Execution
@@ -108,10 +108,9 @@ if [[ "$TASK_DESCRIPTION" == --status* ]]; then
   fi
   LOG_LINES=$(wc -l <"$STATUS_LOG")
   LAST_LINE=$(tail -1 "$STATUS_LOG" 2>/dev/null)
-  PID_RUNNING=$(pgrep -f "hermes chat" | head -1)
   echo "=== Claw Session Status ==="
   echo "Log: $STATUS_LOG ($LOG_LINES lines)"
-  echo "Process: ${PID_RUNNING:-(completed)}"
+  echo "Process state unavailable from this log alone."
   echo "Last output: $LAST_LINE"
   echo "--- Tail ---"
   tail -20 "$STATUS_LOG"
@@ -366,7 +365,7 @@ if [ -z "$THREAD_URL" ] && [ -n "${SLACK_WORKSPACE_DOMAIN:-}" ]; then
 fi
 [ -n "$THREAD_URL" ] || THREAD_URL="(channel $POST_CH, ts $MSG_TS)"
 
-echo "✅ Dispatched to Hermes via Slack"
+echo "✅ Delivered to the Slack channel"
 echo "   channel: $CLAW_CHANNEL"
 echo "   thread:  $THREAD_URL"
 echo "   message_ts: $MSG_TS"
@@ -375,8 +374,8 @@ echo "   message_ts: $MSG_TS"
 # This is the Slack analog of the old "wait for first log line" check.
 # 30s is generous because Hermes may be busy with other sessions; the message
 # is already in the channel and durable, so a longer wait is purely diagnostic.
-echo "⏳ Waiting for Hermes ack (up to 30s)..."
-ACKED=0
+echo "⏳ Checking thread activity (up to 30s)..."
+ACTIVITY=0
 for i in $(seq 1 30); do
   sleep 1
   # Reaction on the parent message (e.g. "On it…" emoji)
@@ -388,8 +387,8 @@ try:
   print(d.get('ok', False) and bool(d.get('message', {}).get('reactions')))
 except: print(False)" 2>/dev/null)
   if [ "$REACT_HIT" = "True" ]; then
-    echo "✅ Hermes acked (reaction at ${i}s)"
-    ACKED=1
+    echo "Thread reaction observed, sender unverified (at ${i}s)"
+    ACTIVITY=1
     break
   fi
   # Reply in thread (Hermes often replies with "On it…" text rather than a reaction)
@@ -401,24 +400,23 @@ try:
   print(d.get('ok', False) and len(d.get('messages', [])) > 1)
 except: print(False)" 2>/dev/null)
   if [ "$REPLY_HIT" = "True" ]; then
-    echo "✅ Hermes acked (thread reply at ${i}s)"
-    ACKED=1
+    echo "Thread reply observed, sender unverified (at ${i}s)"
+    ACTIVITY=1
     break
   fi
 done
-if [ "$ACKED" != "1" ]; then
-  echo "⚠️  No ack within 30s — Hermes may be rate-limited, stuck, or the channel is wrong."
+if [ "$ACTIVITY" != "1" ]; then
+  echo "⚠️  No thread activity observed within 30s — Hermes may be rate-limited, stuck, or the channel is wrong."
   echo "   Check: $THREAD_URL"
   exit 0  # message is posted; user can monitor the thread
 fi
 
 echo ""
-echo "✅ Dispatched to Hermes via Slack"
+echo "✅ Delivered to the Slack channel"
 echo "   Channel:  $CLAW_CHANNEL"
 echo "   Thread:   $THREAD_URL"
 echo "   Hermes:   $CLAW_BOT_ID"
-echo "   Monitor:  open the thread URL above; Hermes acks within ~30s, then works the task in thread"
-echo "   Re-check: /claw --status <logfile>"
+echo "   Monitor:  check the thread for confirmation from Hermes"
 ```
 
 ## Post-dispatch output (MANDATORY)
@@ -445,4 +443,4 @@ Report the returned channel and thread link. Distinguish delivery from acknowled
 | *(none)* | Async fire-and-forget with ack detection (✅ ACK / ❌ RATE_LIMITED / ❌ FAILED) |
 | `--bidi` | Synchronous streaming — blocks until Hermes finishes, shows session ID for follow-up |
 | `--continue <name>` | Resume a previous `--bidi` session interactively |
-| `--status <logfile>` | Check tail + completion status of any async claw session |
+| `--status <logfile>` | Read the tail of the specified log |

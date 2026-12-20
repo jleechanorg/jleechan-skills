@@ -39,7 +39,7 @@ The `fail_class=` is the SINGLE most important field for triage. Always quote it
 | `missing-registration` | "ezgha fleet CRITICAL — missing-registration" | runner-pool / cloud-init / VM lifecycle layer |
 | `genuinely-idle` | "ezgha fleet CRITICAL — genuinely-idle scheduling bug" | scheduler / claim-layer code |
 | `runner-offline` (in per-runner status block) | "ezgha runner `<name>` offline — pool re-registration needed" | runner lifecycle / VM restart |
-| (multi-class overlap) | "ezgha fleet CRITICAL — `<class A>` + `<class B>` (worst case, dispatch both)" | two parallel AO workers |
+| Multi-class overlap | List both failure classes and their evidence | Give each layer’s findings to its existing owner. Keep registration and scheduling diagnoses separate. |
 
 ## Companion observations from 2026-07-11 sweep
 

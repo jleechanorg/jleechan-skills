@@ -160,7 +160,7 @@ Read these when building agent prompts:
 
 ## Script
 
-- `scripts/harness.py` — CLI orchestrator that runs phases, manages artifacts, triggers context resets
+- `scripts/harness.py` — CLI that prepares phase briefs for the current owner without launching or resetting workers
 
 ## References
 
