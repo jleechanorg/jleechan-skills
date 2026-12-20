@@ -1062,7 +1062,8 @@ def create_handler(
                 response, updates = reader.page(legacy, after, before, limit, proof=proof if negotiated else None)
                 if before is None and not response["stale"] and not response["reset"]:
                     links = logical_reply_snapshot(legacy, destinations.lane("instinct"))
-                    if links["edges"]:
+                    # A proven newest read distinguishes zero edges from missing proof.
+                    if links["edges"] or (negotiated and after is None and "transcript_proof" in response):
                         response["app_reply_links"] = links
                 for turn_key, fields in updates.items():
                     with store.turn_lock(turn_key):

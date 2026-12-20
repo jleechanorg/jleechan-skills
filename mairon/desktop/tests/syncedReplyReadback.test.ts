@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseThreadPage } from "../src/chatState.ts";
 import { projectReadback, readVerifiedReplyPage } from "../src/syncedReplyReadback.ts";
 
@@ -116,4 +118,34 @@ test("a malformed revision is rejected before a transport fetch", async () => {
   const malformed = { ...receipt, scope: { ...scope, revision: "x".repeat(129) } };
   assert.equal(await readVerifiedReplyPage(malformed, async () => { calls++; return null; }), null);
   assert.equal(calls, 0);
+});
+
+
+test("real isolated producer readback offers the first Reply with no saved relationships", async () => {
+  const fixturePath = fileURLToPath(new URL("./fixtures/first_reply_readback.py", import.meta.url));
+  const fixture = JSON.parse(execFileSync("python3", [fixturePath], { encoding: "utf8", timeout: 10000 }));
+  const raw = JSON.parse(fixture.body);
+  assert.deepEqual(raw.app_reply_links, { revision: fixture.revision, edges: [] });
+  const currentScope = { ...scope, epoch: fixture.epoch, revision: fixture.revision, provenanceBinding: fixture.binding };
+  const expected = { ...receipt, scope: currentScope };
+  const display = {
+    currentScope, newestRequest: request, threadedReplies: fixture.threadedReplies,
+    rows: parseThreadPage(raw).items, withdrawnGUIDs: [],
+  };
+  async function render(body: string) {
+    const verifiedPage = await readVerifiedReplyPage(expected, async () => ({ body, receipt: expected }));
+    return projectReadback({ ...display, verifiedPage });
+  }
+  const first = await render(fixture.body);
+  assert.deepEqual([...first.replyTargets], [[fixture.guid, { lane: "instinct", kind: "message_id", id: fixture.parent }]]);
+  assert.deepEqual(first.topLevel, display.rows);
+  assert.equal(first.childrenByParent.size, 0);
+  for (const body of [fixture.missing, JSON.stringify({ ...raw, app_reply_links: undefined }),
+    JSON.stringify({ ...raw, stale: true }),
+    JSON.stringify({ ...raw, app_reply_links: { revision: "0".repeat(64), edges: [] } })]) {
+    const result = await render(body);
+    assert.equal(result.replyTargets.size, 0);
+    assert.equal(result.childrenByParent.size, 0);
+    assert.deepEqual(result.topLevel, display.rows);
+  }
 });
