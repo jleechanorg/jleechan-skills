@@ -23,7 +23,7 @@ Reference for the rotating preview server pool used to deploy PR branches.
 https://mvp-site-app-s{N}-{hash}-uc.a.run.app
 ```
 
-Where `{N}` is 1–10 and `{hash}` is Cloud Run's stable unique URL segment.
+Where `{N}` is 1–20 and `{hash}` is Cloud Run's stable unique URL segment.
 
 ### Finding the Current PR's Preview URL
 
@@ -95,7 +95,7 @@ python3 testing_mcp/test_openclaw_gateway_url_preview.py \
 
 ## Pool Eviction Policy
 
-When all 10 slots are taken, the oldest assignment is evicted to make room.
+When all 20 slots are taken, the oldest assignment is evicted to make room.
 The evicted PR loses its preview URL. Check PR #N's comments for current status.
 
 ## Known Preview Server URLs by PR
