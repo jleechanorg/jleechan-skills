@@ -653,7 +653,7 @@ class TestExportCommandsIntegration(unittest.TestCase):
         commands = [
             "execute.md",
             "pr.md",
-            "copilot.md",
+            "commentfetch.md",
             "testproject.sh",
         ]  # testproject.sh should be excluded
         for cmd in commands:

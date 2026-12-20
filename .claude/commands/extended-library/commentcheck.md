@@ -87,7 +87,7 @@ Review comments against the PR lifecycle and current task scope:
 
 Pure markdown command (no Python executable) that reports PR comment and response coverage. When the current request explicitly asks for reply processing, it verifies that task's requested scope after `/commentreply`; it does not require responses to every comment or create a PR lifecycle gate. **ORCHESTRATES /commentfetch for data source** instead of duplicating GitHub API calls.
 
-## COPILOT INTEGRATION
+## Coverage results
 
 ### Reporting (no new lifecycle gate):
 
@@ -95,7 +95,7 @@ Pure markdown command (no Python executable) that reports PR comment and respons
 - **EXIT CODE 2**: Comment data unavailable; report the failure. This status alone does not create a push or merge gate.
 - **EXIT CODE 0**: Comment count alone is not a failure
 
-### COPILOT INTEGRATION PROTOCOL:
+### Reporting rules
 
 - **PRE-PUSH GATE**: This command is advisory triage; it does not create a new push gate.
 - **HARD STOP ENFORCEMENT**: Stop only for a required lifecycle gate, never solely for optional bot feedback.
@@ -141,7 +141,7 @@ result = fetch.execute()
 raise SystemExit(0 if result.get('success') else 1)
 " "$PR_NUMBER" || {
   echo "🚨 CRITICAL: FRESH COMMENT FETCH FAILED; cached data will not be consumed" >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 }
 
@@ -149,7 +149,7 @@ raise SystemExit(0 if result.get('success') else 1)
 
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-# Use copilot subdirectory for all copilot workflow files (see ~/.claude/skills/scratch-space/SKILL.md)
+# Share the comment cache with the fetch and reply tools (see ~/.claude/skills/scratch-space/SKILL.md)
 SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || {
   echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
   exit 2
@@ -381,8 +381,7 @@ current PR lifecycle owner.
 ## Command Flow Integration
 
 After fetching feedback, address the assigned blockers. For standalone replies,
-verify coverage after `/commentreply`. In a Copilot workflow, use its existing
-consolidated reply and coverage step without posting a duplicate.
+verify coverage after `/commentreply`. If a consolidated reply already exists, verify it without posting a duplicate.
 
 ## Architectural Benefits
 

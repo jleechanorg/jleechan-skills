@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Response Format Validator for Copilot Command
+Response format validator for PR comment replies
 Validates responses.json format compatibility with commentreply.py
 """
 

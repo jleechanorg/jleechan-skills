@@ -83,20 +83,9 @@ If `/commentcheck` finds issues:
 
 Pure markdown command (no Python executable) that systematically verifies all PR comments have been properly addressed with appropriate responses. **ORCHESTRATES /commentfetch for data source** instead of duplicating GitHub API calls. This command runs AFTER `/commentreply` to ensure nothing was missed.
 
-## 🚨 COPILOT INTEGRATION REQUIREMENTS
+## Coverage results
 
-### FAILURE ESCALATION (MANDATORY EXIT CODES):
-
-- **EXIT CODE 1**: Unresponded comments detected - HALT copilot execution immediately
-- **EXIT CODE 2**: GitHub API failures - HALT with diagnostic information
-- **EXIT CODE 0**: Only when 100% coverage verified - ALLOW copilot to continue
-
-### COPILOT INTEGRATION PROTOCOL:
-
-- **PRE-PUSH GATE**: Must run before any push operations in copilot workflow
-- **HARD STOP ENFORCEMENT**: Non-zero exit codes must halt copilot execution
-- **NO BYPASS ALLOWED**: Cannot be skipped or ignored in copilot automation
-- **COVERAGE THRESHOLD**: Every original comment ID must have attributable response evidence before success
+When verifying a requested reply batch, exit 0 indicates complete coverage, exit 1 indicates missing responses, and exit 2 indicates unavailable data. Report the result to the caller. This check does not add a push or merge requirement.
 
 ## What It Does
 
@@ -114,7 +103,7 @@ Pure markdown command (no Python executable) that systematically verifies all PR
 PR_NUMBER=${1:-$(gh pr view --json number --jq .number)}
 if [ -z "$PR_NUMBER" ]; then
   echo "❌ ERROR: Could not determine PR number. Please specify PR number or run from PR branch."
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)"
+  echo "EXIT CODE: 2 (API_FAILURE)"
   exit 2
 fi
 
@@ -141,7 +130,7 @@ result = fetch.execute()
 raise SystemExit(0 if result.get('success') else 1)
 " "$PR_NUMBER" || {
   echo "🚨 CRITICAL: FRESH COMMENT FETCH FAILED; cached data will not be consumed" >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 }
 
@@ -149,7 +138,7 @@ raise SystemExit(0 if result.get('success') else 1)
 
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-# Use copilot subdirectory for all copilot workflow files (see ~/.claude/skills/scratch-space/SKILL.md)
+# Share the comment cache with the fetch and reply tools (see ~/.claude/skills/scratch-space/SKILL.md)
 SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || {
   echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
   exit 2
@@ -164,10 +153,10 @@ COMMENTS_FILE="$COPILOT_DIR/comments.json"
 RESPONSES_FILE="$COPILOT_DIR/responses.json"
 
 if [ ! -f "$COMMENTS_FILE" ]; then
-  echo "🚨 CRITICAL: COPILOT EXECUTION HALTED" >&2
+  echo "🚨 CRITICAL: COMMENT CHECK STOPPED" >&2
   echo "🚨 REASON: commentfetch failed to provide structured data at $COMMENTS_FILE" >&2
   echo "This indicates commentfetch execution failure or missing output file." >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 fi
 
@@ -175,13 +164,13 @@ FETCHED_PR=$(jq -r '.pr // empty' "$COMMENTS_FILE" 2>/dev/null || true)
 FETCHED_AT=$(jq -r '.fetched_at // empty' "$COMMENTS_FILE" 2>/dev/null || true)
 if [ "$FETCHED_PR" != "$PR_NUMBER" ] || [ -z "$FETCHED_AT" ] || [[ "$FETCHED_AT" < "$FETCH_STARTED_AT" ]]; then
   echo "🚨 CRITICAL: commentfetch output is stale or belongs to another PR" >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 fi
 COMMENTS_MTIME=$(stat -c %Y "$COMMENTS_FILE" 2>/dev/null || stat -f %m "$COMMENTS_FILE" 2>/dev/null || echo 0)
 if [ "$COMMENTS_MTIME" -lt "$FETCH_STARTED_EPOCH" ]; then
   echo "🚨 CRITICAL: commentfetch did not refresh comments.json" >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 fi
 
@@ -243,9 +232,9 @@ echo "=== THREADING VERIFICATION ANALYSIS (JSON-BASED) ==="
 
 set -o pipefail
 coverage_fail() {
-  echo "🚨 CRITICAL: COPILOT EXECUTION HALTED" >&2
+  echo "🚨 CRITICAL: COMMENT CHECK STOPPED" >&2
   echo "🚨 REASON: $1" >&2
-  echo "EXIT CODE: 2 (COVERAGE_INPUT_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (COVERAGE_INPUT_FAILURE)" >&2
   exit 2
 }
 
@@ -268,9 +257,9 @@ if ! jq -e '
   coverage_fail "commentfetch records are malformed"
 fi
 if [ "$(echo "$ALL_COMMENTS" | jq length)" -eq 0 ]; then
-  echo "🚨 CRITICAL: COPILOT EXECUTION HALTED" >&2
+  echo "🚨 CRITICAL: COMMENT CHECK STOPPED" >&2
   echo "🚨 REASON: No comment data available from commentfetch JSON" >&2
-  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
   exit 2
 fi
 
@@ -368,10 +357,10 @@ echo "   Original comment IDs: $(printf '%s\n' "$ORIGINAL_IDS" | sed '/^$/d' | w
 echo "   Attributable response IDs: $(printf '%s\n' "$ATTRIBUTED_IDS" | sed '/^$/d' | wc -l | tr -d ' ')"
 
 if [ -n "$MISSING_IDS" ]; then
-  echo "🚨 CRITICAL: COPILOT EXECUTION HALTED"
+  echo "🚨 CRITICAL: COMMENT CHECK STOPPED"
   echo "🚨 REASON: original comment IDs lack an attributable response or summary receipt"
   printf '❌ Missing original comment ID: %s\n' $MISSING_IDS
-  echo "EXIT CODE: 1 (COVERAGE_FAILURE - Copilot execution must halt)"
+  echo "EXIT CODE: 1 (COVERAGE_FAILURE)"
   exit 1
 fi
 
@@ -397,14 +386,12 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 ### When to Run
 
 - **After** `/commentreply` completes
-- **Before** the final push in copilot workflow
 - **Verify** comment coverage is complete
 
 ## Command Flow Integration
 
 After fetching feedback, address the assigned blockers. For standalone replies,
-verify coverage after `/commentreply`. In a Copilot workflow, use its existing
-consolidated reply and coverage step without posting a duplicate.
+verify coverage after `/commentreply`. If a consolidated reply already exists, verify it without posting a duplicate.
 
 ## Architectural Benefits
 

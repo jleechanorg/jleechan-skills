@@ -1,5 +1,5 @@
 """
-Modular copilot commands package - Clean Architecture
+Shared PR comment tools.
 
 Only ONE command for data collection. Claude does everything else.
 """

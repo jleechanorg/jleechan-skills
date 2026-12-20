@@ -87,7 +87,7 @@ execution_mode: immediate
 
 **Implementation Quality Assessment**:
 ```bash
-/principalengineer copilot workflow implementation
+/principalengineer comment workflow implementation
 
 # Review code quality and engineering practices
 
