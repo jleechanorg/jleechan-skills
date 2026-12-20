@@ -284,20 +284,19 @@ Phase 2: Generate responses for ALL comments
 - If COPILOT_USE_PAIR=true: Collect /pair session results and enhance responses.json with pair_metadata
   (Note: /pair sessions already launched by copilot_execute.py before this agent started)
 
-Phase 3: Post consolidated response
-/commentreply {REPO_SLUG.split('/')[0]} {REPO_SLUG.split('/')[1]} {pr_number}
+Phase 3: Build and post one consolidated response directly from responses.json.
+Follow the single-comment template and arithmetic checks in the copilot workflow.
+Do not invoke commentreply or post individual replies.
 
-Phase 4: Verify coverage
-/commentcheck {pr_number}
+Phase 4: Verify coverage with /commentcheck {pr_number}, then report remaining gaps.
 
-Phase 5: Push changes if needed
-/pushl
+Phase 5: Review the scoped changes and push the branch when authorized.
 
 IMPORTANT:
 - Run ALL phases autonomously without stopping
 - Do not ask user questions - execute the workflow
-- Follow .codex/skills/copilot-pr-processing/SKILL.md for detailed instructions
-- Use existing slash commands (/commentfetch, /commentreply, /commentcheck, /pushl)
+- Follow the installed copilot-pr-processing skill for detailed instructions
+- Use existing slash commands (/commentfetch, /commentcheck)
 - Post consolidated summary comment (not individual responses per comment)
 
 COMMENT URL TRACKING (MANDATORY):

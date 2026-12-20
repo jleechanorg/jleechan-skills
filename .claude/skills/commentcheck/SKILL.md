@@ -71,8 +71,6 @@ If `/commentcheck` finds issues:
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
 
-## Universal Composition Integration
-
 
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
@@ -405,11 +403,9 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 
 ## Command Flow Integration
 
-```
-/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck → final push
-                                                        ↓
-                                               [100% coverage verified]
-```
+Run `/commentcheck` after a standalone `/commentreply`. When `/copilot` has
+already posted its consolidated reply and checked coverage, do not post a second
+reply. Report the coverage from that workflow.
 
 ## Architectural Benefits
 

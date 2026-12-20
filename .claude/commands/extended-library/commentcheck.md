@@ -66,8 +66,6 @@ Automated reviewer comments are advisory. Report human feedback according to the
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
 
-## Universal Composition Integration
-
 `/commentcheck` can be requested alongside other work. Keep comment IDs and attributable responses as the basis for coverage.
 
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
@@ -362,16 +360,12 @@ current PR lifecycle owner.
 
 ## Command Flow Integration
 
-```
-/commentfetch → /copilot (triage and address blockers) → /commentreply → /commentcheck (advisory) → push (per canonical lifecycle)
-                                                        ↓
-                                               [comment coverage reported]
-```
+Run `/commentcheck` after a standalone `/commentreply`. When `/copilot` has
+already posted its consolidated reply and checked coverage, do not post a second
+reply. Report the coverage from that workflow.
 
 ## Architectural Benefits
 
-- **Orchestration over Duplication** - Follows CLAUDE.md principles
-- **Single source of truth** - commentfetch is authoritative for comment data
 - **Consistent data format** - Both commands use same JSON structure
 - **Reduced maintenance** - Bug fixes in commentfetch benefit both commands
 - **Clear separation** - commentfetch fetches, commentcheck verifies

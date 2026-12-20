@@ -72,19 +72,17 @@ A canonical source edit has its own separately reviewed preimage and undo operat
 
 Baseline repository: `62366cabd34d6c9ba2e889d7ffd7ff06f1b44524`.
 Current canonical 4layer source SHA256:
-`737035ce2ba661bf975c82530a19f761e321f64bd5fb420061f80d283dc0d1dd`.
+`c3e776835be050c792cacd263e013d6f23c12ef7f1570b8da6c7f8a9503f7301`.
 Previous portable adapter SHA256:
 `d4d68696d150959456b4f460b4ca0cb161f382d0b5742707570c576f74e7bab7`.
 
 | Source requirement | Shared resolution |
 | --- | --- |
 | Canonical ladder and examples | Retained; actual project runner must be discovered |
-| Mandatory blocker companion | Read sibling package, or exact catalog name; project BYOK examples retained with runtime/authorization qualifications |
 | Integration verification | Required companion plus core Three Evidence Rule: configuration, automatic trigger, automatic-run logs; manual output is insufficient |
 | Missing global extended command | Explicitly dispatch-only, not a protocol dependency; no project overlay substituted |
 | /4layer and four-layer | Both route to one definition; alias contains no duplicated ladder |
 | Portable safety/evidence | Shared runtime boundary preserves unsupported status, minimal scope, redaction, isolation, and no implied provider/shared-state authority |
-| Companion environmental jump vs source pass-only order | Owning 4layer pass-only order takes precedence; environmental browser example requires preceding passes |
 
 The old portable 4layer body is removed from its manifest, avoiding a second maintained
 implementation. Its existing installed bytes are preserved until reviewed activation.

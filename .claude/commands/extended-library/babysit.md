@@ -71,16 +71,33 @@ PR #<N> — <title> — status: <RED|YELLOW|GREEN>
   Action: <what was done or what's pending>
 ```
 
-### Step 8: Monitor unfinished PRs
+### Step 8: Hold Loop — Stay Alive Until All PRs Merge or Are Reported Ready
 
-After reporting, stop when no PRs remain open or every remaining PR is ready
-and reported. A pending human merge decision does not require another poll.
-If status cannot be verified, report the gap without declaring readiness.
+After Step 7, if unfinished PRs remain, do not exit.
 
-A one-shot request ends after the report. For an explicitly requested loop,
-use the established loop schedule to recheck unfinished PRs. Reassess a PR
-when its head, reviews or checks change, including CI settling on the same
-commit. End this monitoring job at the exit condition or user deadline.
+In `/loop` mode, schedule the three-minute wakeup:
+
+```python
+ScheduleWakeup(
+    delaySeconds=180,
+    prompt="<<autonomous-loop-dynamic>>",
+    reason="babysit hold: re-checking gate status"
+)
+```
+
+On each wakeup iteration, run a lightweight status sweep for each open PR.
+Report PRs that are green and ready under the shared merge-authorization rule.
+Never merge from this loop. Recheck PRs that are not ready and stop polling
+those already reported ready.
+
+Exit when no PRs remain open or every remaining PR has been fully reported as
+ready.
+
+For plain `/babysit` outside `/loop`, check `CronList` first. If unfinished
+PRs remain and this session has no sweep for them, use `CronCreate` to
+schedule the status sweep every five minutes. Record the job ID and tell the
+user it is running. At the exit condition, use `CronDelete` only for the job
+this invocation created.
 
 ## KEY RULES
 
