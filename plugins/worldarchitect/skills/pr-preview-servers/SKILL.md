@@ -47,7 +47,12 @@ gcloud run services describe mvp-site-app-s{N} \
 
 For a paired backend/frontend preview, pin both full commit SHAs. Use the authorized `deploy-dev.yml` route with explicit `backend_sha`, `frontend_sha`, `preview_service` and `preview_pr`. Before dispatch, check for an active run or verified usable deployment for the same PR, service, and SHA pair; use it rather than dispatching a duplicate. Do not push over a valid in-flight preview.
 
-Read the preview receipt's **Backend** and **Bundled frontend** fields, then verify both deployed/served revision identifiers against the pinned pair before running or crediting tests. A preview URL, a successful build, or a comment alone does not prove what the URL currently serves. If either served SHA is unavailable or mismatched, mark preview evidence unverified. No deploy without the applicable authorization.
+Use the receipt from the route that ran:
+
+- **Automatic `pr-preview.yml`:** Use the PR comment linked to the current workflow run for the pinned pair. Read its **Backend** and **Bundled frontend** fields.
+- **Direct `deploy-dev.yml` with an explicit pair:** Use the candidate `receipt.json` (not the prime/rollback receipt) in the `combined-dev-rollout-<run-id>-<run-attempt>` artifact from that exact workflow run and attempt. Read its `backend_sha` and `frontend_sha`. Do not substitute an old automatic PR comment. A no-op or reused deployment may have no fresh rollout receipt; rely on verified live identity of both SHAs and do not claim a fresh deployment.
+
+Separately verify both actually served revision identifiers against the pinned pair before running or crediting tests. A preview URL, successful build, artifact, or comment alone does not establish what the URL currently serves. If either served SHA is unavailable or mismatched, mark preview evidence unverified. No deploy without the applicable authorization.
 
 The preview server is deployed with:
 - `FLASK_ENV=production`
