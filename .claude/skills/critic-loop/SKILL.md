@@ -52,3 +52,4 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
 - **Evidence beats prose:** Re-running tests after every fix catches silent regressions (like type/compile errors or broken metrics) before critics re-review.
 - **Avoid infinite churn:** Non-blocking nits go into a short follow-up list; only real blockers force another iteration round.
 - **Respect repo guardrails:** Keep single-branch isolation, avoid touching unrelated files, and never claim verification succeeded until tool output confirms it.
+- **Protect main:** Before editing or committing, confirm that the intended working branch is checked out and is not `main`.
