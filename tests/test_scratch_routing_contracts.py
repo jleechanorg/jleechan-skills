@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -178,6 +179,29 @@ class ScratchRoutingContracts(unittest.TestCase):
             content = (ROOT / ".claude/skills" / name / "SKILL.md").read_text()
             with self.subTest(skill=name):
                 self.assertNotIn("scratch-dir.sh tmp", content)
+
+    def test_reply_example_matches_the_response_reader(self):
+        commands = ROOT / ".claude/commands"
+        alias = commands / "extended-library/commentreply.md"
+        link = re.search(r"\]\(([^)]+/commentreply/SKILL\.md)\)", alias.read_text())
+        self.assertIsNotNone(link)
+        guide = (alias.parent / link.group(1)).resolve()
+        self.assertEqual(guide, ROOT / ".claude/skills/commentreply/SKILL.md")
+        payload = json.loads(guide.read_text().split("```json", 1)[1].split("```", 1)[0])
+        entry = payload["responses"][0]
+        self.assertTrue(entry["reply_text"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(scratch_paths, "resolve_scratch_root", return_value=Path(directory)):
+                path = scratch_paths.copilot_cache_file("demo", "topic", "responses.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(payload))
+                loaded = commentreply.load_claude_responses("topic", "demo")
+            comment = {"id": entry["comment_id"], "body": "Please check this."}
+            selected = commentreply.get_response_for_comment(comment, loaded, "fixture")
+            self.assertEqual(selected, entry["reply_text"])
+            comment["id"] = 999999
+            self.assertEqual(commentreply.get_response_for_comment(comment, loaded, "fixture"), "")
 
     def test_commentfetch_copilot_dir_resolves_from_scratch_producer(self):
         reply_doc = (ROOT / ".claude/skills/commentreply/SKILL.md").read_text()
