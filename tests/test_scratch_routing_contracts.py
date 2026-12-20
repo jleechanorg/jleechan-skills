@@ -200,6 +200,13 @@ class ScratchRoutingContracts(unittest.TestCase):
             comment = {"id": entry["comment_id"], "body": "Please check this."}
             selected = commentreply.get_response_for_comment(comment, loaded, "fixture")
             self.assertEqual(selected, entry["reply_text"])
+            self.assertEqual(commentreply.compute_metrics(loaded["responses"])["fixed"], 1)
+            with mock.patch.object(commentreply, "run_command", return_value=(True, "owner", "")):
+                tracking = commentreply.build_tracking_section(
+                    "owner", "demo", "7", loaded, [comment], set(), existing_tracking={}
+                )
+            self.assertIn(entry["tracking_reason"], tracking)
+
             comment["id"] = 999999
             self.assertEqual(commentreply.get_response_for_comment(comment, loaded, "fixture"), "")
 

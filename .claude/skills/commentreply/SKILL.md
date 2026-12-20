@@ -58,6 +58,8 @@ with the verified response to the actual comment.
   "responses": [
     {
       "comment_id": 123,
+      "response": "FIXED",
+      "tracking_reason": "Both source roots now preserve the current guide. The copy-loop regression passed.",
       "reply_text": "The import now preserves the existing guide. I verified both source directories with the copy-loop test."
     }
   ]
@@ -68,18 +70,31 @@ The reader matches `comment_id` to the fetched comment ID and selects
 `reply_text`. An unmatched ID yields no reply. Verify the intended set of
 IDs and the text before posting. A local file does not establish delivery.
 
+Use `response` to classify the outcome for the metrics and tracking readers.
+Use `FIXED` for a verified repair, `ALREADY_IMPLEMENTED` for behavior already
+present, `DEFERRED` for a recorded follow-up, `ACKNOWLEDGED` for feedback
+requiring no change, or `NOT_DONE` for an unresolved request. Explain each
+classification in `tracking_reason`. A response to an unresolved request
+counts as a reply, never as a fix. Report missing IDs separately.
+
 ## Publish only with authorization
 
-For preparation or review alone, return the draft and stop before posting.
-For an authorized consolidated reply, verify the PR still matches the reviewed
-head. The retained compatibility script makes real GitHub requests. Supply
-the verified owner, repository name and PR number as separate arguments.
+For a draft, return the proposed text and stop. For one authorized consolidated
+reply, prepare one Markdown file containing the approved responses and links to
+the original comments. Use the verified comment IDs and matching reply text.
+Exclude unapproved mentions, reviewer requests and quoted bot commands. Verify
+the intended repository, PR and head again before sending. Set `REPLY_FILE` to
+that reviewed file and supply the verified owner, repository and PR number.
 
 ```bash
-COMMANDS_DIR="${COMMENT_COMMANDS_DIR:-${CLAUDE_HOME:-$HOME/.claude}/commands}"
-python3 "$COMMANDS_DIR/commentreply.py" "$OWNER" "$REPO" "$PR_NUMBER"
+gh pr comment "$PR_NUMBER" --repo "$OWNER/$REPO" --body-file "$REPLY_FILE"
 ```
 
-Read back the published summary on the intended PR. Report its URL and any
-skipped or unresolved feedback. Use `/commentcheck` for a coverage audit when
-needed. Do not claim per-thread replies from a consolidated summary.
+Read back the returned URL and verify the intended text before reporting
+delivery. Check for an existing post before retrying an uncertain result.
+Use `/commentcheck` to audit coverage. A single summary does not establish
+individual thread replies.
+
+Keep `commentreply.py` for its file-reading and selection helpers. Do not run
+its legacy posting entry point for this workflow. It can request additional
+reviews and edit the PR description, which a reply alone does not authorize.
