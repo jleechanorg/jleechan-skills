@@ -325,6 +325,30 @@ exec "{diskm}" "$@"
         late_root = wait(lambda: opt(wrong_env, b_sess), "delayed output")
         case.assertEqual(wait(lambda: lease(late_root)["finish"], "late finish")["outcome"], "abandoned")
         case.assertFalse(marker.exists(), "child launched after failed bootstrap")
+
+        # Pause after the successful set-if-absent, let bootstrap exit, then
+        # prove its READY receipt remains valid and dispatch proceeds once.
+        subprocess.run([tmux, "kill-server"], env=wrong_env, check=True)
+        claimed, go = tmp / "claimed", tmp / "run-claimed"
+        tmux_shim.write_text(f"""#!/bin/bash
+if [[ -n "$TMUX_PANE" && "$1" = set-option && "$*" = *"@mirror-running-root /"* ]]; then
+  "{tmux}" "$@" || exit 1
+  touch "{claimed}"
+  while [ ! -e "{go}" ]; do sleep 0.05; done
+  exit 0
+fi
+exec "{tmux}" "$@"
+""")
+        accepted = ready(boot(wrong_env, "branch-b"))
+        case.assertEqual(accepted[0], "READY")
+        wait(claimed.exists, "confirmed launch claim")
+        case.assertFalse(marker.exists())
+        go.touch()
+        wait(lambda: marker.exists() or lease(accepted[3])["finish"], "post-claim dispatch")
+        case.assertTrue(marker.exists(), "accepted launch was abandoned after READY")
+        case.assertEqual(ready(boot(wrong_env, "branch-b"))[0], "RESUMED")
+        (Path(accepted[3]) / "release").touch()
+        case.assertEqual(wait(lambda: lease(accepted[3])["finish"], "successful finish")["outcome"], "completed")
     finally:
         for env in envs:
             subprocess.run([tmux, "kill-server"], env=env, capture_output=True)

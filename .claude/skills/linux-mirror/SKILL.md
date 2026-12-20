@@ -452,8 +452,10 @@ while [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root)" != "$OU
 done
 # tmux serializes set-if-absent. A cancellation published by the
 # bootstrap must prevent a delayed pane from executing the handoff.
+kill -0 "$9" 2>/dev/null || exit 75
 tmux set-option -o -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT" || exit 75
-[ ! -e "$OUTPUT_ROOT/.mirror-closed" ] && kill -0 "$9" 2>/dev/null || exit 75
+# After the claim the bootstrap may already have returned READY and exited.
+[ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || exit 75
 "${LAUNCH[@]}"
 }
 LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
@@ -666,6 +668,7 @@ fi
       echo "FAILED:$SESSION — agent is not running" >&2
       exit 75
     }
+    trap - EXIT
     echo "READY:$SESSION:$TARGET:$OUTPUT_ROOT:$(git rev-parse HEAD)"
   else
     echo "FAILED:$SESSION:$TARGET — session did not survive launch (check that \`$AGENT_CLI\` is on the remote PATH); pane retained by remain-on-exit for inspection: tmux capture-pane -p -t $SESSION" >&2
