@@ -171,6 +171,10 @@ keeps its existing schedule.
 
 ### Cloud-computer capability gaps
 
+Apply [scratch routing by execution host](../scratch-space/SKILL.md#choose-by-execution-host)
+before treating missing `diskm` as a blocker. Dot can run tests in its own
+isolated cloud workspace without installing it or waiting for another host.
+
 When Dot cannot perform a requested cloud-computer task, confirm the exact gap
 before calling the task blocked. Record the host, repository or worktree,
 branch or SHA, command, exit status, missing capability, and expected artifact.
