@@ -230,7 +230,7 @@ Evaluate the code changes against the plan specification. Write your evaluation 
 
 
 def phase_run(task: str, repo: str) -> None:
-    """Full pipeline: research → plan → implement → evaluate."""
+    """Prepare the first brief and explain the subsequent phases."""
     print(f"[harness] ═══════════════════════════════════════")
     print(f"[harness] LONG-RUNNING HARNESS — Prepare Research Brief")
     print(f"[harness] Task: {task}")
@@ -282,7 +282,7 @@ def main():
     p_eval.add_argument("--plan-file", default=".hermes/plans/plan.md")
 
     # run (full pipeline)
-    p_run = subparsers.add_parser("run", help="Full pipeline")
+    p_run = subparsers.add_parser("run", help="Prepare the research brief and show subsequent steps")
     p_run.add_argument("--task", required=True, help="Task description")
     p_run.add_argument("--repo", required=True, help="Path to repo")
     p_run.add_argument("--project-id", help=argparse.SUPPRESS)

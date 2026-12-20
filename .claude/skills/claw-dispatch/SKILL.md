@@ -87,7 +87,7 @@ if printf '%s' "$TASK_DESCRIPTION" | grep -Eq '^--continue([[:space:]]|$)'; then
   CONTINUE_SESSION=$(printf '%s' "$TASK_DESCRIPTION" | sed 's/^--continue[[:space:]]*//' | awk '{print $1}')
 fi
 
-# --hermes: force the task to run inline in the gateway (skip the AO directive).
+# --hermes: force the task to run inline in the gateway.
 FORCE_HERMES=false
 if printf '%s' "$TASK_DESCRIPTION" | grep -Eq '^--hermes([[:space:]]|$)'; then
   FORCE_HERMES=true
@@ -251,14 +251,13 @@ $RESOLVED_CONTENT
   fi
 fi
 
-if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
-  TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
+# Put ownership and any explicit limit before content that Slack may truncate.
+if [[ "$BIDI_MODE" == true || ! "$TASK_WITH_RESOLVED" =~ ^--status([[:space:]]|$) ]]; then
+  if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
+    TASK_WITH_RESOLVED="This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation.
 
-This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation."
-fi
-
-# Preserve ownership ahead of expanded definitions, including truncated messages.
-if [[ "$TASK_WITH_RESOLVED" != --status* ]]; then
+${TASK_WITH_RESOLVED}"
+  fi
   TASK_WITH_RESOLVED="Keep ownership with the designated writer. Use only the authorized route. Report blockers without launching or selecting a replacement.
 
 ${TASK_WITH_RESOLVED}"
@@ -288,7 +287,7 @@ if [ -n "$CONTINUE_SESSION" ]; then
 fi
 
 # --status <logfile>: check on a running/completed claw session
-if printf '%s' "$TASK_WITH_RESOLVED" | grep -q '^--status'; then
+if printf '%s' "$TASK_WITH_RESOLVED" | grep -Eq '^--status([[:space:]]|$)'; then
   STATUS_LOG=$(printf '%s' "$TASK_WITH_RESOLVED" | sed 's/^--status[[:space:]]*//' | awk '{print $1}')
   if [ ! -f "$STATUS_LOG" ]; then
     echo "❌ Log not found: $STATUS_LOG"
@@ -424,25 +423,10 @@ echo "   Re-check: /claw --status <logfile>"
 After a successful Hermes request, report the observed receipt for that route.
 
 ### Hermes chat path
-```
-✅ Hermes worker dispatched (PID: <pid>)
-   Log:     <logfile>
-   Monitor: tail -f <logfile>
-   Kill:    kill <pid>
-```
-Always emit the exact logfile path so the user can monitor or kill.
+For synchronous chat or continuation, report the observed result and session identifier if available. Do not claim a new background process.
 
 ### Slack path
-```
-✅ Dispatched to Hermes via Slack
-   Channel:  <CLAW_CHANNEL>
-   Thread:   <thread_url>
-   Hermes:   <CLAW_BOT_ID>
-   Monitor:  open the thread URL above; Hermes acks within ~30s, then works the task in thread
-   Re-check: /claw --status <logfile>
-```
-
-**Never omit these lines.** The user must always know how to attach, monitor, or kill the worker without asking.
+Report the returned channel and thread link. Distinguish delivery from acknowledgment and completion. Include a log path only if this run produced it.
 
 ## Notes
 

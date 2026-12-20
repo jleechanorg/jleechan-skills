@@ -67,7 +67,7 @@ It DOES:
 - Produce a **durable harness fix** — a SOUL.md `## COMMIT:` block, a new skill, a test, a rule patch, or a documented pattern change.
 - Land that fix via the appropriate deploy lane (jleechanclaw self-merge for SOUL.md/skills, PR for project code if the fix is genuinely project-level — but only after explicit Phase-0 confirmation that the project owns the gap).
 
-**Anti-pattern check:** if Phase 0 finds that the fix belongs to the project the agent was working on (e.g., the exportcommands script needs a real fix), `/meta` dispatches that as a separate `dispatch-task` job and produces ONLY the agent-side lessons-learned commit. It does not absorb the project task.
+**Scope check:** If the defect belongs to the underlying project, keep its repair separate. Prepare a brief for the designated owner and limit `/meta` to the agent-side lessons.
 
 ## Input shapes
 
@@ -374,11 +374,11 @@ Per `hermes-deploy-pipeline`, `~/.hermes_prod/` is a symlink to `~/.hermes/` —
 2. `finish-the-job` (always — for the end-state + reply shape)
 3. `hermes-deploy-pipeline` (always — for the landing recipe)
 4. `harness-engineering` (always — for SOUL.md-as-policy-upstream, never-rewrite, verify-CLI-before-quoting rules)
-5. `dispatch-task` (only if Phase 2 produces a separate dispatch for the underlying task — `/meta` itself does NOT dispatch the underlying task, but the user may want it queued)
+5. `dispatch-task` prepares a separate project brief when needed.
 
 ## Pitfalls
 
-- **The user's original task is a dispatch candidate, not a /meta target.** When `/meta` finishes, post a one-line "the underlying task remains unblocked; spawn via `dispatch-task` if you want it picked up." Do not silently absorb it.
+- **Keep the original task separate.** State where the brief is recorded and whether an authorized owner has picked it up.
 - **SOUL.md full-rewrite is a SOUL.md-drop hazard.** Per `harness-engineering`, always `patch mode=replace` against a unique anchor. `git diff HEAD~1 -- workspace/SOUL.md | grep -c '^[-]## COMMIT:'` MUST be 0 BEFORE pushing.
 - **`git push origin main` from the dirty `fix/ao-tracker-config` branch will fail** (not fast-forward, plus it's not even main). Worktree-from-origin-main is mandatory.
 - **AO cap-reached** (the 2026-07-02 thread tried AO, hit 41/20 cap, then pivoted to inline) — irrelevant for `/meta` since this is a skills/SOUL.md change, not an AO task. No AO dispatch needed.

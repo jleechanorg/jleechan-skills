@@ -21,6 +21,15 @@ SLUG = "acme__widgets"  # Scratch folder keeps the owner: acme/widgets -> acme__
 
 
 class LunaBaseRefTests(unittest.TestCase):
+    def test_failed_lookup_is_distinct_from_an_empty_catalog(self):
+        for response in ("", "not JSON", "{}"):
+            with self.subTest(response=response), mock.patch.object(
+                audit_prs, "run_cmd", return_value=response
+            ), self.assertRaises(SystemExit):
+                audit_prs.get_stale_prs(REPO)
+        with mock.patch.object(audit_prs, "run_cmd", return_value="[]"):
+            self.assertEqual(audit_prs.get_stale_prs(REPO), [])
+
     def test_json_stdout_is_one_document(self):
         for items in ([], [{"number": 7, "baseRefName": "release/v2"},
                            {"number": 8, "baseRefName": None}]):

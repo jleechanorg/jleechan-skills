@@ -86,12 +86,20 @@ COMMON_RSYNC_EXCLUDES=(
 # Prevent stale installed copies from reintroducing retired dispatch code.
 # These patterns are scoped to active files; independent comment and monitor tools remain.
 retired_claude_export_path() {
-  case "$1" in
+  local path="$1"
+  case "$path" in
+    commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
+  esac
+  case "$path" in
+    commands/agentor.md|commands/agento-report.md|commands/agent-orchestrator.md|\
+    commands/agento.md|commands/agentf.md|commands/copilot-backup-v1.md|\
+    skills/agentor/*|skills/agento_report/*|skills/agento/*|skills/agentf/*|\
+    skills/ao-parameter-fidelity/*|skills/ao-spawn-minimax-worker/*|\
+    skills/agent-orchestrator.md|skills/agento_report.md|skills/agento-report.md|\
+    skills/ao-worker-dispatch.md|skills/copilot.md|skills/copilotc.md|\
+    skills/ao/*|skills/ao.md|skills/agentor.md|skills/agento.md|skills/agentf.md|\
     commands/copilot.md|commands/ao.md|commands/agento_report.md|commands/auton.md|\
     commands/copilotc.md|commands/copilot-expanded.md|\
-    commands/extended-library/copilotc.md|commands/extended-library/copilot-expanded.md|\
-    commands/extended-library/copilot.md|commands/extended-library/ao.md|\
-    commands/extended-library/agento_report.md|commands/extended-library/auton.md|\
     agents/copilot-fixpr.md|agents/copilot-verifier.md|\
     scripts/copilot_execute.py|scripts/agento-report.sh|\
     hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
@@ -109,11 +117,27 @@ retired_claude_export_path() {
 # These canonical files are intentionally changed by the retirement. Keep the
 # checkout's versions rather than importing older local instructions by mtime.
 canonical_claude_retirement_path() {
-  case "$1" in
-    commands/exportcommands.sh|commands/extended-library/babysit.md|\
-    commands/extended-library/converge.md|commands/extended-library/polish.md|\
-    commands/extended-library/pr.md|commands/extended-library/status.md|\
-    commands/extended-library/README_EXPORT_TEMPLATE.md|commands/extended-library/commentfetch.md|\
+  # Older homes stored commands at the root, then in extended-library.
+  # Their skill equivalents can carry the same retired launcher instructions.
+  local legacy="$1"
+  case "$legacy" in
+    commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
+  esac
+  case "$legacy" in
+    commands/auto.md|commands/automation.md|commands/babysit.md|commands/converge.md|\
+    commands/pr.md|commands/polish.md|commands/status.md|commands/exportcommands.md|\
+    commands/README.md|commands/README_EXPORT_TEMPLATE.md|commands/fixpr.md|\
+    commands/roadmap_orch.md|commands/orchconverge.md|commands/team-mini.md|\
+    commands/sidekick.md|commands/keychain-kill.md|commands/claw.md|\
+    skills/automation-orchestration-guide/SKILL.md|skills/babysit/SKILL.md|\
+    skills/loop-level-zfc/SKILL.md|skills/factory-spec/SKILL.md|skills/fixpr/SKILL.md|\
+    skills/harness-engineering/SKILL.md|skills/minimax-401-diagnostic/SKILL.md|\
+    skills/orchconverge/SKILL.md|skills/pr-automation-workflows/SKILL.md|\
+    skills/pr-babysit/SKILL.md|skills/skeptic-agent/SKILL.md|skills/team-mini/SKILL.md|\
+    skills/validation-gate/SKILL.md|skills/sidekick/SKILL.md|skills/keychain-kill/SKILL.md|\
+    skills/exportcommands/SKILL.md|skills/pr-status/SKILL.md|skills/polish/SKILL.md|\
+    commands/exportcommands.sh|commands/commentfetch.md|commands/loop-level-zfc.md|\
+    commands/pr-babysit.md|commands/skeptic-agent.md|commands/validation-gate.md|\
     agents/CLAUDE.md|skills/auto/references/legacy-command.md|\
     skills/claw-dispatch/SKILL.md|skills/commentfetch/SKILL.md|\
     skills/disk-root-cause/SKILL.md|skills/luna/SKILL.md|\
@@ -152,6 +176,7 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/security/outbound-secret-redaction-gate/SKILL.md'
   '/software-development/convergent-bug-triage/SKILL.md'
   '/autonomous-ai-agents/codex-exec-pitfalls/SKILL.md'
+  '/executive-assistant/SKILL.md' '/harness-postmortem/SKILL.md'
   '/long-running-harness/' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 

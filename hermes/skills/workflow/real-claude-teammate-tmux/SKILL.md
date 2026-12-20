@@ -176,8 +176,6 @@ This is the loop that shipped jleechanorg/claude-commands PR #321:
   skill adds the operational recipe for the `--teammate-mode tmux`
   primitive that the bundled skill only documents as a flag.
 - `dispatch-task` for an owner handoff brief.
-  for *teammate* orchestration in tmux). Different primitive, different
-  cost model, different failure modes.
 - `advice` — the `/advice` sign-off workflow (step 5 above) is
   Reviewer A second opinion on a fix. Always required for any teammate-
   recipe change.

@@ -184,7 +184,7 @@ If the GCP cron email shows `Container called exit(2)` or `OOM` BEFORE any audit
 
 ### Pitfall 5: Skipping the "named end-state" — finishing with "want me to fix?"
 
-Every diagnostic reply must end with ONE of: "apply now" / "dispatch now" / "hand off" named explicitly. A reply ending with "Want me to ...?" or "Should I ...?" is a SOUL.md `no-pick-one-menus` violation. The user explicitly opted into autonomous execution by building this skill family, but a structured diagnosis with a named handoff lets them pick precisely.
+End the diagnosis with the actual outcome. Distinguish an applied repair from a prepared owner brief or an unresolved decision. Do not claim that preparing a brief dispatched a worker.
 
 ### Pitfall 6: Bundling Bucket B + Bucket C fixes into one PR
 

@@ -197,12 +197,13 @@ def get_stale_prs(repo=None, hours=8, limit=100):
         "--json", "number,title,isDraft,updatedAt,headRefName,baseRefName,url,author,headRefOid"
     ])
     if not raw:
-        return []
-
+        raise SystemExit("GitHub PR discovery failed. No audit was produced.")
     try:
         prs = json.loads(raw)
-    except Exception:
-        return []
+    except ValueError as error:
+        raise SystemExit("Invalid GitHub PR list response.") from error
+    if not isinstance(prs, list):
+        raise SystemExit("Expected a list of GitHub pull requests.")
 
     candidates = []
     for pr in prs:

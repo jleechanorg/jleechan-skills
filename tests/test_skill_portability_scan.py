@@ -577,7 +577,9 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                 self.assertTrue(before.strip())
                 if prefix is None:
                     prefix = before
-                self.assertEqual(before, prefix)
+                self.assertTrue(before.startswith(prefix))
+                if expected:
+                    self.assertIn(expected, before[len(prefix):])
                 self.assertIn("\n---\n" + definition.rstrip("\n") + "\n---", payload)
                 directive = "This worker invocation has an explicitly configured limit"
                 self.assertEqual(payload.count(directive), 1 if expected else 0)

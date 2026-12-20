@@ -124,11 +124,7 @@ If keychain prompts continue to appear, perform the following checks:
    ```bash
    ps aux | grep -i SecurityAgent | grep -v "grep"
    ```
-2. **Verify CLI Health & Non-Canonical Processes**:
-   Run `ao doctor` to ensure all active background workers inherit the canonical compiled environment. Terminate outdated processes carrying old environment configurations:
-   ```bash
-   ao doctor --fix
-   ```
+2. **Confirm the outcome**. Recheck the affected CLI and report unresolved symptoms to its owner. Leave unrelated workers and their environments unchanged.
 
 ## Output
 
