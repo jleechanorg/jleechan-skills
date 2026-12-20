@@ -32,10 +32,11 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
    - A strict output contract: **`APPROVE` or `REVISE`**, score **`/10`**, **top 2 concrete strengths**, and **at most 2 specific actionable blockers** (separating real defects from minor polish nits).
 
 4. **Triage and adapt in a bounded loop.**
-   - If **every critic returns `APPROVE`** on the current verified SHA, exit the loop immediately.
-   - If **any critic returns `REVISE`**, fix only the concrete blockers (do not churn approved areas or gold-plate non-blocking nits). Commit and push to the working branch, then **re-run real verification** (tests, builds, or metrics) against the new SHA.
-   - Re-dispatch only the critic(s) that issued `REVISE` (plus any critic whose area was materially touched by the fix), referencing the new SHA and fresh evidence.
-   - Cap the loop at 3 to 5 rounds. If a blocker persists or critics conflict on a product trade-off, pause and surface the exact trade-off to the user instead of oscillating.
+   - If **every critic returns `APPROVE`** on the current SHA and real verification is green, exit the loop and proceed to step 5.
+   - If **every critic returns `APPROVE`** but any real check fails, treat the failure as a blocker: fix the failing check, commit and push to the working branch (never push to `main` during the loop), and re-run verification on the new SHA before exiting the loop.
+   - If **any critic returns `REVISE`**, fix only the concrete blockers (do not churn approved areas or gold-plate non-blocking nits). Commit and push to the working branch (never push to `main` during the loop), then **re-run real verification** (tests, builds, or metrics) against the new SHA.
+   - Re-dispatch **all** critics in parallel on the new SHA with fresh evidence (blind to each other's verdicts). Approvals on an earlier SHA do not satisfy the exit condition.
+   - Cap the loop at 3 rounds by default (configurable). If a blocker persists or critics conflict on a product trade-off, pause and surface the exact trade-off to the user instead of oscillating.
 
 5. **Hand off to `/pr`.**
    Once all critics approve with real green verification on the final SHA:
