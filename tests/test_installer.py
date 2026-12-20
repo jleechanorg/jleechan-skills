@@ -16,6 +16,58 @@ INSTALLER = REPO_ROOT / "install-claude-commands.sh"
 
 
 class InstallerIntegrationTest(unittest.TestCase):
+    def test_export_skips_retired_launchers_from_both_sources(self):
+        script = (REPO_ROOT / ".claude/commands/exportcommands.sh").read_text()
+        functions = []
+        for name in ("retired_claude_export_path", "canonical_claude_retirement_path", "union_dir"):
+            match = re.search(rf"^{name}\(\) \{{.*?^\}}", script, re.M | re.S)
+            self.assertIsNotNone(match, name)
+            functions.append(match.group())
+        retired = (
+            "commands/_copilot_reference.md", "commands/copilot_inline_reply_example.sh",
+            "hooks/enforce-claudeaf-agentf.sh", "hooks/enforce-gh-account-agentf.sh",
+            "hooks/enforce-gitidentity-agentf.sh", "hooks/ao-launcher.sh",
+            "hooks/ao-launchd-reload.sh", "hooks/enforce-agento-prefix.sh",
+            "hooks/enforce-agento-prefix-extract.py", "agents/copilot-fixpr.md",
+            "agents/copilot-verifier.md", "scripts/copilot_execute.py",
+            "scripts/agento-report.sh", "commands/extended-library/copilot.md",
+            "skills/diagnose-lifecycle-worker.md", "skills/agent-orchestrator/SKILL.md",
+            "skills/dispatch-task.md", "skills/dispatch-task/SKILL.md",
+            "skills/hermes-imports/dispatch-task/SKILL.md",
+            "skills/hermes-imports/dispatch-task/scripts/babysit-one-session.sh",
+            "skills/long-running-harness/scripts/harness.py",
+            "skills/hermes-imports/long-running-harness/scripts/harness.py",
+            "skills/hermes-imports/devops/babysit-ao-pr-loop/SKILL.md",
+            "skills/hermes-imports/agento/SKILL.md",
+            "skills/devops/babysit-ao-pr-loop/SKILL.md",
+            "commands/extended-library/copilot_inline_reply_example.sh",
+        )
+        retained = (
+            "commands/_copilot_modules/commentfetch.py", "agents/reviewer.md",
+            "hooks/monitor.sh", "scripts/status.py", "skills/commentcheck/SKILL.md",
+            "skills/hermes-imports/generic-monitor/SKILL.md",
+        )
+        # Only run the copy functions. The exporter entry point can publish a PR.
+        harness = "\n".join(functions) + """
+set -eu
+ok() { :; }
+GLOBAL_CLAUDE=$PWD/global
+PROJECT_CLAUDE=$PWD/project
+for dir in agents commands hooks scripts skills; do union_dir "$dir"; done
+"""
+        for source in ("global", "project"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for rel in retired + retained:
+                    file = root / source / rel
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(source)
+                subprocess.run(["bash", "-c", harness], cwd=root, check=True,
+                               env={"PATH": os.environ["PATH"], "HOME": tmp})
+                copied = {p.relative_to(root / ".claude").as_posix()
+                          for p in (root / ".claude").rglob("*") if p.is_file()}
+                self.assertEqual(copied, set(retained))
+
     def make_fixture(self, temp_dir: Path) -> Path:
         fixture = temp_dir / "fixture"
         fixture.mkdir()

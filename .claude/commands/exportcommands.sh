@@ -87,15 +87,21 @@ COMMON_RSYNC_EXCLUDES=(
 # These patterns are scoped to active files; independent comment and monitor tools remain.
 retired_claude_export_path() {
   local path="$1" name=""
+  # A mirrored Hermes package can also be present in the Claude catalog.
+  case "$path" in
+    skills/hermes-imports/*) path="skills/${path#skills/hermes-imports/}" ;;
+    commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
+  esac
   case "$path" in
     commands/backup-*/*|commands/*/backup-*/*) return 0 ;;
     commands/*/_copilot_modules/*|commands/_copilot_modules/*) return 1 ;;
     commands/*.md) name="${path##*/}"; name="${name%.md}" ;;
+    skills/devops/babysit-ao-pr-loop/*|skills/devops/babysit-ao-pr-loop.md) return 0 ;;
     skills/*/*) name="${path#skills/}"; name="${name%%/*}" ;;
     skills/*.md) name="${path#skills/}"; name="${name%.md}" ;;
   esac
   case "$name" in
-    ao|agent-orchestrator|agento|agentor|agentf|\
+    ao|agent-orchestrator|agento|agentor|agentf|babysit-ao-pr-loop|\
     agento_report|agento-report|auton|ao-spawn-minimax-worker|ao-agent-shorthands|\
     ao-worker-dispatch|ao-parameter-fidelity|ao-operator-discipline|ao-model-override|ao-spawn-gate|\
     ao-spawn-safety|ao-session-monitor|ao-lifecycle-triage|ao-worker-ground-truth|ao-babysit|\
@@ -109,7 +115,7 @@ retired_claude_export_path() {
     agents/copilot-fixpr.md|agents/copilot-verifier.md|\
     scripts/copilot_execute.py|scripts/agento-report.sh|\
     hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
-    hooks/enforce-agento-prefix-extract.py|\
+    hooks/enforce-agento-prefix-extract.py) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -121,11 +127,16 @@ canonical_claude_retirement_path() {
   # Their skill equivalents can carry the same retired launcher instructions.
   local legacy="$1"
   case "$legacy" in
+    skills/hermes-imports/*) legacy="skills/${legacy#skills/hermes-imports/}" ;;
+  esac
+  case "$legacy" in
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
     skills/*/*) ;;  # Already a package path.
     skills/*.md) legacy="${legacy%.md}/SKILL.md" ;;
   esac
   case "$legacy" in
+    commands/dispatch-task.md|skills/dispatch-task/*|skills/long-running-harness/SKILL.md|\
+    skills/long-running-harness/scripts/harness.py|\
     commands/eloop.md|commands/fake3.md|commands/harness.md|commands/processmsgs.md|\
     commands/reviewstatus.md|commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
     skills/pr/SKILL.md|skills/hermes-models/SKILL.md|\
