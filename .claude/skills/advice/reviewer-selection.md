@@ -7,9 +7,8 @@ extra advice seats. An explicitly requested advice invocation follows the same
 qualified count. Archive-integrity review is not source approval.
 Stricter user, repository, security and domain requirements remain binding.
 By default, in every repository, the two votes need not come from distinct reviewer classes. Dots and
-Instinct are two distinct reviewer classes. Only in the WorldAI backend (`worldarchitect.ai`) and
-frontend (`worldai_frontend`) are two distinct reviewer classes required, and only for a risky PR or a
-PR exceeding 150 production LOC; see the [reviewer quorum policy](SKILL.md#2-select-independent-reviewers). The
+Instinct are two distinct reviewer classes. A repository that requires distinct reviewer classes in specific cases states
+that in its own instructions or an opt-in product plugin; see the [reviewer quorum policy](SKILL.md#2-select-independent-reviewers). The
 mandatory supplementary-review substitution still needs two eligible advice
 votes and applicable evidence review. Record the route/count before dispatch;
 neither one-vote readiness nor advice approval changes merge authority.
