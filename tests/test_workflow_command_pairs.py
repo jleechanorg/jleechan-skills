@@ -36,7 +36,7 @@ class WorkflowCommandPairTest(unittest.TestCase):
         plan_micro = (SKILLS / "plan-micro" / "SKILL.md").read_text(
             encoding="utf-8"
         )
-        for name in ("e", "ironclad", "p"):
+        for name in ("ironclad", "p"):
             with self.subTest(command=name):
                 self.assertIn(f"/{name}", plan_micro)
                 self.assertTrue((COMMANDS / f"{name}.md").is_file())

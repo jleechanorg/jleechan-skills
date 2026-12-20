@@ -152,7 +152,7 @@ ccusage daily --instances --since 2025-07-29
 This guide is referenced by:
 - `/parallel` — parallelize-to-ceiling (resource-bound sizing for any fan-out)
 - `/planexec` — Planning execution strategy
-- `/execute` - Choosing execution method
+- Describe the task and constraints - Choose the execution method
 - `/arch` - Architectural task distribution
 - CLAUDE.md - Core operating guidelines
 

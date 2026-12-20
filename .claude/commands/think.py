@@ -211,7 +211,7 @@ def main():
                 print(f"   - {pattern.suggestion} ({pattern.location})")
 
         print()
-        print("💡 Run '/arch <file>' or '/reviewdeep <target>' for detailed analysis")
+        print("💡 Run '/arch <file>' for detailed analysis")
 
 
 def get_thought_count(level: str) -> int:

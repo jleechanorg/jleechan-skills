@@ -139,7 +139,7 @@ Challenge conventional wisdom with real-world practical insights.
 This agent is designed to work in parallel with other review agents:
 - Provides Grok's unique perspective during code reviews
 - Offers unconventional insights on architectural decisions
-- Can be called during `/reviewdeep` and `/arch` parallel execution
+- Can be called during code review and `/arch` parallel execution
 - Complements existing gemini-consultant and codex-consultant agents
 
 ## Usage Context

@@ -17,8 +17,7 @@ from scripts.validate_thin_commands import render_arguments, validate_commands
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / '.claude/skills'
 RESOURCES = ('SKILL.md', 'tests.md', 'mocking.md', 'agents/openai.yaml')
-DEPENDENCIES = ('4layer', 'pr-blocker-min-repro', 'integration-verification',
-                'superpowers-writing-plans')
+DEPENDENCIES = ('4layer', 'integration-verification', 'superpowers-writing-plans')
 
 
 class TddSkillIntegrationTest(unittest.TestCase):

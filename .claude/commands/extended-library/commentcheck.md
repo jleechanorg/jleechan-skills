@@ -66,10 +66,6 @@ Automated reviewer comments are advisory. Report human feedback according to the
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
 
-## Universal Composition Integration
-
-**Enhanced with /execute**: `/commentcheck` benefits from universal composition when called through `/execute`, which automatically provides intelligent optimization for large-scale comment verification while preserving systematic coverage analysis.
-
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
 Review comments against the PR lifecycle and current task scope:
@@ -357,16 +353,14 @@ current PR lifecycle owner.
 ### When to Run
 
 - **After** `/commentreply` completes
-- **Before** final `/pushl` when useful for advisory triage
+- **Before** the final push when useful for advisory triage
 - **Report** comment coverage; defer push/merge gates to their canonical owners
 
 ## Command Flow Integration
 
-```
-/commentfetch → /fixpr → /commentreply → /commentcheck (advisory) → /pushl (per canonical lifecycle)
-                                                        ↓
-                                               [comment coverage reported]
-```
+After fetching feedback, address the assigned blockers. For standalone replies,
+verify coverage after `/commentreply`. In a Copilot workflow, use its existing
+consolidated reply and coverage step without posting a duplicate.
 
 ## Architectural Benefits
 

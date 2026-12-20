@@ -167,7 +167,7 @@ fi
 This agent is designed to work in parallel with other review agents:
 - Provides deep code analysis during reviews
 - Offers alternative perspectives when Claude gets stuck
-- Can be called during `/reviewdeep` parallel execution
+- Can be called during code review parallel execution
 - Complements existing code-review and analysis agents
 - Particularly effective for breaking through analysis paralysis
 

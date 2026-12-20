@@ -14,9 +14,9 @@ Alias to invoke the babysit orchestration and monitoring loop.
 
 Execute these steps in order:
 
-Read `.claude/skills/pr-babysit/SKILL.md` for the full protocol, `/green` + draft-phase criteria, and anti-patterns.
+Use the repository’s PR lifecycle for draft criteria and `/green` for readiness checks.
 
-**Testing Gap Integration**: If at any point the target tests fail to produce compliant `/es` evidence bundles, immediately load and execute `.claude/commands/testing-gap-close.md` to identify and resolve the failure.
+**Testing Gap Integration**: If at any point the target tests fail to produce compliant `/es` evidence bundles, immediately load and execute `.claude/commands/extended-library/testing-gap-close.md` to identify and resolve the failure.
 
 ### Step 2: Discover All Open PRs
 
@@ -28,7 +28,7 @@ gh pr list --state open --json number,title,headRefName,headRefOid,mergeable \
 ### Step 3: Audit `/green` + Draft-Phase Status for Each PR
 
 For each PR, check `/green` (CI green + no merge conflicts) plus the draft-phase
-quality checks (comments, evidence — see SKILL.md for exact commands). CodeRabbit
+quality checks (comments and evidence under the project’s PR lifecycle). CodeRabbit
 and Bugbot feedback is optional advisory — surface it for information, never gate
 or wait on it. Categorize:
 - **RED** (2+ blocking checks failing): needs code fixes → dispatch copilot-fixpr subagents
@@ -52,12 +52,11 @@ Each agent must:
 - Gate 6: Add evidence or N/A justification to PR body
 - Gates 3-4 (CR/Bugbot): read feedback if useful, fix any real code issues it surfaces — never required to unblock
 
-### Step 6: Trigger Smoke on GREEN PRs
+### Step 6: Check smoke coverage on green PRs
+
+Use the project’s documented smoke test when applicable and authorized. Record missing coverage.
 
 ```bash
-# Trigger smoke
-gh pr comment <NUM> --body "/smoke"
-
 # Green Gate re-run (if no recent run)
 gh workflow run green-gate.yml --ref <branch> -f pr_number=<NUM>
 ```
@@ -72,27 +71,34 @@ PR #<N> — <title> — status: <RED|YELLOW|GREEN>
   Action: <what was done or what's pending>
 ```
 
-### Step 8: Hold Loop — Stay Alive Until All PRs Merge
+### Step 8: Hold Loop — Stay Alive Until All PRs Merge or Are Reported Ready
 
-After Step 7, if any PRs are still open:
+After Step 7, if unfinished PRs remain, do not exit.
 
-**In `/loop` mode** (user ran `/loop /babysit`): call `ScheduleWakeup` so the next iteration fires while the REPL is idle — never during an active conversation.
+In `/loop` mode, schedule the three-minute wakeup:
 
 ```python
 ScheduleWakeup(
-    delaySeconds=180,  # 3 min — within cache window, catches Design Doc bot commits quickly
+    delaySeconds=180,
     prompt="<<autonomous-loop-dynamic>>",
-    reason="babysit hold: re-checking stale gate status"
+    reason="babysit hold: re-checking gate status"
 )
 ```
 
-**In one-shot mode** (user ran just `/babysit`): set up a `CronCreate` job for the same re-check and tell the user it's running. Delete it with `CronDelete` once all PRs merge.
+On each wakeup, run the lightweight status sweep for unfinished PRs.
+Repeat the full `/green` and draft-quality checks only when the PR head has
+changed since the last audit and CI has settled (no failed or pending checks).
+Report PRs that are ready under the shared merge-authorization rule. Never
+merge from this loop or keep polling a PR already reported ready.
 
-Each wakeup iteration runs only a **lightweight stale-status sweep** (see Phase 8 in SKILL.md) — not a full re-audit. Re-check `/green` + draft-phase status only when both are true:
-- PR HEAD has moved since the last check (new commits pushed), and
-- CI is fully settled (`ci_failures == 0` and `ci_pending == 0` from `statusCheckRollup`).
+Exit when no PRs remain open or every remaining PR has been fully reported as
+ready.
 
-**Exit**: Stop scheduling when no open PRs remain.
+For plain `/babysit` outside `/loop`, check `CronList` first. If unfinished
+PRs remain and no sweep already covers them, use `CronCreate` to
+schedule the status sweep every five minutes. Record the job ID and tell the
+user it is running. At the exit condition, use `CronDelete` only for the job
+this invocation created.
 
 ## KEY RULES
 
