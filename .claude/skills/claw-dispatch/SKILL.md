@@ -271,6 +271,7 @@ if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
 This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation."
 fi
 
+# End task-payload preparation (no dispatch above)
 # Apply the same ownership policy to freeform gateway requests.
 if [ "$BIDI_MODE" != true ] && [ "$FORCE_HERMES" != true ] && [ -z "${PR_URL:-}" ]; then
   TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}

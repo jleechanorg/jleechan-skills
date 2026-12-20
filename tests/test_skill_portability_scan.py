@@ -497,11 +497,19 @@ class DocumentedShellExamplesTest(unittest.TestCase):
     def test_claw_resolved_skill_options_are_not_invocation_options(self):
         content = (REPO_ROOT / ".claude/skills/claw-dispatch/SKILL.md").read_text()
         execution = content.split("```bash\n", 1)[1].split("\n```", 1)[0]
-        # Omit only gateway setup; execute task initialization and expansion.
-        script = execution.split('LOGDIR="', 1)[0]
-        script += 'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"' + execution.split(
-            'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"', 1
-        )[1].split("# General AO-dispatch directive", 1)[0]
+        # Omit gateway setup and dispatch; execute task initialization and expansion only.
+        setup, _ = execution.split('LOGDIR="', 1)
+        marker = 'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"'
+        _, payload_and_dispatch = execution.split(marker, 1)
+        payload, _ = payload_and_dispatch.split(
+            "# End task-payload preparation (no dispatch above)", 1
+        )
+        forbid_dispatch = (
+            'for command in hermes curl ao; do\n'
+            '  eval "$command() { echo forbidden-dispatch >&2; exit 93; }"\n'
+            'done\n'
+        )
+        script = forbid_dispatch + setup + marker + payload
         definition = (
             REPO_ROOT / ".claude/skills_archive/2026-11-09-no-usage-evidence/orchconverge/SKILL.md"
         ).read_text()
@@ -550,6 +558,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                     cwd=repo, env=env, text=True, capture_output=True, timeout=10,
                     check=False,
                 )
+                self.assertNotIn("forbidden-dispatch", result.stderr)
                 if expected is None:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn("DISPATCH:", result.stdout)
