@@ -270,11 +270,11 @@ ORCHESTRATION MODE: You are an autonomous orchestration agent.
 Execute the complete /copilot workflow by running these commands:
 
 Phase 0: Fetch and analyze PR comments
-/commentfetch {pr_number}
+/commentfetch PR{pr_number}
 /gstatus
 
 Phase 1: Categorize comments and identify issues
-- Analyze the current commentfetch output
+- Analyze the current fetch for {REPO_SLUG} PR #{pr_number}
 - Categorize as CRITICAL/BLOCKING/IMPORTANT/ROUTINE
 - Identify fixes needed
 
@@ -284,21 +284,19 @@ Phase 2: Generate responses for ALL comments
 - If COPILOT_USE_PAIR=true: Collect /pair session results and enhance responses.json with pair_metadata
   (Note: /pair sessions already launched by copilot_execute.py before this agent started)
 
-Phase 3: Build and post one consolidated response directly from responses.json.
-Use Step 7 of copilot-pr-processing, including its final COPILOT_COVERAGE_V1
-receipt with the real repository, PR, original comment IDs and GitHub URLs.
-Check for an existing matching summary before posting to prevent duplicates.
-Do not invoke commentreply or post individual replies.
+Phase 3: Post consolidated response
+/commentreply {REPO_SLUG.split('/')[0]} {REPO_SLUG.split('/')[1]} {pr_number}
 
-Phase 4: Verify fresh GitHub readback with the canonical commentcheck skill for PR {pr_number}. Report remaining gaps.
+Phase 4: Verify coverage
+/commentcheck {pr_number}
 
-Phase 5: Review the scoped changes and push the branch when authorized.
+Phase 5: If changes are needed, review the scoped commits and push the branch within the current request.
 
 IMPORTANT:
 - Run ALL phases autonomously without stopping
 - Do not ask user questions - execute the workflow
-- Follow the installed copilot-pr-processing skill for detailed instructions
-- Use /commentfetch and the installed commentcheck skill
+- Use the installed copilot-pr-processing guidance for triage. Phase 3 is the sole posting route for this script. Do not also post a direct summary.
+- Use existing slash commands (/commentfetch, /commentreply, /commentcheck)
 - Post consolidated summary comment (not individual responses per comment)
 
 COMMENT URL TRACKING (MANDATORY):

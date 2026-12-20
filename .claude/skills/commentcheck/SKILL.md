@@ -54,7 +54,7 @@ If `/commentcheck` finds issues:
 1. **Report specific problems** - List missing/poor responses
 2. **Suggest fixes** - Indicate what needs improvement
 3. **Prevent completion** - Workflow should not proceed until fixed
-4. Correct missing responses in the originating workflow. For Copilot, update the single consolidated summary and verify fresh readback. Do not post a second reply.
+4. **Re-run commentreply** - Address missing/poor responses
 
 ## 📋 REFERENCE DOCUMENTATION
 
@@ -70,7 +70,6 @@ If `/commentcheck` finds issues:
 - 🚫 **Do not infer response quality from keywords, character counts, or author labels**; model judgment handles technical adequacy.
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
-
 
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
@@ -403,9 +402,9 @@ The shell gate deliberately performs no character-count, keyword, template, or a
 
 ## Command Flow Integration
 
-Run `/commentcheck` after a standalone `/commentreply`. When `/copilot` has
-already posted its consolidated reply and checked coverage, do not post a second
-reply. Report the coverage from that workflow.
+After fetching feedback, address the assigned blockers. For standalone replies,
+verify coverage after `/commentreply`. In a Copilot workflow, use its existing
+consolidated reply and coverage step without posting a duplicate.
 
 ## Architectural Benefits
 

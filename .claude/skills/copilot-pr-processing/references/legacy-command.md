@@ -198,7 +198,7 @@ After the pair workflow completes (success OR failure), you MUST still post a su
 
 ### Step 6: Generate ACTION_ACCOUNTABILITY responses.json
 
-Use the directory containing the current commentfetch `comments.json`. Before posting any reply, create `<commentfetch-output-directory>/responses.json`. This file is the **single source of truth** - both the consolidated reply (Step 7) and the tracking table (Step 10) MUST derive their metrics from this file.
+Before posting any reply, create `/tmp/<repo>/<branch>/copilot/responses.json`. This file is the **single source of truth** - both the consolidated reply (Step 7) and the tracking table (Step 10) MUST derive their metrics from this file.
 
 **Include ALL comments** - both newly processed AND carried-forward from prior runs:
 
@@ -242,7 +242,7 @@ If code changes were made, create the local commit(s) before Step 7 so consolida
 **Do NOT use `/extended-library:commentreply` or `commentreply.py`.** You (the LLM) build and post the reply directly.
 
 **Procedure:**
-1. Read `<commentfetch-output-directory>/responses.json` (created in Step 6)
+1. Read `/tmp/<repo>/<branch>/copilot/responses.json` (created in Step 6)
 2. Tally all metrics by counting entries in the file:
    - `total` = number of entries
    - `fixed` = entries where response is FIXED or ALREADY_IMPLEMENTED
@@ -253,17 +253,7 @@ If code changes were made, create the local commit(s) before Step 7 so consolida
    - `carried_forward` = entries where carried_forward is true
    - `files_modified` = from the file-level metadata
 3. Build the consolidated comment using the template below
-4. End the summary with the machine-readable receipt shown below. Replace the
-   example with compact JSON on a single line. Use the exact session repository
-   (`metadata.repo`), PR number, and one entry per covered original comment.
-   Pair each original ID with its exact `html_url` from the fresh fetch for
-   inline comments, issue comments and reviews. Include carried-forward work.
-   Do not include responder summaries, fabricate URLs, or claim missing IDs.
-   Keep the receipt outside any code fence as the final nonempty line.
-5. Reuse the verified responder's existing summary for the same run on retry.
-   After an uncertain result, refresh GitHub first. If a correction is needed,
-   update that summary instead of posting a duplicate. When a new summary is
-   needed, write the completed markdown to a temp file and post it once:
+4. Write it to a temp file and post:
 
 ```bash
 REPLY_FILE=$(mktemp)
@@ -291,8 +281,6 @@ rm -f "$REPLY_FILE"
 
 ### STYLE / NON-ACTIONABLE (REV-iac0 fix - renamed from ROUTINE)
 - Acknowledged: brief summary of routine items addressed
-
-<!-- COPILOT_COVERAGE_V1 {"schema":"copilot-coverage/v1","repo":"owner/repo","pr":42,"responses":[{"comment_id":"101","url":"https://github.com/owner/repo/pull/42#discussion_r101"},{"comment_id":"102","url":"https://github.com/owner/repo/pull/42#issuecomment-102"},{"comment_id":"103","url":"https://github.com/owner/repo/pull/42#pullrequestreview-103"}]} -->
 ```
 
 **Self-check before posting (MANDATORY - all 4 checks must pass):**
@@ -309,7 +297,7 @@ Because GitHub's REST API does not support resolving PR review threads, you MUST
 
 **Procedure to map and resolve conversation threads:**
 
-1. Read the list of `comment_id` values from `<commentfetch-output-directory>/responses.json` where `response` is `FIXED` or `ALREADY_IMPLEMENTED`.
+1. Read the list of `comment_id` values from `/tmp/<repo>/<branch>/copilot/responses.json` where `response` is `FIXED` or `ALREADY_IMPLEMENTED`.
 2. For each numeric `comment_id`, retrieve the global GraphQL `PullRequestReviewThread.id` by querying `PullRequestReviewComment` with `fullDatabaseId` matching that numeric identifier.
    Use the following mapping query:
    ```bash
@@ -351,11 +339,7 @@ Because GitHub's REST API does not support resolving PR review threads, you MUST
 
 ### Step 8: Verify Coverage (REV-g9fbp fix - severity-based)
 
-Run the installed [commentcheck skill](../../commentcheck/SKILL.md) on
-fresh GitHub readback. Verify the responder, repository, PR and each original
-ID and URL. Local response data alone cannot prove that a reply was posted.
-The standalone extended-library report is advisory and cannot replace this check.
-Apply the following severity requirements to issue resolution after attribution:
+Run `/extended-library:commentcheck` with severity-based coverage requirements:
 
 | Severity | Required Coverage | Notes |
 |----------|------------------|-------|
@@ -372,14 +356,14 @@ Immediately after Step 8, fetch comments again and compare against the comment I
 
 Hard requirements:
 - If new actionable comments arrived after the Step 7 summary timestamp, the run is **not complete**.
-- Re-enter processing for the new comments (back to Step 4), regenerate `responses.json`, and update the existing consolidated summary and its receipt in place. Repeat readback verification.
+- Re-enter processing for the new comments (back to Step 4), regenerate `responses.json`, and post a refreshed consolidated summary.
 - Only proceed to Step 9 when there are **zero new actionable comments** since the most recent summary.
 
 This check prevents stale "all addressed" summaries when reviewers/bots post new findings during the run.
 
 ### Step 9: Push Changes
 
-If any code changes were made, review the scoped commits and push the branch when authorized. (Commits were created in Step 6 before the consolidated reply was posted in Step 7)
+If any code changes were made, review the scoped commits and push the branch within the current request. (Commits were created in Step 6 before the consolidated reply was posted in Step 7)
 
 ### Step 9.5: Verify Run Quality (Blocking Gate)
 
@@ -391,7 +375,7 @@ Task({
   model: "sonnet",
   description: "Verify copilot run quality",
   prompt: "Verify /copilot run for PR #<NUMBER> on branch <BRANCH>.
-    responses.json: <commentfetch-output-directory>/responses.json
+    responses.json: /tmp/<repo>/<branch>/copilot/responses.json
     PR goal: <PR goal sentence from Step 4.5>
     Fix commits this run: N
     Run all 7 checks and write verification_report.json."

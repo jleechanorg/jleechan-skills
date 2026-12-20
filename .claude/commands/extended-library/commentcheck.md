@@ -66,8 +66,6 @@ Automated reviewer comments are advisory. Report human feedback according to the
 
 🔒 **Security**: Uses safe jq --arg parameter passing to prevent command injection vulnerabilities and explicit variable validation.
 
-`/commentcheck` can be requested alongside other work. Keep comment IDs and attributable responses as the basis for coverage.
-
 ## 🎯 INDIVIDUAL COMMENT VERIFICATION MANDATE
 
 Review comments against the PR lifecycle and current task scope:
@@ -138,15 +136,7 @@ fetch.execute()
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
 # Use copilot subdirectory for all copilot workflow files
-SCRATCH_ROOT="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)" || {
-  echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
-  exit 2
-}
-if [ -z "$SCRATCH_ROOT" ]; then
-  echo "🚨 CRITICAL: Scratch resolver returned no path; refusing comment cache path" >&2
-  exit 2
-fi
-COPILOT_DIR="$SCRATCH_ROOT/$REPO_NAME/$BRANCH_NAME/copilot"
+COPILOT_DIR="/tmp/$REPO_NAME/$BRANCH_NAME/copilot"
 COMMENTS_FILE="$COPILOT_DIR/comments.json"
 # REV-qcu3t-counting: Also read responses.json for standardized counts
 RESPONSES_FILE="$COPILOT_DIR/responses.json"
@@ -368,13 +358,14 @@ current PR lifecycle owner.
 
 ## Command Flow Integration
 
-For Copilot processing use the installed `commentcheck` skill to verify fresh readback.
-Run this advisory report after a standalone `/commentreply`. When `/copilot` has
-already posted its consolidated reply and checked coverage, do not post a second
-reply. Report the coverage from that workflow.
+After fetching feedback, address the assigned blockers. For standalone replies,
+verify coverage after `/commentreply`. In a Copilot workflow, use its existing
+consolidated reply and coverage step without posting a duplicate.
 
 ## Architectural Benefits
 
+- **Orchestration over Duplication** - Follows CLAUDE.md principles
+- **Single source of truth** - commentfetch is authoritative for comment data
 - **Consistent data format** - Both commands use same JSON structure
 - **Reduced maintenance** - Bug fixes in commentfetch benefit both commands
 - **Clear separation** - commentfetch fetches, commentcheck verifies

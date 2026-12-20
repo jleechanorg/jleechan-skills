@@ -16,7 +16,7 @@ Execute these steps in order:
 
 Use the repository’s PR lifecycle for draft criteria and `/green` for readiness checks.
 
-**Testing Gap Integration**: If at any point the target tests fail to produce compliant `/es` evidence bundles, immediately load and execute `.claude/commands/testing-gap-close.md` to identify and resolve the failure.
+**Testing Gap Integration**: If at any point the target tests fail to produce compliant `/es` evidence bundles, immediately load and execute `.claude/commands/extended-library/testing-gap-close.md` to identify and resolve the failure.
 
 ### Step 2: Discover All Open PRs
 
@@ -95,7 +95,7 @@ Exit when no PRs remain open or every remaining PR has been fully reported as
 ready.
 
 For plain `/babysit` outside `/loop`, check `CronList` first. If unfinished
-PRs remain and this session has no sweep for them, use `CronCreate` to
+PRs remain and no sweep already covers them, use `CronCreate` to
 schedule the status sweep every five minutes. Record the job ID and tell the
 user it is running. At the exit condition, use `CronDelete` only for the job
 this invocation created.

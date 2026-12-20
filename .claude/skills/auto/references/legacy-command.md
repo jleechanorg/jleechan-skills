@@ -22,7 +22,7 @@ execution_mode: immediate
 Run the following workflow in order, making sure to complete each command fully without skipping any steps:
 
 1. `/advice` – Obtain the applicable independent review of the exact target. Follow the current advice skill for reviewer selection, coverage, receipts, and its target-bound verdict. Do not treat source approval as test or evidence verification.
-2. Review the scoped changes and push the branch only when authorized.
+2. Review the scoped changes, push the branch and create or update its PR within the authorized scope.
 3. Review the complete diff for regressions, missing tests and unresolved feedback. Report findings with file and line references.
 4. `/copilot`
 5. Guidelines update: record any mistakes or learnings from this run in `docs/pr-guidelines/base-guidelines.md` (or the PR's `docs/pr-guidelines/{PR_NUMBER}/guidelines.md`)
