@@ -48,6 +48,16 @@ Before implementing an applicable plan, obtain independent plan review; `/advice
 
 The single planning and verification passes do not waive mandatory plan review. Plan approval does not satisfy runtime evidence, code-review, deployment, or merge gates. Expensive final evidence stays last, but plan review is never postponed until after implementation. Drafting the plan and review packet is preparation and is not itself gated.
 
+## Critic loop gate (user-facing products, features, and logic)
+
+For any user-facing product, feature, or logic change, run `/critic-loop` (`../critic-loop/SKILL.md`) before claiming completion or opening a PR. Static checks and self-review alone do not satisfy this gate.
+
+- **Real verification first:** run the real checks for the target layer (unit/integration tests, builds, CLI runs, metrics, or live renders) against the current committed SHA before critics evaluate behavior, and record exact pass/fail counts and raw outputs.
+- **Independent adversarial panel:** dispatch 3 non-overlapping, strictly read-only user personas in parallel; each opens the actual artifacts and verification output at that SHA and returns `APPROVE` or `REVISE`, a `/10` score, strengths, and severity-ordered blockers separate from polish nits.
+- **Exit condition:** every critic returns `APPROVE` on the same final SHA with green real verification. After any fix, commit and push to the working branch, re-run verification, and re-dispatch all critics blind on the new SHA (earlier-SHA approvals do not carry over).
+- **Bounded loop & unavailability:** follow `/critic-loop`'s round cap (default 3 rounds unless the user specifies otherwise); at the cap or when critics conflict on a product trade-off, stop and surface the unresolved blockers and last verdicts to the user rather than reporting the gate as passed. If `/critic-loop` is unavailable on the target host, report the gate as `WITHHELD`.
+- **Handoff & proportionality:** include the final SHA, real verification results, and each critic's verdict and score in the PR handoff. Pure docs, plumbing, or internal refactors with no user-facing behavior change are exempt unless the user requests it.
+
 ## Procedure
 
 1. Restate the literal goal in one line.
@@ -56,7 +66,7 @@ The single planning and verification passes do not waive mandatory plan review. 
 4. **Set durably when needed**: update the existing goal bead or tracker first. For work spanning sessions, create a goal bead and set Claude Code's builtin `/goal` with a short condition. Inside cmux, set it with `cmux identify`, then `cmux send --surface <ref> '/goal <condition>'` and `cmux send-key --surface <ref> enter`. Add a repo-visible goal file only when the workflow or user requires one.
 5. Log to mission STATE only when a sidekick mission is active; add a memory pointer only when the goal spans sessions and no durable pointer exists.
 6. Execute through the active orchestration model (/sidekick, /swarm lanes); do not implement directly if the mission delegates.
-7. On each claimed completion: run the check commands, cite outputs, get the independent verification, and only then mark the criterion. Default verdict is FAIL.
+7. On each claimed completion: run the check commands, cite outputs, get the independent verification, complete the critic loop gate when it applies, and only then mark the criterion. Default verdict is FAIL.
 
 ## Executor-grade contracts (when a weaker model will execute)
 
