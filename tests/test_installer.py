@@ -18,7 +18,9 @@ INSTALLER = REPO_ROOT / "install-claude-commands.sh"
 class InstallerIntegrationTest(unittest.TestCase):
     def test_export_skips_retired_launchers_from_both_sources(self):
         script = (REPO_ROOT / ".claude/commands/exportcommands.sh").read_text()
-        functions = []
+        rules = script[script.index("HERMES_RETIRED_SKILL_EXCLUDES=("):
+                       script.index("HERMES_RSYNC_EXTRAS=(")]
+        functions = [rules]
         for name in ("retired_claude_export_path", "canonical_claude_retirement_path", "union_dir"):
             match = re.search(rf"^{name}\(\) \{{.*?^\}}", script, re.M | re.S)
             self.assertIsNotNone(match, name)
@@ -42,6 +44,12 @@ class InstallerIntegrationTest(unittest.TestCase):
             "skills/devops/babysit-ao-pr-loop/SKILL.md",
             "commands/extended-library/copilot_inline_reply_example.sh",
         )
+        protected = (
+            "skills/roadmap/SKILL.md", "skills/advice/SKILL.md",
+            "skills/finish-the-job/SKILL.md", "skills/jleechanclaw-eloop.md",
+            "skills/claw-dispatch/SKILL.md",
+        )
+        protected += tuple(p.replace("skills/", "skills/hermes-imports/") for p in protected)
         retained = (
             "commands/_copilot_modules/commentfetch.py", "agents/reviewer.md",
             "hooks/monitor.sh", "scripts/status.py", "skills/commentcheck/SKILL.md",
@@ -58,7 +66,11 @@ for dir in agents commands hooks scripts skills; do union_dir "$dir"; done
         for source in ("global", "project"):
             with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                for rel in retired + retained:
+                for rel in protected:
+                    canonical = root / ".claude" / rel
+                    canonical.parent.mkdir(parents=True, exist_ok=True)
+                    canonical.write_text("canonical")
+                for rel in retired + retained + protected:
                     file = root / source / rel
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(source)
@@ -66,7 +78,9 @@ for dir in agents commands hooks scripts skills; do union_dir "$dir"; done
                                env={"PATH": os.environ["PATH"], "HOME": tmp})
                 copied = {p.relative_to(root / ".claude").as_posix()
                           for p in (root / ".claude").rglob("*") if p.is_file()}
-                self.assertEqual(copied, set(retained))
+                self.assertEqual(copied, set(retained + protected))
+                for rel in protected:
+                    self.assertEqual((root / ".claude" / rel).read_text(), "canonical", rel)
 
     def make_fixture(self, temp_dir: Path) -> Path:
         fixture = temp_dir / "fixture"

@@ -125,46 +125,69 @@ retired_claude_export_path() {
 canonical_claude_retirement_path() {
   # Older homes stored commands at the root, then in extended-library.
   # Their skill equivalents can carry the same retired launcher instructions.
-  local legacy="$1"
+  local legacy="$1" rule
   case "$legacy" in
-    skills/hermes-imports/*) legacy="skills/${legacy#skills/hermes-imports/}" ;;
-  esac
-  case "$legacy" in
+    skills/*)
+      # Use the exact rsync paths for both catalogs, including loose files,
+      # nested imports and entire retired package directories.
+      legacy="/${legacy#skills/}"
+      for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
+        if [[ "$legacy" == "$rule" || ( "$rule" == */ && "$legacy" == "$rule"* ) ]]; then
+          return 0
+        fi
+      done
+      return 1 ;;
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
-    skills/*/*) ;;  # Already a package path.
-    skills/*.md) legacy="${legacy%.md}/SKILL.md" ;;
   esac
   case "$legacy" in
-    commands/dispatch-task.md|skills/dispatch-task/*|skills/long-running-harness/SKILL.md|\
-    skills/long-running-harness/scripts/harness.py|\
-    commands/eloop.md|commands/fake3.md|commands/harness.md|commands/processmsgs.md|\
-    commands/reviewstatus.md|commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
-    skills/pr/SKILL.md|skills/hermes-models/SKILL.md|\
-    skills/swarm/SKILL.md|skills/auto/SKILL.md|skills/pr-driver-protocol/SKILL.md|hooks/compose-commands.sh|\
-    commands/auto.md|commands/automation.md|commands/babysit.md|commands/converge.md|\
-    commands/pr.md|commands/polish.md|commands/status.md|commands/exportcommands.md|\
+    commands/dispatch-task.md|commands/eloop.md|commands/fake3.md|\
+    commands/harness.md|commands/processmsgs.md|commands/reviewstatus.md|\
+    commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
+    hooks/compose-commands.sh|commands/auto.md|commands/automation.md|\
+    commands/babysit.md|commands/converge.md|commands/pr.md|\
+    commands/polish.md|commands/status.md|commands/exportcommands.md|\
     commands/README.md|commands/README_EXPORT_TEMPLATE.md|commands/fixpr.md|\
     commands/roadmap_orch.md|commands/orchconverge.md|commands/team-mini.md|\
     commands/sidekick.md|commands/keychain-kill.md|commands/claw.md|\
-    skills/automation-orchestration-guide/SKILL.md|skills/babysit/SKILL.md|\
-    skills/loop-level-zfc/SKILL.md|skills/factory-spec/SKILL.md|skills/fixpr/SKILL.md|\
-    skills/harness-engineering/SKILL.md|skills/minimax-401-diagnostic/SKILL.md|\
-    skills/orchconverge/SKILL.md|skills/pr-automation-workflows/SKILL.md|\
-    skills/pr-babysit/SKILL.md|skills/skeptic-agent/SKILL.md|skills/team-mini/SKILL.md|\
-    skills/validation-gate/SKILL.md|skills/sidekick/SKILL.md|skills/keychain-kill/SKILL.md|\
-    skills/exportcommands/SKILL.md|skills/pr-status/SKILL.md|skills/polish/SKILL.md|\
     commands/exportcommands.sh|commands/commentfetch.md|commands/loop-level-zfc.md|\
     commands/pr-babysit.md|commands/skeptic-agent.md|commands/validation-gate.md|\
-    agents/CLAUDE.md|skills/auto/references/legacy-command.md|\
-    skills/claw-dispatch/SKILL.md|skills/commentfetch/SKILL.md|\
-    skills/disk-root-cause/SKILL.md|skills/luna/SKILL.md|\
-    skills/luna/scripts/audit_prs.py|skills/write-goal/SKILL.md|\
-    skills/write-goal/templates/goal-spec.md|skills/zero-touch/SKILL.md) return 0 ;;
+    agents/CLAUDE.md) return 0 ;;
     *) return 1 ;;
   esac
 }
 
+# One set of protected skill paths for Claude union copies and Hermes rsync.
 HERMES_RETIRED_SKILL_EXCLUDES=(
+  '/pr/SKILL.md'
+  '/hermes-models/SKILL.md'
+  '/swarm/SKILL.md'
+  '/auto/SKILL.md'
+  '/pr-driver-protocol/SKILL.md'
+  '/automation-orchestration-guide/SKILL.md'
+  '/babysit/SKILL.md'
+  '/loop-level-zfc/SKILL.md'
+  '/factory-spec/SKILL.md'
+  '/fixpr/SKILL.md'
+  '/harness-engineering/SKILL.md'
+  '/minimax-401-diagnostic/SKILL.md'
+  '/orchconverge/SKILL.md'
+  '/pr-automation-workflows/SKILL.md'
+  '/pr-babysit/SKILL.md'
+  '/skeptic-agent/SKILL.md'
+  '/team-mini/SKILL.md'
+  '/validation-gate/SKILL.md'
+  '/sidekick/SKILL.md'
+  '/keychain-kill/SKILL.md'
+  '/exportcommands/SKILL.md'
+  '/pr-status/SKILL.md'
+  '/polish/SKILL.md'
+  '/auto/references/legacy-command.md'
+  '/claw-dispatch/SKILL.md'
+  '/commentfetch/SKILL.md'
+  '/disk-root-cause/SKILL.md'
+  '/luna/SKILL.md'
+  '/luna/scripts/audit_prs.py'
+  '/zero-touch/SKILL.md'
   '/ao/' '/ao-spawn-gate/' '/ao-spawn-safety/' '/ao-lifecycle-triage/' '/ao-session-monitor/'
   '/ao-model-override/' '/ao-operator-discipline/' '/ao-worker-dispatch/'
   '/ao-parameter-fidelity/' '/agento-report/' '/agentor/' '/auton/'
@@ -187,7 +210,7 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/workflow/drive-pr-to-green/references/runner-scope-mismatch-vs-label-mismatch.md'
   '/workflow/drive-pr-to-green/references/slow-ci-cancel-and-fast-checkout.md'
   '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
-  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp-fallback.md'
+  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp''-fallback.md'
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
   '/agentf/' '/agento/' '/agento_report/'
   '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
