@@ -91,8 +91,8 @@ when `ADVICE_OUTSIDE_ROUTES` lists it or the current task explicitly authorizes 
    too; a different account does not.
 3. **Dot**, when authorized: each configured account in rotation order that is not mid-task for another owner,
    until one returns a verdict or the Dot deadline passes.
-4. **Instinct**, when its own skill authorizes it and attests its account identity. Never pair it with Dot for
-   both votes.
+4. **Instinct**, when its own skill authorizes it and attests its account identity. It may pair with a Dot
+   vote for both votes when both are independently eligible (see the reviewer quorum policy in SKILL.md).
 5. **One native static reviewer**, and **Hermes**, when authorized, at `ADVICE_HERMES_CHANNEL` or the conversation
    /hermes resolves.
 6. **Web chats** through /web-advice, when authorized: one provider at a time, each on a signed-in profile with
