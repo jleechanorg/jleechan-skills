@@ -60,6 +60,14 @@ class InstallerIntegrationTest(unittest.TestCase):
         protected += ("skills/commentcheck/SKILL.md", "skills/commentfetch/SKILL.md",
                       "commands/_copilot_modules/commentfetch.py",
                       "commands/_copilot_modules/scratch_paths.py", "commands/commentreply.py")
+        for category in ("devops", "hermes-imports/devops", "custom/tools"):
+            protected += (
+                f"skills/{category}/claw-dispatch/SKILL.md",
+                f"skills/{category}/finish-the-job.md",
+                f"skills/{category}/long-running-harness/scripts/harness.py",
+                f"skills/{category}/hermes-deploy-pipeline/references/report-routing-sweep.md",
+                f"commands/{category}/polish.md",
+            )
         retained = (
             "commands/_copilot_modules/utils.py", "agents/reviewer.md",
             "hooks/monitor.sh", "scripts/status.py", "skills/generic-monitor/SKILL.md",

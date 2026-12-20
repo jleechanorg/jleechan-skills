@@ -130,41 +130,23 @@ retired_claude_export_path() {
 canonical_claude_retirement_path() {
   # Older homes stored commands at the root, then in extended-library.
   # Their skill equivalents can carry the same retired launcher instructions.
-  local legacy="$1" rule
-  case "$legacy" in
-    skills/*)
-      # Use the exact rsync paths for both catalogs, including loose files,
-      # nested imports and entire retired package directories.
-      legacy="/${legacy#skills/}"
-      for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
-        case "$rule" in
-          /*/) [[ "$legacy" == "$rule"* ]] && return 0 ;;
-          /*)  [[ "$legacy" == "$rule" ]] && return 0 ;;
-          */)  [[ "$legacy" == *"/$rule"* ]] && return 0 ;;
-          *)   [[ "$legacy" == *"/$rule" ]] && return 0 ;;
-        esac
-      done
-      return 1 ;;
-    commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
-  esac
-  case "$legacy" in
-    commands/_copilot_modules/commentfetch.py|commands/_copilot_modules/scratch_paths.py|\
-    commands/_copilot_modules/base.py|commands/_copilot_modules/per_comment_cache.py|\
-    commands/commentreply.py|commands/commentcheck.md|commands/commentreply.md|\
-    commands/dispatch-task.md|commands/eloop.md|commands/fake3.md|\
-    commands/harness.md|commands/processmsgs.md|commands/reviewstatus.md|\
-    commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
-    hooks/compose-commands.sh|commands/auto.md|commands/automation.md|\
-    commands/babysit.md|commands/converge.md|commands/pr.md|\
-    commands/polish.md|commands/status.md|commands/exportcommands.md|\
-    commands/README.md|commands/README_EXPORT_TEMPLATE.md|commands/fixpr.md|\
-    commands/roadmap_orch.md|commands/orchconverge.md|commands/team-mini.md|\
-    commands/sidekick.md|commands/keychain-kill.md|commands/claw.md|\
-    commands/exportcommands.sh|commands/commentfetch.md|commands/loop-level-zfc.md|\
-    commands/pr-babysit.md|commands/skeptic-agent.md|commands/validation-gate.md|\
-    agents/CLAUDE.md) return 0 ;;
+  local path="$1" rule
+  local -a rules
+  case "$path" in
+    skills/*) rules=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}") ;;
+    commands/*) rules=("${HERMES_RETIRED_COMMAND_EXCLUDES[@]}") ;;
+    hooks/compose-commands.sh|agents/CLAUDE.md) return 0 ;;
     *) return 1 ;;
   esac
+  path="/${path#*/}"
+  # Match rsync's component boundaries, including package-relative suffixes.
+  for rule in "${rules[@]}"; do
+    case "$rule" in
+      */) [[ "$path" == *"/${rule#/}"* ]] && return 0 ;;
+      *) [[ "$path" == */${rule#\*\*/} ]] && return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # One set of protected skill paths for Claude union copies and Hermes rsync.
@@ -205,12 +187,12 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/copilot-lite/' '/copilotc/' '/copilotl/' '/batchcopilot/' '/copilot-expanded/'
   '/copilot_backup_v1/' '/copilot-backup-v1/' '/copilotsuper/' '/fixprc/'
   '/ao-agent-shorthands/' '/agent-orchestrator/' '/copilot/' '/copilot-pr-processing/'
-  '/babysit-ao-pr-loop/' '/devops/babysit-ao-pr-loop/'
+  '/babysit-ao-pr-loop/'
   '/hermes-deploy-pipeline/SKILL.md'
-  '/workflow/drive-pr-to-green/SKILL.md'
+  '/drive-pr-to-green/SKILL.md'
   '/dropped-messages/SKILL.md'
-  '/software-development/module-global-flag-race/SKILL.md'
-  '/devops/claude-codex-provider-routing/references/reasoning-models.md'
+  '/module-global-flag-race/SKILL.md'
+  '/claude-codex-provider-routing/references/reasoning-models.md'
   '/executive-assistant/references/ezgha-fleet-failure-classes.md'
   '/executive-assistant/references/stacked-asks-triage.md'
   '/finish-the-job/references/research-then-install-verify-2026-07-30.md'
@@ -218,10 +200,10 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/hermes-deploy-pipeline/references/report-routing-sweep.md'
   '/roadmap/references/draft-pr-tier-classification-recipe-2026-07-09.md'
   '/roadmap/references/inline-session-slack-mcp-meta-failure-2026-07-28.md'
-  '/workflow/drive-pr-to-green/references/runner-scope-mismatch-vs-label-mismatch.md'
-  '/workflow/drive-pr-to-green/references/slow-ci-cancel-and-fast-checkout.md'
-  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
-  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp''-fallback.md'
+  '/drive-pr-to-green/references/runner-scope-mismatch-vs-label-mismatch.md'
+  '/drive-pr-to-green/references/slow-ci-cancel-and-fast-checkout.md'
+  '/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
+  '/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp''-fallback.md'
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
   '/agentf/' '/agento/' '/agento_report/'
   '/gemini-ao-plugin/' '/cursor-ao-plugin/'
@@ -231,52 +213,59 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/babysit-stale-watchdog/SKILL.md'
   '/claude-code-claudem/references/subprocess-vs-interactive-shell.md'
   '/cmux-surface-report-4h/SKILL.md'
-  '/devops/claude-codex-provider-routing/SKILL.md'
-  '/devops/hermes-health-check/SKILL.md'
-  '/devops/llm-model-upgrade-survey/SKILL.md'
-  '/devops/scripted-multi-agent-review-cron-failure-diagnosis/SKILL.md'
+  '/claude-codex-provider-routing/SKILL.md'
+  '/hermes-health-check/SKILL.md'
+  '/llm-model-upgrade-survey/SKILL.md'
+  '/scripted-multi-agent-review-cron-failure-diagnosis/SKILL.md'
   '/finish-the-job/SKILL.md'
-  '/github/pr-triage-and-next-steps/SKILL.md'
+  '/pr-triage-and-next-steps/SKILL.md'
   '/god-mode-generic-mechanic-handoff/SKILL.md'
   '/jleechanclaw-eloop.md'
   '/persistent-orchestrator-mode/SKILL.md'
   '/roadmap/SKILL.md'
   '/wa-green-gate-pr-shape/SKILL.md'
-  '/workflow/always-pr-never-local-edit/SKILL.md'
-  '/workflow/apply-supplied-patch-and-open-pr/SKILL.md'
-  '/workflow/real-claude-teammate-tmux/SKILL.md'
-  '/worldarchitect/wa-daily-cron-failure-diagnosis/SKILL.md'
-  '/worldarchitect/worldarchitect-campaign-tier-redesign/SKILL.md'
-  '/security/outbound-secret-redaction-gate/SKILL.md'
-  '/software-development/convergent-bug-triage/SKILL.md'
-  '/autonomous-ai-agents/codex-exec-pitfalls/SKILL.md'
+  '/always-pr-never-local-edit/SKILL.md'
+  '/apply-supplied-patch-and-open-pr/SKILL.md'
+  '/real-claude-teammate-tmux/SKILL.md'
+  '/wa-daily-cron-failure-diagnosis/SKILL.md'
+  '/worldarchitect-campaign-tier-redesign/SKILL.md'
+  '/outbound-secret-redaction-gate/SKILL.md'
+  '/convergent-bug-triage/SKILL.md'
+  '/codex-exec-pitfalls/SKILL.md'
   '/executive-assistant/SKILL.md' '/harness-postmortem/SKILL.md'
   '/long-running-harness/SKILL.md' '/long-running-harness/scripts/harness.py' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
 )
 
-# Hermes imports mirror the same skill tree. Protect loose and packaged
-# layouts from the same list, including categorized skills and references.
-HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/team-mini.md' '*/backup-*/team-mini.md' '_copilot_reference.md' 'copilot_inline_reply_example.sh')
-for rule in "${HERMES_RETIRED_SKILL_EXCLUDES[@]}"; do
-  HERMES_RETIRED_SKILL_EXCLUDES+=("/hermes-imports$rule")
+# A slash inside an rsync pattern anchors it. Prefix multi-component
+# resources with **/ so the package may be under any category or mirror.
+HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/team-mini.md' '**/backup-*/team-mini.md'
+  '_copilot_reference.md' 'copilot_inline_reply_example.sh'
+  '**/_copilot_modules/commentfetch.py' '**/_copilot_modules/scratch_paths.py' '**/_copilot_modules/base.py' '**/_copilot_modules/per_comment_cache.py'
+  'commentreply.py' 'commentcheck.md' 'commentreply.md' 'dispatch-task.md'
+  'eloop.md' 'fake3.md' 'harness.md' 'processmsgs.md'
+  'reviewstatus.md' 'fixpr' '**/fixpr/*' 'api-reduction-design.md'
+  'auto.md' 'automation.md' 'babysit.md' 'converge.md'
+  'pr.md' 'polish.md' 'status.md' 'exportcommands.md'
+  'README.md' 'README_EXPORT_TEMPLATE.md' 'fixpr.md' 'roadmap_orch.md'
+  'orchconverge.md' 'team-mini.md' 'sidekick.md' 'keychain-kill.md'
+  'claw.md' 'exportcommands.sh' 'commentfetch.md' 'loop-level-zfc.md'
+  'pr-babysit.md' 'skeptic-agent.md' 'validation-gate.md'
+)
+
+protected_paths=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
+HERMES_RETIRED_SKILL_EXCLUDES=()
+for rule in "${protected_paths[@]}"; do
+  rule="${rule#/}"
   case "$rule" in
     */)
-      loose="${rule%/}.md"
-      # Retired package names can also live under a category.
-      if [[ "${rule#/}" != */*/* ]]; then
-        HERMES_RETIRED_SKILL_EXCLUDES+=("${rule#/}" "${loose#/}")
-      fi
-      # Match retired command filenames at any depth, including extended libraries.
-      HERMES_RETIRED_COMMAND_EXCLUDES+=("${loose##*/}")
-      ;;
-    */SKILL.md) loose="${rule%/SKILL.md}.md" ;;
-    */references/*|*/templates/*|/RESOLVER.md) continue ;;
-    /*.md)
-      loose="${rule%.md}/SKILL.md"
-      ;;
-    *) continue ;;
+      HERMES_RETIRED_SKILL_EXCLUDES+=("$rule" "${rule%/}.md")
+      HERMES_RETIRED_COMMAND_EXCLUDES+=("${rule%/}.md") ;;
+    */SKILL.md)
+      HERMES_RETIRED_SKILL_EXCLUDES+=("**/$rule" "${rule%/SKILL.md}.md") ;;
+    */*) HERMES_RETIRED_SKILL_EXCLUDES+=("**/$rule") ;;
+    RESOLVER.md) HERMES_RETIRED_SKILL_EXCLUDES+=("$rule") ;;
+    *.md) HERMES_RETIRED_SKILL_EXCLUDES+=("$rule" "**/${rule%.md}/SKILL.md") ;;
   esac
-  HERMES_RETIRED_SKILL_EXCLUDES+=("$loose" "/hermes-imports$loose")
 done
 
 HERMES_RSYNC_EXTRAS=(
