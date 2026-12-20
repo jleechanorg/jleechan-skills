@@ -124,19 +124,37 @@ echo "=================================================================="
 
 # 2. Execute commentfetch Python implementation for comprehensive multi-API comment fetching
 
-cd .claude/commands && python3 -c "
-import _copilot_modules.commentfetch as cf
+COMMANDS_DIR="${COMMENT_COMMANDS_DIR:-${CLAUDE_HOME:-$HOME/.claude}/commands}"
+if [ ! -f "$COMMANDS_DIR/_copilot_modules/commentfetch.py" ]; then
+  echo "🚨 CRITICAL: canonical commentfetch installation unavailable at $COMMANDS_DIR" >&2
+  exit 2
+fi
+PYTHONPATH="$COMMANDS_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c "
+from _copilot_modules.commentfetch import CommentFetch
 import sys
-fetch = cf.CommentFetch(sys.argv[1])
-fetch.execute()
-" "$PR_NUMBER"
+fetch = CommentFetch(sys.argv[1])
+result = fetch.execute()
+raise SystemExit(0 if result.get('success') else 1)
+" "$PR_NUMBER" || {
+  echo "🚨 CRITICAL: FRESH COMMENT FETCH FAILED; cached data will not be consumed" >&2
+  echo "EXIT CODE: 2 (API_FAILURE - Copilot execution must halt)" >&2
+  exit 2
+}
 
 # 3. Use structured JSON output from commentfetch
 
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-# Use copilot subdirectory for all copilot workflow files
-COPILOT_DIR="/tmp/$REPO_NAME/$BRANCH_NAME/copilot"
+# Use copilot subdirectory for all copilot workflow files (see ~/.claude/skills/scratch-space/SKILL.md)
+SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || {
+  echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
+  exit 2
+}
+if [[ "$SCRATCH_ROOT" != /* ]]; then
+  echo "🚨 CRITICAL: Scratch resolver returned no path; refusing comment cache path" >&2
+  exit 2
+fi
+COPILOT_DIR="$SCRATCH_ROOT/${REPO_NAME:-unknown-repo}/${BRANCH_NAME:-unknown-branch}/copilot"
 COMMENTS_FILE="$COPILOT_DIR/comments.json"
 # REV-qcu3t-counting: Also read responses.json for standardized counts
 RESPONSES_FILE="$COPILOT_DIR/responses.json"

@@ -50,9 +50,12 @@ class InstallerIntegrationTest(unittest.TestCase):
             "skills/claw-dispatch/SKILL.md",
         )
         protected += tuple(p.replace("skills/", "skills/hermes-imports/") for p in protected)
+        protected += ("skills/commentcheck/SKILL.md", "skills/commentfetch/SKILL.md",
+                      "commands/_copilot_modules/commentfetch.py",
+                      "commands/_copilot_modules/scratch_paths.py", "commands/commentreply.py")
         retained = (
-            "commands/_copilot_modules/commentfetch.py", "agents/reviewer.md",
-            "hooks/monitor.sh", "scripts/status.py", "skills/commentcheck/SKILL.md",
+            "commands/_copilot_modules/utils.py", "agents/reviewer.md",
+            "hooks/monitor.sh", "scripts/status.py", "skills/generic-monitor/SKILL.md",
             "skills/hermes-imports/generic-monitor/SKILL.md",
         )
         # Only run the copy functions. The exporter entry point can publish a PR.
@@ -2522,6 +2525,23 @@ class InstallerRealProfileTest(unittest.TestCase):
 
         for name in ("copilot-fixpr.md", "copilot-verifier.md"):
             self.assertFalse((target / "agents" / name).exists(), name)
+
+    def test_merge_migrates_retired_skills_once_and_preserves_local_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "claude-home"
+            for name in ("agento-report", "ao-lifecycle-triage"):
+                active = target / "skills" / name
+                active.mkdir(parents=True)
+                (active / "SKILL.md").write_text("local version of " + name)
+            note = target / "local-note.txt"
+            note.write_text("keep")
+            self.install(target, "--merge", "--migrate-archives")
+            self.assertEqual(note.read_text(), "keep")
+            for name in ("agento-report", "ao-lifecycle-triage"):
+                self.assertFalse((target / "skills" / name).exists())
+                archived = list((target / "skills_archive").rglob(name + "/SKILL.md"))
+                self.assertEqual(len(archived), 1)
+                self.assertEqual(archived[0].read_text(), "local version of " + name)
 
     def test_all_installs_every_skill_package(self):
         with tempfile.TemporaryDirectory() as directory:

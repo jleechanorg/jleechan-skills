@@ -150,15 +150,15 @@ raise SystemExit(0 if result.get('success') else 1)
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
 # Use copilot subdirectory for all copilot workflow files (see ~/.claude/skills/scratch-space/SKILL.md)
-SCRATCH_ROOT="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)" || {
+SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || {
   echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
   exit 2
 }
-if [ -z "$SCRATCH_ROOT" ]; then
+if [[ "$SCRATCH_ROOT" != /* ]]; then
   echo "🚨 CRITICAL: Scratch resolver returned no path; refusing comment cache path" >&2
   exit 2
 fi
-COPILOT_DIR="$SCRATCH_ROOT/$REPO_NAME/$BRANCH_NAME/copilot"
+COPILOT_DIR="$SCRATCH_ROOT/${REPO_NAME:-unknown-repo}/${BRANCH_NAME:-unknown-branch}/copilot"
 COMMENTS_FILE="$COPILOT_DIR/comments.json"
 # REV-qcu3t-counting: Also read responses.json for standardized counts
 RESPONSES_FILE="$COPILOT_DIR/responses.json"

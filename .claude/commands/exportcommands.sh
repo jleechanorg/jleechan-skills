@@ -140,6 +140,9 @@ canonical_claude_retirement_path() {
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
   esac
   case "$legacy" in
+    commands/_copilot_modules/commentfetch.py|commands/_copilot_modules/scratch_paths.py|\
+    commands/_copilot_modules/base.py|commands/_copilot_modules/per_comment_cache.py|\
+    commands/commentreply.py|commands/commentcheck.md|commands/commentreply.md|\
     commands/dispatch-task.md|commands/eloop.md|commands/fake3.md|\
     commands/harness.md|commands/processmsgs.md|commands/reviewstatus.md|\
     commands/fixpr|commands/fixpr/*|commands/api-reduction-design.md|\
@@ -183,7 +186,7 @@ HERMES_RETIRED_SKILL_EXCLUDES=(
   '/polish/SKILL.md'
   '/auto/references/legacy-command.md'
   '/claw-dispatch/SKILL.md'
-  '/commentfetch/SKILL.md'
+  '/commentfetch/SKILL.md' '/commentcheck/SKILL.md' '/commentreply/SKILL.md'
   '/disk-root-cause/SKILL.md'
   '/luna/SKILL.md'
   '/luna/scripts/audit_prs.py'

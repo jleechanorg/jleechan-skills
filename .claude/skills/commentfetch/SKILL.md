@@ -214,7 +214,8 @@ PYTHONPATH="$COMMANDS_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c "
 import _copilot_modules.commentfetch as cf
 import sys
 fetch = cf.CommentFetch(sys.argv[1])
-fetch.execute()
+result = fetch.execute()
+raise SystemExit(0 if result.get('success') else 1)
 " "$PR_NUMBER" || {
     echo "❌ ERROR: Canonical commentfetch failed; refusing to display or consume cached comments" >&2
     exit 2
@@ -225,7 +226,9 @@ fetch.execute()
 if [ "$PRINT_INLINE" = "true" ]; then
     BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
     REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-    COPILOT_DIR="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/$REPO_NAME/$BRANCH_NAME/copilot"
+    SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || exit 2
+    [[ "$SCRATCH_ROOT" == /* ]] || exit 2
+    COPILOT_DIR="$SCRATCH_ROOT/${REPO_NAME:-unknown-repo}/${BRANCH_NAME:-unknown-branch}/copilot"
     COMMENTS_FILE="$COPILOT_DIR/comments.json"
 
     if [ -f "$COMMENTS_FILE" ]; then

@@ -194,11 +194,9 @@ class ScratchRoutingContracts(unittest.TestCase):
             resolver.chmod(0o755)
             repo_name = "jleechan-skills"
             branch_name = "feature-roundtrip"
-            reader_line = next(
-                line.strip()
-                for line in (ROOT / ".claude/skills/commentfetch/SKILL.md").read_text().splitlines()
-                if line.strip().startswith("COPILOT_DIR=")
-            )
+            content = (ROOT / ".claude/skills/commentfetch/SKILL.md").read_text()
+            reader_line = content[content.index("    SCRATCH_ROOT="):content.index("    COMMENTS_FILE=")]
+            reader_line = 'COMMANDS_DIR="$HOME/.claude/commands"\n' + reader_line
             result = subprocess.run(
                 ["bash", "-c", f"REPO_NAME={repo_name} BRANCH_NAME={branch_name}\n{reader_line}\nprintf '%s' \"$COPILOT_DIR\""],
                 env={**os.environ, "HOME": str(home)},
@@ -696,6 +694,9 @@ class ScratchRoutingContracts(unittest.TestCase):
             resolver.parent.mkdir(parents=True)
             resolver.write_text(f"#!/bin/sh\nprintf '%s\\n' {fixture / 'scratch'}\n")
             resolver.chmod(0o755)
+            commands = home / ".claude/commands"
+            (commands / "_copilot_modules").mkdir(parents=True)
+            (commands / "_copilot_modules/commentfetch.py").touch()
             fake_bin = fixture / "bin"
             fake_bin.mkdir()
             fake_python = fake_bin / "python3"
@@ -718,7 +719,7 @@ class ScratchRoutingContracts(unittest.TestCase):
                 if c.isalnum() or c in "._-"
             )
             repo_name = "".join(c for c in ROOT.name if c.isalnum() or c in "._-")
-            comments_file = fixture / "scratch" / repo_name / branch / "copilot" / "comments.json"
+            comments_file = fixture / "scratch" / repo_name / (branch or "unknown-branch") / "copilot" / "comments.json"
             comments_file.parent.mkdir(parents=True)
             comments_file.write_text(
                 json.dumps(
@@ -741,7 +742,7 @@ class ScratchRoutingContracts(unittest.TestCase):
                         **os.environ,
                         "HOME": str(home),
                         "PATH": f"{fake_bin}:/opt/homebrew/bin:/usr/bin:/bin",
-                        "COMMENT_COMMANDS_DIR": str(ROOT / ".claude/commands"),
+                        "COMMENT_COMMANDS_DIR": str(commands),
                         "TEST_FETCH_MODE": mode,
                         "TEST_COMMENTS_FILE": str(comments_file),
                     },
