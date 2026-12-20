@@ -11,7 +11,7 @@ reply skill does not install all of those dependencies.
 
 Work from the target repository and branch. Use the same installation as
 `/commentfetch` and `/commentcheck`. These tools share a cache named
-`copilot`. It works independently of the retired local dispatcher.
+`copilot`.
 
 ## Prepare replies
 

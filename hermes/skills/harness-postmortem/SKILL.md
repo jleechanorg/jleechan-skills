@@ -335,7 +335,7 @@ This skill's delta: tight integration with the Hermes SOUL.md / skills / tests r
 
 ## Anti-patterns
 
-- **"Fix the underlying task too while I'm at it."** — BANNED. `/meta` is scope-locked to the harness fix. The original task is a separate dispatch (`dispatch-task` skill, full brief).
+- **"Fix the underlying task too while I'm at it."** — BANNED. `/meta` is scope-locked to the harness fix. The original task is a separate dispatch with a separate brief.
 - **"Read SOUL.md / CLAUDE.md end-to-end and propose a 50-page rewrite."** — BANNED. The fix is ONE `## COMMIT:` block (or one skill, one test). If the audit suggests >2 file rewrites, narrow the scope and dispatch the rest.
 - **"Skip the 5 Whys because the trigger is obvious."** — BANNED. The /harness protocol mandates BOTH 5 Whys sections. Skipping them is the same anti-pattern that produced the originating incident (skipping the principled fix in favor of a 4-way menu).
 - **"Commit on the dirty branch because deploy will sort it out."** — BANNED. Per `hermes-deploy-pipeline`, always worktree-from-`origin/main`, commit clean, push via refspec. The current dirty tree is not the meta-skill's concern.
@@ -374,7 +374,7 @@ Per `hermes-deploy-pipeline`, `~/.hermes_prod/` is a symlink to `~/.hermes/` —
 2. `finish-the-job` (always — for the end-state + reply shape)
 3. `hermes-deploy-pipeline` (always — for the landing recipe)
 4. `harness-engineering` (always — for SOUL.md-as-policy-upstream, never-rewrite, verify-CLI-before-quoting rules)
-5. `dispatch-task` prepares a separate project brief when needed.
+5. Prepare a separate project brief when needed.
 
 ## Pitfalls
 

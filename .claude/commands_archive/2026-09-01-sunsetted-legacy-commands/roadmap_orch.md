@@ -30,20 +30,7 @@ List each idea with a one-line summary.
 
 For EACH idea, check these two upstream repos:
 
-**A. ComposioHQ/agent-orchestrator (`~/projects_reference/agent-orchestrator/`)**
-```bash
-# Search for relevant capability
-rg -l "<keyword>" ~/projects_reference/agent-orchestrator/src/ 2>/dev/null | head -5
-rg -n "<keyword>" ~/projects_reference/agent-orchestrator/src/ 2>/dev/null | head -10
-```
-
-Key directories to check:
-- `src/scm/` — GitHub SCM operations (merge, review, comments)
-- `src/lifecycle-manager/` — session lifecycle, stuck/idle detection
-- `src/session-manager/` — session state, reactions
-- `ARCHITECTURE.md` — high-level capabilities
-
-**B. openclaw/openclaw (upstream CLI)**
+**openclaw/openclaw (upstream CLI)**
 ```bash
 gh api repos/openclaw/openclaw/contents 2>/dev/null | python3 -c "import json,sys; [print(f['name']) for f in json.load(sys.stdin)]"
 openclaw --help 2>/dev/null
@@ -51,7 +38,7 @@ openclaw agent --help 2>/dev/null
 ```
 
 For each idea, record one of:
-- `EXISTS_UPSTREAM` — capability already in openclaw or AO; use that instead of building
+- `EXISTS_UPSTREAM` — capability already in openclaw; use that instead of building
 - `PARTIAL` — partial capability exists; gap identified
 - `NEW` — genuinely new; proceed with implementation
 
@@ -73,7 +60,7 @@ For each `NEW` or `PARTIAL` idea, add a section:
 ### <Feature Name> (`<bead-id-if-exists>`)
 
 **Status:** NEW | PARTIAL (what upstream has)
-**Upstream check:** AO — <finding>. openclaw — <finding>.
+**Upstream check:** openclaw — <finding>.
 
 <What the feature does, why we need it, what upstream is missing>
 
@@ -109,21 +96,11 @@ Print a summary table:
 
 | Idea | Status | Bead | Upstream |
 |------|--------|------|----------|
-| <idea> | NEW/PARTIAL/EXISTS | orch-xxxx | AO has X / openclaw has Y |
+| <idea> | NEW/PARTIAL/EXISTS | orch-xxxx | openclaw has Y |
 
 ---
 
 ## Quick Reference — Upstream Capabilities
-
-### ComposioHQ/agent-orchestrator (AO) — CONFIRMED EXISTING
-| Capability | Location |
-|-----------|----------|
-| PR review thread detection | `src/scm/github.ts` |
-| Auto-merge (`scm.mergePR()`) | `src/scm/` |
-| Stuck/idle session detection | `src/lifecycle-manager/` |
-| Session state reactions | `src/session-manager/` |
-| CodeRabbit approval check | `src/session-manager/` |
-| Spawn sessions for PRs | `ao spawn` CLI |
 
 ### jleechanclaw — BUILT (not in upstreams)
 | Capability | Location |

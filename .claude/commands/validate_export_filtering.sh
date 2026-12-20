@@ -12,7 +12,6 @@ echo "📋 Checking for files that should be excluded..."
 EXCLUDED_FILES=(
     "testi.sh"
     "run_tests.sh"
-    "copilot_inline_reply_example.sh"
     "run_ci_replica.sh"
 )
 

@@ -21,8 +21,6 @@ related_skills:
   - skillify
 ---
 
-> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
-
 
 ## v1.3.0 — cadence flipped to daily 08:00 PT (2026-07-24, user request)
 
@@ -101,7 +99,7 @@ its account usage limit before editing anything. The worker reported
 model now, or try again at Jul 29th, 2026 4:22 PM."* and the session
 went idle with no commits.
 
-**Recovery**: retain the original request, evidence and session identity. Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+**Recovery**: retain the original request, evidence and session identity. Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 Anti-pattern: spending 10+ minutes debugging `codex --full-auto` /
 `codex` plugin args, or upgrading Codex quota, when the user explicitly

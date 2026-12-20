@@ -79,195 +79,9 @@ COMMON_RSYNC_EXCLUDES=(
   'gsd-*'
   '.gsd*'
   'super.md'
-  'copilotsuper.md'
   'superpowers*'
   'exportcommands.sh.bak-20260720-super-exclude'
 )
-# Prevent stale installed copies from reintroducing retired dispatch code.
-# These patterns are scoped to active files; independent comment and monitor tools remain.
-retired_claude_export_path() {
-  local path="$1" rest="" name=""
-  case "$path" in
-    commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
-  esac
-  case "$path" in
-    commands/backup-*/team-mini.md|commands/*/backup-*/team-mini.md) return 0 ;;
-    commands/*/_copilot_modules/*|commands/_copilot_modules/*) return 1 ;;
-    commands/*.md) rest="${path##*/}" ;;
-    skills/*) rest="${path#skills/}" ;;
-  esac
-  # A package may be nested under arbitrary categories. Check each whole
-  # directory name and the final loose-file stem, never a partial match.
-  while [[ -n "$rest" ]]; do
-    case "$rest" in
-      */*) name="${rest%%/*}"; rest="${rest#*/}" ;;
-      *.md) name="${rest%.md}"; rest="" ;;
-      *) break ;;
-    esac
-    case "$name" in
-      ao|agent-orchestrator|agento|agentor|agentf|babysit-ao-pr-loop|\
-      agento_report|agento-report|auton|ao-spawn-minimax-worker|ao-agent-shorthands|\
-      ao-worker-dispatch|ao-parameter-fidelity|ao-operator-discipline|ao-model-override|ao-spawn-gate|\
-      ao-spawn-safety|ao-session-monitor|ao-lifecycle-triage|ao-worker-ground-truth|ao-babysit|\
-      diagnose-lifecycle-worker|gemini-ao-plugin|cursor-ao-plugin|copilot|copilotc|\
-      copilot-expanded|copilot-backup-v1|copilot_backup_v1|copilot-lite|copilotl|\
-      batchcopilot|copilotsuper|fixprc|copilot-pr-processing) return 0 ;;
-    esac
-  done
-  case "$path" in
-    commands/_copilot_reference.md|commands/copilot_inline_reply_example.sh|\
-    hooks/enforce-claudeaf-agentf.sh|hooks/enforce-gh-account-agentf.sh|hooks/enforce-gitidentity-agentf.sh|\
-    agents/copilot-fixpr.md|agents/copilot-verifier.md|\
-    scripts/copilot_execute.py|scripts/agento-report.sh|\
-    hooks/ao-launcher.sh|hooks/ao-launchd-reload.sh|hooks/enforce-agento-prefix.sh|\
-    hooks/enforce-agento-prefix-extract.py) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# These canonical files are intentionally changed by the retirement. Keep the
-# checkout's versions rather than importing older local instructions by mtime.
-canonical_claude_retirement_path() {
-  # Older homes stored commands at the root, then in extended-library.
-  # Their skill equivalents can carry the same retired launcher instructions.
-  local path="$1" rule
-  local -a rules
-  case "$path" in
-    skills/*) rules=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}") ;;
-    commands/*) rules=("${HERMES_RETIRED_COMMAND_EXCLUDES[@]}") ;;
-    hooks/compose-commands.sh|agents/CLAUDE.md) return 0 ;;
-    *) return 1 ;;
-  esac
-  path="/${path#*/}"
-  # Match rsync's component boundaries, including package-relative suffixes.
-  for rule in "${rules[@]}"; do
-    case "$rule" in
-      */) [[ "$path" == *"/${rule#/}"* ]] && return 0 ;;
-      *) [[ "$path" == */${rule#\*\*/} ]] && return 0 ;;
-    esac
-  done
-  return 1
-}
-
-# One set of protected skill paths for Claude union copies and Hermes rsync.
-HERMES_RETIRED_SKILL_EXCLUDES=(
-  '/pr/SKILL.md'
-  '/hermes-models/SKILL.md'
-  '/swarm/SKILL.md'
-  '/auto/SKILL.md'
-  '/pr-driver-protocol/SKILL.md'
-  '/automation-orchestration-guide/SKILL.md'
-  '/babysit/SKILL.md'
-  '/loop-level-zfc/SKILL.md'
-  '/factory-spec/SKILL.md'
-  '/fixpr/SKILL.md'
-  '/harness-engineering/SKILL.md'
-  '/minimax-401-diagnostic/SKILL.md'
-  '/orchconverge/SKILL.md'
-  '/pr-automation-workflows/SKILL.md'
-  '/pr-babysit/SKILL.md'
-  '/skeptic-agent/SKILL.md'
-  '/team-mini/SKILL.md'
-  '/validation-gate/SKILL.md'
-  '/sidekick/SKILL.md'
-  '/keychain-kill/SKILL.md'
-  '/exportcommands/SKILL.md'
-  '/pr-status/SKILL.md'
-  '/polish/SKILL.md'
-  '/auto/references/legacy-command.md'
-  '/claw-dispatch/SKILL.md'
-  '/commentfetch/SKILL.md' '/commentcheck/SKILL.md' '/commentreply/SKILL.md'
-  '/disk-root-cause/SKILL.md'
-  '/luna/SKILL.md'
-  '/luna/scripts/audit_prs.py'
-  '/zero-touch/SKILL.md'
-  '/ao/' '/ao-spawn-gate/' '/ao-spawn-safety/' '/ao-lifecycle-triage/' '/ao-session-monitor/'
-  '/ao-model-override/' '/ao-operator-discipline/' '/ao-worker-dispatch/'
-  '/ao-parameter-fidelity/' '/agento-report/' '/agentor/' '/auton/'
-  '/copilot-lite/' '/copilotc/' '/copilotl/' '/batchcopilot/' '/copilot-expanded/'
-  '/copilot_backup_v1/' '/copilot-backup-v1/' '/copilotsuper/' '/fixprc/'
-  '/ao-agent-shorthands/' '/agent-orchestrator/' '/copilot/' '/copilot-pr-processing/'
-  '/babysit-ao-pr-loop/'
-  '/hermes-deploy-pipeline/SKILL.md'
-  '/drive-pr-to-green/SKILL.md'
-  '/dropped-messages/SKILL.md'
-  '/module-global-flag-race/SKILL.md'
-  '/claude-codex-provider-routing/references/reasoning-models.md'
-  '/executive-assistant/references/ezgha-fleet-failure-classes.md'
-  '/executive-assistant/references/stacked-asks-triage.md'
-  '/finish-the-job/references/research-then-install-verify-2026-07-30.md'
-  '/finish-the-job/references/ui-change-add-X-and-prove-it-2026-07-22.md'
-  '/hermes-deploy-pipeline/references/report-routing-sweep.md'
-  '/roadmap/references/draft-pr-tier-classification-recipe-2026-07-09.md'
-  '/roadmap/references/inline-session-slack-mcp-meta-failure-2026-07-28.md'
-  '/drive-pr-to-green/references/runner-scope-mismatch-vs-label-mismatch.md'
-  '/drive-pr-to-green/references/slow-ci-cancel-and-fast-checkout.md'
-  '/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
-  '/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp''-fallback.md'
-  '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
-  '/agentf/' '/agento/' '/agento_report/'
-  '/gemini-ao-plugin/' '/cursor-ao-plugin/'
-  '/diagnose-lifecycle-worker/' '/dispatch-task/'
-  '/advice/SKILL.md'
-  '/agent-methodology-install-audit/SKILL.md'
-  '/babysit-stale-watchdog/SKILL.md'
-  '/claude-code-claudem/references/subprocess-vs-interactive-shell.md'
-  '/cmux-surface-report-4h/SKILL.md'
-  '/claude-codex-provider-routing/SKILL.md'
-  '/hermes-health-check/SKILL.md'
-  '/llm-model-upgrade-survey/SKILL.md'
-  '/scripted-multi-agent-review-cron-failure-diagnosis/SKILL.md'
-  '/finish-the-job/SKILL.md'
-  '/pr-triage-and-next-steps/SKILL.md'
-  '/god-mode-generic-mechanic-handoff/SKILL.md'
-  '/jleechanclaw-eloop.md'
-  '/persistent-orchestrator-mode/SKILL.md'
-  '/roadmap/SKILL.md'
-  '/wa-green-gate-pr-shape/SKILL.md'
-  '/always-pr-never-local-edit/SKILL.md'
-  '/apply-supplied-patch-and-open-pr/SKILL.md'
-  '/real-claude-teammate-tmux/SKILL.md'
-  '/wa-daily-cron-failure-diagnosis/SKILL.md'
-  '/worldarchitect-campaign-tier-redesign/SKILL.md'
-  '/outbound-secret-redaction-gate/SKILL.md'
-  '/convergent-bug-triage/SKILL.md'
-  '/codex-exec-pitfalls/SKILL.md'
-  '/executive-assistant/SKILL.md' '/harness-postmortem/SKILL.md'
-  '/long-running-harness/SKILL.md' '/long-running-harness/scripts/harness.py' '/write-goal/SKILL.md' '/write-goal/templates/goal-spec.md' '/RESOLVER.md'
-)
-
-# A slash inside an rsync pattern anchors it. Prefix multi-component
-# resources with **/ so the package may be under any category or mirror.
-HERMES_RETIRED_COMMAND_EXCLUDES=('backup-*/team-mini.md' '**/backup-*/team-mini.md'
-  '_copilot_reference.md' 'copilot_inline_reply_example.sh'
-  '**/_copilot_modules/commentfetch.py' '**/_copilot_modules/scratch_paths.py' '**/_copilot_modules/base.py' '**/_copilot_modules/per_comment_cache.py'
-  'commentreply.py' 'commentcheck.md' 'commentreply.md' 'dispatch-task.md'
-  'eloop.md' 'fake3.md' 'harness.md' 'processmsgs.md'
-  'reviewstatus.md' 'fixpr' '**/fixpr/*' 'api-reduction-design.md'
-  'auto.md' 'automation.md' 'babysit.md' 'converge.md'
-  'pr.md' 'polish.md' 'status.md' 'exportcommands.md'
-  'README.md' 'README_EXPORT_TEMPLATE.md' 'fixpr.md' 'roadmap_orch.md'
-  'orchconverge.md' 'team-mini.md' 'sidekick.md' 'keychain-kill.md'
-  'claw.md' 'exportcommands.sh' 'commentfetch.md' 'loop-level-zfc.md'
-  'pr-babysit.md' 'skeptic-agent.md' 'validation-gate.md'
-)
-
-protected_paths=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
-HERMES_RETIRED_SKILL_EXCLUDES=()
-for rule in "${protected_paths[@]}"; do
-  rule="${rule#/}"
-  case "$rule" in
-    */)
-      HERMES_RETIRED_SKILL_EXCLUDES+=("$rule" "${rule%/}.md")
-      HERMES_RETIRED_COMMAND_EXCLUDES+=("${rule%/}.md") ;;
-    */SKILL.md)
-      HERMES_RETIRED_SKILL_EXCLUDES+=("**/$rule" "${rule%/SKILL.md}.md") ;;
-    */*) HERMES_RETIRED_SKILL_EXCLUDES+=("**/$rule") ;;
-    RESOLVER.md) HERMES_RETIRED_SKILL_EXCLUDES+=("$rule") ;;
-    *.md) HERMES_RETIRED_SKILL_EXCLUDES+=("$rule" "**/${rule%.md}/SKILL.md") ;;
-  esac
-done
-
 HERMES_RSYNC_EXTRAS=(
   '.mcp_config*'
   'plugin.json'
@@ -455,8 +269,6 @@ union_dir() {
 
   for relpath in "${all_relpaths[@]:-}"; do
     [[ -z "$relpath" ]] && continue
-    retired_claude_export_path "$dir/$relpath" && continue
-    canonical_claude_retirement_path "$dir/$relpath" && continue
     local gfile="$global_src/$relpath"
     local pfile="$project_src/$relpath"
     local outfile="$dst/$relpath"
@@ -567,11 +379,7 @@ for dir in ${HERMES_DIRS[@]+"${HERMES_DIRS[@]}"}; do  # bash 3.2: empty array is
   fi
   mkdir -p "$dst"
   hermes_excludes=("${COMMON_RSYNC_EXCLUDES[@]}" "${HERMES_RSYNC_EXTRAS[@]}")
-  if [[ "$dir" == "commands" ]]; then
-    hermes_excludes+=("${HERMES_RETIRED_COMMAND_EXCLUDES[@]}")
-  fi
   if [[ "$dir" == "skills" ]]; then
-    hermes_excludes+=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
     for shared_skill in ${shared_hermes_skills[@]+"${shared_hermes_skills[@]}"}; do
       hermes_excludes+=("/$shared_skill/")
     done
@@ -682,7 +490,7 @@ for d in dirs:
   for root, dirs_list, files in os.walk(d, topdown=False):
     for name in files:
       filepath = os.path.join(root, name)
-      is_allowed = name.endswith(allowed_exts) and not ('.bak' in name or name.endswith('.orig') or name.endswith('.log') or name.endswith('.jsonl') or name == '.bundled_manifest' or name.startswith('gsd-') or 'gsd-' in name or name.startswith('.gsd') or name in ('super.md', 'copilotsuper.md') or name.startswith('superpowers'))
+      is_allowed = name.endswith(allowed_exts) and not ('.bak' in name or name.endswith('.orig') or name.endswith('.log') or name.endswith('.jsonl') or name == '.bundled_manifest' or name.startswith('gsd-') or 'gsd-' in name or name.startswith('.gsd') or name == 'super.md' or name.startswith('superpowers'))
       if not is_allowed:
         try:
           os.remove(filepath)
@@ -811,7 +619,7 @@ elif command -v claude >/dev/null 2>&1 && [[ ! -f "README.md" ]]; then
 - Contains: ${COMMANDS_COUNT} slash commands, ${SKILLS_COUNT} skill files, ${HOOKS_COUNT} hooks, ${HERMES_COMMANDS_COUNT} hermes commands, ${HERMES_SKILLS_COUNT} hermes skills
 - Quick Start: copy .claude/ dirs or run bash ~/.claude/commands/exportcommands.sh
 - Directory overview: .claude/commands/, .claude/skills/, .claude/hooks/, .claude/agents/, .claude/scripts/, hermes/skills/, hermes/commands/
-- List 6-8 useful commands: /pr, /commentfetch, /tdd, /harness, /exportcommands, /orch, /converge
+- List 6-8 useful commands: /pr, /tdd, /harness, /exportcommands, /orch, /converge
 - Include ## Changelog section with entry for $(date +%Y-%m-%d): initial export
 - Under 120 lines, GitHub-flavored markdown
 - Output ONLY the markdown, no preamble"

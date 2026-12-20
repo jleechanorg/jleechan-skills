@@ -1,6 +1,6 @@
 ---
 name: orchconverge
-description: Autonomous convergence via orchestration — runs /converge repeatedly inside a tmux agent (managed by the existing /orch system) until success criteria are met, time limit reached, or max attempts reached, then executes a final /pushl → /reviewdeep → /copilot workflow. Use when the user wants to run /orchconverge, needs unattended multi-hour convergence on a goal, wants persistent tmux-based convergence agents that survive terminal closure, or asks about convergence daemon config, state persistence, tmux orchestration architecture, or convergence status/stop/resume.
+description: Autonomous convergence via orchestration — runs /converge repeatedly inside a tmux agent (managed by the existing /orch system) until success criteria are met, time limit reached, or max attempts reached, then executes a final /pushl → /reviewdeep workflow. Use when the user wants to run /orchconverge, needs unattended multi-hour convergence on a goal, wants persistent tmux-based convergence agents that survive terminal closure, or asks about convergence daemon config, state persistence, tmux orchestration architecture, or convergence status/stop/resume.
 ---
 
 # /orchconverge - Autonomous Convergence via Orchestration
@@ -29,7 +29,7 @@ Use TodoWrite to track progress through the phases below.
 ┌─ Orchestration Setup ─┐    ┌─ Convergence Agent ─┐    ┌─ Final Workflow ─┐
 │ • TaskDispatcher      │ → │ • /converge Loop      │ → │ • /pushl          │
 │ • Current Dir Agent   │   │ • Progress Tracking   │   │ • /reviewdeep     │
-│ • A2A Coordination    │   │ • Safety Boundaries   │   │ • /copilot        │
+│ • A2A Coordination    │   │ • Safety Boundaries   │   │ • Review          │
 └───────────────────────┘   └───────────────────────┘   └───────────────────┘
 ```
 
@@ -133,7 +133,6 @@ Comprehensive finalization workflow.
    /reviewdeep --focus-correctness
 
    # Autonomous PR analysis and fixing
-   /copilot --autonomous
    ```
 
 3. **Generate Convergence Report**
@@ -225,7 +224,6 @@ tmux.create_session(session_name, agent_script)
 - **`/orch`**: Tmux agent creation and management
 - **`/pushl`**: Git operations and PR creation/updates
 - **`/reviewdeep`**: Comprehensive code and architectural review
-- **`/copilot`**: Autonomous PR analysis and issue resolution
 
 ### Orchestration Pattern
 
@@ -246,7 +244,7 @@ tmux.create_session(session_name, agent_script)
 └─ Phase 4: Final Workflow
    ├─ /pushl Push changes and update PR
    ├─ /reviewdeep Comprehensive review
-   └─ /copilot Autonomous PR processing
+   └─ PR comment review
 ```
 
 ## Success Criteria Patterns
@@ -371,7 +369,7 @@ Next Attempt: 2m 37s
 1. Creates tmux agent that runs `/converge` every 5 minutes
 2. Each convergence iteration works toward authentication implementation
 3. Monitors progress through success criteria (OAuth working, tests passing, docs complete)
-4. After 4 hours or convergence, runs `/pushl` → `/reviewdeep` → `/copilot`
+4. After 4 hours or convergence, runs `/pushl` → `/reviewdeep`
 5. Generates comprehensive report with implementation timeline
 
 ### Example 2: Bug Fix Campaign
@@ -453,7 +451,7 @@ Next Attempt: 2m 37s
 1. **Autonomous Setup**: Initializes convergence daemon and monitoring
 2. **Tmux Orchestration**: Creates persistent agents running `/converge` continuously
 3. **Progress Monitoring**: Tracks attempts, time, and success criteria
-4. **Final Workflow**: Executes `/pushl` → `/reviewdeep` → `/copilot` upon completion
+4. **Final Workflow**: Executes `/pushl` → `/reviewdeep` upon completion
 5. **Comprehensive Reporting**: Documents entire convergence journey
 
 This creates a "set it and forget it" convergence system that works autonomously toward goals while maintaining full observability and safety boundaries.

@@ -8,7 +8,7 @@ platforms: [macos, linux]
 metadata:
   hermes:
     tags: [worldarchitect, daily-cron, dice-audit, level-up, gcp-cron, failure-diagnosis, debugging, devops]
-    related_skills: [wa-cloud-run-deploy-failure-debug, convergent-bug-triage, dispatch-task, drive-pr-to-green, always-pr-never-local-edit, advice]
+    related_skills: [wa-cloud-run-deploy-failure-debug, convergent-bug-triage, drive-pr-to-green, always-pr-never-local-edit, advice]
 ---
 
 # WorldArchitect Daily Cron Failure Diagnosis
@@ -145,7 +145,7 @@ Per `diagnosis-requires-followthrough-or-handoff`, every diagnosis must end with
 
 1. **"apply now"** — fix is ≤10 lines, single-file, reversible, NOT in audit script (e.g. add a campaign-skip rule). Apply inline in same turn. Reply: "Diagnosis complete. Applied the fix inline — <summary + file:line + verification>."
 
-2. **Multi-file or PR repair** — Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+2. **Multi-file or PR repair** — Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 3. **"hand off explicitly"** — fix is destructive/expensive (data migration, schema, billing, prod deploy) OR user has been upset by auto-fixes. Paste exact 3-5 line shell block + offer to dispatch. Reply: "Diagnosis complete. NOT applying because <reason>. To finish: <shell block>."
 
@@ -221,7 +221,7 @@ When the slack-mcp `conversations_add_message` API returns `not_in_channel` (Fai
 - `references/2026-07-20-sariel-compound-notation.md` — **NEW** — Sariel Valyria × 2 (`EROaUnSbmDhqBedTbJMg` + `Cg2m2TkGFFez7XBynEah`) FAILED 0/2 with the *same* sequence numbers (96, 296, 486, 488, 832), proving the upstream is the LLM's compound notation class (`1d6+8+2d6+2d8`, `5x 1d20+8`, `54d6+2d8+24`, `Contested Insight (Tully 25 vs ...)`), not the audit script's regex alone. Captures the **two-defect coupling** that today's FAIL surfaces: (D1) `_is_single_die` / `dice_pattern` rejects compound notation → emits "unparseable dice notation" warnings; (D2) when `individual_rolls[]` is missing on a modifier-bearing d20, `_bucket_d20_from_structured` at `audit_dice_rolls.py:613-619` and the chi-square path at `:1283-1299` fall back to using the modified total as the face → emits "impossible values" with samples like [25, 27, 37] / [9, 13, 216] / [6]. The d4 impossible=6 is the same defect — modifier-bearing d6/d8/d20 totals landing in the d4 bucket. Generalizes: **any time "unparseable notation" and "impossible values" both appear in the same audit run, suspect this coupled defect, not two separate bucket failures.** Includes the GCS-evidence fetch recipe (`%2F` URL-encoded path under `download/storage/v1/b/.../o/<encoded-name>?alt=media`), the campaign-fingerprint proof that same-sequence-numbers → same-upstream-cause, and the concrete fix shape (compound-notation expander + skip-not-bucket on modifier totals). Pairs with `hermes-deploy-pipeline` for the orphaned-plist aspect that let this 12:00 UTC FAIL sit 9h silent.
 - `~/.hermes/skills/worldarchitect/wa-cloud-run-deploy-failure-debug/SKILL.md` — Bucket A (infra failures) and the Cloud Run revision log discipline.
 - `~/.hermes/skills/software-development/convergent-bug-triage/SKILL.md` — sibling-investigation pattern when 3+ issues pile up on one campaign in 24h (a different but adjacent class).
-- `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — handoff brief for the current owner.
+- Prepare a scoped handoff brief for the current owner.
 - `~/.claude/skills/drive-pr-to-green/SKILL.md` — for driving the resulting PR through to merge.
 - `~/.claude/skills/advice/SKILL.md` — for `/advice` second-opinion on Bucket B3 reopen PRs (the recipe has a history of failing review).
 - `~/.cursor/rules/pr-hyperlink.mdc` — for the PR-hyperlink rule when reporting PR list to the user.

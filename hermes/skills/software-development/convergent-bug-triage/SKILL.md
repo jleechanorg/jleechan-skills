@@ -190,7 +190,7 @@ If the bug surface looks like prompt-discipline but the actual root is a backend
 - `~/.hermes/skills/repro/references/npc-status-persistence-bug.md` — 6 sub-classes of the NPC-status persistence family; canonical worked examples A/B; scene-by-scene table diagnostic; Option C fix shape (structured `## NPC Status` block in system prompt)
 - `~/.hermes/skills/repro/references/repro-llm-invented-lore-artifacts-2026-07-18.md` — the bug-class-4 (LLM-prose invention) durable fix (NPC Development section in `narrative_system_instruction.md`); the canonical-state-anchor family's magic-sensor sub-class is the same root cause
 - `~/.hermes/skills/repro/references/repro-planning-block-and-campaign-cluster-2026-07-18.md` — the 5-anchor taxonomy for planning_block canonical-state violations (NPC co-presence / God-Mode Directive Compliance / NPC Reachability / NPC Status Alignment); the planning-block emit side of the canonical-state-anchor family
-- `dispatch-task` prepares handoff instructions for the existing owner.
+- Prepare handoff instructions for the existing owner.
 - `~/.claude/skills/root-cause-first/SKILL.md` — backend-enforcement avoidance for prompt-discipline fixes
 
 ### Pitfall 4: Confusing campaign convergence with daily-cron regression

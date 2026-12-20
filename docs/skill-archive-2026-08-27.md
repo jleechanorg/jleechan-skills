@@ -71,7 +71,7 @@ The second pass closes two gaps that remained after PR #376:
   `SKILL.md` packages and 474 total files. No `_archive` or `_archived_*`
   container remains under the active repository skill root.
 - Five broken `~/.agents/skills` pointers were repaired. The referenced
-  canonicals for `streaming-evidence-standards`, `design`, `ao-spawn-gate`,
+  canonicals for `streaming-evidence-standards`, `design`,
   `bead-followup-templates`, and `reviewer-calibration` now live in
   `~/.claude/skills`; the stale `reviewer-calibration` worktree pointer remains
   recoverable in the dated Agents archive.
@@ -88,7 +88,7 @@ gate moved recoverably to each runtime's
 `skills_archive/2026-08-27-zero-use-closure/` directory:
 
 `ask-matt`, `batch-grill-me`, `claude-handoff`, `cmux-browser`,
-`copilot-pr-processing`, `edit-article`, `gh-address-comments`, `gh-fix-ci`,
+`edit-article`, `gh-address-comments`, `gh-fix-ci`,
 `git-guardrails-claude-code`, `grill-me`, `grill-with-docs`, `loop-me`,
 `migrate-to-shoehorn`, `obsidian-vault`,
 `pr-green-definition.bak-20260729`, `request-refactor-plan`,
@@ -120,8 +120,7 @@ state has zero missing occurrences.
   `~/.claude/commands_archive/2026-08-28-orphan-closure/top-level/`.
 - The broad merge briefly activated 83 repository-backed Claude-home copies.
   A transitive-pointer audit restored the required `backend-first` and
-  `llm-first` packages plus `ao-spawn-safety`, which is required by the active
-  Agents `ao-spawn-gate`; the other 80 moved recoverably to
+  `llm-first` packages; the other 80 moved recoverably to
   `~/.claude/skills_archive/2026-08-28-accidental-full-install/` instead of
   remaining in discovery.
 - Explicit Codex pointers for `nextsteps`, `plan-micro`, and `ready` resolve to
@@ -177,16 +176,13 @@ response.
 
 The active repository now contains 208 skill packages. Every active package
 uses a portable lowercase hyphenated directory and matching frontmatter name.
-Two redundant underscore compatibility copies (`agento_report` and
-`evolve_loop`) moved to `skills_archive/2026-08-29-nonportable-duplicates/`.
+The redundant `evolve_loop` compatibility copy moved to `skills_archive/2026-08-29-nonportable-duplicates/`.
 
 The `/history` and `/ms` follow-up separated structured selection, genuine
 human requests, dependency references, and catalog echoes:
 
 - `disk-magician` remains active because recent August disk workflows and the
   active `disk-root-cause` capability depend on it;
-- `agento-report` remains active because a July 31 operational report lane is
-  within the measured window;
 - `evolve-loop`, `eloop`, `goal_harness`, `write-goal`, and `spicy_remove`
   moved recoverably to `skills_archive/2026-08-29-unused-and-redundant/` after
   zero structured selections, no qualifying human invocation, and caller
@@ -206,8 +202,6 @@ sibling home archives, reducing the active Claude catalog from 145 to 141.
 | Skill | What it does |
 |---|---|
 | `algorithmic-art` | Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations. |
-| `ao-agent-shorthands` | Read ~/.hermes/agent-orchestrator.yaml BEFORE declaring an --agent <X> value unsupported. Lists plugin shorthands (wafer, minimax, agy). |
-| `ao-parameter-fidelity` | Use whenever running an AO spawn. Honors exact --agent/--runtime/--project/--claim-pr; verifies session metadata; never silently substitutes a different worker. |
 | `automation-completeness` | Use when adding automation scripts. Requires a caller (CI/cron/hook); watchdog scripts need launchd plist template + deploy.sh install step. |
 | `automation-output-verification` | Use BEFORE running any automation loop. Requires stating the observable success output (PR, fixed test, push); rejects prediction-only loops. |
 | `autonomous-execution` | Guidelines for autonomous execution in automation/orchestration contexts |
@@ -254,7 +248,7 @@ sibling home archives, reducing the active Claude catalog from 145 to 141.
 | `mcp-gmail-agent` | MCP Gmail Agent - Email Automation and Processing with Model Context Protocol |
 | `mcp-installation` | Use when adding/troubleshooting MCP servers. Installs to stable paths (npm -g, uvx, uv tool); updates ~/.config/mcp-daemon/start-mcp-daemons.sh for HTTP MCPs. |
 | `metric-policy-wiring` | Use when adding/changing a metric (zero-touch, smoothness, etc.). Wires canonical doc, README, AGENTS.md, CLAUDE.md, monitor script in the same pass. |
-| `minimax-401-diagnostic` | Diagnose and fix MiniMax 401 auth errors in AO workers — the root cause is always a redacted or invalid MINIMAX_API_KEY, not the model name. Use when workers stall at /login, show API Error 401, or when ao-XXXX shows "minimax" in its tmux pane but isn't making progress. |
+| `minimax-401-diagnostic` | Diagnose and fix MiniMax 401 auth errors in workers — the root cause is always a redacted or invalid MINIMAX_API_KEY, not the model name. Use when workers stall at /login, show API Error 401, or when ao-XXXX shows "minimax" in its tmux pane but isn't making progress. |
 | `minimax-cli-fix` | Historical package. |
 | `modal-agent-pattern` | Historical package. |
 | `mvp-site-app-dev-i6xf2p72ka-uc-a-run-app` | API skill for mvp-site-app-dev-i6xf2p72ka-uc.a.run.app. Use when: interacting with this site's APIs, automating workflows, debugging requests. Auth: Unknown — capture may reveal auth mechanism. |
@@ -332,9 +326,8 @@ sibling home archives, reducing the active Claude catalog from 145 to 141.
 
 Fifty skills initially caught by the usage filter were restored after command, global-contract, repository-test, and all-active-skill dependency audits. Examples include:
 
-- `agent-orchestrator` and AO operator/session/spawn skills required by `/ao`, `/claw`, and global policy.
 - `claude-code-computer-use`, `babysit-openclaw`, `pair-benchmark-all-executors`, `pr-quantity-control`, and `user-story-worldai`, required by retained active skills.
-- `agento-report`, `repro-evidence`, `pr-babysit`, `mcp-agent-mail`, and other slash-command targets.
+- `repro-evidence`, `pr-babysit`, `mcp-agent-mail`, and other slash-command targets.
 - `superpowers-quick`, `command-research`, and portability-test members protected by repository contracts.
 - `pptx`, `write-goal`, `wiki-bfs`, and other packages with active command pointers.
 

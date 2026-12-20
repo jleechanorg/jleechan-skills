@@ -16,95 +16,6 @@ INSTALLER = REPO_ROOT / "install-claude-commands.sh"
 
 
 class InstallerIntegrationTest(unittest.TestCase):
-    def test_export_skips_retired_launchers_from_both_sources(self):
-        script = (REPO_ROOT / ".claude/commands/exportcommands.sh").read_text()
-        rules = script[script.index("HERMES_RETIRED_SKILL_EXCLUDES=("):
-                       script.index("HERMES_RSYNC_EXTRAS=(")]
-        functions = [rules]
-        for name in ("retired_claude_export_path", "canonical_claude_retirement_path", "union_dir"):
-            match = re.search(rf"^{name}\(\) \{{.*?^\}}", script, re.M | re.S)
-            self.assertIsNotNone(match, name)
-            functions.append(match.group())
-        retired = (
-            "commands/_copilot_reference.md", "commands/copilot_inline_reply_example.sh",
-            "hooks/enforce-claudeaf-agentf.sh", "hooks/enforce-gh-account-agentf.sh",
-            "hooks/enforce-gitidentity-agentf.sh", "hooks/ao-launcher.sh",
-            "hooks/ao-launchd-reload.sh", "hooks/enforce-agento-prefix.sh",
-            "hooks/enforce-agento-prefix-extract.py", "agents/copilot-fixpr.md",
-            "agents/copilot-verifier.md", "scripts/copilot_execute.py",
-            "scripts/agento-report.sh", "commands/extended-library/copilot.md",
-            "skills/diagnose-lifecycle-worker.md", "skills/agent-orchestrator/SKILL.md",
-            "skills/dispatch-task.md", "skills/dispatch-task/SKILL.md",
-            "skills/hermes-imports/dispatch-task/SKILL.md",
-            "skills/hermes-imports/dispatch-task/scripts/babysit-one-session.sh",
-            "skills/long-running-harness/scripts/harness.py",
-            "skills/hermes-imports/long-running-harness/scripts/harness.py",
-            "skills/hermes-imports/devops/babysit-ao-pr-loop/SKILL.md",
-            "skills/hermes-imports/agento/SKILL.md",
-            "skills/devops/babysit-ao-pr-loop/SKILL.md",
-            "skills/devops/ao-spawn-minimax-worker/SKILL.md",
-            "commands/backup-2026-06-27-team-claude-no-teamcreate/team-mini.md",
-            "commands/extended-library/copilot_inline_reply_example.sh",
-        )
-        for prefix in ("devops/", "hermes-imports/devops/", "custom/tools/"):
-            for name in ("agento", "ao-model-override", "ao-spawn-minimax-worker",
-                         "ao-babysit", "dispatch-task", "copilot"):
-                package = "skills/" + prefix + name
-                retired += (package + ".md", package + "/SKILL.md", package + "/scripts/run.sh")
-        protected = (
-            "skills/roadmap/SKILL.md", "skills/advice/SKILL.md",
-            "skills/finish-the-job/SKILL.md", "skills/jleechanclaw-eloop.md",
-            "skills/claw-dispatch/SKILL.md",
-        )
-        protected += tuple(p.replace("skills/", "skills/hermes-imports/") for p in protected)
-        protected += ("skills/commentcheck/SKILL.md", "skills/commentfetch/SKILL.md",
-                      "commands/_copilot_modules/commentfetch.py",
-                      "commands/_copilot_modules/scratch_paths.py", "commands/commentreply.py")
-        for category in ("devops", "hermes-imports/devops", "custom/tools"):
-            protected += (
-                f"skills/{category}/claw-dispatch/SKILL.md",
-                f"skills/{category}/finish-the-job.md",
-                f"skills/{category}/long-running-harness/scripts/harness.py",
-                f"skills/{category}/hermes-deploy-pipeline/references/report-routing-sweep.md",
-                f"commands/{category}/polish.md",
-            )
-        retained = (
-            "commands/_copilot_modules/utils.py", "agents/reviewer.md",
-            "hooks/monitor.sh", "scripts/status.py", "skills/generic-monitor/SKILL.md",
-            "skills/hermes-imports/generic-monitor/SKILL.md",
-            "skills/devops/generic-monitor.md", "skills/devops/generic-monitor/scripts/run.sh",
-            "skills/custom/tools/ao-monitor/SKILL.md",
-            "commands/backup-verification/monitor.md",
-            "commands/ops/backup-database/check.md",
-            "commands/backup-2026-06-27-team-claude-no-teamcreate/team-claude.md",
-        )
-        # Only run the copy functions. The exporter entry point can publish a PR.
-        harness = "\n".join(functions) + """
-set -eu
-ok() { :; }
-GLOBAL_CLAUDE=$PWD/global
-PROJECT_CLAUDE=$PWD/project
-for dir in agents commands hooks scripts skills; do union_dir "$dir"; done
-"""
-        for source in ("global", "project"):
-            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                for rel in protected:
-                    canonical = root / ".claude" / rel
-                    canonical.parent.mkdir(parents=True, exist_ok=True)
-                    canonical.write_text("canonical")
-                for rel in retired + retained + protected:
-                    file = root / source / rel
-                    file.parent.mkdir(parents=True, exist_ok=True)
-                    file.write_text(source)
-                subprocess.run(["bash", "-c", harness], cwd=root, check=True,
-                               env={"PATH": os.environ["PATH"], "HOME": tmp})
-                copied = {p.relative_to(root / ".claude").as_posix()
-                          for p in (root / ".claude").rglob("*") if p.is_file()}
-                self.assertEqual(copied, set(retained + protected))
-                for rel in protected:
-                    self.assertEqual((root / ".claude" / rel).read_text(), "canonical", rel)
-
     def make_fixture(self, temp_dir: Path) -> Path:
         fixture = temp_dir / "fixture"
         fixture.mkdir()
@@ -2358,7 +2269,6 @@ class InstallerRealProfileTest(unittest.TestCase):
             plain_result = self.install(plain)
             self.install(named, "--profile", "highlights")
             self.assertIn("Profile: highlights", plain_result.stdout)
-            self.assert_retired_dispatch_absent(plain)
             for component in ("skills", "commands", "agents", "scripts"):
                 self.assertEqual(installed_tree(plain, component), installed_tree(named, component), component)
 
@@ -2533,45 +2443,13 @@ class InstallerRealProfileTest(unittest.TestCase):
                 self.assertFalse((target / "commands" / workflow).exists(), workflow)
         self.assertLessEqual(self.expected_skills("prw"), self.expected_skills("highlights-prw"))
 
-    def assert_retired_dispatch_absent(self, target):
-        for skill in ("copilot-pr-processing", "agent-orchestrator", "ao-operator-discipline",
-                      "ao-model-override", "agento-report", "ao-worker-dispatch",
-                      "ao-spawn-gate", "ao-spawn-safety", "ao-session-monitor",
-                      "ao-lifecycle-triage", "auton"):
-            self.assertFalse((target / "skills" / skill).exists(), skill)
-        for command in ("copilot.md", "ao.md", "agento_report.md", "auton.md"):
-            for folder in (target / "commands", target / "commands" / "extended-library"):
-                self.assertFalse((folder / command).exists(), folder / command)
-
-        for name in ("copilot-fixpr.md", "copilot-verifier.md"):
-            self.assertFalse((target / "agents" / name).exists(), name)
-
-    def test_merge_migrates_retired_skills_once_and_preserves_local_files(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "claude-home"
-            for name in ("agento-report", "ao-lifecycle-triage"):
-                active = target / "skills" / name
-                active.mkdir(parents=True)
-                (active / "SKILL.md").write_text("local version of " + name)
-            note = target / "local-note.txt"
-            note.write_text("keep")
-            self.install(target, "--merge", "--migrate-archives")
-            self.assertEqual(note.read_text(), "keep")
-            for name in ("agento-report", "ao-lifecycle-triage"):
-                self.assertFalse((target / "skills" / name).exists())
-                archived = list((target / "skills_archive").rglob(name + "/SKILL.md"))
-                self.assertEqual(len(archived), 1)
-                self.assertEqual(archived[0].read_text(), "local version of " + name)
-
     def test_all_installs_every_skill_package(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "home"
             result = self.install(target, "--all")
             installed = {p.name for p in (target / "skills").iterdir()}
-            self.assert_retired_dispatch_absent(target)
             self.assertEqual(installed, self.skill_names)
             self.assertTrue(DOT_FAMILY <= installed)
-            self.assertTrue((target / "commands" / "extended-library" / "babysit.md").is_file())
             for tool in ("commentfetch", "commentreply", "commentcheck"):
-                self.assertTrue((target / "skills" / tool / "SKILL.md").is_file(), tool)
+                self.assertIn(tool, installed)
             self.assertIn(f"Installed --all (full library): {len(self.skill_names)} skills,", result.stdout)

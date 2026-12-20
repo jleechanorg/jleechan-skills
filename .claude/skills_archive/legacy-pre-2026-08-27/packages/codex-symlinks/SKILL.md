@@ -15,7 +15,6 @@ Codex project symlinks let you quickly open repos with `/codex <repo>` or equiva
 |------|------|---------|
 | ai_universe | `~/projects_other/ai_universe/` | `~/bin/codex-ai-universe` |
 | your-project.com | `~/projects_other/your-project.com/` | `~/bin/codex-worldarchitect` |
-| agent-orchestrator | `~/projects_other/agent_orchestrator/` or `~/projects/agent_orchestrator/` | `~/bin/codex-orchestrator` |
 | user_scope | `~/projects_other/user_scope/` | `~/bin/codex-user-scope` |
 
 ## Create Symlinks
@@ -28,8 +27,6 @@ ln -sf ~/projects_other/ai_universe ~/bin/codex-ai-universe
 # your-project.com
 ln -sf ~/projects_other/your-project.com ~/bin/codex-worldarchitect
 
-# agent-orchestrator (find actual path first)
-find ~/projects_other ~/projects -maxdepth 2 -type d -name "agent_orchestrator" 2>/dev/null | head -1 | xargs -I{} ln -sf {} ~/bin/codex-orchestrator
 
 # user_scope
 ln -sf ~/projects_other/user_scope ~/bin/codex-user-scope

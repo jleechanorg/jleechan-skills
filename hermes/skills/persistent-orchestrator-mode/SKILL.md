@@ -67,7 +67,7 @@ Commands the user may issue, and how to handle them:
 
 ## Composes With (don't reimplement)
 
-- `dispatch-task` prepares briefs for existing owners without launching workers.
+- Prepare a scoped brief for an existing owner when a handoff is needed.
 - `kanban-orchestrator` — the decomposition playbook. Use when work needs to be split into board-tracked sub-tasks.
 - `bidi-cmux-alignment` — opt-in steering loop; persistent mode flips this to ambient-on.
 - `slack-thread-routing-investigation` — the diagnostic for thread-routing failures. Read this if replies land in the wrong thread.

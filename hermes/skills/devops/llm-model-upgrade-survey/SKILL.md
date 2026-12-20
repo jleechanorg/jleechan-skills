@@ -144,7 +144,7 @@ The user wants a structured response, not a flowing narrative. Use this exact sh
 
 The deliverable is research, not code. The user approving "Option 1 — apply now" triggers the dispatch. Per `always-pr-never-local-edit` + `finish-the-job`, the right move is:
 
-1. Provide the approved task, cost and quality matrix, and affected paths to the existing owner. Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+1. Provide the approved task, cost and quality matrix, and affected paths to the existing owner. Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 2. **The worker touches** (canonical 4-5 file touch list for an AI-Universe style upgrade):
    - `shared-libs/packages/config-utils/src/ConfigManager.ts` — update `gemini.model` string
    - `shared-libs/packages/mcp-server-utils/src/CostCalculator.ts` — add new pricing entry + `modelMappings` entry

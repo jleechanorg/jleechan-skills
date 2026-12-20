@@ -1,7 +1,7 @@
 ---
 name: browserclaw
 description: Capture public browser traffic and generate API clients from non-sensitive HAR data. Use only with isolated headless Chromium and apply browser-control isolation rules first.
-agent_scope: Any AI agent (Codex, Claude Code, Hermes, AO)
+agent_scope: Any AI agent (Codex, Claude Code, Hermes)
 ---
 
 # browserclaw

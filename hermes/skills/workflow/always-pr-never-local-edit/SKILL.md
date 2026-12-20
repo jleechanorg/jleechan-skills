@@ -22,7 +22,7 @@ Any time you find yourself editing files locally (outside the designated worktre
 
 1. **Investigate locally** — read files, search code, understand the problem. This is fine.
 2. **Create GH issue + bead** — `gh issue create` + `br create`. Mandatory before any edits.
-3. **Prepare the PR handoff** — Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+3. **Prepare the PR handoff** — Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 4. **Skillify the pattern** — if you learned something reusable, create/update a skill.
 
 ### What counts as "local edits and stop"
@@ -89,7 +89,7 @@ gh pr view <N> --repo <OWNER>/<REPO> --json body \
 | 0 matches | Normal flow — open new PR from a fresh branch off `origin/main` |
 | 1 match, covers the issue | Iterate on its branch: `git worktree add -b <topic>-improvements <path> origin/<existing-branch>`, push commits there, comment on the PR instead of opening a new one |
 | 1 match, but unrelated (false positive) | Normal flow — open new PR |
-| ≥2 matches | Load `dispatch-task` skill to triage which is canonical |
+| ≥2 matches | Triage which PR is canonical and prepare an owner handoff brief |
 
 **Verified case 2026-07-12, jleechanorg/merge_train issue #42:** PR #41 (`fix/pretooluse-approve-decision`) was already open with the same bug fix — Codex-driven, CI green, CodeRabbit APPROVED, 5 days unmerged. The natural Phase 2 reflex was "open a new PR". The user pushed back: *"iterate on PR #41 — do NOT open a duplicate PR (pr-quantity-control: iterate, don't proliferate)"*. I created `work/pr41-improvements` branched off `origin/fix/pretooluse-approve-decision`, pushed improvements there. No duplicate PR; the existing PR gets the better fix on its existing branch.
 

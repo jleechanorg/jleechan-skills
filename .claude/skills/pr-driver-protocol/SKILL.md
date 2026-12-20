@@ -81,7 +81,7 @@ one tree, run the repository's test command for each, and push one commit.
 - ❌ `git add -A` to bundle fixes — staging must be selective per file
 - ❌ Reading only the first failure in `gh pr checks` — always read the full list
 - ❌ "CI pending, I'll wait and see" — CI pending is parallel-fix time, not idle time
-- ❌ Generic `ao send` "fix CI" from babysit — DRIVER mode requires file:line + specific change
+- ❌ Generic worker "fix CI" from babysit — DRIVER mode requires file:line + specific change
 - ❌ "Let me first rebase, then fix, then push" — rebase is not a fix; do it after the fix-all is staged
 
 ## Babysit pairing

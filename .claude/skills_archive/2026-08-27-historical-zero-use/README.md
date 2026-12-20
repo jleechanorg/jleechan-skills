@@ -11,7 +11,6 @@ The 30-day Claude Code history pass (2026-07-28 through 2026-08-27) inspected
 structured assistant `Skill` tool calls rather than raw text mentions. It found
 zero calls for each archived package:
 
-- `agent-orchestrator`
 - `codex-evolve-loop`
 - `skeptic-agent`
 

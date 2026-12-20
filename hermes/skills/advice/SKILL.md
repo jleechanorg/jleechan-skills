@@ -275,9 +275,9 @@ When the user says "fix X as needed and use /advice to review first", the defaul
 1. `/advice` review of the existing PR/diff against the supplied context (Slack bug report, issue body, doc, etc.).
 2. Map every claim in the supplied context to a concrete diff hunk + test in the existing branch. The Evidence table above is built from this mapping.
 3. **Stop with no dispatch** if every claim is already addressed and the reviewers converged. This is a first-class outcome, not a failure mode — the user wants the question answered, not necessarily new code.
-4. For unresolved evidence rows, prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+4. For unresolved evidence rows, prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
-**Anti-pattern to avoid:** dispatching an `ao spawn` worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
+**Anti-pattern to avoid:** dispatching a worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
 
 **Provenance:** merge_train PR #43 (jleechanorg/merge_train, head SHA `431faca`, 2026-07-15). The supplied context was a 9-section Slack bug report covering 4 separate concerns (installer reinstall, runtime-specific matchers, migration cleanup, OpenCode `apply_patch` paths). All 4 had corresponding diff hunks in the existing single commit; CI was green across 7 GH Actions checks (cross-OS pytest + install.sh smoke + evidence staleness); all 3 reviewers converged. No dispatch.
 
@@ -321,7 +321,7 @@ The most common `/advice` verdict on a real PR is **"needs fixes (cosmetic/clari
 4. **Re-poll CI** (passive — `gh api` REST endpoints, not GraphQL when rate-limited).
 5. **Do NOT spin up a fresh AO worker.** The PR already exists; the work is in-place. A new AO spawn burns quota on a duplicate diff.
 
-**Anti-pattern:** treating "needs fixes (not blocking)" as license to `ao spawn` a worker to do the fixes. The findings are 1-10 line edits in known files — `patch` calls inline are faster, deterministic, and the diff stays reviewable.
+**Anti-pattern:** treating "needs fixes (not blocking)" as license to launch a worker to do the fixes. The findings are 1-10 line edits in known files — `patch` calls inline are faster, deterministic, and the diff stays reviewable.
 
 **Why this middle ground matters:** the alternative is "merge as-is" (defies the verdict) or "draft follow-up PR" (loses context, requires CodeRabbit re-review of the whole branch). The follow-up-commit-on-same-branch pattern keeps the PR atomic and reviewable.
 
@@ -339,7 +339,7 @@ The most common `/advice` verdict on a real PR is **"needs fixes (cosmetic/clari
 18. **`delegate_task` thread-pool capacity failure is silent — check `result[0].get("status") == "error"` immediately** (verified 2026-07-21, PR #8488 `/advice` fan-out). Three failure modes all return a non-obvious `status: error` payload that is easy to miss:
     - `"DaemonThreadPoolExecutor' object has no attribute '_initializer'"` — pool capacity exhausted, the task DID NOT run
     - `"background delegation pool was at capacity"` — concurrent children limit reached
-    - `"spawn-failed-but-worktree-exists"` — see `dispatch-task` SKILL
+    - `"spawn-failed-but-worktree-exists"` — inspect the existing worktree and report its owner and state.
     The error message naming can mislead (mentions `_initializer`, not `delegation.max_concurrent_children`), and the failed call returns the same shape (`{"results": [{...}], "note": ...}`) as a successful one — so a quick `if result[0].status == 'error'` check is mandatory. **Fix:** always check before synthesizing. The fan-out is non-atomic; the right behavior on error is to immediately fall back to inline 3-reviewer reading via `read_file` + `skill_view` on the relevant skill files (per Pitfall #6 below — inline is faster anyway for finite-file-set reviews).
 
 ---

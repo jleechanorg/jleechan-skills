@@ -108,7 +108,7 @@ For each dropped thread (newest first, stopping at `processedCount >= 50`):
 3. **Prepare the handoff**: Reuse the thread’s pending bead before checking for unrelated existing work. Only create a bead when no association exists.
    For a new request, use `br create --silent "Process dropped thread: <summary>" --type task --priority 2` and record the returned ID. Save the thread-to-bead association in `pending` before handing off. On retry, reuse that ID. A pending bead does not establish completion.
 
-   Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
+   Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 4. **Update state only after confirmed pickup**. Leave an unclaimed thread pending.
    Move the thread and bead ID from `pending` to `dispatched` in one state-file update. Count the thread once on closure in Phase 1. Neither preparation nor pickup increments `processedCount`.

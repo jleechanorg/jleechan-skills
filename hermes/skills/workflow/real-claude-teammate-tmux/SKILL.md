@@ -175,7 +175,7 @@ This is the loop that shipped jleechanorg/claude-commands PR #321:
 - `claude-code` (bundled, not editable) — the canonical CLI surface; this
   skill adds the operational recipe for the `--teammate-mode tmux`
   primitive that the bundled skill only documents as a flag.
-- `dispatch-task` for an owner handoff brief.
+- A scoped owner handoff brief when work needs to be handed off.
 - `advice` — the `/advice` sign-off workflow (step 5 above) is
   Reviewer A second opinion on a fix. Always required for any teammate-
   recipe change.

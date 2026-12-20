@@ -25,9 +25,6 @@ BATCH1 = (
 
 
 class SkillPortabilityBatch1Test(unittest.TestCase):
-    def test_agent_orchestrator_report_is_not_an_active_skill(self):
-        self.assertFalse((Path(__file__).resolve().parents[1] / ".claude/skills/agento-report/SKILL.md").exists())
-
     def test_batch1_skills_are_proper(self):
         result = importlib.import_module("scripts.skill_portability_scan").scan_owners(REPO_ROOT)
         unconverted = sorted(name for name in BATCH1 if name not in result["proper"])

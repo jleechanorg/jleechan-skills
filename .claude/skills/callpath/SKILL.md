@@ -23,7 +23,7 @@ Profiles automate recurring multi-hop checks for a known system (for example a f
 
 The agent must **investigate from scratch**:
 
-1. **Discover entry** — find how work entered *right now* (PR/issue, request id, session id, log `trace_id`, bead id, webhook, cron, user action). Read configs, code paths, recent logs, `gh`, `ao`, health endpoints as needed.
+1. **Discover entry** — find how work entered *right now* (PR/issue, request id, session id, log `trace_id`, bead id, webhook, cron, user action). Read configs, code paths, recent logs, `gh`, health endpoints as needed.
 2. **Derive hops from evidence** — list components **in order** based on what you find (not a template). Follow the actual call stack / request path for this target.
 3. **Probe each hop read-only** — run commands, read logs, inspect state. Every PASS/FAIL must cite **fresh output** from this investigation.
 4. **Roll up** — verdict GREEN/AMBER/RED; name **first FAIL hop** as blocker + one next action.

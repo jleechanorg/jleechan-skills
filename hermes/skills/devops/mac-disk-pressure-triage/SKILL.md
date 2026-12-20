@@ -146,7 +146,6 @@ Git worktrees accumulate in many pools, not just `<repo>/.claude/worktrees/`. A 
 du -sh ~/projects/<repo>/.claude/worktrees/ 2>/dev/null        # delegate_task spawns
 du -sh ~/.worktrees/<org>/<repo>/ 2>/dev/null                   # manual / launchd-managed lanes (e.g. wa-NNNN)
 du -sh ~/.worktrees/<org>_<repo>/ 2>/dev/null                   # alt naming convention
-du -sh ~/.ao/data/worktrees/<org>/<repo>-<id>/ 2>/dev/null      # Agent Orchestrator pool
 du -sh ~/.codex/worktrees/ 2>/dev/null                          # Codex CLI pool (hex-hash subdirs)
 du -sh ~/.lvl-lanes/ 2>/dev/null                                # leveling/green-driver lanes
 

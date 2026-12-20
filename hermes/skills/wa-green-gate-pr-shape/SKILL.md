@@ -774,7 +774,7 @@ git rev-parse origin/fix/bq-godmode-directive-lifecycle-events
 
 ## Mis-closed "Superseded by #N" PR (NEW v1.9.0 — PR #8536, 2026-07-23)
 
-**Symptom:** the user asks you to drive a specific PR #M to green. `gh pr view M --json state` returns `"CLOSED"`. A search for sibling PRs finds #N where the body says *"Superseded by #N"*. The close comment is short and references a PR title/branch that look unrelated to PR #M's title/branch/files. `ao spawn --claim-pr M` fails with `failed to claim PR M: PR is not open (PR_NOT_OPEN)`.
+**Symptom:** the user asks you to drive a specific PR #M to green. `gh pr view M --json state` returns `"CLOSED"`. A search for sibling PRs finds #N where the body says *"Superseded by #N"*. The close comment is short and references a PR title/branch that look unrelated to PR #M's title/branch/files. Claiming the PR fails with `failed to claim PR M: PR is not open (PR_NOT_OPEN)`.
 
 **Verified incident (PR #8536, 2026-07-23):** PR #8536's body claimed it was "Superseded by #8537 (the narrow, non-conflicting version)". But #8537's title is *"fix(cost): make SYSTEM_INSTRUCTION_EMERGENCY_THRESHOLD an actual functional floor"* — entirely unrelated to #8536's *"fix(bq): log god-mode directive lifecycle events for forensic visibility"*. They touch different files, different bead IDs (`rev-duqrw` vs `rev-z4gv5`), different scopes. The supersede claim was a mislabel by the previous PR author.
 

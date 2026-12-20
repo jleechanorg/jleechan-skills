@@ -1,7 +1,7 @@
 ---
 name: evidence-standards
 description: General cross-project evidence standards (user scope). Use for the /es skill. Repo-level .claude/skills/evidence-standards/SKILL.md files add project-specific extensions — always consult both.
-when-to-use: Before /er, /green, gate fixes, or AO worker dispatch on a PR that touches production code paths. Also when claiming a behavior is "fixed" or "working" and you need to prove it.
+when-to-use: Before /er, /green, gate fixes, or worker dispatch on a PR that touches production code paths. Also when claiming a behavior is "fixed" or "working" and you need to prove it.
 ---
 
 # /es — Evidence Standards (user scope)

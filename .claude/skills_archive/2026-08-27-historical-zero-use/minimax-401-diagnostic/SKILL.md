@@ -130,7 +130,6 @@ You might see `model: MiniMax-M2.7` in the config and think "just switch to Clau
 
 - **WRONG**: `ao spawn --agent codex` to "fix" the 401 — masks the symptom, wrong model for the task
 - **WRONG**: `export MINIMAX_API_KEY=...` in a running shell — doesn't fix the launchd service's env
-- **WRONG**: Changing `model` in agent-orchestrator.yaml — the model is not the problem
 - **WRONG**: Killing and respawning the worker without fixing the plist — it will hit the same 401 immediately
 
 ## Recurring Incident History

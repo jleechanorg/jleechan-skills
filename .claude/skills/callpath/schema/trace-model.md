@@ -7,8 +7,8 @@ answers: did the request/work reach this component, and what evidence proves it?
 
 | Field | Meaning |
 |-------|---------|
-| `id` | Short hop name (e.g. `gateway`, `intake`, `ao-spawn`) |
-| `component` | Service/system (e.g. `hermes-gateway`, `go-ao`, `github-api`) |
+| `id` | Short hop name (e.g. `gateway`, `intake`, `worker-start`) |
+| `component` | Service/system (e.g. `hermes-gateway`, `worker-service`, `github-api`) |
 | `status` | `PASS` \| `FAIL` \| `SKIP` \| `AMBER` |
 | `detail` | One-line evidence (HTTP code, process pid, log line, error) |
 | `correlation` | Optional trace/request id linking to next hop |

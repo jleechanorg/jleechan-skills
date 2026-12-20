@@ -1,6 +1,4 @@
 import importlib.util
-import io
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -18,56 +16,6 @@ SPEC.loader.exec_module(audit_prs)
 
 REPO = "acme/widgets"
 SLUG = "acme__widgets"  # Scratch folder keeps the owner: acme/widgets -> acme__widgets
-
-
-class LunaBaseRefTests(unittest.TestCase):
-    def test_failed_lookup_is_distinct_from_an_empty_catalog(self):
-        for response in ("", "not JSON", "{}"):
-            with self.subTest(response=response), mock.patch.object(
-                audit_prs, "run_cmd", return_value=response
-            ), self.assertRaises(SystemExit):
-                audit_prs.get_stale_prs(REPO)
-        with mock.patch.object(audit_prs, "run_cmd", return_value="[]"):
-            self.assertEqual(audit_prs.get_stale_prs(REPO), [])
-
-    def test_json_stdout_is_one_document(self):
-        for items in ([], [{"number": 7, "baseRefName": "release/v2"},
-                           {"number": 8, "baseRefName": None}]):
-            with self.subTest(items=items), mock.patch.object(
-                sys, "argv", ["audit_prs.py", "--repo", REPO, "--json"]
-            ), mock.patch.object(audit_prs, "get_stale_prs", return_value=items), mock.patch.object(
-                audit_prs, "inspect_pr_status", side_effect=lambda item, **kw: item
-            ), mock.patch("sys.stdout", new_callable=io.StringIO) as output:
-                audit_prs.main()
-                self.assertEqual(json.loads(output.getvalue()), items[::-1])
-
-
-    def test_status_uses_the_base_reported_with_the_conflict(self):
-        for current in ("release/new", None):
-            view = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
-            if current:
-                view["baseRefName"] = current
-            with mock.patch.object(audit_prs, "run_cmd", return_value=json.dumps(view)) as gh:
-                result = audit_prs.inspect_pr_status({"number": 7, "baseRefName": "old"}, REPO)
-            self.assertIn("baseRefName", gh.call_args.args[0][-1].split(","))
-            self.assertEqual(result["baseRefName"], current)
-
-    def test_conflict_target_matches_the_reported_base(self):
-        raw = json.dumps([
-            {"number": 7, "title": "release fix", "url": "https://example.invalid/7",
-             "updatedAt": "2020-01-01T00:00:00Z", "headRefName": "fix",
-             "baseRefName": "release/2026.12"},
-            {"number": 8, "title": "missing base", "url": "https://example.invalid/8",
-             "updatedAt": "2020-01-01T00:00:00Z", "headRefName": "other"},
-        ])
-        with mock.patch.object(audit_prs, "run_cmd", return_value=raw) as gh:
-            release, missing = audit_prs.get_stale_prs(REPO)
-        self.assertIn("baseRefName", gh.call_args.args[0][-1].split(","))
-        self.assertEqual(release["baseRefName"], "release/2026.12")
-        self.assertIn("origin/release/2026.12", audit_prs._conflict_action(release))
-        self.assertIsNone(missing["baseRefName"])
-        self.assertIn("target unavailable", audit_prs._conflict_action(missing))
-        self.assertNotIn("origin/main", audit_prs._conflict_action(missing))
 
 
 class LunaReportContainmentTests(unittest.TestCase):

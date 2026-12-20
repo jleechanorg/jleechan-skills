@@ -47,7 +47,7 @@ Workarounds-as-memory are NOT a complete resolution when a small fix is possible
 | User-managed config (yaml/plist/dotfile) + fix < 10 lines + currently blocking | **FIX IT NOW**, then write memory entry that *references the fix* (commit SHA, diff, or `<config-file>:line`). Memory body must say "FIX: <what> at <where> on <date>" — not just "workaround: ..." |
 | User's published code in a separate PR scope (separate repo, separate concern) | Document workaround; open a dedicated fix PR; memory links the fix PR |
 | Third-party code (provider outage, npm package, OS-level) | Workaround only — no fix possible from here. Memory describes the trigger conditions and the recovery path |
-| Agent-orchestrator core code in same repo | Fix in same PR per project CLAUDE.md; memory captures the *pattern* (e.g. "configKey/name/path mismatch must be validated at write-time") so the fix is durable |
+| Core code in the same repo | Fix in the same PR per project CLAUDE.md; memory captures the *pattern* (e.g. "configKey/name/path mismatch must be validated at write-time") so the fix is durable |
 | Documentation, test, tooling, scripts | Document; no fix required |
 
 If you find yourself writing "workaround: ..." without a corresponding fix, re-read the table. The most common mistake is treating a 1-line config fix as "out of scope" — that is exactly the class this rule targets.

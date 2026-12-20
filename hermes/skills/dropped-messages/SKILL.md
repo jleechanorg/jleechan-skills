@@ -6,8 +6,6 @@ type: skill
 
 # Dropped Messages — Diagnosis & Recovery
 
-> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
-
 
 ## Replying to a dropped-thread followup — the 3-article recipe (HARD PREFERENCE)
 

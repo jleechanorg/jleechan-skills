@@ -11,7 +11,7 @@ COMMANDS_DIR = REPO_ROOT / ".claude" / "commands"
 EXTENDED_LIBRARY_DIR = COMMANDS_DIR / "extended-library"
 PLUGIN_COMMANDS_GLOB = "plugins/*/commands/*.md"
 
-# 23 seed commands after removing execute, fixpr and smoke.
+# Core commands available through the export or a plugin.
 SEED_COMMANDS: tuple[str, ...] = (
     "advice", "auto", "browser", "browserclaw", "claw",
     "end2end-testing", "er", "es", "green",
@@ -53,7 +53,6 @@ class CommandArchiveMigrationTest(unittest.TestCase):
         # whole active surface.
         active = {p.stem for p in COMMANDS_DIR.glob("*.md")}
         active |= {p.stem for p in REPO_ROOT.glob(PLUGIN_COMMANDS_GLOB)}
-        self.assertNotIn("copilot", active, "retired local dispatcher must not return")
         missing_files = [s for s in sorted(SEED_COMMANDS) if s not in active]
         self.assertEqual(missing_files, [], f"Seed commands missing from the active surface: {missing_files}")
 

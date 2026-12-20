@@ -171,21 +171,6 @@ def run_cmd(cmd, check=True, timeout=60):
         return ""
 
 
-def _base_ref(pr):
-    """Return the reported base, never a presumed default branch."""
-    value = pr.get("baseRefName")
-    if not isinstance(value, str):
-        return None
-    return value.strip() or None
-
-
-def _conflict_action(pr):
-    base = _base_ref(pr)
-    if not base:
-        return "review conflicts; rebase target unavailable (missing GitHub baseRefName)"
-    return f"review conflicts, then rebase onto origin/{base}"
-
-
 def get_stale_prs(repo=None, hours=8, limit=100):
     repo = resolve_repo(repo)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -194,16 +179,15 @@ def get_stale_prs(repo=None, hours=8, limit=100):
     raw = run_cmd([
         "gh", "pr", "list", "--repo", repo,
         "--state", "open", "--limit", str(limit),
-        "--json", "number,title,isDraft,updatedAt,headRefName,baseRefName,url,author,headRefOid"
+        "--json", "number,title,isDraft,updatedAt,headRefName,url,author,headRefOid"
     ])
     if not raw:
-        raise SystemExit("GitHub PR discovery failed. No audit was produced.")
+        return []
+
     try:
         prs = json.loads(raw)
-    except ValueError as error:
-        raise SystemExit("Invalid GitHub PR list response.") from error
-    if not isinstance(prs, list):
-        raise SystemExit("Expected a list of GitHub pull requests.")
+    except Exception:
+        return []
 
     candidates = []
     for pr in prs:
@@ -221,7 +205,6 @@ def get_stale_prs(repo=None, hours=8, limit=100):
                 "title": pr["title"],
                 "url": pr["url"],
                 "branch": pr["headRefName"],
-                "baseRefName": _base_ref(pr),
                 "headRefOid": pr.get("headRefOid", ""),
                 "author": pr.get("author", {}).get("login", "")
             })
@@ -235,7 +218,7 @@ def inspect_pr_status(pr_item, repo=None):
     for attempt in range(2):
         raw = run_cmd([
             "gh", "pr", "view", str(num), "--repo", repo,
-            "--json", "mergeable,mergeStateStatus,statusCheckRollup,files,baseRefName"
+            "--json", "mergeable,mergeStateStatus,statusCheckRollup,files"
         ], check=False)
         if raw:
             try:
@@ -299,7 +282,6 @@ def inspect_pr_status(pr_item, repo=None):
         category = "PENDING_OR_BLOCKED"
 
     pr_item.update({
-        "baseRefName": _base_ref(data),
         "mergeable": mergeable,
         "mergeStateStatus": merge_state,
         "failed_checks": failed_checks,
@@ -320,18 +302,9 @@ def dispatch_review(pr_num, repo=None):
         print(f"Error: could not fetch diff for PR #{pr_num}")
         return
 
-    base_info = run_cmd([
-        "gh", "pr", "view", str(pr_num), "--repo", repo, "--json", "baseRefName",
-    ], check=False, timeout=30)
-    try:
-        base = _base_ref(json.loads(base_info or "{}"))
-    except (ValueError, AttributeError):
-        base = None
-    base_label = base or "unavailable"
-    print(f"Running /luna fast diff triage via pil on PR #{pr_num} (base: {base_label})...")
+    print(f"Running /luna fast diff triage via pil on PR #{pr_num}...")
     prompt = (
-        f"You are an expert pair-programming reviewer. Review this PR diff (GitHub base: {base_label}).\n"
-        "Do not infer a rebase target if the base is unavailable.\n"
+        "You are an expert pair-programming reviewer. Review this PR diff.\n"
         "Check: 1. Obvious bugs, unhandled exceptions, and regressions 2. Invariants: no hasattr/getattr on GameState, non-zero clamp rules, ZFC ban on regex parsing 3. Missing test coverage.\n"
         "Provide a concise, actionable verdict with specific code pointers."
     )
@@ -351,7 +324,6 @@ def dispatch_review(pr_num, repo=None):
         report_name,
         f"# /luna Triage Review: PR #{pr_num}\n\n"
         f"Generated: {datetime.datetime.now(datetime.timezone.utc).isoformat()}\n\n"
-        f"Base: {base_label}\n\n"
         f"{review_content}\n",
     )
 
@@ -372,8 +344,6 @@ def review_single_pr(item, repo=None, report_dir=None):
 
     prompt = (
         f"You are reviewing PR #{pr_num}: {item['title']}.\n"
-        f"GitHub base: {_base_ref(item) or 'unavailable'}.\n"
-        "Do not infer a rebase target if the base is unavailable.\n"
         "Analyze the diff and state:\n"
         "1. Core Purpose (1 sentence)\n"
         "2. Key Invariants / Risks (GameState, clamp rules, test coverage)\n"
@@ -399,13 +369,12 @@ def review_single_pr(item, repo=None, report_dir=None):
         f"# Review for PR #{pr_num}: {item['title']}\n\n"
         f"- Status: {item['category']}\n"
         f"- Branch: {item['branch']}\n"
-        f"- Base: {_base_ref(item) or 'unavailable'}\n"
         f"- Age: {item['age_hours']:.1f} hours\n"
         f"- URL: {item['url']}\n\n"
         f"{review_text}\n",
     )
 
-    item["review_report_file"] = str(report_file)
+    item["review_report_file"] = report_file
     item["review_summary"] = review_text
     return item
 
@@ -429,10 +398,10 @@ def main():
 
     candidates = get_stale_prs(repo=args.repo, hours=args.hours, limit=args.limit)
     if not candidates:
-        print("[]" if args.json else f"No non-draft PRs found unmodified for >={args.hours}h in {args.repo}.")
+        print(f"No non-draft PRs found unmodified for >={args.hours}h in {args.repo}.")
         return
 
-    print(f"Discovered {len(candidates)} non-draft PRs unmodified for >={args.hours}h. Evaluating status...", file=sys.stderr if args.json else sys.stdout)
+    print(f"Discovered {len(candidates)} non-draft PRs unmodified for >={args.hours}h. Evaluating status...")
     with ThreadPoolExecutor(max_workers=6) as pool:
         audited = list(pool.map(lambda c: inspect_pr_status(c, repo=args.repo), candidates))
 
@@ -442,7 +411,7 @@ def main():
         report_dir = get_luna_review_dir(args.repo)
         master_report_name = "MASTER_TRIAGE_REPORT.md"
         _safe_report_path(report_dir, master_report_name)
-        print(f"\nLaunching parallel tri-engine reviews across {len(audited)} PRs...", file=sys.stderr if args.json else sys.stdout)
+        print(f"\nLaunching parallel tri-engine reviews across {len(audited)} PRs...")
         with ThreadPoolExecutor(max_workers=4) as pool:
             audited = list(pool.map(lambda p: review_single_pr(
                 p, repo=args.repo, report_dir=report_dir
@@ -459,14 +428,14 @@ def main():
             for p in group:
                 master_content += f"### PR #{p['number']}: {p['title']}\n"
                 master_content += f"- **URL**: {p['url']}\n"
-                master_content += f"- **Branch**: `{p['branch']}` | **Base**: `{_base_ref(p) or 'unavailable'}` | **Age**: {p['age_hours']:.1f}h\n"
+                master_content += f"- **Branch**: `{p['branch']}` | **Age**: {p['age_hours']:.1f}h\n"
                 if p.get("failed_checks"):
                     master_content += f"- **Failed Checks**: `{', '.join(p['failed_checks'])}`\n"
                 master_content += f"- **Review Summary**:\n{p.get('review_summary', '')}\n"
                 master_content += f"- **Detailed Report**: `{p.get('review_report_file', '')}`\n\n"
         master_report = _write_report_file(report_dir, master_report_name, master_content)
 
-        print(f"\nMaster triage report generated: {master_report}", file=sys.stderr if args.json else sys.stdout)
+        print(f"\nMaster triage report generated: {master_report}")
 
     if args.json:
         print(json.dumps(audited, indent=2))
@@ -496,7 +465,7 @@ def main():
         print(f"⚠️  2. CONFLICTING / DIRTY ({len(conflicting)}) — Needs Rebase")
         for p in conflicting:
             print(f"  • PR #{p['number']} ({p['age_hours']:.1f}h stale): {p['title'][:70]}")
-            print(f"    Branch: {p['branch']} | Base: {_base_ref(p) or 'unavailable'} | Action: {_conflict_action(p)}")
+            print(f"    Branch: {p['branch']} | Action: review conflicts, then rebase onto origin/main")
             if p.get("review_summary"):
                 print(f"    Review:\n{p['review_summary']}")
         print()

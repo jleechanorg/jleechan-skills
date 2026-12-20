@@ -326,7 +326,7 @@ Also read `.claude/skills/level-up-zfc/SKILL.md` as the phase-checklist source, 
 Before treating any PR as ready to advance the roadmap, verify it against the real `/green` policy (CI green + no merge conflicts), not `gh pr checks` alone.
 
 Review workflow adaptation:
-- adapt `/copilot` logic first for serious comment triage to determine whether the PR is fundamentally wrong, then later for cleanup once correctness is restored
+- review comments first for serious comment triage to determine whether the PR is fundamentally wrong, then later for cleanup once correctness is restored
 - adapt `/polish` logic only as a terminal tightening loop after evidence exists; do not use its default "iterate toward green" structure as a substitute for evidence-first discipline
 - `/polish` and the repo's canonical `/green` standard (CI green + no merge conflicts only — CodeRabbit/Bugbot/comments/evidence are now draft-phase quality gates, not `/green` conditions) must still apply the ZFC-specific evidence-first rigor above (Design Doc Compliance, level-up file boundaries, etc.) during the draft phase, not just adopt `/polish`'s generic "iterate toward green" loop structure as-is
 - adapt skeptic-agent logic before polish: skeptic should first assess whether the current-head evidence bundle and gate story are sufficient and truthful
@@ -391,7 +391,7 @@ Roadmap execution split for the current queue:
   - assign a support worker to reproduce/fix it on fresh `main`, or
   - if such a support lane already ran and `main` is green, treat the blocker as branch-owned and push the active lane worker back into execute mode
 - do not let an active production lane remain in justified-wait on an upstream label that has not been freshly revalidated
-- for production PRs, a review worker may run `/copilot`-style triage immediately to determine whether serious comments block correctness
+- for production PRs, a review worker may run comment triage immediately to determine whether serious comments block correctness
 - only after conflicts and serious blockers are cleared may the lane move to evidence work
 - only after evidence exists, skeptic/reviewer approval is in place, and branch-owned blockers are closed may a worker run a `/polish`-style iterative green loop
 - do not run polish as the first response to a red PR

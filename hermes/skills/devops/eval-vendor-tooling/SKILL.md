@@ -138,7 +138,6 @@ Per-eval folder naming: `docs/<eval-type>-<subject>/` where `<eval-type>` is one
 - `model-eval-<model-name>` for raw model evaluations
 - `tool-eval-<tool-name>` for SaaS / hosted tools
 
-Commit message convention: `[agento] feat: <eval-name> — <one-line summary>`. The `[agento]` prefix matches the convention from worldarchitect/agent-orchestrator work.
 
 **Before `git push`**, per `pr-ci-fix-autopush` and `push-pr-donot-stop-halfway`:
 - `git rev-parse origin/main` must equal `HEAD` after push

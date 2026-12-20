@@ -8,14 +8,12 @@
 ## Inventory of Archived Commands (12 Total)
 
 ### 1. Sunsetted Roadmap/Subagent Launcher Commands
-- `/agentor`: alias entry — see `.claude/commands/extended-library/agento_report.md` frontmatter, unrelated to AO
 - `/roadmap_orch`: Roadmap orchestrator
 - `/roadmapo`: Roadmap orchestrator alias
 - `/suba`: Legacy subagent launcher
 - `/subagentvalidate`: Legacy subagent validator
 
-### 2. Historical Copilot & Pair Experiments
-- `/copilot-expanded`: Historical pre-subagent copilot prompt
+### 2. Historical Pair Experiments
 - `/pairv2`: Historical dual executor launcher v2
 - `/pair-examples`: Dual executor examples
 

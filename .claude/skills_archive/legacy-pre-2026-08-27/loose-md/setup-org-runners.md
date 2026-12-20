@@ -299,7 +299,6 @@ gh api /orgs/jleechanorg/actions/variables/SELF_HOSTED_RUNNER_LABELS --jq '.valu
 ```
 ~/.ao-runner.d/
   jleechanorg--org-runners/.env    ← org-level (serves ALL repos)
-  jleechanorg--agent-orchestrator/.env  ← optional repo-level override
 ~/.local/share/ao-runner/
   launchd-start.sh    ← iterates ~/.ao-runner.d/*/.env
   start-runner.sh     ← starts Docker containers per .env

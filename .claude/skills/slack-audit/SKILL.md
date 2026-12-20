@@ -56,7 +56,7 @@ For each thread, identify messages containing actionable intent signals:
 | Imperative verb | "fix", "make", "create", "spawn", "investigate", "drive", "open PR", "file issue" |
 | PR/issue reference | `github.com/.../pull/N`, `#7NNN`, `/green`, `/es`, `/er` |
 | Status question | "what's the status", "is this done", "any update" |
-| Explicit work | "AO worker", "dispatch", "bring to green", "/babysit" |
+| Explicit work | "worker", "dispatch", "bring to green", "/babysit" |
 
 Skip threads that are purely status reports from bots (hermes, coderabbit, etc.) with no human reply.
 
@@ -64,7 +64,7 @@ Skip threads that are purely status reports from bots (hermes, coderabbit, etc.)
 
 For each extracted work item:
 
-1. Search `gh issue list --repo $GITHUB_REPOSITORY --search "<keywords>"` (or `agent-orchestrator` if relevant)
+1. Search `gh issue list --repo $GITHUB_REPOSITORY --search "<keywords>"`
 2. Search `gh pr list --repo $GITHUB_REPOSITORY --search "<keywords>"`
 3. Check if the thread itself references a PR/issue number that is still open
 
@@ -124,7 +124,7 @@ setup lists one channel per work stream, for example:
 |---------|-----|---------|
 | `<#product-channel>` | `<channel-id>` | Main product work |
 | `<#infra-channel>` | `<channel-id>` | Agent infrastructure work |
-| `<#ao-channel>` | `<channel-id>` | AO worker status |
+| `<#worker-channel>` | `<channel-id>` | Worker status |
 
 ## Existing Hermes scripts (reuse, don't duplicate)
 

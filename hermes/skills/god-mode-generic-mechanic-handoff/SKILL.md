@@ -26,7 +26,7 @@ Replay-safe handoff for an approved, setting-agnostic god-mode/divine mechanic t
 5. After force-push, verify with `git rev-parse origin/<branch>` and confirm `gh pr view <N> --json files` lists only the four intended paths. If PR #8541 already existed, the headRefOid will update on the same PR — do NOT close and re-open.
 
 ## Prepare the implementation handoff
-Prepare a scoped brief with `dispatch-task` for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker. Include the issue, affected files, acceptance criteria and test plan.
+Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker. Include the issue, affected files, acceptance criteria and test plan.
 
 ## TDD contract tests (RED→GREEN)
 1. Write `$PROJECT_ROOT/tests/test_god_mode_formula_registry_contract.py` FIRST. Required assertions:
@@ -80,7 +80,7 @@ Prepare a scoped brief with `dispatch-task` for the existing authorized owner. I
 - `$HOME/projects/your-project.com/.claude/worktrees/bq-llm-logging/scripts/bq_evidence_query.sql` — schema-stable BQ query template for god-mode turns.
 - `$HOME/.hermes/lib/outbound_secret_gate.py` — always run on PR body and any log artifacts before push.
 - `$HOME/.hermes/skills/finish-the-job/SKILL.md` — for the FINISH state contract.
-- `dispatch-task` for the handoff brief.
+- The scoped handoff brief for the existing owner.
 - `$HOME/.hermes/skills/eval-vendor-tooling/SKILL.md` — Pitfall P1 (directives must route via system_instruction, not contents[]) is what made this generic contract get lost in the first place.
 - `$HOME/.hermes/skills/workflow/always-pr-never-local-edit/SKILL.md` — the durable end-state contract.
 - `$HOME/.hermes/skills/workflow/pr-cleanup-replay/SKILL.md` — the recipe applied when the AO worker polluted the branch.

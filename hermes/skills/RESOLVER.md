@@ -76,13 +76,6 @@ WebSearch/WebFetch are not `/web-advice` transports.
 **File:** `skills/download-campaign/SKILL.md`
 **Triggers:** download campaign, fetch this campaign, pull from firestore, ingest campaign, get campaign by id, copy campaign X, batch download recent campaigns, scan last N days, scan for >50 entries, last 2 weeks of campaigns, walk a WA campaign, pull Vespera Thul, pull Itachi, download this gem, single campaign download, get the campaign
 
-## dispatch-task
-
-Agent Orchestrator is retired. Treat earlier AO commands in examples, troubleshooting notes and references as history. Never use them to launch, steer, stop or replace workers. For a handoff, preserve the current owner, record the task and its evidence, and report any missing execution route.
-
-**File:** `skills/dispatch-task/SKILL.md`
-**Triggers:** prepare a task handoff, record scope and ownership
-
 ## dogfood
 
 **File:** `skills/dogfood/SKILL.md`
@@ -204,7 +197,7 @@ GitHub API rate-limit fallback — switch between GraphQL and REST buckets (whic
 - **vs `finish-the-job`** — `finish-the-job` drives the *original* task to a verifiable conclusion (green PR / local state / dry-run). `harness-postmortem` is meta: it analyzes the agent's failure to do `finish-the-job`-style work and patches the harness so the failure class stops recurring.
 - **vs `harness-engineering`** — `harness-engineering` is the umbrella / reference (SOUL.md rules, never-rewrite pitfalls, verify-CLI-before-quoting). `harness-postmortem` is the per-incident executor: input → MAST+ETCLOVG → Observe→Isolate→Simulate→Evaluate → fix. `harness-postmortem` calls `/harness` (`~/.claude/commands/harness.md`) for the protocol steps.
 - **vs `Refinex-Space harness-fix`** — Refinex's `harness-fix` covers bug/regression/incident debugging in general software; `harness-postmortem` is Hermes-runtime-specific (SOUL.md/skills/tests). Prior art is cited in the SKILL.md body, not duplicated.
-- **Anti-pattern: "fix the underlying task too while I'm at it"** — `harness-postmortem` is scope-locked. The underlying task is a separate `dispatch-task` job. Do not absorb it under any framing.
+- **Anti-pattern: "fix the underlying task too while I'm at it"** — `harness-postmortem` is scope-locked. Track the underlying task separately and do not absorb it under any framing.
 
 ## pr-cleanup-replay clean up this PR replay this PR fix PR scope minimal diff replay polluted PR PR has unrelated history branch from origin main never push onto someone else PR head don't push onto someone else PR head PR is not clean from origin main
 The `pr-cleanup-replay` skill (`~/.hermes/skills/pr-cleanup-replay/SKILL.md`) — recipe for replaying a polluted PR as a clean minimal-diff branch from origin/main. Triggered by SOUL.md `## COMMIT: pr-clean-branch-from-main-no-history-bloat` audit findings (diff > 2x load-bearing, commits like "Merge remote-tracking branch" / "[fixpr ...]" / "fix(beads)" in PR history). Phases: (0) confirm diagnosis with `git diff --shortstat origin/main...HEAD` + `git log --oneline origin/main..HEAD`; (1) identify load-bearing commits via cherry-pick strategy A (3-5 fix commits) or strategy B (extract file diff directly); (2) run tests in fresh worktree from origin/main; (3) commit + push + open new PR + close old PR with cross-reference; (4) verify diff stat + branch state. Pitfalls: do not force-push old branch, do not delete immediately, hidden test fixes may need separate commits.

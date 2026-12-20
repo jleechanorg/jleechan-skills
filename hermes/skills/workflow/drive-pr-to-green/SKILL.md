@@ -19,8 +19,6 @@ changelog:
   - "2.4.0 (2026-07-14) new addendum"
 ---
 
-> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
-
 
 v2.5.10 overlay (2026-07-23) — Merge-conflict treadmill + race-with-AO-worker + Evidence Gate freshness vs post-merge-main scope (verified on $GITHUB_REPOSITORY PR #8292). See addendum below.
 
@@ -112,7 +110,6 @@ v2.5.6 overlay over the v2.3.0 dispatch flow. **NEW v2.5.6 pre-flight data disci
 - **#8332/#8316/#8309/#8413:** "Combined status: success" with 1 status entry (CodeRabbit) but NO GH Actions checks. CI never ran. `mergeable_state=unstable` or `clean` was a function of "no checks to evaluate" — not "checks all passing."
 - **#8411:** `mergeable_state=dirty` = merge conflict on `$PROJECT_ROOT/prompts/dice_system_instruction.md` + `game_state_instruction.md`. Rebase required before any /green attempt.
 
-v2.5.4 overlay over the v2.3.0 dispatch flow. See linked references for the named pitfalls (ao-spawn-rate-limit-wedge, runner-scope-mismatch, ao-spawn-silent-zombie, evidence-gate freshness, same-name-rule-verify, coderabbit-commit-id-stale-review, **coderabbit-review-dismissal-via-api**, **slack-getclient-token-injection-pitfall**, etc.).
 
 **NEW v2.5.6 — `gh workflow run green-gate.yml` lands on `head_branch=main`, NOT the PR branch (verified 2026-07-17, $GITHUB_REPOSITORY PR #8316 + #8309):** When you `gh workflow run <workflow>.yml -f pr_number=<N> -f head_sha=<sha>` to re-trigger CI on an existing PR, the workflow checks out the **repository's default branch** (usually `main`), not the PR's `headRefName`. The dispatch run therefore evaluates against `origin/main`'s HEAD, not the PR's HEAD SHA, and the gate log will show jobs in_progress against the wrong tree. Two failure modes this hides:
 

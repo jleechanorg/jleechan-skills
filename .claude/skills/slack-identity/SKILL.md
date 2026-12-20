@@ -10,8 +10,8 @@ type: policy
 
 **All Slack messages sent by AI agent sessions MUST be prefixed with `[AI Terminal: <workspace-name>]`** so recipients know they are talking to an AI, not the human operator.
 
-- Example: `[AI Terminal: ao-primary] PR #120 has a merge conflict...`
-- The workspace name should match the tmux/session context (e.g., `ao-primary`, `ao-469`, `o-primary`)
+- Example: `[AI Terminal: worker-primary] PR #120 has a merge conflict...`
+- The workspace name should match the tmux/session context (e.g., `worker-primary`, `worker-469`, `o-primary`)
 - This applies even when posting with `$SLACK_USER_TOKEN` — the token is for delivery, the prefix is for attribution
 
 ## Authorized dot-to-dot assignments

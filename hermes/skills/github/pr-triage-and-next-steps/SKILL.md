@@ -1,7 +1,7 @@
 ---
 name: pr-triage-and-next-steps
 version: 1.0.0
-description: Cross-repo PR draft / ready / conflict / review triage combined with cmux terminal status and a ranked next-steps report. Designed for the "review opens on draft PRs and next steps" pattern that Jeffrey uses. Combines `gh pr list --json`, `cmux tree --all`, and `ao status` into one Slack-thread reply. Trigger phrases - "review opens on draft PRs and next steps", "draft PR inventory", "what PRs are open", "where are we blocked", "cross-repo status", "review the opens", "PR review next steps", "triage drafts", "what is in flight", "show me all open PRs".
+description: Cross-repo PR draft / ready / conflict / review triage combined with cmux terminal status and a ranked next-steps report. Designed for the "review opens on draft PRs and next steps" pattern that Jeffrey uses. Combines `gh pr list --json` and `cmux tree --all` into one Slack-thread reply. Trigger phrases - "review opens on draft PRs and next steps", "draft PR inventory", "what PRs are open", "where are we blocked", "cross-repo status", "review the opens", "PR review next steps", "triage drafts", "what is in flight", "show me all open PRs".
 ---
 
 # PR Triage + Cmux Status + Next Steps
@@ -18,7 +18,7 @@ The reply MUST be one Slack message with these blocks in this order:
 
 3. **Approved cluster** - for any repo with 3+ APPROVED reviews, list them in a small "Ready to merge" table. These are fast wins waiting on `MERGE APPROVED`.
 
-4. **Cmux tree** - daemon status (PID + socket path), selected window/workspace (where the AO inbox lives), then a 2-bullet summary: "Active project surfaces (real work right now)" listing the workspaces whose surface titles map to current PR branches, and "Quiet workspaces" listing the rest by index.
+4. **Cmux tree** - daemon status (PID + socket path), selected window/workspace, then a 2-bullet summary: "Active project surfaces (real work right now)" listing the workspaces whose surface titles map to current PR branches, and "Quiet workspaces" listing the rest by index.
 
 5. **Ranked next steps** - 4 to 6 numbered items, starting with the cheapest highest-value action. End with one explicit "No code-side action this turn" if nothing was touched.
 
@@ -28,26 +28,24 @@ The reply MUST be one Slack message with these blocks in this order:
 
 8. **Pending line** - `Pending — needs your PR review + merge to apply.` when applicable (when code changes were made; not for read-only inventories).
 
-## Data collection, run all four in parallel
+## Data collection, run all three in parallel
 
 ```bash
 # 1. Cross-repo PR inventory (replaces the broken `--json repository` pattern)
 # Run per fleet repo. Iterate `gh repo list jleechanorg --limit 50 --json nameWithOwner`
 for repo in $GITHUB_REPOSITORY jleechanorg/jleechanclaw \
-            jleechanorg/.github jleechanorg/agent-orchestrator-ts \
+            jleechanorg/.github \
             jleechanorg/ai_universe_frontend jleechanorg/browserclaw; do
   gh pr list --author @me --state open --repo "$repo" \
     --json number,title,headRepository,isDraft,createdAt,headRefName,url,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup \
     > "/tmp/open_${repo//\//_}.json" 2>/dev/null
 done
 
-# 2. AO daemon status (what worker sessions are in flight)
-ao status --json 2>/dev/null | head -200
 
-# 3. Cmux tree (current CLI shape, see `hermes-imports/cmux` skill)
+# 2. Cmux tree (current CLI shape, see `hermes-imports/cmux` skill)
 CMUX_SOCKET_PATH=/tmp/cmux-debug-dev-fork.sock cmux tree --all
 
-# 4. Session-search / memory recall, first tool call by SOUL.md mandate
+# 3. Session-search / memory recall, first tool call by SOUL.md mandate
 session_search(query="<keywords from user's message>", limit=3)
 ```
 
@@ -100,7 +98,6 @@ needs_evidence = [r for r in results if r['mergeable'] == 'MERGEABLE' and r['tie
 - **`cmux list-surfaces`** - does not exist in current CLI. Use `cmux tree --all`. The canonical `cmux` skill already documents this; do not rely on the simplified `hermes-imports/cmux` mirror which may not have the latest CLI-shape section.
 - **Socket is dynamic** - `/tmp/cmux.sock` does not exist on this dev build. Always resolve via `lsof -p $(pgrep 'cmux DEV' | head -1) | grep unix` or read `/tmp/cmux-dev-dev-fork-last-socket-path`.
 - **Empty reply attempt via `mcp__slack__conversations_add_message`** - if you see `{"error": "text must be a string"}`, the message body contains an unescaped quote / control char. Re-send with a simpler payload or split into multiple messages.
-- **`ao status --json` prints notifier-config warnings first** - those lines before the JSON array are expected, grep/head past them.
 - **`GH_TOKEN` env var overrides `gh auth switch`** (verified 2026-07-13 in cron status check on PR #8380 / #775) - the default `GH_TOKEN_AGENTF` (or any `GH_TOKEN` set in `~/.bashrc` / launchd-env-wrapper) takes precedence over the active gh account even after `gh auth switch --user jleechan2015`. Symptoms: `gh pr view <N> --repo jleechanorg/<repo>` returns `GraphQL: Could not resolve to a Repository with the name 'jleechanorg/<repo>'` because the wrong account is querying. **Fix:** `unset GH_TOKEN` before `gh auth switch`, then re-run. After switch, verify with `gh auth status` — the active account line should show `jleechan2015` (or whichever target), not the env-var account. Equivalent escape hatch for ad-hoc one-shots: `unset GH_TOKEN; GH_TOKEN=*** gh ...` to inline-override without switching accounts.
 - **`gh` honors the macOS Keychain account over env `GITHUB_TOKEN` even WITHOUT `gh auth switch`** (verified 2026-07-14) — distinct from the prior pitfall. When the Keychain has a `gh:github.com` entry for `jleechan2015` and `~/.bashrc` exports a fresh `GITHUB_TOKEN` for a different account, `gh auth status` reports the *keyring* account as active and queries with that account's rate-limit budget. If `jleechan2015`'s budget is exhausted (GraphQL: rate limit), `gh pr list`/`gh pr view` fail even though env `GITHUB_TOKEN` has headroom (`curl -H "Authorization: token $GITHUB_TOKEN" https://api.github.com/rate_limit` → `remaining: 4897`). `unset GH_TOKEN` does NOT help — `gh` still picks the keyring account. **Fix:** for read-only GitHub work in this state, skip `gh` entirely and use `curl -sS -H "Authorization: token $GITHUB_TOKEN" https://api.github.com/...`. REST endpoints (`/repos/<O>/<R>/pulls`, `/search/issues`) stay available when GraphQL is rate-limited. Verified same session: `curl /repos/$GITHUB_REPOSITORY/pulls?state=all` returned 15 PRs in <2s while `gh pr list` returned rate-limit error.
 - **GraphQL rate-limit fallback to REST** (verified 2026-07-13 same thread) - when `gh pr view` / `gh pr checks` start returning `GraphQL: API rate limit already exceeded for user ID N`, REST endpoints (`gh api ...`) keep working. The mapping is:
@@ -133,18 +130,16 @@ A single PR can fall into multiple buckets (e.g. CONFLICT + CHANGES_REQUESTED, w
 
 ## Field-tested sample (2026-07-09 01:05Z /roadmap supersede)
 
-- 107 cross-repo open (78 WA + 18 jleechanclaw + 1 agent-orchestrator + 10 others)
+- 107 cross-repo open (78 WA + 18 jleechanclaw + 11 others)
 - **51 WA drafts** — under-counting trap: an earlier reply in the same thread (1m prior) reported 11 drafts; the correct count is 51. The 11-count came from `gh pr list --state open --json` truncating on the agent's first pass; a second pass via `gh api repos/.../pulls?state=open&per_page=100 --jq '[.[] | select(.draft==true)] | length'` returned the full 51. **Always verify draft count via TWO independent paths before posting:** (a) `gh pr list --state open --json number,isDraft --jq '[.[] | select(.isDraft==true)] | length'` and (b) `gh api 'repos/OWNER/REPO/pulls?state=open&per_page=100' --jq '[.[] | select(.draft==true)] | length'`. If they disagree, the higher is correct (REST pagination is more permissive than `gh pr list`).
 - 8 strict NON-PROD MERGEABLE drafts (file-path-classified per "Tier classification" section below)
 - 6 WA CONFLICTING (5 PROD + 1 NON-PROD), plus 4 STUCK alarms per `roadmap` § 2.5.d
 - 5 jleechanclaw APPROVED cluster — `MERGE APPROVED JLEE-5-CLUSTER` literal-token gate
 - Cmux — daemon alive, selected workspace `workspace:3 "--- w: fable bulk"`, 28 workspaces
-- 0 active AO sessions (`ao session ls` empty across all projects)
 - 15 ranked drive items in /roadmap § D — NO multi-option ask, single trigger words only
 
 ## Anti-patterns (do NOT)
 
-- Do not **fabricate** AO session statuses - `ao status --json` is the only source. If the daemon hangs, say so.
 - Do not post partial reports split across replies - produce one consolidated reply or two ("Findings" / "Next steps") at most.
 - Do not ask "want me to drive X?" mid-report. End with the question, then stop.
 - Do not auto-merge anything on `$GITHUB_REPOSITORY` - branch protection requires explicit `MERGE APPROVED` from Jeffrey (per `~/.claude/CLAUDE.md` "Merge safety").

@@ -264,7 +264,6 @@ nuked. Use `~/.hermes/var/` instead.
 - Skill: `~/.hermes/skills/software-development/module-global-flag-race/SKILL.md` (v1.2.0)
 - Skill: `~/.hermes/skills/devops/verify-telemetry-alert/SKILL.md` — the alert→live-probe workflow
 - Skill: `~/.hermes/skills/software-development/wa-green-gate-pr-shape/SKILL.md` — PR-shape discipline
-- Skill: `~/.hermes/skills/workflow/dispatch-task/SKILL.md` — AO spawn / brief / steer pattern
 - PR (the v1.1.0 fix that didn't fully hold): [#8418](https://github.com/$GITHUB_REPOSITORY/pull/8418)
 - Follow-up PR (this fix): `fix/bq-payloads-schema-cold-replica-fix` (in progress as of 2026-07-19, worker `worldarchitect-64`, bead `rev-zurdo`)
 - Beads: `rev-2l2x6` (PR #8418) → `rev-uh0ek` (root alert) → `rev-zurdo` (cold-replica persistence)
