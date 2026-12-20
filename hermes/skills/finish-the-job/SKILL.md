@@ -93,6 +93,9 @@ related_skills:
 
 # finish-the-job
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 **The hands-off finish protocol.** When a user hands you a goal — in Slack, in a CLI turn, or via a cron task that wasn't finished — this skill is the *single* pipeline that drives it to a verifiable conclusion. It composes existing primitives (`write-goal`, `dispatch-task`, `workflow/drive-pr-to-green`, `workflow/always-pr-never-local-edit`) so the assistant stops halfway **never**.
 
 ## Why this skill exists

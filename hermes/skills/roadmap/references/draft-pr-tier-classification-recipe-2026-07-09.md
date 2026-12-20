@@ -77,7 +77,7 @@ print(f"Green-ready: {len(green_ready)} | Conflicting: {len(conflicting)} | Over
 
 - **Test-file exception is critical.** Without `(fp not in $PROJECT_ROOT/tests/ AND fp not in $PROJECT_ROOT/test_integration/)` carve-out, EVERY PR that adds a test under `$PROJECT_ROOT/tests/` would be classified PROD and excluded from green-merge — false negative. WA has `$PROJECT_ROOT/tests/` and `$PROJECT_ROOT/test_integration/` as the canonical test subdirs; verify against the target repo's `AGENTS.md` "Project Structure" section before running.
 
-- **Production-tier PRs still need full /es evidence.** A MERGEABLE+PROD draft is NOT a green-merge candidate — per AGENTS.md "Any non-test change under `$PROJECT_ROOT/` requires `/es` evidence before the work is complete." The recipe outputs `needs_evidence` so the report's § D can route them to `ao spawn` for 7-green drive, NOT batch-merge.
+- **Production-tier PRs still need full /es evidence.** Return any missing proof to the existing PR owner. Mergeability alone does not establish readiness.
 
 - **Oversize PRs (≥50 files) are split candidates.** Verified 2026-07-09 01:05Z: PR #7952 (96 files), #7979 (100 files), #7936 (100 files), #8004 (51 files). Close-as-split-then-reopen is the recommended action; verify with the operator before closing.
 

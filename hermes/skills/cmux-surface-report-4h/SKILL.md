@@ -63,6 +63,9 @@ LABEL="com.$USER.cmux-surface-report-4h"
 DOMAIN="gui/$(id -u)"
 
 # 1. Edit the rendered plist (NOT just the .template — that lives in the
+
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
 #    git repo; the LaunchAgent under ~/Library/LaunchAgents is the live file)
 #    Re-render from the new template:
 sed "s|@HOME@|$HOME|g; s|@HERMES_EXTRA_PATH@||g" \

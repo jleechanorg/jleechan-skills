@@ -60,7 +60,7 @@ Per SOUL.md `slack-cross-workspace-fallback-xoxp`: when `mcp__slack__conversatio
 
 ### Check 4 — `agento` worker surface
 
-`~/bin/ao spawn` works in both surfaces (verified). Steps 8.5 #1 (AO dispatch) can still run if needed.
+Keep the task with the current session owner and report the unavailable route.
 
 ### Check 5 — git + gh auth (for the push half)
 

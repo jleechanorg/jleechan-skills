@@ -45,6 +45,9 @@ That comment is NOT the `state=success` commit status that Gate-3 expects — th
 gh api repos/<OWNER>/<REPO>/issues/<PR>/comments --jq \
   '.[] | select(.user.login=="coderabbitai[bot]") | {id, body: (.body | .[0:200])}'
 # Look for: "rate limited" + "Next review available in N minutes"
+
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
 ```
 
 If present, CodeRabbit is in cooldown and any retry just re-extends the ETA. Per SOUL.md "Tavily is disabled" sibling CR-rate-limit commit, the throttle is account/org-wide, not per-PR — a fresh comment just resets the rolling 95th-percentile window.

@@ -94,6 +94,30 @@ if printf '%s' "$TASK_DESCRIPTION" | grep -Eq '^--hermes([[:space:]]|$)'; then
   TASK_DESCRIPTION=$(printf '%s' "$TASK_DESCRIPTION" | sed 's/^--hermes[[:space:]]*//')
 fi
 
+# --status <logfile>: check on a running/completed claw session
+if [[ "$TASK_DESCRIPTION" == --status* ]]; then
+  case "$TASK_DESCRIPTION" in
+    --status=*) STATUS_LOG="${TASK_DESCRIPTION#--status=}" ;;
+    --status[[:space:]]*) STATUS_LOG="${TASK_DESCRIPTION#--status}" ;;
+    *) echo "Usage: /claw --status <logfile>" >&2; exit 1 ;;
+  esac
+  STATUS_LOG="${STATUS_LOG#"${STATUS_LOG%%[![:space:]]*}"}"
+  if [ ! -f "$STATUS_LOG" ]; then
+    echo "❌ Log not found: $STATUS_LOG"
+    exit 1
+  fi
+  LOG_LINES=$(wc -l <"$STATUS_LOG")
+  LAST_LINE=$(tail -1 "$STATUS_LOG" 2>/dev/null)
+  PID_RUNNING=$(pgrep -f "hermes chat" | head -1)
+  echo "=== Claw Session Status ==="
+  echo "Log: $STATUS_LOG ($LOG_LINES lines)"
+  echo "Process: ${PID_RUNNING:-(completed)}"
+  echo "Last output: $LAST_LINE"
+  echo "--- Tail ---"
+  tail -20 "$STATUS_LOG"
+  exit 0
+fi
+
 LOGDIR="/tmp/hermes"
 mkdir -p "$LOGDIR"
 chmod 700 "$LOGDIR" 2>/dev/null || true
@@ -252,16 +276,14 @@ $RESOLVED_CONTENT
 fi
 
 # Put ownership and any explicit limit before content that Slack may truncate.
-if [[ "$BIDI_MODE" == true || ! "$TASK_WITH_RESOLVED" =~ ^--status([[:space:]]|$) ]]; then
-  if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
-    TASK_WITH_RESOLVED="This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation.
-
-${TASK_WITH_RESOLVED}"
-  fi
-  TASK_WITH_RESOLVED="Keep ownership with the designated writer. Use only the authorized route. Report blockers without launching or selecting a replacement.
+if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
+  TASK_WITH_RESOLVED="This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation.
 
 ${TASK_WITH_RESOLVED}"
 fi
+TASK_WITH_RESOLVED="Keep ownership with the designated writer. Use only the authorized route. Report blockers without launching or selecting a replacement.
+
+${TASK_WITH_RESOLVED}"
 
 # End task-payload preparation (no dispatch above)
 if [ "$BIDI_MODE" = true ]; then
@@ -283,25 +305,6 @@ if [ -n "$CONTINUE_SESSION" ]; then
     --continue "$CONTINUE_SESSION" \
     --yolo \
     --source tool
-  exit 0
-fi
-
-# --status <logfile>: check on a running/completed claw session
-if printf '%s' "$TASK_WITH_RESOLVED" | grep -Eq '^--status([[:space:]]|$)'; then
-  STATUS_LOG=$(printf '%s' "$TASK_WITH_RESOLVED" | sed 's/^--status[[:space:]]*//' | awk '{print $1}')
-  if [ ! -f "$STATUS_LOG" ]; then
-    echo "❌ Log not found: $STATUS_LOG"
-    exit 1
-  fi
-  LOG_LINES=$(wc -l <"$STATUS_LOG")
-  LAST_LINE=$(tail -1 "$STATUS_LOG" 2>/dev/null)
-  PID_RUNNING=$(pgrep -f "hermes chat" | head -1)
-  echo "=== Claw Session Status ==="
-  echo "Log: $STATUS_LOG ($LOG_LINES lines)"
-  echo "Process: ${PID_RUNNING:-(completed)}"
-  echo "Last output: $LAST_LINE"
-  echo "--- Tail ---"
-  tail -20 "$STATUS_LOG"
   exit 0
 fi
 

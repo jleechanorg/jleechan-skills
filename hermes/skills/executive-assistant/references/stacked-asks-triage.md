@@ -71,7 +71,7 @@ for i, p in enumerate(ranked, 1):
 Replace the generic "Anything you want me to act on?" with a **ranked action prompt** that mirrors the top 3 ranked items:
 
 ```
-Want me to act on any of these? (a) <top-1 brief as concrete ask>, (b) <top-2 brief>, (c) <top-3 brief>, (d) all of the above via AO dispatch.
+List the three prioritized tasks, their owners and any decisions still needed.
 ```
 
 ## Verified example: 2026-07-14 08:02 PT sweep
@@ -92,7 +92,7 @@ After triage + ranking:
 
 Closing offer:
 ```
-Want me to act on any of these? (a) kick off the Venmo/email headless-browser task, (b) triage the 4 #worldai asks into an AO dispatch, (c) investigate the Level Up Test FAILED scenarios, (d) check on the launchd/recurring-jobs Slack-routing sweep.
+Summarize the open requests and the existing owners responsible for follow-up.
 ```
 
 ## Reference

@@ -6,6 +6,9 @@ type: skill
 
 # Dropped Messages — Diagnosis & Recovery
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 ## Replying to a dropped-thread followup — the 3-article recipe (HARD PREFERENCE)
 
 When `mcp_agent_mail` posts a `[Dropped-thread followup]` into a thread asking the agent to either complete the work or explain the blocker, the reply is a **redrive**. Three articles, in this order:

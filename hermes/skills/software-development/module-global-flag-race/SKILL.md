@@ -7,6 +7,9 @@ tags: [bug-class, race-condition, schema-migration, cloud-run, cold-start, silen
 
 # Module-Global Flag Race (the "_payloads_schema_migrated pattern")
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 When a single **module-level boolean** in a Python service is used as a "first-time setup complete" gate on the hot write path, three things are simultaneously true and structurally broken:
 
 1. **Transient failure during init leaves the flag stuck False.** On a fresh Cloud Run replica (or any cold process start), the first caller's setup attempt fails with a transient BQ / DB / Redis error. The retry-after-N-seconds logic kicks in, but every writer in the meantime sees `flag == False` and silently drops the gated fields.

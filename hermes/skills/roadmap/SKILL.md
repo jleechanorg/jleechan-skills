@@ -7,6 +7,9 @@ tags: [slack, audit, roadmap, worldarchitect, pr-merge, decisions, automation]
 
 # Roadmap — Slack thread audit + PR decision block + auto-action proposals
 
+> Historical AO examples in this guide and its references are retired. Do not follow their launch, steering or recovery commands. Keep the existing owner and provide a handoff brief if the execution route is unavailable.
+
+
 **Class:** periodic audit + report-publisher. **Output:** Markdown report pushed to a roadmap repo + Slack thread reply.
 
 ## Trigger Phrases (resolver)

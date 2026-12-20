@@ -91,6 +91,15 @@ retired_claude_export_path() {
     commands/extended-library/*) path="commands/${path#commands/extended-library/}" ;;
   esac
   case "$path" in
+    commands/copilot_backup_v1.md|commands/copilot-lite.md|commands/copilotl.md|\
+    commands/batchcopilot.md|commands/copilotsuper.md|commands/fixprc.md|\
+    commands/_copilot_reference.md|commands/copilot_inline_reply_example.sh|\
+    skills/copilot_backup_v1/*|skills/copilot-lite/*|skills/copilotl/*|skills/batchcopilot/*|\
+    skills/copilotsuper/*|skills/fixprc/*|skills/ao-agent-shorthands/*|\
+    skills/ao-lifecycle-triage.md|skills/ao-session-monitor.md|skills/ao-spawn-gate.md|\
+    skills/ao-agent-shorthands.md|skills/ao-model-override.md|skills/ao-parameter-fidelity.md|\
+    skills/ao-operator-discipline.md|skills/ao-spawn-safety.md|\
+    hooks/enforce-claudeaf-agentf.sh|hooks/enforce-gh-account-agentf.sh|hooks/enforce-gitidentity-agentf.sh|\
     commands/agentor.md|commands/agento-report.md|commands/agent-orchestrator.md|\
     commands/agento.md|commands/agentf.md|commands/copilot-backup-v1.md|\
     skills/agentor/*|skills/agento_report/*|skills/agento/*|skills/agentf/*|\
@@ -124,6 +133,10 @@ canonical_claude_retirement_path() {
     commands/extended-library/*) legacy="commands/${legacy#commands/extended-library/}" ;;
   esac
   case "$legacy" in
+    commands/eloop.md|commands/fake3.md|commands/harness.md|commands/processmsgs.md|\
+    commands/reviewstatus.md|commands/fixpr/*|commands/api-reduction-design.md|\
+    skills/pr/SKILL.md|skills/pr-automation-workflows.md|skills/hermes-models.md|\
+    skills/swarm/SKILL.md|skills/pr-driver-protocol/SKILL.md|hooks/compose-commands.sh|\
     commands/auto.md|commands/automation.md|commands/babysit.md|commands/converge.md|\
     commands/pr.md|commands/polish.md|commands/status.md|commands/exportcommands.md|\
     commands/README.md|commands/README_EXPORT_TEMPLATE.md|commands/fixpr.md|\
@@ -148,6 +161,24 @@ canonical_claude_retirement_path() {
 }
 
 HERMES_RETIRED_SKILL_EXCLUDES=(
+  '/ao-agent-shorthands/' '/agent-orchestrator/' '/copilot/' '/copilot-pr-processing/'
+  '/devops/babysit-ao-pr-loop/' '/hermes-imports/devops/babysit-ao-pr-loop/'
+  '/hermes-deploy-pipeline/SKILL.md'
+  '/workflow/drive-pr-to-green/SKILL.md'
+  '/dropped-messages/SKILL.md'
+  '/software-development/module-global-flag-race/SKILL.md'
+  '/devops/claude-codex-provider-routing/references/reasoning-models.md'
+  '/executive-assistant/references/ezgha-fleet-failure-classes.md'
+  '/executive-assistant/references/stacked-asks-triage.md'
+  '/finish-the-job/references/research-then-install-verify-2026-07-30.md'
+  '/finish-the-job/references/ui-change-add-X-and-prove-it-2026-07-22.md'
+  '/hermes-deploy-pipeline/references/report-routing-sweep.md'
+  '/roadmap/references/draft-pr-tier-classification-recipe-2026-07-09.md'
+  '/roadmap/references/inline-session-slack-mcp-meta-failure-2026-07-28.md'
+  '/workflow/drive-pr-to-green/references/runner-scope-mismatch-vs-label-mismatch.md'
+  '/workflow/drive-pr-to-green/references/slow-ci-cancel-and-fast-checkout.md'
+  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-09-dice-audit-failure-buckets.md'
+  '/worldarchitect/wa-daily-cron-failure-diagnosis/references/2026-07-14-pr-8290-stale-state-xoxp-fallback.md'
   '/ao-spawn-minimax-worker/' '/ao-worker-ground-truth/' '/ao-babysit/'
   '/agentf/' '/agento/' '/agento_report/' '/hermes-imports/agento/'
   '/hermes-imports/agento_report/' '/gemini-ao-plugin.md' '/cursor-ao-plugin.md'
@@ -479,6 +510,10 @@ for dir in ${HERMES_DIRS[@]+"${HERMES_DIRS[@]}"}; do  # bash 3.2: empty array is
   fi
   mkdir -p "$dst"
   hermes_excludes=("${COMMON_RSYNC_EXCLUDES[@]}" "${HERMES_RSYNC_EXTRAS[@]}")
+  if [[ "$dir" == "commands" ]]; then
+    hermes_excludes+=('/ao.md' '/agento_report.md' '/agentor.md' '/agentf.md' '/agento.md'
+      '/copilot.md' '/copilot-lite.md' '/copilotl.md' '/batchcopilot.md' '/copilot_backup_v1.md')
+  fi
   if [[ "$dir" == "skills" ]]; then
     hermes_excludes+=("${HERMES_RETIRED_SKILL_EXCLUDES[@]}")
     for shared_skill in ${shared_hermes_skills[@]+"${shared_hermes_skills[@]}"}; do
