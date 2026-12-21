@@ -91,7 +91,7 @@ For an aged task-scratch container, preview with `diskm cleanup-task-scratch --d
 
 ## What NOT to Put in Scratch
 
-- **Git worktrees**: Always use `~/.worktrees/<repo>/<name>` via `diskm worktree-new <repo-path> <branch>`. Never put git worktrees in Scratch or `/tmp`.
+- **Git worktrees on managed hosts**: Use `~/.worktrees/<repo>/<name>` via `diskm worktree-new <repo-path> <branch>`. Never put managed-host git worktrees in Scratch or `/tmp`. A hosted agent working in its own isolated cloud workspace follows the hosted-agent checkout guidance above.
 - **Durable reports & roadmaps**: Keep in `~/roadmap/`.
 - **Mutable agent state, credentials & transcripts**: Keep in `$HOME` (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.config`).
 - **Global `TMPDIR`**: Never remap global `TMPDIR` or replace `/tmp`.
