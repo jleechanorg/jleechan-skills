@@ -59,6 +59,17 @@ test("producer origins are required for the matching authenticated binding direc
   const badTurn = candidate.rows.map(row => row.guid === "parent"
     ? { ...row, turn: { ...row.turn!, answers: "other-turn" } } : row);
   assert.equal(projectReadback({ ...candidate, rows: badTurn }).childrenByParent.size, 0);
+  for (const state of [["uncertain"], "unsupported"] as const) {
+    const malformed = candidate.rows.map(row => row.guid === "child"
+      ? { ...row, turn: { ...row.turn!, state } } : row);
+    const result = projectReadback({ ...candidate, rows: malformed });
+    assert.equal(result.childrenByParent.size, 0);
+    assert.equal(result.replyTargets.has("child"), false);
+    assert.equal(result.replyTargets.has("parent"), true);
+  }
+  const malformedSnapshot = structuredClone(page());
+  malformedSnapshot.items[1] = { ...malformedSnapshot.items[1], turn: { id: child, answers: null, state: ["uncertain"] } } as typeof malformedSnapshot.items[number];
+  assert.equal(projectReadback(await input(malformedSnapshot)).childrenByParent.size, 0);
 });
 test("unverified page and plain or copied token cannot confer proof", async () => {
   const candidate = await input();

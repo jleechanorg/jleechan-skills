@@ -62,6 +62,17 @@ test("fresh decoded page offers the exact rendered Reply target and projects one
   assert.deepEqual(draft.rows.map(r => r.guid), ["row-parent", "row-other", "row-child"]);
   assert.equal(draft.rows[2].reply_to?.guid, "native-unrelated");
 });
+test("direct display rows reject malformed states while preserving unrelated valid targets", () => {
+  const candidate = input();
+  for (const state of [["uncertain"], "unsupported"] as const) {
+    const rows = candidate.rows.map(row => row.guid === "row-child"
+      ? { ...row, turn: { ...row.turn!, state } } as typeof row : row);
+    const result = projectSyncedReplies({ ...candidate, rows });
+    assert.equal(result.childrenByParent.size, 0);
+    assert.equal(result.replyTargets.has("row-child"), false);
+    assert.equal(result.replyTargets.has("row-parent"), true);
+  }
+});
 test("placeholder or unverified stable identity cannot supply a target", () => {
   const draft = input();
   draft.bindings = bindings.filter(b => b.guid !== "row-parent");
