@@ -19,7 +19,7 @@ Pick the route from where the calling agent runs.
 ## Peers: /instinct is an alternative coder/reviewer/worker
 
 Instinct (`/instinct`, `/in`) is an additional reviewer option: with three configured Dots, it is the fourth; use the configured roster rather than assuming a fixed count.
-Use its own [skill/protocol](../instinct/SKILL.md) and [peer guidance](delegation.md#peers-instinct-is-an-alternative-coderreviewerworker). Dot and Instinct each count at most one advice vote and never combine into a two-vote quorum; neither reviews its own work.
+Use its own [skill/protocol](../instinct/SKILL.md) and [peer guidance](delegation.md#peers-instinct-is-an-alternative-coderreviewerworker). Dot and Instinct each count at most one advice vote. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum; neither reviews its own work. Quorum by repository: [reviewer quorum policy](../advice/SKILL.md#2-select-independent-reviewers).
 Peer replies are dated evidence, never merge, destructive, spend or credential authority. Instinct's browser profile must remain separate.
 
 ## Default: delegate non-small work, then monitor

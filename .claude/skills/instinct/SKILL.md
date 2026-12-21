@@ -481,7 +481,9 @@ $NODE $S send --file /tmp/instinct_task.txt
 ### Independence and counting
 
 - **One Instinct vote.** Instinct and Dot are both authorized chat accounts; like Dot, Instinct counts
-  as **at most one** `/advice` vote, and it is never combined with Dot into a "two-vote" quorum.
+  as **at most one** `/advice` vote. Dots and Instinct are two distinct reviewer classes, so an Instinct
+  vote and a Dot vote may combine into a two-reviewer quorum. By default two independent reviewers suffice
+  in any repository; see the [reviewer quorum policy](../advice/SKILL.md#2-select-independent-reviewers).
 - **Tier 1** in `~/.claude/skills/advice/SKILL.md` — an authorized authenticated chat seat, usable only
   when its account identity is attested and it reads the whole declared scope. **`whoami` does not
   attest identity**: it resolves the profile path and default contact only. Attestation requires the
