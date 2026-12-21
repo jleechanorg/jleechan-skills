@@ -1,0 +1,12 @@
+{
+  "name": "mairon-report",
+  "description": "Opt-in hourly project scorecard and review queue workflow for jleechanorg projects and assistants",
+  "version": "0.1.0",
+  "author": {
+    "name": "WorldArchitect.AI Team",
+    "email": "team@worldarchitect.ai"
+  },
+  "homepage": "https://github.com/jleechanorg/jleechan-skills",
+  "repository": "https://github.com/jleechanorg/jleechan-skills",
+  "license": "MIT"
+}

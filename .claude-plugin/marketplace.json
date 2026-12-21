@@ -55,6 +55,16 @@
         "name": "WorldArchitect.AI Team",
         "email": "team@worldarchitect.ai"
       }
+    },
+    {
+      "name": "mairon-report",
+      "description": "Opt-in hourly scorecard and review queue workflow for jleechanorg projects and assistants",
+      "version": "0.1.0",
+      "source": "./plugins/mairon-report",
+      "author": {
+        "name": "WorldArchitect.AI Team",
+        "email": "team@worldarchitect.ai"
+      }
     }
   ]
 }
