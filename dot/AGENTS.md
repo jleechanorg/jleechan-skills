@@ -21,6 +21,8 @@ Planning, reviews, and tracking must advance the requested outcome. They must no
 
 ## Qualify the cloud computer
 
+- Follow [scratch routing by execution host](../.claude/skills/scratch-space/SKILL.md#choose-by-execution-host). Skip `diskm` on the cloud computer itself. If the starting directory is not a checkout, locate or prepare the authorized repository in the cloud workspace and verify the requested commit. Commands sent to a managed host still need its leases.
+
 - Find the user's current dot handbook through their connected sources. Read its operator manual and cloud machine setup, including the latest receipt for this specific executor. If no handbook or receipt is configured, record that missing prerequisite and continue independent work with the capabilities actually available.
 - Inventory command paths and versions before installing anything. Activate the documented environment before concluding that an installed tool is missing.
 - Complete the handbook's missing setup and smoke tests. Resolve paths, accounts, repositories, and service targets from current configuration instead of assuming another computer's values.

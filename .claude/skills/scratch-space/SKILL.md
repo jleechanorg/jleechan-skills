@@ -5,7 +5,19 @@ description: Single source of truth for agent scratch, temporary files, disposab
 
 # Scratch Space (`/scratch-space`) — Single Source of Truth
 
-## Purpose (Ponytail / DRY / ZFC Invariant)
+## Choose by execution host
+
+On a hosted agent's own isolated cloud computer, skip `diskm` for local work.
+Use an isolated checkout in the provider workspace. Create a fresh private
+directory there for each run, set `OUTPUT_ROOT` to its absolute path and route
+builds, tests and evidence there. Verify the checkout revision and writable
+output path before launch. Preserve required evidence before the workspace expires.
+
+The managed-host rules below still apply to commands running on managed Macs
+and Linux machines, including through SSH or a remote executor. Missing
+`diskm` or a failed lease on a managed host does not grant a cloud exception.
+
+## Managed hosts
 
 Do **not** hardcode `/tmp/...`, `/private/tmp/...`, `/Volumes/diskm-scratch`, or `~/Scratch` across individual skills, prompts, or agent instruction files.
 
@@ -79,7 +91,7 @@ For an aged task-scratch container, preview with `diskm cleanup-task-scratch --d
 
 ## What NOT to Put in Scratch
 
-- **Git worktrees**: Always use `~/.worktrees/<repo>/<name>` via `diskm worktree-new <repo-path> <branch>`. Never put git worktrees in Scratch or `/tmp`.
+- **Git worktrees on managed hosts**: Use `~/.worktrees/<repo>/<name>` via `diskm worktree-new <repo-path> <branch>`. Never put managed-host git worktrees in Scratch or `/tmp`. A hosted agent working in its own isolated cloud workspace follows the hosted-agent checkout guidance above.
 - **Durable reports & roadmaps**: Keep in `~/roadmap/`.
 - **Mutable agent state, credentials & transcripts**: Keep in `$HOME` (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.config`).
 - **Global `TMPDIR`**: Never remap global `TMPDIR` or replace `/tmp`.

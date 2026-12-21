@@ -35,6 +35,7 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 
 | Variable | Meaning | Derived from | Default |
 |---|---|---|---|
+| `OUTPUT_ROOT` | Absolute directory for this run's build, test, or evidence outputs | Assigned by the runtime or `diskm run` for the current execution | — |
 | `PROJECT_ROOT` / `REPO_ROOT` | Root of the repository the task targets. `REPO_ROOT` is an accepted alias; `PROJECT_ROOT` wins when both are set | `git rev-parse --show-toplevel` | — |
 | `GITHUB_REPOSITORY` | `owner/repo` the task targets | `gh repo view --json nameWithOwner -q .nameWithOwner` | — |
 | `GITHUB_ORG` | GitHub org/owner for org-wide queries | `${GITHUB_REPOSITORY%%/*}` | — |
