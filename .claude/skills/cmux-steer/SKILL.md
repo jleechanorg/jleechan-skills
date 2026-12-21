@@ -61,17 +61,23 @@ Verify key names with `cmux send-key --help`.
 
 ### `cmux send` newline rule
 
-Follow the [targeted submission contract](references/submission-contract.md).
 Set WS_REF to the verified workspace. Pass one literal line and submit
 with one explicit Enter. Exclude embedded newlines and interpreted key
 escapes. They can submit a fragment or leave text in the composer.
 For briefs over 200 characters use a private file the owner can read
 and send a short pointer. Check permissions in both the brief and pointer.
 
+```bash
+cmux send --workspace "${WS_REF:?}" --surface "${SURFACE_REF:?}" -- "${TEXT:?}" &&
+cmux send-key --workspace "$WS_REF" --surface "$SURFACE_REF" enter
+```
+
 Wait 5–15 seconds and capture the same terminal. An OK response alone
 proves only transport acceptance. A queue indicator means queued.
-If only your exact unsent text remains, use the contract's one-Enter
-recovery. Never duplicate a message or submit another person's draft.
+If only your exact unsent text remains, use the
+[one-Enter recovery](references/submission-contract.md#bounded-recovery).
+Never duplicate a message or submit another person's draft. If routing
+is uncertain, report delivery as unverified and keep focus unchanged.
 
 ### Echo-back proof
 

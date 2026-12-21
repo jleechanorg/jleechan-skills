@@ -14,7 +14,7 @@ source or hand-built JSON.
 
 ```bash
 # WS_REF and SURFACE_REF are freshly resolved; TEXT is the approved payload.
-cmux send --workspace "${WS_REF:?}" --surface "${SURFACE_REF:?}" -- "${TEXT:?}" &&
+cmux send --workspace "$WS_REF" --surface "$SURFACE_REF" "$TEXT"
 cmux send-key --workspace "$WS_REF" --surface "$SURFACE_REF" enter
 ```
 
@@ -33,8 +33,8 @@ source form is:
 cmux capture-pane --workspace "$WS_REF" --surface "$SURFACE_REF" --lines 25
 ```
 
-If routing is uncertain, report the submission as unverified. Never
-focus a surface to recover a read.
+Do not rely on this form to bypass an unverified read-routing problem. If
+focus-then-read is needed, apply that workflow's navigation safeguards.
 
 ## What counts as evidence
 
