@@ -13,44 +13,7 @@ The third:
 
 ## Three-way check (run all three before posting)
 
-```bash
-# 1. Was the worker ever created?
-ao session ls --json 2>&1 | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-matches = [s for s in data.get('data', [])
-           if s['projectId'] == '<PROJECT_ID>'
-           and s['createdAt'] >= '<YYYY-MM-DD>T00:00:00Z'
-           and s['createdAt'] <  '<YYYY-MM-DD+1>T00:00:00Z']
-print(f'sessions: {len(matches)}')
-for m in matches:
-    print(f'  {m[\"id\"]}  status={m[\"status\"]}  lastActivity={m[\"lastActivityAt\"]}')
-"
-# Expected: empty if the worker never spawned.
-
-# 2. Did the PR ever open?
-gh pr list --repo <OWNER>/<REPO> --json url,state,headRefName,additions,changedFiles,createdAt | python3 -c "
-import json, sys
-prs = json.load(sys.stdin)
-matching = [p for p in prs if p['headRefName'] == '<expected-branch>']
-print(f'prs: {len(matching)}')
-for p in matching:
-    print(f'  {p[\"url\"]}  state={p[\"state\"]}')
-"
-# Expected: empty if no PR.
-
-# 3. Did the operator ever reply to the A/B/C hand-off?
-curl -fsS -H "Authorization: Bearer $HERMES_SLACK_BOT_TOKEN" \
-  "https://slack.com/api/conversations.replies?channel=<CHAN>&ts=<THREAD_TS>&limit=50" \
-  | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-msgs = data.get('messages', [])
-operator_msgs = [m for m in msgs if m.get('user') == 'U09GH5BR3QU']
-print(f'operator replies: {len(operator_msgs)}')
-"
-# Expected: 0 if the operator never picked up the hand-off.
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 If checks 1 and 2 both empty AND check 3 zero → state is `worker_not_spawned_parked_handoff`.
 
@@ -73,7 +36,7 @@ hermes cron list | grep <CRON_ID>   # MUST return empty
 
 ## What NOT to do
 
-- **Do NOT** call `ao spawn` to retry the spawn. The previous session already tried multiple times; the AO daemon pool bug that ate those attempts is daemon-side state, not something retrying solves at the cron layer. If the pool has recovered, the operator will re-spawn manually with a fresh prompt.
+- **Do NOT** retry the launch. The previous session already tried multiple times; the AO daemon pool bug that ate those attempts is daemon-side state, not something retrying solves at the cron layer. If the pool has recovered, the operator will re-spawn manually with a fresh prompt.
 - **Do NOT** post a long investigation report. The cron firing IS the investigation. The 1-line status is the deliverable.
 - **Do NOT** create a new cron. The hand-off is parked; new work = new operator action, not a new babysit.
 - **Do NOT** post to `#ai-general` (home channel). Per SOUL.md `## COMMIT: slack-channel-routing-policy`, this is a direct reply to a user-originated thread → use the originating channel + thread_ts.

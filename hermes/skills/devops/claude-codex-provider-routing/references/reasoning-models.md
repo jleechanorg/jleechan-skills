@@ -88,7 +88,7 @@ HTTP 429
 
 **Fix for probe scripts:** retry with exponential backoff starting at 3s, capped at 30s, max 6 attempts. See `scripts/probe_openrouter.sh` for the working pattern.
 
-**Fix for client wrappers:** the wrapper itself shouldn't need this — Claude Code's HTTP layer retries 429s. If your wrapper hangs during a fresh-model launch window, wait 60s and retry; if it still fails, escalate to `ao spawn` rather than blocking.
+If the client wrapper hangs, give the existing owner the request timing and error details. Do not start a replacement worker.
 
 ## Upstream-only reasoning-mandatory models
 

@@ -1016,7 +1016,7 @@ fundamentally diverge on user intent — auto-deciding is wrong.
 - PR babysit loops — the babysit should treat `mergeable_state:
   dirty` + `check-rollup.status: success` as a **stale-target signal**, not a CI failure.
   Post the three-option question to the originating thread; do NOT auto-nudge the worker.
-- `dispatch-task` §"Pre-compute target-vs-main check" — the durable fix at dispatch time.
+- Handoff check "Pre-compute target-vs-main check" — the durable fix at dispatch time.
 
 ## Changelog
 - **1.7.0 (2026-07-24):** Add Phase -0.5 — Writable-remote base selection. The fork-vs-upstream
@@ -1059,7 +1059,7 @@ fundamentally diverge on user intent — auto-deciding is wrong.
   the replay target is semantically stale. The fix is NOT a force-push replay; the fix is a
   user re-decision (rebase+retarget to 400K / keep 350K / re-raise). The dispatcher must
   surface the three-option question; do NOT auto-decide. Companion: pre-dispatch target-vs-main
-  check (in `dispatch-task`), mid-run main-advance check (in the PR babysit loop),
+  check, mid-run main-advance check (in the PR babysit loop),
   and sibling-PR-time-window-narrowed query (in `references/stale-replay-target-detection-2026-07-24.md`).
 - **1.4.0 (2026-07-23):** Add Phase 3.7 — Value retune of an open PR (clean replay
 - **1.4.0 (2026-07-23):** Add Phase 3.7 — Value retune of an open PR (clean replay
@@ -1099,7 +1099,7 @@ changelog:
 - SOUL.md `## COMMIT: pr-clean-branch-from-main-no-history-bloat` (the trigger-based
 - SOUL.md `## COMMIT: never-push-onto-someone-elses-pr-head` (Phase -1 prevention)
 - SOUL.md `## COMMIT: push-pr-donot-stop-halfway` (durable state on the remote PR branch)
-- `dispatch-task` Phase 0.5 PR-topology pre-flight — should grow a sibling
+- The PR-topology pre-flight — should grow a sibling
   "writable-remote check" gate: dispatchers should verify `gh api
   repos/<path>/permissions.push` per remote AND `git rev-list --left-right
   --count origin/main...fork/main` before `git worktree add -b fix/x`. The

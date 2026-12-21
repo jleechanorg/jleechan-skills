@@ -1,7 +1,7 @@
 ---
 name: long-running-harness
 version: 1.0.0
-description: "Run multi-hour autonomous coding tasks using a 5-agent harness: Researcher, Planner, Executor (with Opus advisor), Evaluator, and Orchestrator. Combines Anthropic's advisor strategy, GAN-inspired generator/evaluator design, and Boris Tane's annotation-cycle workflow."
+description: "Prepare research, planning, implementation and evaluation briefs for long-running coding tasks. The CLI does not launch workers."
 when_to_use: "When $USER asks to build a complex feature, refactor a system, or tackle any multi-step coding task that will take >30 min of autonomous agent time. Also when he says 'long running', 'harness', 'multi-agent', or references the advisor-strategy/harness-design/annotation-cycle posts."
 ---
 
@@ -59,27 +59,31 @@ A structured multi-agent architecture for autonomous coding tasks that would ove
 
 ## Quick Start
 
+The roles above describe the workflow. The CLI writes briefs under `.hermes/plans/`. The existing owner performs the work and checks that each output belongs to the current task.
+
 ```bash
-# Run the full harness from CLI
+# Prepare the first brief. No worker is launched.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
-  --task "Add cursor-based pagination to the list endpoint" \
-  --repo /path/to/repo \
-  --project-id agent-orchestrator
+  run --task "Add cursor-based pagination to the list endpoint" \
+  --repo /path/to/repo
 
 # Or step-by-step (more control):
 # 1. Research
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   research --task "..." --repo /path/to/repo
 
-# 2. Plan (after reviewing research.md)
+# The existing owner follows research-task.md and writes .hermes/plans/research.md.
+# Check that it covers this task before reusing any earlier findings.
+# 2. Prepare the plan brief after reviewing the current research.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   plan --task "..." --repo /path/to/repo
 
-# 3. Implement (after approving plan.md)
+# The owner follows plan-task.md and writes plan.md and todo.md.
+# 3. Prepare the implementation brief after approving the plan.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   implement --repo /path/to/repo --todo-file .hermes/plans/todo.md
 
-# 4. Evaluate
+# 4. Prepare the evaluation brief after the owner implements the changes.
 python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
   evaluate --repo /path/to/repo --plan-file .hermes/plans/plan.md
 ```
@@ -88,7 +92,7 @@ python3 ~/.hermes/skills/long-running-harness/scripts/harness.py \
 
 ### Why context resets over compaction
 
-Anthropic's finding: Sonnet 4.5's context anxiety persisted even with compaction. A reset + structured handoff gives a clean slate. Trade-off: orchestration complexity + token overhead for handoff artifacts. In our stack, `ao-babysit` detects context fill and triggers resets.
+Anthropic's finding: Sonnet 4.5's context anxiety persisted even with compaction. A reset + structured handoff gives a clean slate. Trade-off: orchestration complexity + token overhead for handoff artifacts. Preserve handoff artifacts at checkpoints; this harness does not start or reset workers.
 
 ### Why separate evaluator
 
@@ -126,13 +130,13 @@ Boris Tane's insight: the plan document is a shared working surface. Inline note
 
 | Harness Component | Hermes Equivalent |
 |-------------------|-------------------|
-| Research Agent | `ao spawn` with Haiku, writes to worktree |
-| Planner Agent | `ao spawn` with Sonnet, outputs `plan.md` |
-| Executor Agent | `ao spawn` with Sonnet + advisor tool, `ao-babysit` for context monitoring |
-| Evaluator Agent | `ao spawn` with Opus, skeptic-evidence-capture skill |
+| Research Agent | Review the research brief with the designated owner |
+| Planner Agent | Prepare `plan.md` for operator review |
+| Executor Agent | Use the approved plan within the designated ownership boundary |
+| Evaluator Agent | Use the evaluation brief through an already-authorized independent reviewer |
 | Orchestrator | Hermes gateway session + `bidi-cmux-alignment` for steering |
-| Context resets | `ao-babysit` detects context fill → kills session → fresh spawn reads `handoff.md` |
-| Annotation cycle | Human in Slack thread + `dispatch-task` for sending agent back to artifact |
+| Context resets | Preserve `handoff.md`; no process is restarted by this harness |
+| Annotation cycle | Operator review of the artifact before work continues |
 
 ## Anti-Patterns
 
@@ -156,7 +160,7 @@ Read these when building agent prompts:
 
 ## Script
 
-- `scripts/harness.py` — CLI orchestrator that runs phases, manages artifacts, triggers context resets
+- `scripts/harness.py` — CLI that prepares phase briefs for the current owner without launching or resetting workers
 
 ## References
 

@@ -60,7 +60,7 @@ class TestMultiPlayerComposition(unittest.TestCase):
         self.assertIn("Found nested commands:", output)
 
         # Should include the nested commands in combination
-        expected_nested = ["/think", "/execute", "/push", "/copilot", "/review"]
+        expected_nested = ["/think", "/execute", "/push", "/review"]
         for cmd in expected_nested:
             self.assertIn(cmd, output)
 
@@ -136,7 +136,7 @@ class TestMultiPlayerComposition(unittest.TestCase):
 
         # Verify specific nested commands from pr.md are found
         # These should be detected based on the "combines the functionality of" pattern
-        expected_commands = ["/think", "/execute", "/push", "/copilot", "/review"]
+        expected_commands = ["/think", "/execute", "/push", "/review"]
 
         for cmd in expected_commands:
             self.assertIn(cmd, output, f"Expected nested command {cmd} not found in output")

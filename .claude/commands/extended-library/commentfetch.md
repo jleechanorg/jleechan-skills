@@ -62,11 +62,11 @@ get_comprehensive_comment_count() {
 
 ## Description
 
-Pure Python implementation that collects ALL comments from all GitHub PR sources AND GitHub CI status. Marks comments starting with '[AI responder]' as our responses. Reads CI status directly from GitHub. Always fetches fresh data on each execution and saves to `/tmp/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`.
+Pure Python implementation that collects ALL comments from all GitHub PR sources AND GitHub CI status. Marks comments starting with '[AI responder]' as our responses. Reads CI status directly from GitHub. Always fetches fresh data on each execution and saves to `$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`.
 
 ## Output Format
 
-Saves structured JSON data to `/tmp/{repo_name}/{branch_name}/copilot/comments.json` with:
+Saves structured JSON data to `$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json` with:
 
 ```json
 {
@@ -222,19 +222,30 @@ done
 [ -n "$LIMIT" ] && echo "🔢 Comment limit: $LIMIT"
 
 echo "🚀 Fetching comments for PR #$PR_NUMBER..."
-cd .claude/commands && python3 -c "
+COMMANDS_DIR="${COMMENT_COMMANDS_DIR:-${CLAUDE_HOME:-$HOME/.claude}/commands}"
+if [ ! -f "$COMMANDS_DIR/_copilot_modules/commentfetch.py" ]; then
+    echo "❌ Canonical commentfetch installation unavailable at $COMMANDS_DIR" >&2
+    exit 2
+fi
+PYTHONPATH="$COMMANDS_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c "
 import _copilot_modules.commentfetch as cf
 import sys
 fetch = cf.CommentFetch(sys.argv[1])
-fetch.execute()
-" "$PR_NUMBER"
+result = fetch.execute()
+raise SystemExit(0 if result.get('success') else 1)
+" "$PR_NUMBER" || {
+    echo "❌ ERROR: Canonical commentfetch failed; refusing to display or consume cached comments" >&2
+    exit 2
+}
 
 # If user requested inline display, show the results
 
 if [ "$PRINT_INLINE" = "true" ]; then
     BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
     REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-    COPILOT_DIR="/tmp/$REPO_NAME/$BRANCH_NAME/copilot"
+    SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || exit 2
+    [[ "$SCRATCH_ROOT" == /* ]] || exit 2
+    COPILOT_DIR="$SCRATCH_ROOT/${REPO_NAME:-unknown-repo}/${BRANCH_NAME:-unknown-branch}/copilot"
     COMMENTS_FILE="$COPILOT_DIR/comments.json"
 
     if [ -f "$COMMENTS_FILE" ]; then
@@ -267,7 +278,7 @@ fi
 
 # Internally runs: cd .claude/commands && python3 -c "import _copilot_modules.commentfetch as cf; ..."
 
-# Saves comments to /tmp/{repo_name}/{branch_name}/copilot/comments.json
+# Saves comments to $(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json
 
 # Downstream commands read from the saved file
 
@@ -275,7 +286,7 @@ fi
 
 ## Integration
 
-This command is typically the first step in the `/copilot` workflow, providing fresh comment data AND CI status to `/tmp/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
+This standalone command provides fresh comment data AND CI status to `$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh)/{repo_name}/{branch_name}/copilot/comments.json` for downstream processing by `/commentreply`. Always fetches current data and overwrites the comments file.
 
 ## CI Status Integration
 

@@ -95,9 +95,6 @@ class OptimizedCommandOutputTrimmer:
         "pushl": re.compile(
             r"(git push|PR #\d+|Labels applied|Pushing to|origin/)", re.IGNORECASE
         ),
-        "copilot": re.compile(
-            r"(Phase \d+|COPILOT|Comment coverage|⏱️ EXECUTION TIMING)", re.IGNORECASE
-        ),
         "coverage": re.compile(
             r"(Coverage report|TOTAL.*\d+%|\.py\s+\d+\s+\d+\s+\d+%)", re.IGNORECASE
         ),
@@ -174,7 +171,6 @@ class OptimizedCommandOutputTrimmer:
                 "custom_rules": {
                     "test": {"max_passed_tests": 3, "preserve_failures": True},
                     "pushl": {"max_git_lines": 5, "preserve_pr_links": True},
-                    "copilot": {"max_timing_lines": 2, "preserve_phases": True},
                     "coverage": {"max_file_lines": 10, "preserve_summary": True},
                     "execute": {"max_explanation_lines": 5, "preserve_todos": True},
                 },
@@ -736,8 +732,6 @@ class OptimizedCommandOutputTrimmer:
                 trimmed_lines = self.trim_test_output(lines)
             elif cmd_type == "pushl":
                 trimmed_lines = self.trim_pushl_output(lines)
-            elif cmd_type == "copilot":
-                trimmed_lines = self.trim_copilot_output(lines)
             else:
                 trimmed_lines = self.fast_trim(lines)
 
@@ -839,23 +833,6 @@ class OptimizedCommandOutputTrimmer:
                 trimmed.append(line)
                 git_lines += 1
             elif len(trimmed) < 10:
-                trimmed.append(line)
-
-        return trimmed
-
-    def trim_copilot_output(self, lines: list[str]) -> list[str]:
-        """Optimized copilot output compression"""
-        trimmed = []
-
-        for line in lines:
-            # Keep only phase markers and status
-            if (
-                "Phase" in line
-                or "✅" in line
-                or "❌" in line
-                or "WARNING" in line
-                or len(trimmed) < 5
-            ):
                 trimmed.append(line)
 
         return trimmed
@@ -996,18 +973,6 @@ class OptimizedCommandOutputTrimmer:
             List of compressed output lines
         """
         return self.trim_pushl_output(lines)
-
-    def compress_copilot_output(self, lines: list[str]) -> list[str]:
-        """
-        Compress copilot output lines.
-
-        Args:
-            lines: List of output lines to compress
-
-        Returns:
-            List of compressed output lines
-        """
-        return self.trim_copilot_output(lines)
 
     def compress_coverage_output(self, lines: list[str]) -> list[str]:
         """

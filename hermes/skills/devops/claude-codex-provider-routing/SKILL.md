@@ -524,7 +524,7 @@ If only the smoke test 1-3 pass and the verbose parse shows `IS_ERROR=True` or `
 
 ## Subagent for parallel provider research
 
-When wiring a brand-new provider (not just adding OpenRouter next to the existing 4), spawn one `delegate_task` (or `ao spawn`) per of these in parallel:
+When wiring a brand-new provider (not just adding OpenRouter next to the existing 4), spawn one `delegate_task` per of these in parallel:
 
 1. Probe the provider's API docs for the Anthropic-protocol endpoint and one stable model id.
 2. Probe the provider's API docs for the OpenAI-protocol endpoint and one stable model id.

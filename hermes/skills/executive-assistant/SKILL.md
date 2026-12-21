@@ -144,7 +144,7 @@ A morning briefing's "🔴 Blocked / needs you" list is a **point-in-time snapsh
 2. **`conversations.replies` on each cited thread** with the user's "did we make X?" question. If a prior session already answered with the PR number, do NOT re-answer — surface as "answered at ts=...".
 3. **Render a delta section in the reply**: 🟢 *Already done (brief was stale)* — list items that moved; 🟡 *Open, ready for review* — list items still actionable; 🔴 *Real blockers* — only the items that genuinely need operator attention.
 
-**Concrete trigger**: any user message containing "act on this", "anything you want me to act on?", or a direct reply to a morning brief, that includes "🔴 Blocked" items. Re-verify against `gh pr view` BEFORE spawning AO workers.
+**Concrete trigger**: When asked to act on a blocked briefing item, verify the current PR state before preparing a handoff. Preserve the designated owner. If no execution route is available, report that gap.
 
 **Bug-ref**: 2026-07-24 08:00 PT briefing flagged `dark-factory #470` as "clean replay + /green + merge" — actually closed 90 min earlier; clean replay at #474 merged at `e7882ecf`. Operator wasted attention on a non-issue. See `references/brief-staleness-reverify.md` for the full recipe + BQ-cost cross-check.
 

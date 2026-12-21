@@ -12,7 +12,13 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
 - A branch, feature, UI, API, or simulation change needs realistic end-user stress testing before opening a PR.
 - Static code checks alone are not enough and you want real tests, builds, metrics, or live renders verified by distinct user lenses.
 
-## Steps
+## Read-only design and evidence reviews
+
+When called by `/sq` or `/ironclad` for these reviews, use three independent read-only critics with distinct user perspectives. At design time, inspect the saved spec, exit criteria, proof plan and pinned artifacts. At completion, run a separate panel against the actual evidence and implementation revision for each saved criterion. Design verdicts do not carry over. Require three approvals on the current inputs. If a critic is missing or proof is insufficient, report the affected phase incomplete.
+
+Return the verdicts and findings to the caller. These reviews stop here, without running product checks, editing, committing, pushing or invoking `/pr`.
+
+## Standalone workflow
 
 1. **Define the critic panel (3 adversarial user personas).**
    Choose 3 non-overlapping, domain-appropriate real users before spawning critics. For example:

@@ -43,7 +43,7 @@ Files under `$PROJECT_ROOT/prompts/` MUST be compacted whenever they grow above 
 - `pr-cleanup-replay` — if you accidentally inherited another PR's history, replay clean.
 
 **Bead / provenance:**
-- Session 2026-07-14 22:00 PT, dispatch-task → drive PR #8389 to green
+- Session 2026-07-14 22:00 PT, task handoff → drive PR #8389 to green
 - Branch: `fix/visenya-v8-difficulty-regression`
 - Round 1 PR author: AO `[agento]` worker (commit `72c664886e`, +161 lines)
 - Round 2 compaction author: this session (commit `0f95a61242`, +135 lines, −26 net)

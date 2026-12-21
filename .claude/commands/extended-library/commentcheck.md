@@ -3,6 +3,10 @@ description: /commentcheck Command
 type: llm-orchestration
 execution_mode: immediate
 ---
+For a consolidated reply, use the [canonical ID coverage workflow](../../skills/commentcheck/SKILL.md)
+with fresh GitHub data. The report below counts activity only. It cannot
+establish coverage or authorize repeat publication.
+
 ## ⚡ EXECUTION INSTRUCTIONS FOR CLAUDE
 **When this command is invoked, YOU (Claude) must execute these steps immediately:**
 **This is NOT documentation - these are COMMANDS to execute right now.**
@@ -83,7 +87,7 @@ Review comments against the PR lifecycle and current task scope:
 
 Pure markdown command (no Python executable) that reports PR comment and response coverage. When the current request explicitly asks for reply processing, it verifies that task's requested scope after `/commentreply`; it does not require responses to every comment or create a PR lifecycle gate. **ORCHESTRATES /commentfetch for data source** instead of duplicating GitHub API calls.
 
-## COPILOT INTEGRATION
+## Coverage results
 
 ### Reporting (no new lifecycle gate):
 
@@ -91,7 +95,7 @@ Pure markdown command (no Python executable) that reports PR comment and respons
 - **EXIT CODE 2**: Comment data unavailable; report the failure. This status alone does not create a push or merge gate.
 - **EXIT CODE 0**: Comment count alone is not a failure
 
-### COPILOT INTEGRATION PROTOCOL:
+### Reporting rules
 
 - **PRE-PUSH GATE**: This command is advisory triage; it does not create a new push gate.
 - **HARD STOP ENFORCEMENT**: Stop only for a required lifecycle gate, never solely for optional bot feedback.
@@ -124,19 +128,37 @@ echo "=================================================================="
 
 # 2. Execute commentfetch Python implementation for comprehensive multi-API comment fetching
 
-cd .claude/commands && python3 -c "
-import _copilot_modules.commentfetch as cf
+COMMANDS_DIR="${COMMENT_COMMANDS_DIR:-${CLAUDE_HOME:-$HOME/.claude}/commands}"
+if [ ! -f "$COMMANDS_DIR/_copilot_modules/commentfetch.py" ]; then
+  echo "🚨 CRITICAL: canonical commentfetch installation unavailable at $COMMANDS_DIR" >&2
+  exit 2
+fi
+PYTHONPATH="$COMMANDS_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c "
+from _copilot_modules.commentfetch import CommentFetch
 import sys
-fetch = cf.CommentFetch(sys.argv[1])
-fetch.execute()
-" "$PR_NUMBER"
+fetch = CommentFetch(sys.argv[1])
+result = fetch.execute()
+raise SystemExit(0 if result.get('success') else 1)
+" "$PR_NUMBER" || {
+  echo "🚨 CRITICAL: FRESH COMMENT FETCH FAILED; cached data will not be consumed" >&2
+  echo "EXIT CODE: 2 (API_FAILURE)" >&2
+  exit 2
+}
 
 # 3. Use structured JSON output from commentfetch
 
 BRANCH_NAME=$(git branch --show-current | tr -cd '[:alnum:]._-')
 REPO_NAME=$(basename "$(git rev-parse --show-toplevel)" | tr -cd '[:alnum:]._-')
-# Use copilot subdirectory for all copilot workflow files
-COPILOT_DIR="/tmp/$REPO_NAME/$BRANCH_NAME/copilot"
+# Share the comment cache with the fetch and reply tools (see ~/.claude/skills/scratch-space/SKILL.md)
+SCRATCH_ROOT="$("${COMMANDS_DIR%/*}/skills/scratch-space/scripts/scratch-dir.sh")" || {
+  echo "🚨 CRITICAL: Scratch resolver unavailable; refusing comment cache path" >&2
+  exit 2
+}
+if [[ "$SCRATCH_ROOT" != /* ]]; then
+  echo "🚨 CRITICAL: Scratch resolver returned no path; refusing comment cache path" >&2
+  exit 2
+fi
+COPILOT_DIR="$SCRATCH_ROOT/${REPO_NAME:-unknown-repo}/${BRANCH_NAME:-unknown-branch}/copilot"
 COMMENTS_FILE="$COPILOT_DIR/comments.json"
 # REV-qcu3t-counting: Also read responses.json for standardized counts
 RESPONSES_FILE="$COPILOT_DIR/responses.json"
@@ -359,8 +381,7 @@ current PR lifecycle owner.
 ## Command Flow Integration
 
 After fetching feedback, address the assigned blockers. For standalone replies,
-verify coverage after `/commentreply`. In a Copilot workflow, use its existing
-consolidated reply and coverage step without posting a duplicate.
+verify coverage after `/commentreply`. If a consolidated reply already exists, verify it without posting a duplicate.
 
 ## Architectural Benefits
 

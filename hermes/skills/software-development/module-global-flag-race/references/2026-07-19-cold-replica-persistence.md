@@ -219,35 +219,7 @@ seconds; convert: `date -r <reset>`).
 When you have a 5.3KB brief that exceeds `ao spawn --prompt <string>`'s
 argv limit:
 
-```bash
-# 1. Save the brief to a stable path BEFORE spawning (worktrees can be
-#    wiped by the spawn):
-mkdir -p ~/.hermes/var
-cat > ~/.hermes/var/<topic>-brief.md <<'BRIEF'
-<full brief here>
-BRIEF
-
-# 2. Spawn with a tight <2KB initial prompt:
-PROMPT=$(cat /tmp/short-prompt.txt)
-ao spawn --harness claude-code \
-  --issue <bead-id> \
-  --branch fix/<topic> \
-  --name <short-name> \
-  --prompt "$PROMPT" \
-  --project <registered-project-id>
-
-# 3. Find the registered project id (NOT the GitHub owner/repo path):
-ao project list
-
-# 4. After spawn, push the full brief via tmux load-buffer +
-#    paste-buffer + Enter (per dispatch-task v1.5.0):
-tmux load-buffer ~/.hermes/var/<topic>-brief.md
-tmux paste-buffer -t <session-id>
-tmux send-keys -t <session-id> Enter
-
-# 5. Verify the worker is running:
-ao session ls | grep <session-id>   # status should be [working]
-```
+Verify the current owner and session state before handing off any work. Preserve the brief and existing evidence.
 
 DO NOT pre-create the worktree with `git worktree add -b <branch>` and then
 spawn — `ao spawn` will fail with `BRANCH_CHECKED_OUT_ELSEWHERE`. Let AO
@@ -264,7 +236,6 @@ nuked. Use `~/.hermes/var/` instead.
 - Skill: `~/.hermes/skills/software-development/module-global-flag-race/SKILL.md` (v1.2.0)
 - Skill: `~/.hermes/skills/devops/verify-telemetry-alert/SKILL.md` — the alert→live-probe workflow
 - Skill: `~/.hermes/skills/software-development/wa-green-gate-pr-shape/SKILL.md` — PR-shape discipline
-- Skill: `~/.hermes/skills/workflow/dispatch-task/SKILL.md` — AO spawn / brief / steer pattern
 - PR (the v1.1.0 fix that didn't fully hold): [#8418](https://github.com/$GITHUB_REPOSITORY/pull/8418)
 - Follow-up PR (this fix): `fix/bq-payloads-schema-cold-replica-fix` (in progress as of 2026-07-19, worker `worldarchitect-64`, bead `rev-zurdo`)
 - Beads: `rev-2l2x6` (PR #8418) → `rev-uh0ek` (root alert) → `rev-zurdo` (cold-replica persistence)

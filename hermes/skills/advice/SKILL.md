@@ -275,9 +275,9 @@ When the user says "fix X as needed and use /advice to review first", the defaul
 1. `/advice` review of the existing PR/diff against the supplied context (Slack bug report, issue body, doc, etc.).
 2. Map every claim in the supplied context to a concrete diff hunk + test in the existing branch. The Evidence table above is built from this mapping.
 3. **Stop with no dispatch** if every claim is already addressed and the reviewers converged. This is a first-class outcome, not a failure mode — the user wants the question answered, not necessarily new code.
-4. Dispatch via `ao spawn` (NOT `agento` — see Known Pitfalls) only when the Evidence table has unresolved rows.
+4. For unresolved evidence rows, prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
-**Anti-pattern to avoid:** dispatching an `ao spawn` worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
+**Anti-pattern to avoid:** dispatching a worker "just in case" because the task framing implies action. The dispatch adds latency, consumes quota, and produces a noisy PR diff that the user has to review. When reviewers converge and CI is green, the right reply is one tap (`gh pr merge N --auto --squash`) and a `🧠 Memories used:` line — nothing more.
 
 **Provenance:** merge_train PR #43 (jleechanorg/merge_train, head SHA `431faca`, 2026-07-15). The supplied context was a 9-section Slack bug report covering 4 separate concerns (installer reinstall, runtime-specific matchers, migration cleanup, OpenCode `apply_patch` paths). All 4 had corresponding diff hunks in the existing single commit; CI was green across 7 GH Actions checks (cross-OS pytest + install.sh smoke + evidence staleness); all 3 reviewers converged. No dispatch.
 
@@ -321,7 +321,7 @@ The most common `/advice` verdict on a real PR is **"needs fixes (cosmetic/clari
 4. **Re-poll CI** (passive — `gh api` REST endpoints, not GraphQL when rate-limited).
 5. **Do NOT spin up a fresh AO worker.** The PR already exists; the work is in-place. A new AO spawn burns quota on a duplicate diff.
 
-**Anti-pattern:** treating "needs fixes (not blocking)" as license to `ao spawn` a worker to do the fixes. The findings are 1-10 line edits in known files — `patch` calls inline are faster, deterministic, and the diff stays reviewable.
+**Anti-pattern:** treating "needs fixes (not blocking)" as license to launch a worker to do the fixes. The findings are 1-10 line edits in known files — `patch` calls inline are faster, deterministic, and the diff stays reviewable.
 
 **Why this middle ground matters:** the alternative is "merge as-is" (defies the verdict) or "draft follow-up PR" (loses context, requires CodeRabbit re-review of the whole branch). The follow-up-commit-on-same-branch pattern keeps the PR atomic and reviewable.
 
@@ -339,7 +339,7 @@ The most common `/advice` verdict on a real PR is **"needs fixes (cosmetic/clari
 18. **`delegate_task` thread-pool capacity failure is silent — check `result[0].get("status") == "error"` immediately** (verified 2026-07-21, PR #8488 `/advice` fan-out). Three failure modes all return a non-obvious `status: error` payload that is easy to miss:
     - `"DaemonThreadPoolExecutor' object has no attribute '_initializer'"` — pool capacity exhausted, the task DID NOT run
     - `"background delegation pool was at capacity"` — concurrent children limit reached
-    - `"spawn-failed-but-worktree-exists"` — see `dispatch-task` SKILL
+    - `"spawn-failed-but-worktree-exists"` — inspect the existing worktree and report its owner and state.
     The error message naming can mislead (mentions `_initializer`, not `delegation.max_concurrent_children`), and the failed call returns the same shape (`{"results": [{...}], "note": ...}`) as a successful one — so a quick `if result[0].status == 'error'` check is mandatory. **Fix:** always check before synthesizing. The fan-out is non-atomic; the right behavior on error is to immediately fall back to inline 3-reviewer reading via `read_file` + `skill_view` on the relevant skill files (per Pitfall #6 below — inline is faster anyway for finite-file-set reviews).
 
 ---
@@ -383,7 +383,7 @@ See [`references/cross-cli-hook-schema-verification.md`](references/cross-cli-ho
 
 ## Known pitfalls (extended 2026-07-15)
 
-6. **`agento` is not a CLI on this machine** (verified 2026-07-15, jleechanorg/merge_train PR #43 triage). The `agento` SKILL.md description claims it's the entrypoint, but `command -v agento` returns not-found. The actual dispatcher is `ao` (`$HOME/.local/bin/ao`). When you need to dispatch a coding worker, use `ao spawn --project <id> --claim-pr <N> --prompt "..."`, not `agento`. If `ao project list` doesn't show the target repo, run `ao project add <path>` first (interactive prompt — preflight that the path exists before spawning). The `agento` keyword in user messages still routes here, but the underlying command is `ao`.
+6. A prepared repair brief is not proof that work was dispatched or completed.
 7. **Treating "fix X as needed" as license to dispatch unconditionally** — see the "no-fix-is-a-valid-answer" section above. Dispatch burns quota and produces noisy PRs; the Evidence table tells you whether dispatch is warranted.
 8. **Quoting absence as fact** — see the verification recipe's "What this does NOT give" caveat. Reviewer B must explicitly downgrade confidence when external verification is incomplete.
 9. **Skipping state-corruption pre-flight on patch reviews** (learned 2026-07-15, sidekick-swarm-trim): when the artifact is a patch / diff, verify `md5 + size + mtime` of every file the patch targets BEFORE fanning out reviewers. If on-disk state has been replaced with unrelated content (verified failure mode: sidekick/SKILL.md was byte-identical to swarm/SKILL.md since 2026-07-14), the patch will produce `.rej` files when applied, reviewers will quote line numbers from a corrupted source, and you'll spend quota to ship a verdict against the wrong file. Phase -0 takes 5 seconds and prevents 30+ minutes of reviewer churn. Full recipe: [`references/patch-review-taxonomy.md`](references/patch-review-taxonomy.md) § "State-corruption pre-flight".

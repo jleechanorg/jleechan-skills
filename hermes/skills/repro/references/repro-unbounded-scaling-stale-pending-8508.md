@@ -204,9 +204,4 @@ Cross-campaign sibling:
 
 ## Status as of 2026-07-21
 
-Issue filed (gated), diagnostic shipped to user. AO dispatch attempt on
-`worldarchitect-80/81/82` (3 spawns) all returned `SESSION_INCOMPLETE_HANDLE`
-on `ao send` — see `~/.hermes/skills/dispatch-task/SKILL.md` for the new
-pitfall entry covering this failure mode. Dispatch brief written to
-`~/.hermes/wa-repro-8507/dispatch-brief.md` for the next session that has a
-working AO.
+Issue filed (gated), diagnostic shipped to user. Three delivery attempts failed with `SESSION_INCOMPLETE_HANDLE`. The brief was preserved for the next session.

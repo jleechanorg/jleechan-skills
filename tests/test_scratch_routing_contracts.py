@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,65 @@ class ScratchRoutingContracts(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertNotIn("scratch-dir.sh tmp", content)
 
+    def test_documented_reply_summary_round_trips_through_coverage(self):
+        skills = ROOT / ".claude/skills"
+        guide = (skills / "commentreply/SKILL.md").read_text()
+        body = guide.split("```text", 1)[1].split("```", 1)[0].strip()
+        checker = (skills / "commentcheck/SKILL.md").read_text()
+        start = checker.index("set -o pipefail")
+        block = checker[start:checker.index("\n```", start)]
+        url = "https://github.com/example/widgets/pull/7#discussion_r123"
+        original = {"id": 123, "author": "reviewer", "body": "Check imports.",
+                    "type": "inline", "html_url": url}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "comments.json"
+            for message, author, expected in (
+                (body, "writer", 0),
+                (body.rsplit("\n", 1)[0], "writer", 1),
+                (body.replace("discussion_r123", "discussion_r124"), "writer", 1),
+                (body, "another-user", 1),
+            ):
+                with self.subTest(author=author, message=message):
+                    posted = {"id": 456, "author": author, "body": message, "type": "general"}
+                    path.write_text(json.dumps({"comments": [original, posted],
+                                                "metadata": {"repo": "example/widgets"}}))
+                    result = subprocess.run(
+                        ["bash", "-c", block], cwd=tmp, text=True, capture_output=True,
+                        env={"PATH": os.environ["PATH"], "COMMENTS_FILE": str(path),
+                             "PR_NUMBER": "7", "COPILOT_RESPONDER_LOGIN": "writer"},
+                    )
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_reply_example_matches_the_response_reader(self):
+        commands = ROOT / ".claude/commands"
+        alias = commands / "extended-library/commentreply.md"
+        link = re.search(r"\]\(([^)]+/commentreply/SKILL\.md)\)", alias.read_text())
+        self.assertIsNotNone(link)
+        guide = (alias.parent / link.group(1)).resolve()
+        self.assertEqual(guide, ROOT / ".claude/skills/commentreply/SKILL.md")
+        payload = json.loads(guide.read_text().split("```json", 1)[1].split("```", 1)[0])
+        entry = payload["responses"][0]
+        self.assertTrue(entry["reply_text"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(scratch_paths, "resolve_scratch_root", return_value=Path(directory)):
+                path = scratch_paths.copilot_cache_file("demo", "topic", "responses.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(payload))
+                loaded = commentreply.load_claude_responses("topic", "demo")
+            comment = {"id": entry["comment_id"], "body": "Please check this."}
+            selected = commentreply.get_response_for_comment(comment, loaded, "fixture")
+            self.assertEqual(selected, entry["reply_text"])
+            self.assertEqual(commentreply.compute_metrics(loaded["responses"])["fixed"], 1)
+            with mock.patch.object(commentreply, "run_command", return_value=(True, "owner", "")):
+                tracking = commentreply.build_tracking_section(
+                    "owner", "demo", "7", loaded, [comment], set(), existing_tracking={}
+                )
+            self.assertIn(entry["tracking_reason"], tracking)
+
+            comment["id"] = 999999
+            self.assertEqual(commentreply.get_response_for_comment(comment, loaded, "fixture"), "")
+
     def test_commentfetch_copilot_dir_resolves_from_scratch_producer(self):
         reply_doc = (ROOT / ".claude/skills/commentreply/SKILL.md").read_text()
         self.assertIn("responses.json", reply_doc)
@@ -194,11 +254,9 @@ class ScratchRoutingContracts(unittest.TestCase):
             resolver.chmod(0o755)
             repo_name = "jleechan-skills"
             branch_name = "feature-roundtrip"
-            reader_line = next(
-                line.strip()
-                for line in (ROOT / ".claude/skills/commentfetch/SKILL.md").read_text().splitlines()
-                if line.strip().startswith("COPILOT_DIR=")
-            )
+            content = (ROOT / ".claude/skills/commentfetch/SKILL.md").read_text()
+            reader_line = content[content.index("    SCRATCH_ROOT="):content.index("    COMMENTS_FILE=")]
+            reader_line = 'COMMANDS_DIR="$HOME/.claude/commands"\n' + reader_line
             result = subprocess.run(
                 ["bash", "-c", f"REPO_NAME={repo_name} BRANCH_NAME={branch_name}\n{reader_line}\nprintf '%s' \"$COPILOT_DIR\""],
                 env={**os.environ, "HOME": str(home)},
@@ -696,6 +754,9 @@ class ScratchRoutingContracts(unittest.TestCase):
             resolver.parent.mkdir(parents=True)
             resolver.write_text(f"#!/bin/sh\nprintf '%s\\n' {fixture / 'scratch'}\n")
             resolver.chmod(0o755)
+            commands = home / ".claude/commands"
+            (commands / "_copilot_modules").mkdir(parents=True)
+            (commands / "_copilot_modules/commentfetch.py").touch()
             fake_bin = fixture / "bin"
             fake_bin.mkdir()
             fake_python = fake_bin / "python3"
@@ -718,7 +779,7 @@ class ScratchRoutingContracts(unittest.TestCase):
                 if c.isalnum() or c in "._-"
             )
             repo_name = "".join(c for c in ROOT.name if c.isalnum() or c in "._-")
-            comments_file = fixture / "scratch" / repo_name / branch / "copilot" / "comments.json"
+            comments_file = fixture / "scratch" / repo_name / (branch or "unknown-branch") / "copilot" / "comments.json"
             comments_file.parent.mkdir(parents=True)
             comments_file.write_text(
                 json.dumps(
@@ -741,7 +802,7 @@ class ScratchRoutingContracts(unittest.TestCase):
                         **os.environ,
                         "HOME": str(home),
                         "PATH": f"{fake_bin}:/opt/homebrew/bin:/usr/bin:/bin",
-                        "COMMENT_COMMANDS_DIR": str(ROOT / ".claude/commands"),
+                        "COMMENT_COMMANDS_DIR": str(commands),
                         "TEST_FETCH_MODE": mode,
                         "TEST_COMMENTS_FILE": str(comments_file),
                     },

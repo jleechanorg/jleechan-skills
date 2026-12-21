@@ -30,13 +30,11 @@ Five investigations on the same campaign within ~12 hours. All reduce to one roo
 ## Files
 
 - New umbrella skill: `~/.hermes/skills/software-development/convergent-bug-triage/SKILL.md`
-- Dispatch-task patch: `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — added 20-session-cap preflight + GitHub-bucket-rate-limit preflight
 - Repro skill (`~/.hermes/skills/repro/SKILL.md`) unchanged — thin pointer to canonical at `~/.claude/skills/repro-twin-clone-evidence/SKILL.md`
 
 ## Verification
 
 - `skill_view(name='convergent-bug-triage')` returns the new SKILL.md
-- `skill_view(name='dispatch-task')` shows the two new preflight sections
 - `gh issue view 8277 --repo $GITHUB_REPOSITORY` shows the Sibling investigations table
 
 ## Outstanding work (next session)

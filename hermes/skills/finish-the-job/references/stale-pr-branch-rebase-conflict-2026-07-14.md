@@ -2,14 +2,12 @@
 title: Stale-PR-branch rebase when `ao spawn` is down — verified on $GITHUB_REPOSITORY PR #8290
 date: 2026-07-14
 verified-on: PR #8290 (`feat/daily-level-up-2026-07-08`, head f81c860e0 → aff95f87e3)
-related: references/ao-spawn-internal-error-pivot-2026-07-12.md
 ---
 
 ## When this fires
 
 A PR was opened against an old base, then main moved forward (often via a contract-test refinement like PR #8394 narrowing the deploy-probe contract). The PR now shows `mergeable=CONFLICTING` AND you cannot dispatch an `ao spawn` worker to resolve it (orchestrator API returning `Internal server error`). User asked for `fullrun` so you must drive to PR-open-with-CI-green awaiting MERGE APPROVED, not stop at local commit.
 
-This recipe is the conflict-resolution cousin of `references/ao-spawn-internal-error-pivot-2026-07-12.md` — same pivot (inline), different mechanics (rebase a stale branch vs producer-change in a fresh branch).
 
 ## Decision: merge vs rebase
 

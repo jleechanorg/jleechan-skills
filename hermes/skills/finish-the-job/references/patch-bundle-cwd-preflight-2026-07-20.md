@@ -125,7 +125,6 @@ rm -rf <repo>/.git/rebase-apply
 
 ## Cross-references
 
-- Companion: `dispatch-task` skill — needs a parallel patch-validity pitfall in the spawn-preflight section.
 - Companion: `advice/SKILL.md` Phase -0 state-corruption pre-flight (`md5 + size + mtime` of every file the patch targets) — applies here too. Take the cheap check first (file existence + `git apply --check`), then the full state-corruption probe if the cheap check passes.
 - `references/wrong-target-removal-stop-X-from-Y-2026-07-20.md` — companion disambiguation pattern: when symptom noun ≠ source noun, trace provenance before actioning. Same shape as the misroute-detection here: probe before you act.
 - `superpowers-cloud-build` skill — `/super` should not be invoked on a misrouted patch (the box would attempt to apply it and fail with the same error class as `git apply --check`).

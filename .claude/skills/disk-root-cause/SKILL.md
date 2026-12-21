@@ -109,7 +109,7 @@ For a point size query on an individual file, report that file's size. A parent 
 
 | Lane | Fan-out scope | Sample prompt shape |
 |---|---|---|
-| **lane-audit** | Reclaim-candidate inventory across dev caches, worktrees, AO sessions, /tmp, and Library caches | "Descend each directory at or above 100 MiB; measure file-level size/activity. Use cleanup previews and preserve their delete gates. Report unfinished paths and skip reasons." |
+| **lane-audit** | Reclaim-candidate inventory across dev caches, worktrees, worker sessions, /tmp, and Library caches | "Descend each directory at or above 100 MiB; measure file-level size/activity. Use cleanup previews and preserve their delete gates. Report unfinished paths and skip reasons." |
 | **lane-history** | Snapshot-history growth attribution | "From the state repository reported by `diskm state status`, identify directory aggregates that grew between <floor-sha> and HEAD; treat these as navigation hints and itemize any current directory at or above 100 MiB before attributing or estimating reclaim. Cite commit SHAs." |
 | **lane-tmp** | /private/tmp live holders vs orphan candidates | "Use directory sizes to locate candidates; descend each directory at or above 100 MiB to files and smaller directories. List each terminal item's size, age, open-handle/cwd owner, and cleanup gate." |
 | **lane-colima** | Colima sparse-disk inflation + recovery sequence | "Measure the VM image file and its allocation; do not treat the enclosing ~/.colima directory total as itemized. Run the authorized fstrim sequence and measure its result. NEVER docker prune -af." |
@@ -129,7 +129,7 @@ Fan-out rule: **single-writer per file**, `grep -n "agent(" <swarm-script>` cost
 ↘ Per-bucket attribution (non-overlapping sums of measured file/small-directory leaves; directory aggregates are navigation hints only):
   - colima: +X (sum of measured leaves; sawtooth Y; what range over time)
   - /tmp: +X (sum of measured leaves)
-  - AO sessions: +X (sum of measured leaves; post-.bak-drop, mostly live)
+  - Worker sessions: +X (sum of measured leaves; post-.bak-drop, mostly live)
   - ~/projects: +X (sum of measured leaves)
   - residual (unaccounted): X (frontalier scanner names these within 36h of first nightly run)
 ↘ Safe-cleanup recommendations (require explicit OK):
@@ -145,11 +145,9 @@ Fan-out rule: **single-writer per file**, `grep -n "agent(" <swarm-script>` cost
 |---|---|---|
 | `./scripts/cleanup_tmp.sh --clean` | >240min /tmp + agent scratch | Nothing (script dry-runs when defaults don't apply) |
 | `./scripts/cleanup_dev_caches.sh --clean` (via `disk_audit.sh --clean`) | uv/pre-commit/cursor-agent/claude-cli caches | DISK_MAGICIAN_AUTO_CLEAN=1 |
-| `user_scope/scripts/cleanup-ao-sessions.sh --drop-bak --days N` | .bak chains (post-6poe fix) | N chosen by caller |
 | `./scripts/cleanup_colima.sh --clean` | Docker prune + fstrim (compresses host sparse disk) | Nothing (preserves running containers via docker prune semantics) |
 | `./scripts/cleanup_worktrees.sh --clean` | Antigravity worktree GC | pre-WORKTREE-APPROVED if plan targets stale |
 | `./scripts/cleanup_apfs_snapshots.sh --clean` | OS update snapshots >24h old | sudo (script silently fails without) |
-| `cleanup-ao-sessions.sh --days 0` | Force ALL AO backups drop (aggressive) | User OK |
 | `tmutil thinlocalsnapshots` | APFS local TM snapshots reclaim | sudo + user OK (impacts Time Machine reversibility) |
 
 ## Known traps (read this before answering)

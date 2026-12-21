@@ -51,10 +51,10 @@ Run all of these at completion (from /goal_harness):
 
 ## Dispatch routing
 - Inline if: single tool call OR tight sequence with no fork, <10 lines changed
-- AO worker (`ao spawn` via dispatch-task) if: multi-step code work, PR creation, worktree isolation needed, CI iteration loop
+- For multi-step code, record the existing authorized owner and its scoped worktree; this goal does not launch workers.
 - `/h` (goal_harness) if: user wants the full 4-gate adversarial loop to wave the goal in
 - `/a` (finish-the-job) if: user wants hands-off single-task drive to the end-state
-- Do NOT self-execute anything that crosses the write/PR threshold inline (SOUL.md scope-pivot-to-ao commit)
+- Stay within the assigned authoring/execution boundary; report a handoff blocker rather than selecting a new runner.
 
 ## Definition of Done
 At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
@@ -79,5 +79,5 @@ At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
 
 ## Hand-off
 - Goal file written to: `.converge/goal.md` (this file)
-- To execute: `/h` (run /goal_harness against this goal) — or `/a` for hands-off single-task drive — or `ao spawn` via dispatch-task for raw worker dispatch
+- To execute: use the assigned authorized owner and existing scoped verification route.
 - This goal spec is consumable by finish-the-job and goal_harness — both read `.converge/goal.md`

@@ -45,7 +45,7 @@ Lane 1 expires whenever the user reboots / logs out (launchd `gui/$UID` env is p
 
 ### Lane 2 — Persistent source-of-truth sweep (the durable fix)
 
-Pattern: one AO worker (`ao spawn --agent minimax --harness agy … --model gemini-3.5-flash-high`) on a clean `origin/main` worktree that:
+The existing repository owner handles the following checklist in the approved worktree. If that route is unavailable, return the checklist and the blocker without launching a worker.
 
 1. Audits every emitter (`rg -nE 'C09GRLXF9GR|SLACK_CHANNEL.*\$\{.*-[}]*C09GRLXF9GR' ~/.hermes/scripts ~/.openclaw/scripts ~/project_jleechanclaw/jleechanclaw/scripts ~/project_openclaw/openclaw/scripts`)
 2. Distinguishes report emitters (REWRITE default to C0AJQ5M0A0Y) from monitored-input channels / user-thread sources / fixture files (LEAVE UNCHANGED)

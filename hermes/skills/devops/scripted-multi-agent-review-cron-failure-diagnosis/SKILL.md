@@ -8,7 +8,7 @@ platforms: [macos, linux]
 metadata:
   hermes:
     tags: [bug-hunt, daily-review, multi-agent, cron, failure-diagnosis, debugging, devops, slack-routing, codex-review-race, parallel-cli]
-    related_skills: [wa-daily-cron-failure-diagnosis, gh-rate-limit-and-transient-failures, dropped-messages, slack-thread-routing-investigation, dispatch-task, drive-pr-to-green, always-pr-never-local-edit, advice]
+    related_skills: [wa-daily-cron-failure-diagnosis, gh-rate-limit-and-transient-failures, dropped-messages, slack-thread-routing-investigation, drive-pr-to-green, always-pr-never-local-edit, advice]
 ---
 
 # Scripted Multi-Agent Review Cron Failure Diagnosis
@@ -71,7 +71,7 @@ Always classify into ONE of these five buckets before recommending a fix. The bu
 1. Read the `.err` files: `cat /tmp/hermes/bug_reports/bug-hunt-<agent>-<TS>.err`.
 2. Identify the failure class (auth → re-login; quota → switch tier per SOUL.md `subagent model routing`; binary → reinstall).
 3. Retry with a different model tier (`BUG_HUNT_REVIEW_MODEL=...`) or different agent fleet.
-4. If the underlying cause is quota exhaustion on the cheapest tier, escalate per `ao-spawn-minimax-worker` (mid-tier fallback).
+4. If the underlying cause is quota exhaustion on the cheapest tier, report the exhausted quota; use only an explicitly authorized available reviewer route.
 
 ### Bucket D: Fail-closed-not-armed (cron disabled / plist not loaded)
 
@@ -175,7 +175,7 @@ Per `diagnosis-requires-followthrough-or-handoff`, every diagnosis must end with
 
 1. **"apply now"** — fix is ≤10 lines, single-file, reversible (e.g. broaden FAILURE_WARNING gate). Apply inline in same turn. Reply: "Diagnosis complete. Applied the fix inline — <summary + file:line + verification>."
 
-2. **"dispatch now"** — multi-file or needs PR (the script fix + pytest). `ao spawn` with a one-line brief OR `bring-to-green` babysit cron. Reply: "Diagnosis complete. Dispatched <worker> on branch <branch> with the recipe."
+2. **Multi-file or PR repair** — Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
 3. **"hand off explicitly"** — fix is destructive/expensive (data migration, schema, billing, prod deploy) OR user has been upset by auto-fixes. Paste exact 3-5 line shell block + offer to dispatch. Reply: "Diagnosis complete. NOT applying because <reason>. To finish: <shell block>."
 
@@ -217,7 +217,7 @@ Per SOUL.md `slack-reply-inherit-thread-ts` + `slack-channel-routing-policy`, th
 
 ### Pitfall 9: Skipping the "named end-state" — finishing with "want me to fix?"
 
-Every diagnostic reply must end with ONE of: "apply now" / "dispatch now" / "hand off" named explicitly. A reply ending with "Want me to ...?" or "Should I ...?" is a SOUL.md `no-pick-one-menus` violation. The user explicitly opted into autonomous execution by building this skill family, but a structured diagnosis with a named handoff lets them pick precisely.
+End the diagnosis with the actual outcome. Distinguish an applied repair from a prepared owner brief or an unresolved decision. Do not claim that preparing a brief dispatched a worker.
 
 ### Pitfall 11: Treating a mixed empty/non-empty `.err` pattern as Bucket C only
 
@@ -237,7 +237,7 @@ Per SOUL.md `proof-before-claim`, the diagnostic reply must include raw terminal
 - `~/.hermes/skills/devops/gh-rate-limit-and-transient-failures/SKILL.md` — the GraphQL rate-limit-and-recovery playbook that Bucket A relies on.
 - `~/.hermes/skills/dropped-messages/SKILL.md` — Bucket D detection (silent launchd death).
 - `~/.hermes/skills/devops/slack-thread-routing-investigation/SKILL.md` — Pitfall 7 (wrong-thread post) recovery.
-- `~/.hermes/skills/hermes-imports/dispatch-task/SKILL.md` — AO worker dispatch mechanics for the "dispatch now" end-state.
+- Prepare a scoped handoff brief for the current owner.
 - `~/.claude/skills/drive-pr-to-green/SKILL.md` — for driving the resulting PR through to merge.
 - `~/.claude/skills/advice/SKILL.md` — for `/advice` second-opinion on the script fix.
 - `~/.cursor/rules/pr-hyperlink.mdc` — for the PR-hyperlink rule when reporting the missed PR list to the user.

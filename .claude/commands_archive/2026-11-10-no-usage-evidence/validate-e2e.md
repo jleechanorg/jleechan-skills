@@ -21,7 +21,7 @@ For each file with "e2e" in its name, check ALL 5:
 - FAIL: Only imports modules, constructs objects in-memory, or calls functions directly
 
 ### 2. Waits for work to complete
-- PASS: Contains `time.sleep`, polling loops, `subprocess.run` with timeout >30s waiting for external process output, or `ao status` polling
+- PASS: Contains `time.sleep`, polling loops, `subprocess.run` with timeout >30s waiting for external process output,
 - FAIL: Spawns then immediately kills. No wait between spawn and verification. Process never does real work.
 
 ### 3. Verifies pipeline outcome

@@ -1,6 +1,6 @@
 ---
 name: loop-level-zfc
-description: Use when supervising the level-up ZFC migration loop in this repo, especially when the cleanup-first roadmap is drifting, AO workers need steering, or PR sequencing must stay aligned with the canonical roadmap.
+description: Use when supervising the level-up ZFC migration loop in this repo, especially when the cleanup-first roadmap is drifting, workers need steering, or PR sequencing must stay aligned with the canonical roadmap.
 ---
 
 # Loop Level ZFC
@@ -8,9 +8,9 @@ description: Use when supervising the level-up ZFC migration loop in this repo, 
 ## Overview
 
 This is the task-specific evolve loop for the level-up ZFC migration in this repo.
-It is not a generic observer. It must drive the cleanup-first roadmap, steer AO workers, record interventions, and keep the PR stack aligned with the canonical design.
+It is not a generic observer. It must drive the cleanup-first roadmap, steer workers, record interventions, and keep the PR stack aligned with the canonical design.
 Run this loop on a 30-minute cadence by default unless the roadmap or operator explicitly requires a shorter interval.
-When `#6420` or `#6404` is active and not yet demonstrably on-track, treat them as fast-watch lanes and re-check their worker tmux panes and PR state every 5 minutes until they are either truly on-track or explicitly escalated out of AO.
+When `#6420` or `#6404` is active and not yet demonstrably on-track, treat them as fast-watch lanes and re-check their worker tmux panes and PR state every 5 minutes until they are either truly on-track or explicitly escalated out of the assigned worker.
 
 Use this with the canonical design and nextsteps docs:
 - `roadmap/zfc-level-up-model-computes-2026-04-19.md`
@@ -41,7 +41,7 @@ Operator-specific overrides (only if present):
 17. Do not treat stale review summaries as truth; always verify fresh current-head review state, unresolved threads, and evidence comments before declaring a lane done or review-only.
 18. Every related open ZFC PR must carry the GitHub label `zfc_level`; audit and repair missing labels in the same cycle.
 19. Do not call a PR `/green` or merge-ready from check runs alone; verify current-head issue comments for fresh `/smoke`, `/er`, evidence-required, or bot-reported failures that can invalidate the green story.
-20. Trust hierarchy for cycle decisions is: current-head PR state first, tmux conversation second, AO status last.
+20. Trust hierarchy for cycle decisions is: current-head PR state first, tmux conversation second, session status last.
 21. Do not let a worker spend more than one cycle in pure bot-rereview or stale-review argument loops without fresh branch movement.
 22. A waiting pane must be repurposed, explicitly parked, or closed in the same or next cycle; do not carry it as fake active capacity.
 
@@ -60,10 +60,10 @@ If the roadmap docs and live PR reality disagree, record the mismatch and make a
 Do not confuse:
 - **active merge lane**: the roadmap item currently allowed to advance toward landing
 - **support lanes**: parallel work that helps the active merge lane without violating sequencing
-- **execution mode**: whether a lane should run as an AO worker or as a parallel subagent task
+- **execution mode**: whether a lane should run as an worker or as a parallel subagent task
 
 Execution-mode rule:
-- **PR-shaped work defaults to AO**:
+- **PR-shaped work defaults to the assigned worker**:
   - code changes
   - test fixes
   - CI/review follow-up
@@ -77,8 +77,8 @@ Execution-mode rule:
   - postmortem / harness diagnosis
   - artifact drafting that does not yet need branch state
 
-Do not force AO workers onto pure cognition/planning tasks when a subagent can produce the artifact faster and with less workflow drift.
-Promote a non-PR subagent result into an AO worker only when it becomes a real branch/PR task.
+Do not force workers onto pure cognition/planning tasks when a subagent can produce the artifact faster and with less workflow drift.
+Promote a non-PR subagent result into an worker only when it becomes a real branch/PR task.
 
 For this project, parallel support work is allowed when it is independent and materially helps the active merge lane. Valid examples:
 - upstream blocker root-cause/fix work
@@ -108,24 +108,24 @@ Default cap:
 - never exceed **5 total live workers**
 
 Default split:
-- at most **1 active production AO merge lane**
+- at most **1 active production PR merge lane**
 - use **parallel subagents first** for non-PR/support cognition work
-- only spend additional AO slots on support work when the support task is itself PR-shaped or must mutate branch/PR state
+- only spend additional worker slots on support work when the support task is itself PR-shaped or must mutate branch/PR state
 
 Preference rule:
 - if two or more useful tasks can proceed independently, do not serialize them by default
 - spawn parallel support workers instead, as long as they do not mutate roadmap order or overload the lane with noise
-- when the support task is non-PR analysis/planning/review, prefer parallel subagents over AO workers
+- when the support task is non-PR analysis/planning/review, prefer parallel subagents over workers
 
-AO fallback rule:
-- if AO workers are not making enough progress, the loop must stop treating AO as mandatory
-- evidence of insufficient AO progress includes:
+Worker fallback rule:
+- if workers are not making enough progress, the loop must stop treating the assigned worker as mandatory
+- evidence of insufficient worker progress includes:
   - 2+ cycles with no remote movement on a PR-shaped lane
   - repeated prompt drift into unrelated work
   - repeated environment/setup friction (missing venv, broken auth, worktree creation errors)
   - session materialization failures or missing tmux/session identity
-- once AO is judged insufficient for a non-PR task, reassign that task to a parallel subagent in the same or next cycle
-- once AO is judged insufficient for a PR-shaped support task, either:
+- once the assigned worker is judged insufficient for a non-PR task, reassign that task to a parallel subagent in the same or next cycle
+- once the assigned worker is judged insufficient for a PR-shaped support task, either:
   1. respawn one more time with a narrower instruction, or
   2. execute it locally / with a worker only if it truly needs branch mutation
 
@@ -156,7 +156,7 @@ Run memory search before making decisions:
 - `/ms "level up zfc open tasks"`
 - `/ms "level up zfc stuck tasks"`
 - `/ms "level up zfc roadmap drift"`
-- `/ms "level up zfc AO friction"`
+- `/ms "level up zfc worker friction"`
 
 If memory conflicts with the canonical roadmap files, prefer the roadmap files and note the conflict in findings.
 Do not skip sparse history just because roadmap docs exist; each cycle must sample enough history to detect worker/session drift.
@@ -166,24 +166,24 @@ Do not skip sparse history just because roadmap docs exist; each cycle must samp
 Inspect:
 - official roadmap queue vs current open related PRs
 - whether every related open PR carries the `zfc_level` label
-- active AO sessions for `your-project.com`
+- active worker sessions for `your-project.com`
 - last 20-30 lines from each worker tmux pane
 - if a pane is ambiguous, capture 60-80 lines rather than trusting a short tail
 - current worker conversation state from sparse `~/.codex/sessions` / `~/.claude/projects` history where available
 - open related PRs and current head SHAs
 - whether any worker is on stale, merged, or side-lane work
-- GitHub/AO auth mode for this shell
+- GitHub auth mode for this shell
 - all active ZFC PRs for recurring G6/G7 drift, not just the current merge lane
 
 Kill zombie sessions working on merged/closed/stale lanes.
-Treat AO branch/PR mapping as advisory only; if AO status disagrees with tmux or current-head PR state, record the mismatch and follow tmux/PR truth.
+Treat worker branch/PR mapping as advisory only; if session status disagrees with tmux or current-head PR state, record the mismatch and follow tmux/PR truth.
 
 Auth probe:
 - explicitly check whether `gh` works through `hosts.yml`, env token, or neither
 - do not blindly `unset GITHUB_TOKEN` if the loop still needs env-backed auth for `gh` or `ao`
 - record the auth mode in the cycle when it affects worker spawning or PR actions
 - if `gh auth status` shows `GITHUB_TOKEN` invalid but `hosts.yml` is valid, clear only the env override for the loop subprocess and continue; this is not a stop condition
-- if GitHub CLI still fails after clearing an invalid env override, fall back to GitHub connector data or AO/tmux/local git evidence in the same cycle
+- if GitHub CLI still fails after clearing an invalid env override, fall back to GitHub connector data or session/tmux/local git evidence in the same cycle
 
 ### Phase 3: Measure
 
@@ -228,7 +228,7 @@ Health signal:
 - healthy if core PRs have live workers and at least one core lane is making real remote progress
 - unhealthy if workers are only classifying/analyzing, or if no core lane moved for 2+ cycles
 - unhealthy if a worker pane repeats generic `Continue working on the task` prompts for a full cycle without fresh commands or branch movement
-- unhealthy if AO inventory still reports sessions as active after tmux shows they are effectively parked or irrelevant
+- unhealthy if session inventory still reports sessions as active after tmux shows they are effectively parked or irrelevant
 
 Also compute an ownership signal:
 - owned if each active core roadmap item is either:
@@ -245,9 +245,9 @@ Also compute a label-hygiene signal:
 - unhealthy if any related open PR lacks `zfc_level`
 
 Also compute an execution-fit signal:
-- **AO fit** when the task is PR-shaped and branch mutation/evidence posting is required
+- **Worker fit** when the task is PR-shaped and branch mutation/evidence posting is required
 - **subagent fit** when the task is mainly analysis, review, planning, or artifact drafting
-- mark the cycle unhealthy if a subagent-fit task is still being burned through AO worker boilerplate
+- mark the cycle unhealthy if a subagent-fit task is still being burned through worker boilerplate
 
 ### Phase 4: Diagnose
 
@@ -262,12 +262,12 @@ Classify each blocker as:
 If the same class of failure happens twice, fix the harness and record it.
 If a cycle only fixes code without improving the harness that caused the repeat failure, treat the cycle as incomplete.
 
-Special case: AO / GitHub auth degradation
+Special case: the assigned worker / GitHub auth degradation
 - if `gh auth status` fails because `~/.config/gh/hosts.yml` is stale/invalid, treat that as harness degradation
 - if env-backed auth still works, preserve it for spawn/comment actions instead of clearing it reflexively
-- if neither hosts auth nor env auth works, do not keep retrying identical AO spawns; switch to fallback execution and record the auth blocker
+- if neither hosts auth nor env auth works, do not keep retrying identical worker launchs; switch to fallback execution and record the auth blocker
 - if env auth is invalid but `hosts.yml` auth is valid, the loop must switch to `env -u GITHUB_TOKEN gh ...` immediately and continue the cycle
-- a GitHub fetch failure is never sufficient reason to stop the cycle if AO/tmux/local evidence still exists
+- a GitHub fetch failure is never sufficient reason to stop the cycle if session/tmux/local evidence still exists
 
 Special case: recurring G6/G7 drift across multiple ZFC PRs
 - if two or more active ZFC PRs are missing evidence bundles or skeptic verdicts, classify that as a harness/system gap first
@@ -299,12 +299,12 @@ Special case: merge conflicts and serious GitHub comments
 - serious GitHub comments that question correctness, scope, or merge vehicle also block evidence/polish work until triaged
 - low/nit comments do not outrank evidence once correctness blockers are cleared
 
-Special case: `#6420` / `#6404` AO fallback
+Special case: `#6420` / `#6404` Worker fallback
 - `#6420` and `#6404` are not allowed to sit in repeated nominal-ownership states without real execution
-- if either PR still lacks a truly on-track AO worker after one full loop cycle of direct steering or respawn, the next cycle must stop waiting on AO quality
+- if either PR still lacks a truly on-track worker after one full loop cycle of direct steering or respawn, the next cycle must stop waiting on the assigned worker quality
 - for `#6420`, spawn parallel subagents to directly drive the branch to true `/green`
 - for `#6404`, spawn parallel subagents to directly drive the branch to the non-production finish bar: current-head CI green, CodeRabbit approved, proper evidence
-- record the failed AO attempt, the specific reason AO was judged insufficient, and the subagent takeover decision in both roadmap logs and the cycle bead
+- record the failed attempt, the specific reason the assigned worker was judged insufficient, and the subagent takeover decision in both roadmap logs and the cycle bead
 
 Special case: long-lived upstream claims
 - if a blocker has been labeled upstream-owned for 2+ cycles, treat that label as stale until re-proven
@@ -326,7 +326,7 @@ Also read `.claude/skills/level-up-zfc/SKILL.md` as the phase-checklist source, 
 Before treating any PR as ready to advance the roadmap, verify it against the real `/green` policy (CI green + no merge conflicts), not `gh pr checks` alone.
 
 Review workflow adaptation:
-- adapt `/copilot` logic first for serious comment triage to determine whether the PR is fundamentally wrong, then later for cleanup once correctness is restored
+- review comments first for serious comment triage to determine whether the PR is fundamentally wrong, then later for cleanup once correctness is restored
 - adapt `/polish` logic only as a terminal tightening loop after evidence exists; do not use its default "iterate toward green" structure as a substitute for evidence-first discipline
 - `/polish` and the repo's canonical `/green` standard (CI green + no merge conflicts only — CodeRabbit/Bugbot/comments/evidence are now draft-phase quality gates, not `/green` conditions) must still apply the ZFC-specific evidence-first rigor above (Design Doc Compliance, level-up file boundaries, etc.) during the draft phase, not just adopt `/polish`'s generic "iterate toward green" loop structure as-is
 - adapt skeptic-agent logic before polish: skeptic should first assess whether the current-head evidence bundle and gate story are sufficient and truthful
@@ -335,13 +335,13 @@ Review workflow adaptation:
 ### Phase 6: Act
 
 Allowed actions:
-- steer AO workers
+- steer workers
 - kill or respawn stuck workers
 - spawn parallel subagents for non-PR work items
 - update PR descriptions to reflect roadmap truth
 - open a new PR only when needed by the roadmap, and keep core open lanes <= 5
 - if dispatch fails twice, fix directly
-- if AO spawn is blocked by auth but the task is still roadmap-valid, use the next-best execution path rather than leaving the slot empty
+- if worker launch is blocked by auth but the task is still roadmap-valid, use the next-best execution path rather than leaving the slot empty
 
 Specific rules:
 - if a production PR has a merge conflict or serious GitHub correctness blocker, assign that before evidence or polish work
@@ -367,16 +367,16 @@ Specific rules:
 - do not leave the queue with zero live workers unless the cycle explicitly concludes that waiting is the highest-value next action
 - if no core lane is actively executing and no justified wait state exists, spawn the next roadmap-appropriate worker before ending the cycle
 - if an active merge lane is blocked on independent subproblems, spawn support workers rather than forcing one worker to serialize all work
-- if the independent support problem is non-PR cognition work, spawn a parallel subagent rather than an AO worker
-- only keep a non-PR task in AO when the output must be committed/pushed/commented from a dedicated worktree
+- if the independent support problem is non-PR cognition work, spawn a parallel subagent rather than an worker
+- only keep a non-PR task with the assigned worker when the output must be committed/pushed/commented from a dedicated worktree
 
 Roadmap execution split for the current queue:
-- `#6420` active merge lane: **AO worker**
-- `#6418` supersede/park analysis: **parallel subagent first**, promote to AO only if a real branch/PR artifact update is required
-- `#6404` post-M0 keep/drop and activation analysis: **parallel subagent first**, promote to AO only if the artifact must be landed in branch state
+- `#6420` active merge lane: **worker**
+- `#6418` supersede/park analysis: **parallel subagent first**, promote to the assigned worker only if a real branch/PR artifact update is required
+- `#6404` post-M0 keep/drop and activation analysis: **parallel subagent first**, promote to the assigned worker only if the artifact must be landed in branch state
 - support workers must not mutate roadmap order; they exist to unblock or verify the active lane
 - when choosing between one overloaded worker and multiple bounded independent workers, prefer the bounded parallel split
-- if AO spawn fails because of auth:
+- if worker launch fails because of auth:
   - first determine whether env-backed `GITHUB_TOKEN` still works
   - if env-backed auth works, retry with that auth path intact
   - if env-backed auth does not work, repurpose an existing dormant worker or start a manual Codex tmux worker
@@ -391,12 +391,12 @@ Roadmap execution split for the current queue:
   - assign a support worker to reproduce/fix it on fresh `main`, or
   - if such a support lane already ran and `main` is green, treat the blocker as branch-owned and push the active lane worker back into execute mode
 - do not let an active production lane remain in justified-wait on an upstream label that has not been freshly revalidated
-- for production PRs, a review worker may run `/copilot`-style triage immediately to determine whether serious comments block correctness
+- for production PRs, a review worker may run comment triage immediately to determine whether serious comments block correctness
 - only after conflicts and serious blockers are cleared may the lane move to evidence work
 - only after evidence exists, skeptic/reviewer approval is in place, and branch-owned blockers are closed may a worker run a `/polish`-style iterative green loop
 - do not run polish as the first response to a red PR
 - if PR comments indicate the whole PR is wrong in scope, design, or merge vehicle, do not polish; redirect to scope correction instead
-- for `#6420` and `#6404`, if AO ownership is still stale, dead-shell, non-materialized, or obviously not addressing the current blocker after one cycle, skip further AO waiting and move the execution to parallel subagents in that same cycle
+- for `#6420` and `#6404`, if worker ownership is still stale, dead-shell, non-materialized, or obviously not addressing the current blocker after one cycle, skip further the assigned worker waiting and move the execution to parallel subagents in that same cycle
 
 ### Phase 6.5: Decide Next Work
 
@@ -410,7 +410,7 @@ Default decision order:
 1. Keep `#6420` as the active lane until M0 is honestly green or explicitly blocked on fresh external state.
 2. Do not resume current `#6418` except to preserve supersede/park status.
 3. Only move to `#6404` if M0 is in a justified wait state or complete.
-4. If either `#6420` or `#6404` is still off-track from AO execution when revisited next cycle, bypass AO for that PR and assign direct parallel subagents to carry it to the finish bar.
+4. If either `#6420` or `#6404` is still off-track from worker execution when revisited next cycle, bypass the assigned worker for that PR and assign direct parallel subagents to carry it to the finish bar.
 
 When the active lane is in `wait`, ask:
 1. Is the wait caused by an upstream issue that can be root-caused/fixed in parallel?
@@ -428,9 +428,9 @@ Comment/polish worker selection:
 6. Final polish/green-loop worker using adapted `/polish` logic only after 1-5 are satisfied
 
 Auth-aware parallelization rule:
-1. Prefer normal AO spawn when GitHub/AO auth is healthy.
-2. If AO spawn is blocked only by invalid `hosts.yml`, try the env-backed auth path before giving up.
-3. If fresh AO spawn remains blocked, fill the slot with a repurposed dormant worker or manual Codex tmux worker and record that this is a fallback lane.
+1. Prefer a normal worker launch when GitHub auth is healthy.
+2. If worker launch is blocked only by invalid `hosts.yml`, try the env-backed auth path before giving up.
+3. If fresh worker launch remains blocked, fill the slot with a repurposed dormant worker or manual Codex tmux worker and record that this is a fallback lane.
 4. If `GITHUB_TOKEN` is invalid but `gh` hosts auth is valid, use `env -u GITHUB_TOKEN` for the GitHub CLI calls inside the loop rather than treating the cycle as blocked.
 
 ### Phase 6.6: Green and Evidence Gate
@@ -449,7 +449,7 @@ Evidence-first guardrail:
 - if the current-head evidence has not received a skeptic-style approval, the next worker should close that evidence-review gap before polish
 - if major PR comments show the whole PR is wrong, skip polish entirely and reopen scope/design correction
 - if the PR is merge-conflicting or has serious correctness comments, skip evidence/polish reassignment and fix those blockers first
-- if a GitHub API read path is degraded, the loop must still complete an ownership decision using tmux output, AO state, local worktree state, or other available evidence rather than ending as an incomplete cycle
+- if a GitHub API read path is degraded, the loop must still complete an ownership decision using tmux output, the assigned worker state, local worktree state, or other available evidence rather than ending as an incomplete cycle
   - latest non-commented CodeRabbit state
   - Bugbot state
   - unresolved review comments/threads

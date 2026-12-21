@@ -74,7 +74,7 @@ local paths, timestamps, and session identifiers needed for traceability.
 - **PROVEN & WORKING (Slash Commands):** 
   - Exact tag matching (`<command-name>/X</command-name>`) for Claude Code JSONL logs.
   - Regex prompt-start token matching (`(?:^|\s)/cmd`) combined with human role filtering (`role == 'user'`, interactive TTY / non-bot user IDs) in `.claude/skills/command-research/scripts/count_command_usage_unified.py`.
-  - Accurately ranks top user-typed commands (e.g., `/copilot` [552], `/claw` [363], `/e` [236], `/er` [203], `/status` [161], `/fixpr` [82], `/research` [75], `/4layer` [69], `/harness` [30]).
+  - Accurately ranks top user-typed commands (e.g., `/claw` [363], `/e` [236], `/er` [203], `/status` [161], `/fixpr` [82], `/research` [75], `/4layer` [69], `/harness` [30]).
 - **NOT YET PROVEN (Skill Usage):**
   - Slash command frequency does **not** equal skill usage. Skills are primarily invoked via:
     1. Direct human slash pointer invocation (e.g., `/advice`).

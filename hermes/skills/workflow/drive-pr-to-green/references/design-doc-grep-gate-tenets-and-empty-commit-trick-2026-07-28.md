@@ -160,6 +160,5 @@ Reversing 2 and 4 wastes a CI cycle (~60s).
 ## Cross-references
 
 - `~/.hermes/skills/workflow/drive-pr-to-green/SKILL.md` v2.5.13 — the umbrella skill body section with the recipe summary.
-- `~/.claude/skills/dispatch-task/SKILL.md` — the `br create` syntax reference.
 - `~/.hermes/skills/babysit-stale-watchdog/SKILL.md` — sibling skill for cron-based babysits (not needed for this gate, which is a simple wait-for-30s verification).
 - v2.5.6 `gh workflow run head_branch=main` pitfall — symmetric trap (workflow_dispatch on the wrong branch vs pull_request_description trigger missing).

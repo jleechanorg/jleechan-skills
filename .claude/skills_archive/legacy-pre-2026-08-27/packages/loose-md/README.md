@@ -4,7 +4,6 @@ These were top-level `*.md` entries under `~/.claude/skills/` (not `SKILL.md` di
 
 ## Current canonical location (2026-04-05)
 
-Restored copies live as **`~/.claude/skills/<name>/SKILL.md`** (see **`agent-orchestrator`** `roadmap/skill-restoration.md`). Treat this folder as **history / backup**, not the source of truth.
 
 ## Codex
 

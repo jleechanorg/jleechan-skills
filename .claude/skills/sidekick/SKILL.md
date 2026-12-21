@@ -84,7 +84,7 @@ preflight questions.
    per variant, 2026-07-17/18). Probe-then-launch if a genuine multi-account
    override is ever needed outside this skill.
 4. **Codex-engine sidekicks** (`codex exec` in tmux). Retired with the tmux
-   mode; route codex work through AO / `/claw` instead.
+   mode. Preserve the current writer and report any unavailable route.
 5. **Model-less spawns.** See Model contract.
 
 ## Model contract — explicit `model` on EVERY spawn (hard rule)

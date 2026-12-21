@@ -11,9 +11,9 @@ COMMANDS_DIR = REPO_ROOT / ".claude" / "commands"
 EXTENDED_LIBRARY_DIR = COMMANDS_DIR / "extended-library"
 PLUGIN_COMMANDS_GLOB = "plugins/*/commands/*.md"
 
-# 23 seed commands after removing execute, fixpr and smoke.
+# Core commands available through the export or a plugin.
 SEED_COMMANDS: tuple[str, ...] = (
-    "advice", "auto", "browser", "browserclaw", "claw", "copilot",
+    "advice", "auto", "browser", "browserclaw", "claw",
     "end2end-testing", "er", "es", "green",
     "harness", "history", "learn", "levelup", "linux", "ms", "nextsteps",
     "repro", "research", "roadmap", "skillify", "web-advice",
@@ -45,7 +45,7 @@ class CommandArchiveMigrationTest(unittest.TestCase):
 
     def test_every_seed_command_still_active(self):
         self.assertEqual(
-            len(SEED_COMMANDS), 23, f"SEED_COMMANDS must have 23 entries, got {len(SEED_COMMANDS)}"
+            len(SEED_COMMANDS), 22, f"SEED_COMMANDS must have 22 entries, got {len(SEED_COMMANDS)}"
         )
         # A seed command stays active when it is installed from the default export or
         # from an opt-in plugin whose skill it dispatches to; /levelup moved into the

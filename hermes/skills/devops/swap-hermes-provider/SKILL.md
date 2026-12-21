@@ -163,7 +163,6 @@ When removing a provider BECAUSE it was failing (e.g., `GoUsageLimitError`, mont
 
 - No provider ADDS via this skill's CLI recipe. For adding, use `add-minimax-provider` for MiniMax-M2.1, or write `references/adding-a-provider.md` (TBD) for general adds.
 - No Claude Code / Codex bash wrapper changes (those are in `~/.bashrc` and `~/bin/`, controlled by `claude-codex-provider-routing`).
-- No deep changes to AO worker config (those go through AO's `agent-orchestrator.yaml`, not `~/.hermes/config.yaml`).
 - No removal of the API key from `~/.bashrc`/`~/.profile` unless explicitly asked. A dead-letter env var is harmless and removing it can break sibling tools that grep for it.
 
 ## Pitfalls

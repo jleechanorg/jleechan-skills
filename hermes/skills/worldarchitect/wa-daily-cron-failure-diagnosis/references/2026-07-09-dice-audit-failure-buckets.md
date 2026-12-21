@@ -153,7 +153,7 @@ Watcher is healthy: id `8ccfba727015`, last fired 2026-07-09 05:02 PT, exit 0, r
 **"hand off explicitly"** because the user said only "Investigate" (no `/a` / `/finish` / `/auto`).
 
 Replying with: "Diagnosis complete. NOT auto-dispatching because bare 'Investigate' is not a dispatch command. To finish the fix, reply one of:
-- `/a` — spawn AO worker on the recipe above (Option 1 + Option 2 from diagnosis: reopen #7695 + tactical split-notation parser, ~3 PRs)
+- Prepare the diagnosis and repair recipe for the existing owner.
 - `apply now` — do the tactical split-notation parser (~30 lines, single file, reversible) inline
 - `hand off` — paste the exact shell block for you to run yourself."
 

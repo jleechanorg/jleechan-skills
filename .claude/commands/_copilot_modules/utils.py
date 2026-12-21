@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-utils.py - Shared utilities for modular copilot commands
+utils.py - Shared utilities for PR comment tools
 
 Provides common functionality for:
 - GitHub API operations

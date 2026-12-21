@@ -7,6 +7,7 @@ tags: [slack, audit, roadmap, worldarchitect, pr-merge, decisions, automation]
 
 # Roadmap — Slack thread audit + PR decision block + auto-action proposals
 
+
 **Class:** periodic audit + report-publisher. **Output:** Markdown report pushed to a roadmap repo + Slack thread reply.
 
 ## Trigger Phrases (resolver)
@@ -82,7 +83,7 @@ classified `C0AH3RY3DK6 / 1782335045` (page-load cold-start, 28-44s on /) as
 
 ```bash
 # Pull open issues from each active repo in scope
-for repo in $GITHUB_REPOSITORY jleechanorg/agent-orchestrator-ts jleechanorg/jleechanclaw; do
+for repo in $GITHUB_REPOSITORY jleechanorg/jleechanclaw; do
   gh issue list --repo "$repo" --state open --limit 100 \
     --json number,title,body,labels,createdAt,updatedAt \
     > /tmp/issues-${repo//\//_}.json
@@ -118,7 +119,7 @@ If the thread contains any of these, classify as `pending` (with the
 A thread can ONLY be marked `Defer (in-flight)` if at least one of:
 
 - An open PR references the thread's root-cause file/function
-- An AO worker is currently active on the relevant issue/PR
+- An authorized owner is currently active on the relevant issue/PR
 - A commit on `origin/main` in the last 24h touches the relevant files
 
 If NONE of these hold, classify as `pending` (CRITICAL-PENDING-NO-PR).
@@ -200,27 +201,16 @@ but mostly it's better to drive to a misinterpreted or wrong outcome with a
 /green and evidence backed PR than to stop. Human attention is scarce"),
 every /roadmap invocation MUST, in the SAME turn as the report push:
 
-1. **For each MERGEABLE PR surfaced in § B**, spawn an AO worker via `agento`:
-   ```bash
-   cd ~/.openclaw && env -i HOME="$HOME" \
-     PATH="$HOME/.nvm/versions/node/v22.22.0/bin:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin" \
-     GH_TOKEN="$(gh auth token)" AO_BOT_GH_TOKEN="$(gh auth token)" \
-     bash -c "~/bin/ao spawn -p <project> --claim-pr <N>"
-   ```
-   **Sequence the spawns — `ao` rejects parallel calls on the same project.** Spawn cadence: ~5–15 s per PR; the bash parent shell hangs after child exit (kill it after 90–180 s if it doesn't return — verify session landed via `ao session ls`). For 7+ spawns in Step 8.5, do not delegate the entire spawn loop to a single `delegate_task` with 600 s budget — that's insufficient. Either: (a) split into batches of 3 PRs per subagent, or (b) run them inline from the parent session. Use the drive-pr-to-green contract: do not stop at "ready for review", do not ask "want me to merge?", do not pause at checkpoints. Force-push audit and Gate-8 `/smoke` comment handling live in agento+drive-pr-to-green.
-   do not ask "want me to merge?", do not pause at checkpoints. Force-push
-   audit and Gate-8 `/smoke` comment handling live in agento+drive-pr-to-green.
+1. **For each mergeable PR surfaced in § B**, record the current owner and remaining work. Prepare a scoped brief for the existing authorized owner. If no execution route is available, report the gap. Do not launch, steer or replace a worker.
 
-2. **For each `OPEN-…` automatic trigger in § E**, dispatch immediately —
-   do not wait for the user to type the trigger word. "I can do this
-   automatically" means "doing it now" — that's the user's framing.
+2. **For each automatic trigger in § E**, continue authorized work with its owner. Record a missing route explicitly.
 
 3. **For each top-5 human decision in § D** that is *truly* needed (e.g.
    architectural pivot, real auth-required merge, account-restricted deploy),
    route the decision through the cmux codex `/advice` pattern (§ Deferred-decision
    advisor pattern) so the user gets an advisory verdict alongside the question.
    The "drives to PR/evidence" rule means: if a workaround exists, ship the
-   workaround as an AO-driven PR with `/es` evidence and label it as a
+   workaround as a PR with `/es` evidence and label it as a
    workaround in the body. The user reviews the PR, not the question.
 
 4. **For each `OPEN-…` deferred decision in § F**, still execute the
@@ -230,9 +220,8 @@ every /roadmap invocation MUST, in the SAME turn as the report push:
 
 5. **End-state rules** — when is a /roadmap run actually "done"?
    - **Report pushed to roadmap repo** (commit SHA on origin/main) ✓
-   - **MERGEABLE PRs in § B** all have an active AO worker session-id and
-     worktree path committed to the report's § I verification block ✓
-   - **Slack thread reply** posted with URL + 3-line TL;DR + AO session IDs ✓
+   - **Mergeable PRs in § B** have verified owner and status records in § I. Report a missing route without claiming execution.
+   - **Slack thread reply** includes the URL and short summary when authorized.
    - **Codex advisor verdict** written for every § F item ✓
    - **Five-rail closure contract** (per the three-home artifact rule in
      `~/.hermes_prod/SOUL.md` `## COMMIT: three-home-artifact-closure-contract`):
@@ -252,8 +241,8 @@ section: the report push is the MIDDLE of the run, not the END.
 - ❌ "MERGEABLE PRs found; want me to spawn agents?" (text-only confirmation gate)
 - ❌ "Codex advisor pattern ready for § F items." (queues instead of executes)
 - ❌ "Audit complete. 5 PRs MERGEABLE, 3 incidents active." (describes state without driving it)
-- ❌ "Issues #7963–#7967 filed for the experience findings, deferring thread to next cycle." (filed an issue but didn't drive the PR — the issue IS the artifact, not a follow-up action; verify issue body has the actual fix proposed, then spawn the PR-implementation worker. Verified 2026-06-27: 0228 PT run had this exact trap.)
-- ✅ Report pushed + AO workers spawned (with session IDs in § I) + Codex verdicts in § F + Slack reply with URLs
+- Filing an issue alone leaves the handoff incomplete. Record its owner, current evidence and any missing execution route.
+- ✅ Report pushed + owner status recorded in § I + Codex verdicts in § F + Slack reply with URLs
 
 ## Verified meta-incident instance — 2026-06-27 03:42 PT (this thread)
 
@@ -287,8 +276,7 @@ Jeffrey's explicit meta-question: "Arent there some high pri tasks like the mobi
 adds Step 2.5 to `/roadmap/SKILL.md` with 5 sub-rules (2.5.a–e). The full
 meta-incident writeup is in `references/missing-critical-tasks-meta-incident-2026-06-27.md`.
 
-The contract is identical to `agento` §⚠️ EXECUTION RULE — TOOL FIRST, TEXT
-NEVER. /roadmap is just the orchestrator over those mechanics.
+Record actual outcomes separately from prepared handoffs.
 
 ## Report Shape
 
@@ -366,11 +354,11 @@ jq -r '.[] | "\(.id)\t\(.name)\t\(.state // "unknown")\t\(.lastActivity // "?")"
 
 | WS | Name | State | Pinned | Last activity | Linked PR |
 |----|------|-------|--------|---------------|-----------|
-| 20 | agento | idle | ✅ (user) | 15:51 today | PR #7950 |
-| 21 | agentf | idle | ✅ (via agento) | — | — |
+| 20 | primary worker | idle | ✅ (user) | 15:51 today | PR #7950 |
+| 21 | agentf | idle | ✅ (via primary worker) | — | — |
 |  8 | hermes | active | — | 21:30 today | gateway serving |
 
-**Pinned count:** 3 (agento, agentf, lvl:refactor)
+**Pinned count:** 3 (primary worker, agentf, lvl:refactor)
 **Idle surfaces (>4h):** 5 (hermes, lvl:refactor, cost:system-inst, ...)
 **Risky / blocked:** 0
 ```
@@ -384,7 +372,7 @@ The launchd wrapper `scripts/roadmap-audit.sh` runs the cmux enumeration as part
 - **Slack `send_message` may fail for cross-channel posts** — fallback to direct `chat.postMessage` API with `thread_ts` + `mrkdwn=true`. **Verified misroute bypass (2026-06-26):** when the MCP helper returns `"Cross-channel Slack misroute prevented: no bot token configured for workspace 'T09FXQ4LCQP'"` but the token IS for T09FXQ4LCQP (`curl -X POST https://slack.com/api/auth.test -H "Authorization: Bearer $HERMES_SLACK_BOT_TOKEN"` returns `"team":"$USER AI","team_id":"T09FXQ4LCQP"`), use Python + urllib directly. Full recipe: `references/slack-post-mcp-bypass.md`.
 - **Slack gateway enforces ~4000-char split** — even though `chat.postMessage` accepts 40k, the gateway/MCP layer splits at ~4000 chars into 2 messages. Trim the reply or post as 2 deliberately-partitioned messages. Use plain `[text](url)` syntax (Slack native), NOT `<url|label>` (gets mangled into `___URL_PLACEHOLDER____`). `~` in file paths gets stripped (use `$HOME/.hermes` full path).
 - **Git push to `jleechanorg` must use HTTPS if `git@github.com` SSH key is missing** — `git remote set-url origin https://...` before first push.
-- **`gh pr view --json mergeable` returns the right value for AO + human-authored PRs.** Use `mergeable: "MERGEABLE"` as the gate; `CONFLICTING` blocks; `UNKNOWN` means merge commit hasn't been computed yet (re-poll in 30s).
+- **`gh pr view --json mergeable` returns the right value for automated + human-authored PRs.** Use `mergeable: "MERGEABLE"` as the gate; `CONFLICTING` blocks; `UNKNOWN` means merge commit hasn't been computed yet (re-poll in 30s).
 - **Cron-mode (launchd) runs without `~/.bashrc`** — source it explicitly in the wrapper script: `source ~/.bashrc 2>/dev/null || true`.
 - **9am + 5pm PT** (launchd `StartCalendarInterval` is in LOCAL time, so use `Hour: 9` and `Hour: 17`). Mon-Fri cadence confirmed running as of 2026-06-26 (commit `77f4fe6` on `jleechanorg/jleechanclaw`).
 - **`~/.hermes/scripts/deploy.sh` Stage 4.6 syncs skills/, but `.claude/commands/` requires manual `cp`** — per `jleechanclaw-slash-command-rollout` recipe.
@@ -392,11 +380,8 @@ The launchd wrapper `scripts/roadmap-audit.sh` runs the cmux enumeration as part
 - **Roadmap snapshot "Current state" claims can be hours-to-days stale.** Verified 2026-06-26 19:19 PT — all 3 threads in the 1856 PT snapshot were stale: `max_iterations` was already 500 (not 100), agent-browser v0.27.0 was already installed (not "pending v0.31.1"), and the caveman cleanup commit was already on origin/main. The cron captures agent belief at snapshot time, not live state. Always run the 4-check pre-flight gate (file/config → CLI tool → daemon health → git/deploy state) before executing any /nextsteps recommendation. Recipe: `references/before-nextsteps-verify-current-state.md`.
 - **`find $HOME` without `-maxdepth` times out at 180s+** — scope with `-maxdepth 4` and a specific name pattern (e.g., `find ~ -maxdepth 4 -name "cave*"`). Verified 2026-06-26 19:19 PT.
 - **Hermes resolver paths are `~/.hermes`, `~/.hermes_prod`, `~/.claude`, `~/.agents`** — broken symlinks in `~/.qwen`, `~/.openclaw`, etc. are harmless and out of scope for cleanup tasks. Verified 2026-06-26 19:19 PT (7 dangling caveman symlinks in `~/.qwen/skills/` survived the commit `2e75634` cleanup and don't need touching).
-- **Iteration-budget three-field trap — DO NOT project a Hermes number onto AO.** When a report mentions "iteration budget" / "max iterations" / "agent loops", there are TWO real fields (`agent.max_turns=1000`, `delegation.max_iterations=500` in `~/.hermes_prod/config.yaml`) and ONE non-existent one (AO worker iteration cap — does not exist in `agent-orchestrator.yaml` or in `ao spawn --help`). Conflating them produces wrong numbers in the report. Verified 2026-06-27 02:35 PT — I wrote "AO worker iteration cap of 500" as a real field, mixing Hermes's delegation budget with AO's nonexistent one. Always grep before quoting: `grep -nE "max_turns|max_iterations" ~/.hermes_prod/config.yaml` (real) and `grep -nE "max_iter|max_loop|iter_cap" ~/.hermes_prod/agent-orchestrator.yaml` (should be empty). Full recipe + verbatim values + report-shape rules: `references/iteration-budget-three-field-trap-2026-06-27.md`.
 - **Prior Hermes reply in same thread may be wrong — supersede explicitly (added 2026-07-09 01:05Z).** Verified pattern: when a /roadmap invocation lands in a Slack thread that already has a Hermes reply from <5 min earlier (e.g. a sibling session, a sibling cron tick, or a `delegated_task` that finished seconds before the parent session reply), the prior reply may have stale counts (e.g. 11 drafts instead of 51), title-keyword-classified tiers, or a multi-option "Awaiting your pick on which PRs to drive" menu (forbidden by SOUL.md `no-pick-one-menus`). The Step 2.5.d STUCK alarm does not catch this because the prior reply is not a thread; it's a prior turn in the same thread. **Action:** the /roadmap report's § J must explicitly supersede the prior reply with a one-liner ("Supersedes the 01:04Z partial reply — that one had 11 drafts; correct is 51 after `gh api ...?per_page=100 --jq` pass") and the Slack reply must start with the corrected counts. Lesson: read the thread's last 3 replies via `mcp__slack__conversations_replies(channel_id, thread_ts, limit=5)` BEFORE running the audit; if any reply is from a Hermes sibling and is <10 min old, expect to supersede it.
 
-- **`ao spawn` enforces single-spawn-per-project serialization.** Verified 2026-07-05 02:50Z — when 4 parallel `ao spawn -p jleechanclaw --claim-pr <N>` calls are issued simultaneously, ALL but one return immediately with `✗ Another ao spawn is in progress for project "jleechanclaw" (PID <X>, started <ts>). Wait for it to finish.` and exit code 1. The daemon has a single in-flight spawn slot per project. Implication for Step 8.5 #1: do NOT fan out `ao spawn` calls in parallel within a subagent — sequence them with a brief wait + `ao session ls` verification between each. Verified spawn cadence: ~5–15 s for the child `ao` process to fork, create the session row, and claim the PR. Full recipe + worktree collision recovery: `references/ao-spawn-serialization-2026-07-05.md`.
-- **`ao spawn` bash parent shell hangs after child exits — kill the parent, not the child.** Verified 2026-07-05 02:50Z. After the child `ao` process forks the AO worker (tmux session + worktree + session row all created), the bash parent shell waits indefinitely on the tmux attach lifecycle — never returns to the prompt even though the child has long since exited. Symptom: `terminal(foreground)` times out at 30 s / 180 s / 600 s with empty `output_preview`, but `ao session ls` shows the session row already claimed. Recovery: `kill <bash-pid>` (NOT the tmux session — that's the worker's home); verify with `ao session ls` that the new session row is still present; spawn the next PR. The 600 s delegation budget in `delegate_task` is insufficient for the full § B + § E + § F pipeline when spawning 7+ AO workers — budget subagent calls by spawn-count, not by wall-time. See `references/ao-spawn-serialization-2026-07-05.md`.
 - **Bulk PR pull — prefer `gh api graphql search(...)` over per-PR `gh pr view --json` (added 2026-07-24 12:40Z).** When sweeping WA at scale (50–100 PRs) for Step 5, a loop of `gh pr view N --repo ... --json <fields>` returned empty bodies (`Expecting value: line 1 column 1 (char 0)`) for 8/8 PRs in a row, almost certainly an undeclared per-token rate limit on the `--json` endpoint. The single-shot `gh api graphql -f query='{ prs: search(query: "repo:<owner>/<repo> is:pr is:open", type: ISSUE, first: 50) { pageInfo { endCursor hasNextPage } nodes { ... on PullRequest { number title mergeable isDraft headRefName additions deletions changedFiles author { login } } } } }'` returned 50 PRs in ~3 s with no throttling. Page with `after: $cursor` (cursor string from `pageInfo.endCursor`) for the second page. For the full PR inventory step (Step 5), default to graphql `search()` first; fall back to per-PR `--json` only when you need fields the PullRequest fragment doesn't expose (`statusCheckRollup`, `labels`, `comments`, `reviewDecision`). Saves ~10× the wall-time vs sequential `--json` and avoids the empty-body failure mode.
 - **`~/roadmap` push sequence when local has uncommitted WIP + origin is ahead (added 2026-07-24 12:40Z).** Verified: `git push origin HEAD:main` was rejected with `Updates were rejected because the remote contains work that you do not have locally` because the local `~/roadmap` had (a) prior user's uncommitted edits + untracked WIP files (20 files, +173/-1821 vs origin/main) AND (b) origin/main had advanced 1 commit since the local fork. The clean sequence is: `git stash push -m 'pre-roadmap-<ts>' --include-untracked` → `git fetch origin` → `git rebase origin/main` → `git push origin HEAD:main` → `git stash pop` (resolves cleanly; leftover `UU` conflicts on user's own WIP like `.beads/issues.jsonl` are theirs to resolve, NOT ours). `git stash push --include-untracked -- <file1> <file2>` stashes ONLY named files — useful when you want to commit just the report while preserving user WIP. After push, always verify `git rev-parse HEAD origin/main` returns the same SHA — if they differ, the push didn't land (rare but happens on pre-receive hook rejections from `git secret guard`). The skill's Step 7 currently says only `git pull --rebase origin main` — the new lesson is the WIP-stash dance around the rebase, which is the more common real-world shape.
 
@@ -549,7 +534,7 @@ git rev-parse origin/main HEAD   # both same SHA
 - One line per topic doc with its URL (always `github.com/jleechanorg/<repo>/blob/main/<path>.md` per `pr-hyperlink.mdc`)
 - The `99-` personal synthesis summary inline
 - Gaps / things that couldn't be fully verified (Granola 401, missing Google Docs, etc.)
-- One short list of "what I can do next" — usually `granola auth` + AO dispatch + LinkedIn draft
+- One short list of "what I can do next" — usually `granola auth` + owner handoff + LinkedIn draft
 
 **5. Granola synthesis caveat.** When the user asks "look at sessions I attended and check my granola and google docs notes for top-N personal learnings" but Granola MCP returns `401 Unauthorized`, do not stall. Acknowledge the gap, use the meeting *titles* (from `granola meetings` list, which usually works even when transcript fetch doesn't) + cross-corroborate against `learnings-2026-07.md` + workshop materials in `~/projects/`. State the gap explicitly in `99-` and the Slack reply.
 
@@ -577,9 +562,7 @@ The launchd job (`ai.hermes.schedule.roadmap-audit`) runs `scripts/roadmap-audit
 - `~/.hermes_prod/skills/skillify/SKILL.md` — the 10-item contract this skill satisfies
 - `~/.hermes_prod/skills/hermes-deploy-pipeline/SKILL.md` — staging/prod + POLICY_FILES rules
 - `references/before-nextsteps-verify-current-state.md` — mandatory pre-flight gate before executing any /nextsteps recommendation (4 cheap checks: file/config → CLI tool → daemon health → git/deploy state)
-- `references/iteration-budget-three-field-trap-2026-06-27.md` — verify-before-claim for any "iteration budget" / "max X" claim in the report (greps `config.yaml` + `agent-orchestrator.yaml` + `ao spawn --help`)
 - `references/advisor-surface-deprecation-2026-07-05.md` — cmux workspace:30 advisor-codex surface is broken on dev-fork cmux (Pattern B: local Codex exec substitute). Detected 2026-07-05 /roadmap run, report SHA `8dcb44f`.
-- `references/ao-spawn-serialization-2026-07-05.md` — `ao spawn` enforces single-spawn-per-project serialization + bash parent shell hangs after child exits. Detected 2026-07-05 /roadmap run, recovery recipes for both pitfalls.
 - `references/missing-critical-tasks-meta-incident-2026-06-27.md` — the prior meta-incident that introduced Step 2.5; same "find a meta-failure, fix the skill, document the fix" pattern as the 2026-07-05 lessons.
 - `references/draft-pr-tier-classification-recipe-2026-07-09.md` — verified Python loop for tier-classifying every open draft by file-path (n=51, runtime ~30s). The executable fix for the 2026-07-07 candidate-list tier classification trap. Use BEFORE writing any § B / § D draft-PR table.
 - `references/inline-session-slack-mcp-meta-failure-2026-07-28.md` — verified Step 0 tool-availability pre-check + inline-session degradation contract. Detected 2026-07-28 18:30Z inline `/roadmap` invocation in `C09GRLXF9GR`. Includes `auth.test` diagnostic transcripts, `mcp__slack__*` tool-list absence proof, and the 5-item canonical-checklist for "is this inline-session degraded or full audit?".

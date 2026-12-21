@@ -58,6 +58,13 @@ For any user-facing product, feature, or logic change, run `/critic-loop` (`../c
 - **Bounded loop & unavailability:** follow `/critic-loop`'s round cap (default 3 rounds unless the user specifies otherwise); at the cap or when critics conflict on a product trade-off, stop and surface the unresolved blockers and last verdicts to the user rather than reporting the gate as passed. If `/critic-loop` is unavailable on the target host, report the gate as `WITHHELD`.
 - **Handoff & proportionality:** include the final SHA, real verification results, and each critic's verdict and score in the PR handoff. Pure docs, plumbing, or internal refactors with no user-facing behavior change are exempt unless the user requests it.
 
+## Critic review of exit criteria
+
+- **Design.** When reviewing a saved spec, invoke [/critic-loop](../critic-loop/SKILL.md) on the spec, exit criteria, proof plan and pinned examples or mocks. Keep the independent Ironclad check separate from the three critics’ verdicts. If `/sq` requests the same panel, record it once and reuse it only for the identical design hash and inputs.
+- **Implementation evidence.** For medium and large specs, when evaluating completion, run `/critic-loop` again. Give critics the saved criteria, the implementation revision and the actual evidence for each criterion. Require all three critics to approve the match. Missing or contradictory evidence leaves the criterion unverified. Design approval never satisfies this check.
+
+Keep both reviews read-only. Bind each verdict to its phase and inputs. Recheck affected verdicts after material changes. A missing critic or unresolved blocker leaves that phase incomplete.
+
 ## Procedure
 
 1. Restate the literal goal in one line.
@@ -161,8 +168,8 @@ ZFC note: the harness command is mechanical dispatch; the judgment (which loopho
 
 **Rule:** for any goal with a *sustained-time* criterion ("free ≥ 100 GB sustained 60 min", "p99 latency < 200 ms for 1 h", "error rate < 0.1% for 24 h"), verify the structural precondition holds at goal-met time, not just at tool time. **Do not iterate safe-action reclaim when the rate of renewal exceeds the rate of reclaim.** Before any long-running cleanup / reclaim / sustain loop:
 
-1. Is there an *active producer* (AO auto-spawner, cron job, watch process, log writer) that can refill the resource faster than the planned reclaim rate?
+1. Is there an *active producer* (automatic worker, cron job, watch process, log writer) that can refill the resource faster than the planned reclaim rate?
 2. If yes, can I structurally stop the producer, or must I keep fighting it?
 3. If I must keep fighting it, the goal is **unachievable in safe-action time**: within about 5 minutes, not after a long grind, ask the user to pause the producer, accept a partial result, or extend authority (sudo / kill scope).
 
-Measure the *rate*, not the *level*. A user instruction to be thorough is not a reason to pursue a structurally impossible goal; surface the blocker. Incident: 2026-07-23, 25+ minutes of disk reclaim against an AO producer writing ~3 GB/min (memory `feedback_2026-07-23_ao_respawner_blocks_disk_reclaim.md`).
+Measure the *rate*, not the *level*. A user instruction to be thorough is not a reason to pursue a structurally impossible goal; surface the blocker. Incident: 2026-07-23, 25+ minutes of disk reclaim against an automatic producer writing ~3 GB/min (memory `feedback_2026-07-23_respawner_blocks_disk_reclaim.md`).

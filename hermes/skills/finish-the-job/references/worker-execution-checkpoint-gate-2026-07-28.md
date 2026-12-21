@@ -108,8 +108,6 @@ The user pushback verbatim: *"Are you really executing? ... Will I actually see 
 
 ## Companion references
 
-- `references/claudem-fallback-when-ao-minimax-unavailable-2026-07-26.md` — the AO-down `claudem -p` fallback chain.
-- `references/ao-spawn-internal-error-pivot-2026-07-12.md` — pivot-to-inline when AO returns Internal server error.
 - `references/pr-topology-preflight-recurring-alert-2026-07-09.md` — existing-worktree scan before dispatch.
 - The `claude-code-claudem` skill "Worker scope vs gateway scope" section — direct read of why a worker cannot post to Slack.
 

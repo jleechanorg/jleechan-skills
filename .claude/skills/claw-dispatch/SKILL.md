@@ -1,6 +1,6 @@
 ---
 name: claw-dispatch
-description: Use when dispatching work through the Hermes gateway with /claw, especially when the task may resolve slash commands or hand off into AO worker orchestration.
+description: Use /claw for an already-authorized Hermes gateway task, status check, or interactive continuation.
 ---
 
 # Claw Dispatch
@@ -10,9 +10,9 @@ description: Use when dispatching work through the Hermes gateway with /claw, es
 The shared catalog preserves host-installed `/advice` and `/web-advice` integrations instead of installing them. Before invoking either, resolve its `../advice/SKILL.md` or `../web-advice/SKILL.md` relative to this package and read the existing skill. For a remote invocation, check the corresponding skill on the target host. If absent, report that integration as `UNAVAILABLE` and identify the missing package; do not invent a replacement runner, claim an approval, or treat a required gate as passed. Continue independent authorized work, but leave any dependent readiness or plan-approval gate unmet. Existing review quorum, external-disclosure authorization, and optional-review rules still apply.
 
 
-## Default behavior — AO workers first
+## Authorized Hermes routes
 
-**`/claw` defaults to spawning AO workers directly. Hermes gateway is the fallback, not the default.**
+**`/claw` uses the existing Hermes route only when that route and the task are authorized. It does not start an orchestrated worker or select a replacement.**
 
 | Input | Default action |
 |-------|---------------|
@@ -25,20 +25,15 @@ The shared catalog preserves host-installed `/advice` and `/web-advice` integrat
 
 **Project auto-detection for PR tasks:** resolve from current git remote (`git remote get-url origin`).
 
-**When to use Hermes instead of AO:** only when the user explicitly says `--hermes`, uses `--bidi` for interactive output, or the task is explicitly a Hermes-native operation (routing config, gateway status, etc.).
+`--hermes` selects the existing gateway; `--bidi` selects interactive output. Neither expands the task scope.
 
 ## Overview
 
-`/claw` routes work to AO workers by default. Use:
-- `~/.claude/commands/ao.md`
-- `~/.claude/skills/ao-operator-discipline/SKILL.md`
-
-User-specified AO parameters remain mandatory.
+Keep the existing writer, recorded task boundaries, and worktree. If the authorized gateway cannot take the task, report that without switching routes.
 
 ## Requirements
 
-- For AO tasks: `ao session ls` must not show ≥30 active sessions (spawn cap)
-- For Hermes fallback: gateway must be healthy via `hermes gateway status`
+- For a Hermes request, verify the gateway health endpoint. A local log check needs no gateway.
 - Slash command resolution must search `.claude/commands` first, then `.claude/skills`
 
 ## Execution
@@ -92,11 +87,34 @@ if printf '%s' "$TASK_DESCRIPTION" | grep -Eq '^--continue([[:space:]]|$)'; then
   CONTINUE_SESSION=$(printf '%s' "$TASK_DESCRIPTION" | sed 's/^--continue[[:space:]]*//' | awk '{print $1}')
 fi
 
-# --hermes: force the task to run inline in the gateway (skip the AO directive).
+# --hermes: force the task to run inline in the gateway.
 FORCE_HERMES=false
 if printf '%s' "$TASK_DESCRIPTION" | grep -Eq '^--hermes([[:space:]]|$)'; then
   FORCE_HERMES=true
   TASK_DESCRIPTION=$(printf '%s' "$TASK_DESCRIPTION" | sed 's/^--hermes[[:space:]]*//')
+fi
+
+# --status <logfile>: check on a running/completed claw session
+if [[ "$TASK_DESCRIPTION" == --status* ]]; then
+  case "$TASK_DESCRIPTION" in
+    --status=*) STATUS_LOG="${TASK_DESCRIPTION#--status=}" ;;
+    --status[[:space:]]*) STATUS_LOG="${TASK_DESCRIPTION#--status}" ;;
+    *) echo "Usage: /claw --status <logfile>" >&2; exit 1 ;;
+  esac
+  STATUS_LOG="${STATUS_LOG#"${STATUS_LOG%%[![:space:]]*}"}"
+  if [ ! -f "$STATUS_LOG" ]; then
+    echo "❌ Log not found: $STATUS_LOG"
+    exit 1
+  fi
+  LOG_LINES=$(wc -l <"$STATUS_LOG")
+  LAST_LINE=$(tail -1 "$STATUS_LOG" 2>/dev/null)
+  echo "=== Claw Session Status ==="
+  echo "Log: $STATUS_LOG ($LOG_LINES lines)"
+  echo "Process state unavailable from this log alone."
+  echo "Last output: $LAST_LINE"
+  echo "--- Tail ---"
+  tail -20 "$STATUS_LOG"
+  exit 0
 fi
 
 LOGDIR="/tmp/hermes"
@@ -212,20 +230,6 @@ if m:
   TASK_DESCRIPTION="$TASK_WITH_RESOLVED"
 fi
 
-# PR URL augmentation: when the task contains a GitHub PR URL, inject an explicit
-# autonomy directive so Hermes acts without asking for confirmation.
-PR_URL=$(printf '%s' "$TASK_DESCRIPTION" | python3 -c "
-import sys, re
-m = re.search(r'https://github\.com/[\w-]+/[\w-]+/pull/\d+', sys.stdin.read())
-if m:
-    print(m.group(0))
-" 2>/dev/null)
-if [ -n "$PR_URL" ]; then
-  TASK_WITH_RESOLVED="${TASK_DESCRIPTION}
-
-IMPORTANT: You are acting as an autonomous agent. If you find that CI checks are failing, review threads are unresolved, or the PR needs remediation, automatically route to AO for remediation (ao spawn --claim-pr N). Do NOT ask 'Would you like me to route to AO?' — just do it. The user invoked /claw to get autonomous action, not a status report."
-fi
-
 SLASH_CMD=$(printf '%s' "$TASK_DESCRIPTION" | python3 -c "
 import sys, re
 text = sys.stdin.read().strip()
@@ -270,24 +274,17 @@ $RESOLVED_CONTENT
   fi
 fi
 
+# Put ownership and any explicit limit before content that Slack may truncate.
 if [ -n "${CLAW_MAX_ATTEMPTS:-}" ]; then
-  TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
+  TASK_WITH_RESOLVED="This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation.
 
-This worker invocation has an explicitly configured limit of ${CLAW_MAX_ATTEMPTS} attempts. At that limit, return its incomplete status and evidence to the parent; the parent continues authorized diagnosis or independent work within the mission deadline. Do not claim completion or merge approval from an exhausted invocation."
+${TASK_WITH_RESOLVED}"
 fi
+TASK_WITH_RESOLVED="Keep ownership with the designated writer. Use only the authorized route. Report blockers without launching or selecting a replacement.
 
-# General AO-dispatch directive (the documented "AO workers first" default).
-# For freeform tasks — no PR URL (those already carry their own AO remediation
-# directive above), not --bidi (interactive), not --hermes (forced inline) — tell
-# the gateway to delegate to an AO worker unless the task is small enough to finish
-# inline. The trivial-vs-AO judgment is the gateway LLM's to make (ZFC: the model
-# decides, the skill only states the policy) — we never classify the task in code.
-if [ "$BIDI_MODE" != true ] && [ "$FORCE_HERMES" != true ] && [ -z "${PR_URL:-}" ]; then
-  TASK_WITH_RESOLVED="${TASK_WITH_RESOLVED}
+${TASK_WITH_RESOLVED}"
 
-IMPORTANT — dispatch policy: unless this is a very small task you can fully complete inline in a few steps, dispatch it to an AO worker (e.g. \`ao spawn\` / \`ao spawn --claim-pr N\`) rather than doing the whole thing inline in this gateway session. Default to AO for multi-file changes, PR/CI/build/deploy work, or anything beyond a few minutes; handle only genuinely small asks inline. You decide which side of that line this task is on. Act autonomously — do not ask whether to dispatch to AO, just route it."
-fi
-
+# End task-payload preparation (no dispatch above)
 if [ "$BIDI_MODE" = true ]; then
   echo "Bidi mode: streaming Hermes response (synchronous)"
   hermes chat \
@@ -307,25 +304,6 @@ if [ -n "$CONTINUE_SESSION" ]; then
     --continue "$CONTINUE_SESSION" \
     --yolo \
     --source tool
-  exit 0
-fi
-
-# --status <logfile>: check on a running/completed claw session
-if printf '%s' "$TASK_WITH_RESOLVED" | grep -q '^--status'; then
-  STATUS_LOG=$(printf '%s' "$TASK_WITH_RESOLVED" | sed 's/^--status[[:space:]]*//' | awk '{print $1}')
-  if [ ! -f "$STATUS_LOG" ]; then
-    echo "❌ Log not found: $STATUS_LOG"
-    exit 1
-  fi
-  LOG_LINES=$(wc -l <"$STATUS_LOG")
-  LAST_LINE=$(tail -1 "$STATUS_LOG" 2>/dev/null)
-  PID_RUNNING=$(pgrep -f "hermes chat" | head -1)
-  echo "=== Claw Session Status ==="
-  echo "Log: $STATUS_LOG ($LOG_LINES lines)"
-  echo "Process: ${PID_RUNNING:-(completed)}"
-  echo "Last output: $LAST_LINE"
-  echo "--- Tail ---"
-  tail -20 "$STATUS_LOG"
   exit 0
 fi
 
@@ -387,7 +365,7 @@ if [ -z "$THREAD_URL" ] && [ -n "${SLACK_WORKSPACE_DOMAIN:-}" ]; then
 fi
 [ -n "$THREAD_URL" ] || THREAD_URL="(channel $POST_CH, ts $MSG_TS)"
 
-echo "✅ Dispatched to Hermes via Slack"
+echo "✅ Delivered to the Slack channel"
 echo "   channel: $CLAW_CHANNEL"
 echo "   thread:  $THREAD_URL"
 echo "   message_ts: $MSG_TS"
@@ -396,8 +374,8 @@ echo "   message_ts: $MSG_TS"
 # This is the Slack analog of the old "wait for first log line" check.
 # 30s is generous because Hermes may be busy with other sessions; the message
 # is already in the channel and durable, so a longer wait is purely diagnostic.
-echo "⏳ Waiting for Hermes ack (up to 30s)..."
-ACKED=0
+echo "⏳ Checking thread activity (up to 30s)..."
+ACTIVITY=0
 for i in $(seq 1 30); do
   sleep 1
   # Reaction on the parent message (e.g. "On it…" emoji)
@@ -409,8 +387,8 @@ try:
   print(d.get('ok', False) and bool(d.get('message', {}).get('reactions')))
 except: print(False)" 2>/dev/null)
   if [ "$REACT_HIT" = "True" ]; then
-    echo "✅ Hermes acked (reaction at ${i}s)"
-    ACKED=1
+    echo "Thread reaction observed, sender unverified (at ${i}s)"
+    ACTIVITY=1
     break
   fi
   # Reply in thread (Hermes often replies with "On it…" text rather than a reaction)
@@ -422,60 +400,34 @@ try:
   print(d.get('ok', False) and len(d.get('messages', [])) > 1)
 except: print(False)" 2>/dev/null)
   if [ "$REPLY_HIT" = "True" ]; then
-    echo "✅ Hermes acked (thread reply at ${i}s)"
-    ACKED=1
+    echo "Thread reply observed, sender unverified (at ${i}s)"
+    ACTIVITY=1
     break
   fi
 done
-if [ "$ACKED" != "1" ]; then
-  echo "⚠️  No ack within 30s — Hermes may be rate-limited, stuck, or the channel is wrong."
+if [ "$ACTIVITY" != "1" ]; then
+  echo "⚠️  No thread activity observed within 30s — Hermes may be rate-limited, stuck, or the channel is wrong."
   echo "   Check: $THREAD_URL"
   exit 0  # message is posted; user can monitor the thread
 fi
 
 echo ""
-echo "✅ Dispatched to Hermes via Slack"
+echo "✅ Delivered to the Slack channel"
 echo "   Channel:  $CLAW_CHANNEL"
 echo "   Thread:   $THREAD_URL"
 echo "   Hermes:   $CLAW_BOT_ID"
-echo "   Monitor:  open the thread URL above; Hermes acks within ~30s, then works the task in thread"
-echo "   Re-check: /claw --status <logfile>"
+echo "   Monitor:  check the thread for confirmation from Hermes"
 ```
 
 ## Post-dispatch output (MANDATORY)
 
-After **every** `/claw` dispatch — AO or Hermes — always print these lines in your reply:
+After a successful Hermes request, report the observed receipt for that route.
 
-### AO spawn path
-```
-✅ AO worker spawned: <session-name>
-   Attach:    ao attach <session-name>
-   Status:    ao status <session-name>
-   tmux:      tmux attach-session -t <container-id>-<session-name>
-   Dashboard: http://localhost:3030
-```
-Get the session name from `ao session ls --project <project>` immediately after spawn. The dashboard URL is the live AO web UI (next.js on :3030 in prod, :3020 in dev).
-
-### Hermes chat path (fallback)
-```
-✅ Hermes worker dispatched (PID: <pid>)
-   Log:     <logfile>
-   Monitor: tail -f <logfile>
-   Kill:    kill <pid>
-```
-Always emit the exact logfile path so the user can monitor or kill.
+### Hermes chat path
+For synchronous chat or continuation, report the observed result and session identifier if available. Do not claim a new background process.
 
 ### Slack path
-```
-✅ Dispatched to Hermes via Slack
-   Channel:  <CLAW_CHANNEL>
-   Thread:   <thread_url>
-   Hermes:   <CLAW_BOT_ID>
-   Monitor:  open the thread URL above; Hermes acks within ~30s, then works the task in thread
-   Re-check: /claw --status <logfile>
-```
-
-**Never omit these lines.** The user must always know how to attach, monitor, or kill the worker without asking.
+Report the returned channel and thread link. Distinguish delivery from acknowledgment and completion. Include a log path only if this run produced it.
 
 ## Notes
 
@@ -483,13 +435,12 @@ Always emit the exact logfile path so the user can monitor or kill.
 - slash commands are resolved before dispatch
 - `/claw` sessions are hidden from normal Hermes session lists via `--source tool`
 - `--yolo` bypasses tool approvals for autonomous runs
-- when `/claw` leads to AO dispatch, spawned AO sessions must still be verified post-spawn
 
 ## Modes
 
 | Prefix | Behavior |
 |--------|----------|
-| *(none)* | Async fire-and-forget with ack detection (✅ ACK / ❌ RATE_LIMITED / ❌ FAILED) |
+| *(none)* | Post to Slack and observe thread activity. Verify the sender before attributing acknowledgment. |
 | `--bidi` | Synchronous streaming — blocks until Hermes finishes, shows session ID for follow-up |
 | `--continue <name>` | Resume a previous `--bidi` session interactively |
-| `--status <logfile>` | Check tail + completion status of any async claw session |
+| `--status <logfile>` | Read the tail of the specified log |

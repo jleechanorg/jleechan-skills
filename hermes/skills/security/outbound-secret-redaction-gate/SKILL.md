@@ -155,7 +155,7 @@ done
 
 ### Phase 2 - Install the durable outbound gate (PR + code)
 
-Dispatch an AO worker to land this in `jleechanclaw` per the harness-deploy-pipeline. Required deliverables for the worker:
+Prepare the following deliverables for the authorized repository owner under the existing deployment procedure:
 
 1. **A new SOUL.md `## COMMIT:` rule** triggered on outbound public artifacts (issue create / PR create/comment / Slack post / gist create / email). Requires the canonical PAT regex to be applied to the actual outbound body; blocks the send when a match is detected and asks the user to redact before retrying.
 2. **A shared sanitizer script** (`scripts/redact-secrets.py`) wired at the canonical send callers. The script MUST also redact credentialed HTTPS remote URLs and replace full tokens with prefix+suffix fingerprints.
@@ -208,9 +208,6 @@ Deliverables (each item is a test or a SOUL.md `## COMMIT:` rule):
 
 ## Pitfalls
 
-1. **`ao start --no-dashboard --no-open` is GONE on ao-go v1.x.** It now opens the desktop app and exits. The "background daemon" pattern from the old TS CLI does not apply. See `dispatch-task/references/ao-go-v1-cli-quirks.md`.
-2. **`ao status --project <id>` is GONE on ao-go v1.x.** Use `ao status --json` and parse the JSON. The project-scoped status flag never made it to v1.
-3. **`ao spawn --name` is ≤20 chars.** Anything longer returns `error: --name must be 20 characters or fewer` immediately.
 4. **Plaintext `gh hosts.yml.bak*` files retain the OLD (revoked) credential forever.** Never edit these - `rm` them. `gh auth login` writes `hosts.yml`, not `hosts.yml.bak`, so the `.bak` is from a prior install.
 5. **`security find-generic-password` may fail with `SecKeychainSearchCopyList: The specified item could not be found`** if you wrote a different `account` name. Probe with `security find-generic-password -s github.com -a jleechan2015 -w`. If `account` is `$USER-af` or another, update the call site AND scrub the wrong-named entry.
 6. **`git remote -v` output contains the full PAT in the URL** even after you have rotated. Strip userinfo with `sed -E 's|^https://[^/@]+(:[^/@]+)?@github\.com/|https://github.com/|'` before displaying in any report. The `--get-url` form is identical to `-v`.

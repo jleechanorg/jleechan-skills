@@ -219,69 +219,6 @@
     "reason": "Outside maintained public catalog; retain locally rather than publish or overwrite an unreviewed integration."
   },
   {
-    "skill": "agent-orchestrator",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "agento-report",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "agento_report",
-    "sources": [
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-retired-copy",
-    "reason": "Upstream archive is evidence this should not be reactivated as shared canonical content; leave local entry intact."
-  },
-  {
     "skill": "agents",
     "sources": [
       "mac_agents",
@@ -405,199 +342,6 @@
   },
   {
     "skill": "antigravity-computer-use",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-agent-shorthands",
-    "sources": [
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-retired-copy",
-    "reason": "Upstream archive is evidence this should not be reactivated as shared canonical content; leave local entry intact."
-  },
-  {
-    "skill": "ao-lifecycle-triage",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents",
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-model-override",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-operator-discipline",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-parameter-fidelity",
-    "sources": [
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-retired-copy",
-    "reason": "Upstream archive is evidence this should not be reactivated as shared canonical content; leave local entry intact."
-  },
-  {
-    "skill": "ao-session-monitor",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-spawn-gate",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-spawn-safety",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
-    "skill": "ao-worker-dispatch",
     "sources": [
       "mac_agents",
       "mac_claude",
@@ -852,29 +596,6 @@
     ],
     "decision": "preserve-unmanaged-local-package",
     "reason": "Outside maintained public catalog; retain locally rather than publish or overwrite an unreviewed integration."
-  },
-  {
-    "skill": "auton",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
   },
   {
     "skill": "autonomous-execution",
@@ -1699,21 +1420,6 @@
   },
   {
     "skill": "claude-command-advice",
-    "sources": [
-      "mac_agents",
-      "mac_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "mac_agents",
-        "mac_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-generated-wrapper",
-    "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
-  },
-  {
-    "skill": "claude-command-agento-report",
     "sources": [
       "mac_agents",
       "mac_claude"
@@ -4846,42 +4552,6 @@
     "reason": "Both runtimes consume .claude/skills/conversation-history-sparse installed as one live canonical package; same-name portable derivatives remain distribution inputs."
   },
   {
-    "skill": "copilot",
-    "sources": [
-      "mac_agents",
-      "mac_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "mac_agents",
-        "mac_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-local-package",
-    "reason": "Outside maintained public catalog; retain locally rather than publish or overwrite an unreviewed integration."
-  },
-  {
-    "skill": "copilot-pr-processing",
-    "sources": [
-      "mac_agents",
-      "mac_claude",
-      "repo",
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents",
-        "ubuntu_claude",
-        "mac_agents",
-        "mac_claude",
-        "repo"
-      ]
-    ],
-    "decision": "canonical-repository",
-    "reason": "Keep supported public canonical workflow; avoid mechanical vendor renames and project-specific rules."
-  },
-  {
     "skill": "coverage",
     "sources": [
       "mac_agents",
@@ -5350,23 +5020,6 @@
     ],
     "decision": "preserve-unmanaged-local-package",
     "reason": "Outside maintained public catalog; retain locally rather than publish or overwrite an unreviewed integration."
-  },
-  {
-    "skill": "diagnose-lifecycle-worker",
-    "sources": [
-      "ubuntu_agents",
-      "ubuntu_claude"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ],
-      [
-        "ubuntu_claude"
-      ]
-    ],
-    "decision": "preserve-unmanaged-retired-copy",
-    "reason": "Upstream archive is evidence this should not be reactivated as shared canonical content; leave local entry intact."
   },
   {
     "skill": "diagnosing-bugs",
@@ -12198,32 +11851,6 @@
     "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
   },
   {
-    "skill": "source-command-archive-copilotl",
-    "sources": [
-      "ubuntu_agents"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ]
-    ],
-    "decision": "preserve-unmanaged-generated-wrapper",
-    "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
-  },
-  {
-    "skill": "source-command-archive-copilotsuper",
-    "sources": [
-      "ubuntu_agents"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ]
-    ],
-    "decision": "preserve-unmanaged-generated-wrapper",
-    "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
-  },
-  {
     "skill": "source-command-archive-enhanced-aliases",
     "sources": [
       "ubuntu_agents"
@@ -12407,32 +12034,6 @@
   },
   {
     "skill": "source-command-extended-library-accept-adapt-reject",
-    "sources": [
-      "ubuntu_agents"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ]
-    ],
-    "decision": "preserve-unmanaged-generated-wrapper",
-    "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
-  },
-  {
-    "skill": "source-command-extended-library-agento-report",
-    "sources": [
-      "ubuntu_agents"
-    ],
-    "content_variant_groups": [
-      [
-        "ubuntu_agents"
-      ]
-    ],
-    "decision": "preserve-unmanaged-generated-wrapper",
-    "reason": "Generated legacy command wrapper; do not duplicate into shared canonical catalog."
-  },
-  {
-    "skill": "source-command-extended-library-agentor",
     "sources": [
       "ubuntu_agents"
     ],
@@ -16772,7 +16373,7 @@
       ]
     ],
     "decision": "preserve-unmanaged-local-package",
-    "reason": "Cites ~/.hermes/agent-orchestrator paths and Hermes agent names; examples tied to Hermes/AO incident threads. Retained locally rather than published."
+    "reason": "Contains machine-specific incident examples. Retained locally."
   },
   {
     "skill": "agentf",

@@ -134,7 +134,7 @@ Run: ✅ local.sh booted clean.
 Evidence: ❌ no BEFORE/AFTER PNGs and no captioned MP4 attached yet.
 PR: ❌ no PR created yet (blocked on evidence gate for prompt-only PRs).
 
-To finish: dispatch `ao spawn` worker to capture UI screenshots + MP4,
+The existing owner still needs to capture UI screenshots and video,
 upload via 3-stage `files.completeUploadExternal`, vision-verify, then PR.
 ```
 

@@ -158,4 +158,4 @@ If the bash -lc path works from your gateway but doesn't work via the agent, you
 
 - **`evidence-attach-to-slack`** — when the run produced a binary artifact (MP4, screenshot, log) that needs to land in the user's Slack thread.
 - **`autonomous-ai-agents/codex`** — bundled coding-agent Codex skill (different scope; this skill covers Codex-as-driver, not Codex-as-coder).
-- **`dispatch-task`** — for AO-based dispatch instead of `codex exec` (when you need a full git worktree + branch + PR lifecycle).
+- Prepare the scope and verification criteria for the designated owner.

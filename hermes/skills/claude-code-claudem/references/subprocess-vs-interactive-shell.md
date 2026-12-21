@@ -70,6 +70,5 @@ The pure-alias contract is enforced by `test_claudeminimax_alias_resolves_to_cla
 ## See also
 
 - `references/bashrc-global-leak.md` — why the binary drifted and what to do if the bashrc global leaks again.
-- `skills/ao-spawn-minimax-worker/SKILL.md` — the AO plugin path (`agent-minimax`) sets env directly without needing bashrc sourcing.
 - `skills/claude-code/SKILL.md` (bundled) — the upstream skill body the wrapper thin-clones.
 - `hermes-deploy-pipeline/references/launchd-env-injection-and-wrapper.md` — how launchd plists inject the same env vars without sourcing bashrc.

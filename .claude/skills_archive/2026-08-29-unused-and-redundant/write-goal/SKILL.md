@@ -172,7 +172,6 @@ Run all of these at completion (from /goal_harness):
 
 ## Dispatch routing
 - Inline if: single tool call OR tight sequence with no fork, <10 lines changed
-- AO worker (`ao spawn` via dispatch-task) if: multi-step code work, PR creation, worktree isolation needed, CI iteration loop
 - `/h` (goal_harness) if: user wants the full 4-gate adversarial loop to wave the goal in
 - `/a` (finish-the-job) if: user wants hands-off single-task drive to the end-state
 - Do NOT self-execute anything that crosses the write/PR threshold inline (SOUL.md scope-pivot-to-ao commit)
@@ -200,7 +199,7 @@ At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
 
 ## Hand-off
 - Goal file written to: `.converge/goal.md` (this file)
-- To execute: `/h` (run /goal_harness against this goal) — or `/a` for hands-off single-task drive — or `ao spawn` via dispatch-task for raw worker dispatch
+- To execute: `/h` (run /goal_harness against this goal) — or `/a` for hands-off single-task drive
 - This goal spec is consumable by finish-the-job, goal_harness, and dark-factory — all three read `.converge/goal.md`
 ```
 
@@ -227,7 +226,6 @@ Post a single reply containing:
 4. **Hand-off command** — one of:
    - `/h` — to run the full adversarial 4-gate loop (`/goal_harness`)
    - `/a <topic>` — hands-off single-task drive (`finish-the-job`)
-   - `ao spawn --task "$(cat .converge/goal.md)"` — raw worker dispatch
    - `gh issue create --title "<topic>" --body-file .converge/goal.md` — issue-track the goal for babysitting
 5. **What was decided mid-stream** — any judgment call you made (which outcome shape, which gates to include, which pitfalls to surface)
 6. **NO follow-up question** — finish-the-job's final-reply contract applies here too
@@ -351,6 +349,6 @@ User invoked `/write-goal` after a month of recurring CI/deploy issues that neve
 - **Phase 3:** outcome_shape = `green-pr-merged` (the recipe is a destructive change to `_embed_texts`; user wants it on main, not a worktree dry-run).
 - **Phase 4:** goal doc names the exact EMBED_BATCH_SIZE change, the deploy.sh exit-137 detection, the current-head CI requirements, and the prior-failure pitfalls (recipe written twice, never pushed).
 - **Phase 5:** quality scaffold passes — outcome is verifiable, evidence is Layer 2 (real callstack on embed path), gates named from history, pitfalls cite session ids.
-- **Phase 6:** reply posts `file://.../.converge/goal.md` + hands off `/h precompute OOM fix` or `ao spawn --task "$(cat .converge/goal.md)"`.
+- **Phase 6:** reply posts `file://.../.converge/goal.md` + hands off `/h precompute OOM fix`.
 
 The goal became the input for the `/harness` (or `/a`) loop that finally drove the fix to a merged PR — closing the 80-day failure the user identified in SOUL.md `COMMIT: diagnosis-with-fix-not-shipped`.

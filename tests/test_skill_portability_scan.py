@@ -497,11 +497,19 @@ class DocumentedShellExamplesTest(unittest.TestCase):
     def test_claw_resolved_skill_options_are_not_invocation_options(self):
         content = (REPO_ROOT / ".claude/skills/claw-dispatch/SKILL.md").read_text()
         execution = content.split("```bash\n", 1)[1].split("\n```", 1)[0]
-        # Omit only gateway setup; execute task initialization and expansion.
-        script = execution.split('LOGDIR="', 1)[0]
-        script += 'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"' + execution.split(
-            'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"', 1
-        )[1].split("# General AO-dispatch directive", 1)[0]
+        # Omit gateway setup and dispatch; execute task initialization and expansion only.
+        setup, _ = execution.split('LOGDIR="', 1)
+        marker = 'TASK_WITH_RESOLVED="$TASK_DESCRIPTION"'
+        _, payload_and_dispatch = execution.split(marker, 1)
+        payload, _ = payload_and_dispatch.split(
+            "# End task-payload preparation (no dispatch above)", 1
+        )
+        forbid_dispatch = (
+            'for command in hermes curl ao; do\n'
+            '  eval "$command() { echo forbidden-dispatch >&2; exit 93; }"\n'
+            'done\n'
+        )
+        script = forbid_dispatch + setup + marker + payload
         definition = (
             REPO_ROOT / ".claude/skills_archive/2026-11-09-no-usage-evidence/orchconverge/SKILL.md"
         ).read_text()
@@ -512,8 +520,13 @@ class DocumentedShellExamplesTest(unittest.TestCase):
         home = self.tmp_path / "dispatch home"
         home.mkdir()
         task = "/orchconverge repair the selected task"
+        pr_task = "/orchconverge https://github.com/acme/widgets/pull/7"
+        prefix = None
         cases = (
             (task, None, "", "false||false", task),
+            (pr_task, None, "", "false||false", pr_task),
+            ("--bidi " + pr_task, None, "", "true||false", pr_task),
+            ("--hermes " + pr_task, None, "", "false||true", pr_task),
             ("--max-attempts 7 " + task, None, "7", "false||false", task),
             (task + " --max-attempts=12", None, "12", "false||false", task),
             (task, "4", "4", "false||false", task),
@@ -550,6 +563,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                     cwd=repo, env=env, text=True, capture_output=True, timeout=10,
                     check=False,
                 )
+                self.assertNotIn("forbidden-dispatch", result.stderr)
                 if expected is None:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn("DISPATCH:", result.stdout)
@@ -558,9 +572,14 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                 actual_controls = result.stdout.split("CONTROLS:", 1)[1].splitlines()[0]
                 self.assertEqual(actual_controls, controls)
                 payload = result.stdout.split("DISPATCH:" + expected + "\n", 1)[1]
-                self.assertTrue(
-                    payload.startswith("The user asked: " + requested + "\n")
-                )
+                before, separator, _ = payload.partition("The user asked: " + requested + "\n")
+                self.assertTrue(separator)
+                self.assertTrue(before.strip())
+                if prefix is None:
+                    prefix = before
+                self.assertTrue(before.startswith(prefix))
+                if expected:
+                    self.assertIn(expected, before[len(prefix):])
                 self.assertIn("\n---\n" + definition.rstrip("\n") + "\n---", payload)
                 directive = "This worker invocation has an explicitly configured limit"
                 self.assertEqual(payload.count(directive), 1 if expected else 0)
@@ -632,7 +651,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                     self.assertNotEqual(res.returncode, 0)
                     self.assertNotIn("DISPATCH:", res.stdout)
 
-    def test_claw_optional_permalink_failure_keeps_receipt_and_ack_monitor(self):
+    def test_claw_optional_permalink_failure_keeps_receipt_and_activity_monitor(self):
         content = (REPO_ROOT / ".claude/skills/claw-dispatch/SKILL.md").read_text()
         execution = content.split("```bash\n", 1)[1].split("\n```", 1)[0]
         script = "# Extract ts + ask Slack" + execution.split(
@@ -659,6 +678,7 @@ class DocumentedShellExamplesTest(unittest.TestCase):
             "      printf '%s' \"$FIXTURE_PERMALINK_BODY\"\n"
             "      return \"$FIXTURE_PERMALINK_STATUS\" ;;\n"
             "    *reactions.get*)\n"
+            '      echo "$last" >> "$CALLS_FILE.reactions"\n'
             "      printf '%s' '{\"ok\": true, \"message\": {\"reactions\": [{\"name\": \"eyes\"}]}}' ;;\n"
             "    *conversations.replies*)\n"
             "      printf '%s' '{\"ok\": true, \"messages\": [{\"ts\": \"1\"}]}' ;;\n"
@@ -709,9 +729,12 @@ class DocumentedShellExamplesTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("THREAD:" + expected + "\n", result.stdout)
-                self.assertIn("PERMALINK_CALLS:1\n", result.stdout)
+                self.assertEqual(int(result.stdout.split("PERMALINK_CALLS:", 1)[1].strip()), 1)
                 self.assertIn("   channel: C0FIXTURE\n", result.stdout)
-                self.assertIn("Hermes acked (reaction at 1s)", result.stdout)
+                self.assertEqual(
+                    Path(str(calls_file) + ".reactions").read_text().splitlines(),
+                    ["https://slack.com/api/reactions.get?channel=C0FIXTURE&timestamp=1700000000.000100"],
+                )
                 self.assertIn("   Channel:  C0FIXTURE\n", result.stdout)
 
     def test_documented_gh_resolution_prefers_path_then_local_executable(self):

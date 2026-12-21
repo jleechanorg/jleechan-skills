@@ -1,7 +1,7 @@
 #!/bin/bash
 # protect-worktrees.sh — PreToolUse hook
 # Blocks `git worktree remove` on human-created worktrees.
-# Allows removal of AO-managed worktrees (basename matching ao-NNN pattern).
+# Keeps the existing exceptions for managed session prefixes.
 # Always blocks `git worktree prune` (indiscriminate).
 
 INPUT=$(cat)
@@ -25,11 +25,7 @@ cmd = re.sub(r'"[^"]*"', '""', cmd)
 # Remove single-quoted strings
 cmd = re.sub(r"'[^']*'", "''", cmd)
 
-# AO worktree name pattern
-# Covers: ao-1350 (numeric), ao-pr263-fix (PR claim), ao-pr263 (PR claim), etc.
-# AO spawn creates worktrees with ao-<descriptive> naming.
-# Human worktrees typically use: worktree_*, bare names (pr263-fix), feature/...
-AO_PATTERN = re.compile(r'^(ao|jc|wa|cc|ra|wc)-[a-z0-9-]+$')
+MANAGED_PATTERN = re.compile(r'^(jc|wa|cc|ra|wc)-[a-z0-9-]+$')
 
 # Split on common shell separators
 parts = re.split(r'[;&|\n]+', cmd)
@@ -61,8 +57,8 @@ for part in parts:
             if j < len(tokens):
                 import os
                 wt_name = os.path.basename(tokens[j].rstrip('/'))
-                if AO_PATTERN.match(wt_name):
-                    # AO worktree — allowed
+                if MANAGED_PATTERN.match(wt_name):
+                    # Managed worktree — allowed
                     break
                 else:
                     # Human worktree — blocked
@@ -78,7 +74,7 @@ PYEOF
 )
 
 if [ "$BLOCKED" = "BLOCKED" ]; then
-  echo "BLOCKED: This worktree is not an AO-managed session. Only AO worktrees (ao-*, jc-*, wc-*, etc.) can be removed by agents." >&2
+  echo "BLOCKED: Only managed session worktrees can be removed by agents." >&2
   echo "Human-created worktrees require manual removal." >&2
   exit 2
 fi

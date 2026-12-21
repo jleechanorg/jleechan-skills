@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-base.py - Base class for modular copilot commands
+base.py - Base class for PR comment tools
 
 Provides:
 - Strong I/O contracts with JSON schemas
@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 
 class CopilotCommandBase(ABC):
-    """Base class for all modular copilot commands."""
+    """Base class for all PR comment tools."""
 
     def __init__(self, pr_number: Optional[str] = None):
         """Initialize base command.

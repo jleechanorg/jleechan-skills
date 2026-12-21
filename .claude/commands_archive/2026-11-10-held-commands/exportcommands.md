@@ -129,7 +129,6 @@ Each command is designed to **compose** with others through a shared protocol:
 
 **Workflow Orchestrators**:
 - `/pr` - Complete PR workflow (analyze → fix → test → create)
-- `/copilot` - Autonomous PR analysis and fixing
 - `/execute` - Auto-approval development with TodoWrite tracking
 - `/orch` - Multi-agent task delegation system
 
@@ -165,10 +164,8 @@ This automatically runs the whole sequence:
 - `/think` - Strategic analysis of the settings button issue
 - `/execute` - Implementation with auto-approval
 - `/push` - Create PR with comprehensive description
-- `/copilot` - Respond to GitHub comments and make fixes
 - `/review` - Claude's own comprehensive code review
 
-**The `/copilot` Advantage**: The `/copilot` command even responds to GitHub comments and makes fixes automatically, handling the entire feedback loop without manual intervention.
 
 ### Detect Fake Code with AI Analysis
 
@@ -247,46 +244,6 @@ Claude:
 - When you want oversight of the approach
 - High-risk modifications
 - Learning new patterns/technologies
-
-### `/copilot` - Autonomous PR Analysis & Comprehensive Fixing
-
-**What It Does**: Comprehensive PR analysis with autonomous fixing of all detected issues - no approval prompts.
-
-**The Magic**: Scans PRs for every type of issue (conflicts, CI failures, code quality, comments) and fixes everything automatically.
-
-**Composition Architecture**:
-```bash
-/copilot  # Analyzes current PR context
-```
-
-**Autonomous Workflow Chain**:
-1. **Comprehensive Scanning**:
-   - Merge conflicts detection and resolution
-   - CI/CD failure analysis and fixes
-   - Code review comment processing
-   - Quality gate validation
-
-2. **Intelligent Fixing**:
-   - Automated conflict resolution with smart merging
-   - Test fixes and dependency updates
-   - Code style and formatting corrections
-   - Documentation and comment updates
-
-3. **Validation Loop**:
-   - Re-run tests after each fix
-   - Verify merge status and CI success
-   - Continue until all issues resolved
-
-**No Approval Required**: Unlike other commands, `/copilot` operates autonomously - perfect for continuous integration workflows.
-
-**Real Example**:
-```
-PR has: merge conflicts + failing tests + 5 review comments
-/copilot
-↓
-Resolve conflicts → Fix failing tests → Address all comments →
-Re-run validation → Push fixes → Verify success
-```
 
 ### `/orch` - Multi-Agent Task Delegation System
 
@@ -376,7 +333,6 @@ cat > /tmp/export_exclusions.txt << 'EOF'
 tests/run_tests.sh
 testi.sh
 **/test_integration/**
-copilot_inline_reply_example.sh
 run_ci_replica.sh
 testing_http/
 testing_ui/
@@ -448,7 +404,7 @@ cat /tmp/claude_filtered.md >> staging/CLAUDE.md
 for file in .claude/commands/*.md .claude/commands/*.py; do
     # Skip project-specific files and template files
     case "$(basename "$file")" in
-        "testi.sh"|"run_tests.sh"|"copilot_inline_reply_example.sh"|"README_EXPORT_TEMPLATE.md")
+        "testi.sh"|"run_tests.sh"|"README_EXPORT_TEMPLATE.md")
             echo "Skipping project-specific/template file: $file"
             continue
             ;;
@@ -671,7 +627,6 @@ fi
 - **Consultant Agents**: Integration with various AI models (cerebras-consultant.md, gemini-consultant.md, grok-consultant.md, codex-consultant.md)
 - **Testing Agents**: Test execution and validation (testexecutor.md, testvalidator.md)
 - **Long-Running Task Agents**: Complex multi-step task execution (long-runner.md)
-- **PR Fix Agents**: Automated pull request issue resolution (copilot-fixpr.md)
 - **Project Adaptation**: Comprehensive filtering of project-specific paths and references
 - **Configuration Templates**: Ready-to-use agent configurations for different workflow needs
 - **Documentation**: Clear adaptation requirements and agent capability descriptions
@@ -975,7 +930,7 @@ print(result.stdout)
 
 # Identify key workflow orchestrators vs building blocks
 
-compositional_commands = ['pr.md', 'copilot.md', 'execute.md', 'orch.md']
+compositional_commands = ['pr.md', 'execute.md', 'orch.md']
 building_blocks = ['think.md', 'test.md', 'fix.md', 'plan.md']
 
 print("🎯 Workflow Orchestrators:", compositional_commands)
@@ -988,8 +943,8 @@ print("🧱 Building Blocks:", building_blocks)
 # Analyze command interdependencies
 
 print("📊 Command Composition Patterns:")
-print("- /pr → /think → /execute → /pushl → /copilot → /review")
-print("- /copilot → /execute → /commentfetch → /fixpr → /commentreply")
+print("- /pr → /think → /execute → /pushl → /review")
+print("- /execute → /commentfetch → /fixpr → /commentreply")
 print("- /execute → /planexec → /think → implementation → /test")
 ```
 
@@ -1065,7 +1020,7 @@ print(result.stdout)
 
 # Identify key workflow orchestrators vs building blocks
 
-compositional_commands = ['pr.md', 'copilot.md', 'execute.md', 'orch.md']
+compositional_commands = ['pr.md', 'execute.md', 'orch.md']
 building_blocks = ['think.md', 'test.md', 'fix.md', 'plan.md']
 
 print("🎯 Workflow Orchestrators:", compositional_commands)
@@ -1078,8 +1033,8 @@ print("🧱 Building Blocks:", building_blocks)
 # Analyze command interdependencies
 
 print("📊 Command Composition Patterns:")
-print("- /pr → /think → /execute → /pushl → /copilot → /review")
-print("- /copilot → /execute → /commentfetch → /fixpr → /commentreply")
+print("- /pr → /think → /execute → /pushl → /review")
+print("- /execute → /commentfetch → /fixpr → /commentreply")
 print("- /execute → /planexec → /think → implementation → /test")
 ```
 
@@ -1119,7 +1074,6 @@ Get started immediately with these powerful command combinations:
 
 # Advanced testing with auto-fix
 
-/test all features and if any fail /fix then /copilot
 ```
 
 [Include rest of enhanced README content with installation, setup, and advanced workflows...]
