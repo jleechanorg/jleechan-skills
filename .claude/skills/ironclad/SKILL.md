@@ -50,7 +50,7 @@ The single planning and verification passes do not waive mandatory plan review. 
 
 ## Critic loop gate (user-facing products, features, and logic)
 
-For any user-facing product, feature, or logic change, run `/critic-loop` (`../critic-loop/SKILL.md`) before claiming completion or opening a PR. Static checks and self-review alone do not satisfy this gate.
+For any user-facing product, feature, or logic change, run `/critic-loop` before claiming completion or opening a PR, following `../critic-loop/SKILL.md:9–14, 30–47`. Static checks and self-review alone do not satisfy this gate.
 
 - **Real verification first:** run the real checks for the target layer (unit/integration tests, builds, CLI runs, metrics, or live renders) against the current committed SHA before critics evaluate behavior, and record exact pass/fail counts and raw outputs.
 - **Independent adversarial panel:** dispatch 3 non-overlapping, strictly read-only user personas in parallel; each opens the actual artifacts and verification output at that SHA and returns `APPROVE` or `REVISE`, a `/10` score, strengths, and severity-ordered blockers separate from polish nits.
