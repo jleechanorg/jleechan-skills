@@ -287,7 +287,8 @@ function parseItem(raw: unknown): ThreadItem {
   let turn: ThreadTurn | null = null;
   if (value.turn) {
     const source = record(value.turn);
-    if (!["pending", "uncertain", "replied"].includes(String(source.state))) fail();
+    if (typeof source.state !== "string" ||
+        !["pending", "uncertain", "replied"].includes(source.state)) fail();
     const answers = source.answers ? token(source.answers, 64) : null;
     turn = {
       id: answers && source.id === null ? null : token(source.id, 64),

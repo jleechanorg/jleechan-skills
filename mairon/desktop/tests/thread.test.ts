@@ -252,6 +252,10 @@ test("a page that breaks the contract is rejected", () => {
   assert.throws(bad({ items: [{ ...golden.items[0], ts: -1 }] }));
   assert.throws(bad({ items: [{ ...golden.items[0], guid: "a\u0000b" }] }));
   assert.throws(bad({ items: [{ ...golden.items[0], text: "x".repeat(65537) }] }));
+  assert.throws(bad({ items: [{ ...golden.items[0], turn: { id: "turn-a", state: ["uncertain"], answers: null } }] }));
+  assert.throws(bad({ items: [{ ...golden.items[0], turn: { id: "turn-a", state: "unknown", answers: null } }] }));
+  assert.doesNotThrow(bad({ items: [{ ...golden.items[0], turn: { id: "turn-a", state: "pending", answers: null } }] }));
+  assert.doesNotThrow(bad({ items: [{ ...golden.items[0], turn: { id: null, state: "replied", answers: "turn-a" } }] }));
   assert.throws(bad({ epoch: "" }));
   assert.throws(bad({ has_more: "yes" }));
   assert.doesNotThrow(
