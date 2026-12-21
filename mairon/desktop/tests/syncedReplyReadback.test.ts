@@ -12,7 +12,7 @@ const scope = { lane: "instinct", account: "fixture-account", conversation: "fix
   epoch: "epoch-a", revision: "f".repeat(64), pairingGeneration: "pair-a", provenanceBinding: "a".repeat(64) } as const;
 const receipt = { scope, request, mode: "newest", transcriptContract: "scope-receipts-v1" } as const;
 const items = [
-  { guid: "parent", ts: 1, from_me: false, text: "parent", origin: "mairon", turn: { id: null, answers: parent, state: "replied" } },
+  { guid: "parent", ts: 1, from_me: false, text: "parent", origin: "external", turn: { id: null, answers: parent, state: "replied" } },
   { guid: "child", ts: 2, from_me: true, text: "child", origin: "mairon", turn: { id: child, answers: null, state: "replied" } },
 ];
 const claims = [
@@ -47,6 +47,18 @@ test("verified current readback selects the intended parent and never rewrites v
   assert.deepEqual(result.childrenByParent.get("parent")?.map(x => x.guid), ["child"]);
   assert.deepEqual(result.replyTargets.get("parent"), {lane: "instinct", kind: "reply_id", id: parent + ":reply"});
   assert.deepEqual(candidate.rows.map(r => r.guid), ["parent", "child"]);
+});
+test("producer origins are required for the matching authenticated binding direction", async () => {
+  const candidate = await input();
+  for (const [guid, origin] of [["parent", "mairon"], ["child", "external"]] as const) {
+    const rows = candidate.rows.map(row => row.guid === guid ? { ...row, origin } : row);
+    const result = projectReadback({ ...candidate, rows });
+    assert.equal(result.childrenByParent.size, 0);
+    assert.deepEqual(result.topLevel.map(row => row.guid), ["parent", "child"]);
+  }
+  const badTurn = candidate.rows.map(row => row.guid === "parent"
+    ? { ...row, turn: { ...row.turn!, answers: "other-turn" } } : row);
+  assert.equal(projectReadback({ ...candidate, rows: badTurn }).childrenByParent.size, 0);
 });
 test("unverified page and plain or copied token cannot confer proof", async () => {
   const candidate = await input();

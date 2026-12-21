@@ -11,7 +11,7 @@ const scope = { lane: "instinct", account: "fixture-account", conversation: "fix
 const receipt = { scope, request: "newest-2", mode: "newest" as const, transcriptContract: "scope-receipts-v1" };
 const edge = { child_id: child, parent_id: parent, parent_kind: "reply_id" };
 const row = (guid: string, id: string, answers: string | null, ts: number) => ({
-  guid, ts, from_me: !answers, text: "synthetic text", origin: "mairon", retracted: false,
+  guid, ts, from_me: !answers, text: "synthetic text", origin: answers ? "external" : "mairon", retracted: false,
   // A physical quote is deliberately unrelated and must never become the app target.
   reply_to: { guid: "native-unrelated", excerpt: "unrelated" },
   turn: { id: answers ? null : id, answers, state: "replied" },

@@ -96,7 +96,8 @@ function snapshot(raw: unknown, scope: Scope) {
 
 function rowMatches(row: ThreadItem | undefined, b: Binding): boolean {
   const turn = row?.turn;
-  if (!row || row.origin !== "mairon" || row.retracted || !turn || turn.state === "uncertain") return false;
+  if (!row || row.origin !== (b.kind === "message_id" ? "mairon" : "external") ||
+      row.retracted || !turn || turn.state === "uncertain") return false;
   return b.kind === "message_id"
     ? row.from_me && turn.id === b.turnId && !turn.answers
     : !row.from_me && turn.state === "replied" && turn.id === null && turn.answers === b.turnId;
