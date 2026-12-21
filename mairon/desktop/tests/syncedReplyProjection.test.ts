@@ -19,16 +19,24 @@ const row = (guid: string, id: string, answers: string | null, ts: number) => ({
 const parentRow = row("row-parent", parent, parent, 1);
 const childRow = row("row-child", child, null, 3);
 const otherRow = row("row-other", other, null, 2);
+const parentMessageRow = row("row-parent-message", parent, null, 4);
+const childReplyRow = row("row-child-reply", child, child, 5);
 const proof = (guid: string, turnId: string, kind: "message_id" | "reply_id") => ({
   guid, turnId, kind, id: kind === "reply_id" ? turnId + ":reply" : turnId,
   scope, request: receipt.request,
 });
 const bindings = [proof("row-parent", parent, "reply_id"), proof("row-child", child, "message_id"),
-  proof("row-other", other, "message_id")];
+  proof("row-other", other, "message_id"), proof("row-parent-message", parent, "message_id"),
+  proof("row-child-reply", child, "reply_id")];
 function page(items = [parentRow, otherRow, childRow], edges: unknown[] = [edge]) {
   return JSON.parse(JSON.stringify({ items, next_after: "cursor", prev_before: null, has_earlier: false,
     has_more: false, stale: false, reset: false, epoch: scope.epoch,
-    app_reply_links: { revision: scope.revision, edges },
+    app_reply_links: { revision: scope.revision, edges,
+      issued: [{ logical_id: parent, kind: "reply_id", id: parent + ":reply" },
+        { logical_id: child, kind: "message_id", id: child },
+        { logical_id: other, kind: "message_id", id: other },
+        { logical_id: parent, kind: "message_id", id: parent },
+        { logical_id: child, kind: "reply_id", id: child + ":reply" }] },
     transcript_proof: {
       contract: "scope-receipts-v1",
       scope: { binding: scope.provenanceBinding, destination: "instinct", epoch: scope.epoch },
@@ -36,6 +44,8 @@ function page(items = [parentRow, otherRow, childRow], edges: unknown[] = [edge]
         { direction: "in", logical_id: parent, canonical_guid: "row-parent", receipt: "b".repeat(64) },
         { direction: "out", logical_id: child, canonical_guid: "row-child", receipt: "c".repeat(64) },
         { direction: "out", logical_id: other, canonical_guid: "row-other", receipt: "d".repeat(64) },
+        { direction: "out", logical_id: parent, canonical_guid: "row-parent-message", receipt: "e".repeat(64) },
+        { direction: "in", logical_id: child, canonical_guid: "row-child-reply", receipt: "f".repeat(64) },
       ],
     } }));
 }
@@ -122,6 +132,15 @@ test("unknown, duplicate, self and cyclic edges remain flat", () => {
       { child_id: other, parent_id: child, parent_kind: "message_id" }]]) {
     expectNoNesting(input(page(undefined, edges)));
   }
+});
+test("message and answer identities do not form a cycle merely by sharing a turn id", () => {
+  const independent = input(page([parentRow, childRow, parentMessageRow, childReplyRow], [
+    { child_id: parent, parent_id: child, parent_kind: "reply_id" },
+    { child_id: child, parent_id: parent, parent_kind: "reply_id" },
+  ]));
+  const result = projectSyncedReplies(independent);
+  assert.deepEqual(result.childrenByParent.get("row-child-reply")?.map(row => row.guid), ["row-parent-message"]);
+  assert.deepEqual(result.childrenByParent.get("row-parent")?.map(row => row.guid), ["row-child"]);
 });
 test("after restart or reconnect only independently reacquired fresh evidence can nest", () => {
   const prior = input();

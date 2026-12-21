@@ -22,7 +22,9 @@ const claims = [
 function page() {
   return { items, next_after: "next", prev_before: null, stale: false, reset: false,
     has_more: false, has_earlier: false, epoch: scope.epoch,
-    app_reply_links: { revision: scope.revision, edges: [{ child_id: child, parent_id: parent, parent_kind: "reply_id" }] },
+    app_reply_links: { revision: scope.revision, edges: [{ child_id: child, parent_id: parent, parent_kind: "reply_id" }],
+      issued: [{ logical_id: parent, kind: "reply_id", id: parent + ":reply" },
+        { logical_id: child, kind: "message_id", id: child }] },
     transcript_proof: { scope: { binding: scope.provenanceBinding, epoch: scope.epoch, destination: "instinct" },
       contract: receipt.transcriptContract, same_row_receipts: claims } };
 }
@@ -161,11 +163,14 @@ test("a malformed revision is rejected before a transport fetch", async () => {
 });
 
 
-test("real isolated producer readback offers the first Reply with no saved relationships", async () => {
+test("real isolated producer readback offers only current accepted target IDs", async () => {
   const fixturePath = fileURLToPath(new URL("./fixtures/first_reply_readback.py", import.meta.url));
   const fixture = JSON.parse(execFileSync("python3", [fixturePath], { encoding: "utf8", timeout: 10000 }));
   const raw = JSON.parse(fixture.body);
-  assert.deepEqual(raw.app_reply_links, { revision: fixture.revision, edges: [] });
+  assert.deepEqual(raw.app_reply_links, { revision: fixture.revision, edges: [], issued: [
+    { logical_id: fixture.parent, kind: "reply_id", id: fixture.parent + ":reply" },
+    { logical_id: fixture.parent, kind: "message_id", id: fixture.parent },
+  ] });
   const currentScope = { ...scope, epoch: fixture.epoch, revision: fixture.revision, provenanceBinding: fixture.binding };
   const expected = { ...receipt, scope: currentScope };
   const display = {
@@ -177,10 +182,15 @@ test("real isolated producer readback offers the first Reply with no saved relat
     return projectReadback({ ...display, verifiedPage });
   }
   const first = await render(fixture.body);
-  assert.deepEqual([...first.replyTargets], [[fixture.guid, { lane: "instinct", kind: "message_id", id: fixture.parent }]]);
+  assert.deepEqual([...first.replyTargets], [
+    [fixture.replyGuid, { lane: "instinct", kind: "reply_id", id: fixture.parent + ":reply" }],
+    [fixture.guid, { lane: "instinct", kind: "message_id", id: fixture.parent }],
+  ]);
   assert.deepEqual(first.topLevel, display.rows);
   assert.equal(first.childrenByParent.size, 0);
-  for (const body of [fixture.missing, JSON.stringify({ ...raw, app_reply_links: undefined }),
+  for (const body of [fixture.missing, fixture.legacy, fixture.wrongRevision, fixture.uncertain,
+    JSON.stringify({ ...raw, app_reply_links: { ...raw.app_reply_links, issued: Array(201).fill(raw.app_reply_links.issued[0]) } }),
+    JSON.stringify({ ...raw, app_reply_links: undefined }),
     JSON.stringify({ ...raw, stale: true }),
     JSON.stringify({ ...raw, app_reply_links: { revision: "0".repeat(64), edges: [] } })]) {
     const result = await render(body);

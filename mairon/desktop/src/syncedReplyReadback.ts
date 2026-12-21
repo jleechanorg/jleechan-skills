@@ -62,6 +62,8 @@ function snapshot(raw: unknown, scope: Scope) {
   if (!page || page.stale !== false || page.reset !== false || page.epoch !== scope.epoch) return null;
   const proof = object(page.transcript_proof), bound = object(proof?.scope);
   const links = object(page.app_reply_links);
+  if (Array.isArray(links?.issued) && links.issued.length > MAX_RECEIPTS) return null;
+  const issued = Array.isArray(links?.issued) ? links.issued : [];
   if (!proof || proof.contract !== CONTRACT || !bound || bound.binding !== scope.provenanceBinding ||
       bound.destination !== scope.lane || bound.epoch !== scope.epoch ||
       !Array.isArray(proof.same_row_receipts) || proof.same_row_receipts.length > MAX_RECEIPTS ||
@@ -71,6 +73,13 @@ function snapshot(raw: unknown, scope: Scope) {
   // changing case before identity checks would silently reinterpret receipts.
   const claims: { identity: string; binding: Binding; seal: string }[] = [];
   const byIdentity = new Map<string, number>(), byGUID = new Map<string, number>(), bySeal = new Map<string, number>();
+  const issuedIDs = new Map<string, number>();
+  for (const candidate of issued) {
+    const e = object(candidate);
+    if (!e || !uuid(e.logical_id) || (e.kind !== "message_id" && e.kind !== "reply_id") ||
+        typeof e.id !== "string" || e.id !== targetId(e.logical_id, e.kind)) return null;
+    add(issuedIDs, key(e.logical_id, e.kind) + "=" + e.id);
+  }
   for (const candidate of proof.same_row_receipts) {
     const e = object(candidate);
     if (!e || !uuid(e.logical_id) || !guid(e.canonical_guid) ||
@@ -91,7 +100,8 @@ function snapshot(raw: unknown, scope: Scope) {
     return null;
   }
   return { rows, edges: links.edges.map(object), bindings: claims.filter(e =>
-    byIdentity.get(e.identity) === 1 && byGUID.get(e.binding.guid) === 1 && bySeal.get(e.seal) === 1).map(e => e.binding) };
+    byIdentity.get(e.identity) === 1 && byGUID.get(e.binding.guid) === 1 && bySeal.get(e.seal) === 1 &&
+    issuedIDs.get(e.identity + "=" + e.binding.id) === 1).map(e => e.binding) };
 }
 
 function rowMatches(row: ThreadItem | undefined, b: Binding): boolean {
@@ -149,12 +159,18 @@ function project(display: Display, raw: unknown, receipt: NegotiatedReadback, lo
   const parentByChildGUID = new Map<string, string>();
   for (const [id, link] of links) {
     const visited = new Set<string>();
-    let next = id;
-    while (links.has(next) && !visited.has(next)) {
-      visited.add(next);
-      next = links.get(next)!.parent.turnId;
+    let next: Binding | undefined = link.child;
+    let cyclic = false;
+    while (next?.kind === "message_id") {
+      const identity = key(next.turnId, next.kind);
+      if (visited.has(identity)) { cyclic = true; break; }
+      visited.add(identity);
+      const parent: Binding | undefined = links.get(next.turnId)?.parent;
+      if (!parent) { next = undefined; break; }
+      if (parent.kind === "reply_id") { next = undefined; break; }
+      next = parent;
     }
-    if (!visited.has(next)) parentByChildGUID.set(link.child.guid, link.parent.guid);
+    if (!cyclic) parentByChildGUID.set(link.child.guid, link.parent.guid);
   }
   const childrenByParent = new Map<string, ThreadItem[]>();
   for (const row of rows) {

@@ -1061,7 +1061,9 @@ def create_handler(
                           if not (isinstance(value, dict) and value.get("app_history"))}
                 response, updates = reader.page(legacy, after, before, limit, proof=proof if negotiated else None)
                 if before is None and not response["stale"] and not response["reset"]:
-                    links = logical_reply_snapshot(legacy, destinations.lane("instinct"))
+                    proof_receipts = (response.get("transcript_proof", {}).get("same_row_receipts", [])
+                                      if negotiated and after is None else [])
+                    links = logical_reply_snapshot(legacy, destinations.lane("instinct"), proof_receipts)
                     # A proven newest read distinguishes zero edges from missing proof.
                     if links["edges"] or (negotiated and after is None and "transcript_proof" in response):
                         response["app_reply_links"] = links
@@ -1179,7 +1181,7 @@ def create_handler(
             result.pop("reply_id", None)
         return result
 
-    def logical_reply_snapshot(ledger, lane):
+    def logical_reply_snapshot(ledger, lane, page_receipts=()):
         """Accepted app relationships, never physical identity or transcript contents."""
         revision = lane_revision(lane)
         accepted = {}
@@ -1196,6 +1198,16 @@ def create_handler(
             if issued.get("message_id") == ident:
                 accepted[ident] = issued
         edges = []
+        issued = []
+        for receipt in page_receipts if isinstance(page_receipts, list) and len(page_receipts) <= 2048 else ():
+            if not isinstance(receipt, dict):
+                continue
+            ident, direction = receipt.get("logical_id"), receipt.get("direction")
+            kind = "reply_id" if direction == "in" else "message_id" if direction == "out" else None
+            turn = accepted.get(ident) if isinstance(ident, str) else None
+            target_id = turn.get(kind) if turn and kind else None
+            if isinstance(target_id, str):
+                issued.append({"logical_id": ident, "kind": kind, "id": target_id})
         for child, turn in accepted.items():
             target = turn.get("reply_to")
             if not isinstance(target, dict) or target.get("lane") != "instinct":
@@ -1213,10 +1225,13 @@ def create_handler(
                 continue
             edges.append((followed, child, parent_id, kind))
         edges.sort(reverse=True)
-        return {"revision": revision, "edges": [
+        result = {"revision": revision, "edges": [
             {"child_id": child, "parent_id": parent, "parent_kind": kind}
             for _, child, parent, kind in edges[:50]
         ]}
+        if issued:
+            result["issued"] = issued
+        return result
 
     def public_turn(item, lane):
         item = turn_ids(item, lane)

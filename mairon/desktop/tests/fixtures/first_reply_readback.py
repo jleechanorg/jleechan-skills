@@ -24,6 +24,13 @@ def capture():
         status, lanes = fixture.post({"op": "lanes"})
         fixture.assertEqual(status, 200)
         (lane,) = lanes["lanes"]
+        accepted = fixture.ledger["instinct:" + T1]
+        accepted.update(state="replied", reply="Synthetic accepted reply",
+                        reply_revision=lane["revision"], timeline={"accepted": 1})
+        (fixture.state / "chat-ledger.json").write_text(json.dumps(fixture.ledger))
+        _, reply_guid = fixture.chat.msg(f"MAIRON {T1} | Synthetic accepted reply")
+        provider.events = [ProviderAssociation(scope, "out", T1, guid, "synthetic-original"),
+                           ProviderAssociation(scope, "in", T1, reply_guid, "synthetic-reply")]
         request = {"op": "thread", "lane": "instinct", **fixture.protocol}
         status, body = fixture.post(request, raw=True)
         fixture.assertEqual(status, 200)
@@ -33,13 +40,32 @@ def capture():
         fixture.assertNotIn("app_reply_links", fixture.thread())
         fixture.assertNotIn("app_reply_links", fixture.thread(transcript_contract="unknown"))
         fixture.assertEqual(fixture.post(request, token="unpaired")[0], 401)
+        current = json.loads(body)
+        fixture.assertIn({"logical_id": T1, "kind": "reply_id", "id": T1 + ":reply"},
+                         current.get("app_reply_links", {}).get("issued", []))
+        accepted.pop("reply_revision")
+        (fixture.state / "chat-ledger.json").write_text(json.dumps(fixture.ledger))
+        legacy = json.loads(fixture.post(request, raw=True)[1])
+        fixture.assertNotIn("issued", legacy.get("app_reply_links", {}))
+        accepted["reply_revision"] = "0" * 64
+        (fixture.state / "chat-ledger.json").write_text(json.dumps(fixture.ledger))
+        wrong_revision = json.loads(fixture.post(request, raw=True)[1])
+        fixture.assertNotIn("issued", wrong_revision.get("app_reply_links", {}))
+        accepted["reply_revision"] = lane["revision"]
+        accepted["state"] = "uncertain"
+        (fixture.state / "chat-ledger.json").write_text(json.dumps(fixture.ledger))
+        uncertain = json.loads(fixture.post(request, raw=True)[1])
+        fixture.assertNotIn("issued", uncertain.get("app_reply_links", {}))
+        accepted["state"] = "replied"
+        (fixture.state / "chat-ledger.json").write_text(json.dumps(fixture.ledger))
         provider.available = False
         status, missing = fixture.post(request, raw=True)
         fixture.assertEqual(status, 200)
         fixture.assertNotIn("app_reply_links", json.loads(missing))
         fixture.assertEqual(fixture.runner.calls, ["chats"])
-        return {"body": body.decode(), "missing": missing.decode(), "parent": T1,
-                "guid": guid, "epoch": scope.epoch, "binding": scope.binding,
+        return {"body": body.decode(), "legacy": json.dumps(legacy), "wrongRevision": json.dumps(wrong_revision),
+                "uncertain": json.dumps(uncertain), "missing": missing.decode(), "parent": T1,
+                "guid": guid, "replyGuid": reply_guid, "epoch": scope.epoch, "binding": scope.binding,
                 "revision": lane["revision"], "threadedReplies": lane["threaded_replies"]}
     finally:
         fixture.doCleanups()
