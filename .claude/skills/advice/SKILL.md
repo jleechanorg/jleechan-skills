@@ -29,7 +29,7 @@ Read [selection/admission](reviewer-selection.md#capability-profile-and-tier-sel
 
 | Tier | Candidates | Counting |
 |---|---|---|
-| 1 | Authorized CLI/model seats including extras, Dot accounts, Instinct | Alternatives; no mandatory brand/pair. At most one Dot and one Instinct. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum (see the reviewer quorum policy above). |
+| 1 | Authorized CLI/model seats including extras, Dot accounts, independently addressable Gemini Agents, Instinct | Alternatives; no mandatory brand/pair. At most one Dot and one Instinct. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum (see the reviewer quorum policy above). |
 | 2 | Native static reviewers; Hermes/Hermes-PC | Static reviewers collectively at most one vote; Hermes instances collectively at most one. |
 | 3 | Authorized authenticated web chats via /web-advice | Only when earlier tiers cannot fill remaining quorum. |
 

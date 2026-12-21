@@ -24,7 +24,7 @@ sharing an account or model with another reviewer does not disqualify a seat (se
 
 | Tier | Available reviewers | Admission and counting |
 |---|---|---|
-| 1 — preferred | Available authorized CLI seats, including configured extra CLIs; every configured authorized ChatGPT Dot account; each independently addressable Gemini Agent; the Instinct peer (`/instinct`) | Enumerate and rotate through eligible configured accounts within a reviewer service when one is busy or unavailable. The configured fleet can include three Dots and two Gemini Agents. Verify the live machine-local roster before dispatch; this example does not establish current availability. Accounts are routes, not votes. Preserve normal independence, identity, author exclusion, full-scope coverage and quorum rules. Never count two accounts controlled by the same reviewer as independent votes. Count at most one Dot vote and at most one Instinct vote. A Dot and Instinct vote may combine only when both are independently eligible under the existing policy. |
+| 1 — preferred | Available authorized CLI seats, including configured extra CLIs; every configured authorized ChatGPT Dot account; each independently addressable Gemini Agent; the Instinct peer (`/instinct`) | Enumerate and rotate through eligible configured accounts within a reviewer service when one is busy or unavailable. A six-account pool can include three Dots, two Gemini Agents and Instinct. Verify the live machine-local roster before dispatch; this example does not establish current availability. Preserve normal independence, identity, author exclusion, full-scope coverage and quorum rules. Never count two accounts controlled by the same reviewer as independent votes. Count at most one Dot vote and at most one Instinct vote. A Dot and Instinct vote may combine only when both are independently eligible under the existing policy. |
 | 2 — fallback | Native static subagents; Hermes or Hermes-PC | Static subagents collectively count as at most one vote; Hermes instances collectively count as at most one distinct vote. Each counted vote must independently cover the entire scope. |
 | 3 — last fallback | Existing authorized authenticated web chats through /web-advice | Use only after earlier-tier candidates cannot fill the remaining quorum. Preserve packet, upload, account-attestation and receipt rules. |
 
@@ -90,16 +90,14 @@ when `ADVICE_OUTSIDE_ROUTES` lists it or the current task explicitly authorizes 
 2. **The same seats on every other configured host.** A shared account's quota makes the seat unavailable there
    too; a different account does not.
 3. **Dot**, when authorized: enumerate each configured account in rotation order. Skip accounts busy with
-   another owner's work. Continue through available accounts until the remaining quorum is met or each eligible
+   another owner's work. Continue through available accounts until one eligible Dot verdict is received or each eligible
    account has a recorded unavailable, failed, timeout or verdict receipt. Every account attempt follows the same
-   identity, candidate, scope, deadline and receipt rules. Multiple Dot accounts do not create multiple
-   independent votes by themselves.
+   identity, candidate, scope, deadline and receipt rules. Count at most one Dot vote for the quorum.
 4. **Other independently addressable reviewer accounts**, when configured and authorized: enumerate each Gemini
    Agent or other service account separately. Verify the recipient and identity for the chosen account, check
    whether that account is already handling another owner's review, and apply the same full-scope and independence
    requirements. Do not treat separate sessions of one account as distinct reviewers.
-5. **Instinct**, when its own skill authorizes it and attests its account identity. It may pair with a Dot
-   vote for both votes when both are independently eligible (see the reviewer quorum policy in SKILL.md).
+5. **Instinct**, when its own skill authorizes it and attests its account identity. Its vote may pair with one Dot vote when both are independently eligible (see the reviewer quorum policy in SKILL.md).
 6. **One native static reviewer**, and **Hermes**, when authorized, at `ADVICE_HERMES_CHANNEL` or the conversation
    /hermes resolves.
 7. **Web chats** through /web-advice, when authorized: one provider at a time, each on a signed-in profile with
@@ -107,8 +105,8 @@ when `ADVICE_OUTSIDE_ROUTES` lists it or the current task explicitly authorizes 
 
 For a multi-seat PR source route governed by
 [the audited cold substitution](../pr-lifecycle/final-approval.md#source-votes-when-external-lanes-are-blocked),
-hold the native static seat in item 5 until all applicable external lanes,
-including web in item 6, are exhausted as that rule defines. Keep the other
+hold the native static seat in item 6 until all applicable external lanes,
+including web in item 7, are exhausted as that rule defines. Keep the other
 seats in their ordinary order. The held static seat is not a viable earlier
 tier for purposes of admitting web. It never authorizes disclosure: record
 an unapproved web route as unavailable with its authorization boundary, and
