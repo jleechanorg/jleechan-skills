@@ -208,10 +208,12 @@ After one eligible Dot vote, do not request another Dot to fill a second vote.
 
 | Route | Transport and scope |
 |---|---|
-| Gemini Agent (tier 1) | Use the authorized agent browser profile and transport with a verified account binding, empty composer and a fresh isolated context. Remote revision review only. Verify repository and both revision reads. No login, credential transfer or profile changes. Record failed delivery or missing access and rotate within the existing §3 budget. Apply the web disclosure and artifact safeguards. |
+| Gemini Agent (tier 1) | Use only the host-installed `gemini-agent` skill with an explicitly authorized `gemini-agent` route, a machine-local account binding and the agent's dedicated authenticated browser profile. Require `isolation: remote`, revision review only. A regular Gemini web chat remains tier 3 under `web` and cannot substitute for an Agent. |
 | Dot (tier 1) | Use the host-installed [dot](../dot/SKILL.md#account-rotation-on-limits-mandatory) interactive transport and configured rotation. The advice caller selects each `--account <name>` with `DOT_ROTATE_ON_LIMIT=0` and owns attempts/readback; `isolation: remote`, revision review only. The scheduled dot-coordinator sends reminders, not review requests. |
 | Hermes or Hermes-PC (tier 2) | Use the host-installed /hermes Slack-only transport, coordinator ask and `isolation: remote`, revision review only. Resolve the configured eligible instance; another instance may replace a failed/unavailable one, not add a second Hermes vote. Use an available authorized machine-local `ADVICE_HERMES_CHANNEL` destination, otherwise the conversation /hermes resolves. |
 | Web (tier 3) | Use host-installed [web-advice](../web-advice/SKILL.md); `isolation: packet` for revisions, `none` for documents. Record the authenticated provider/account from the session as `attested.account`. |
+
+For Gemini Agent, verify identity, an empty composer, a fresh cold context and access to both revisions. If the skill, binding, isolation or access is missing, record `UNAVAILABLE` and rotate. Never transfer credentials or create a new login for review. Use the same §3 route deadline across accounts, starting with the first send. Record each attempt, read back the exact submission and reviewer response in that session, then apply the §4 and §5 coverage, verdict and receipt rules. Stop at quorum or deadline. An Activity card alone does not prove review.
 
 Missing transports are UNAVAILABLE with the exact blocker; never substitute a forbidden transport. A reply
 counts only with full-scope COVERAGE and the exact SHA-bound VERDICT read back at its source, not an
