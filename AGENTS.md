@@ -1,5 +1,7 @@
 # Repository Guide
 
+Keep `AGENTS.md` <= 200 lines and < 24,000 bytes (extract overflow detail into repo-local `.claude/skills/<name>/SKILL.md`), and keep `CLAUDE.md` and `GEMINI.md` directly symlinked to `AGENTS.md`. Edit `AGENTS.md` only; never replace either symlink with a copy.
+
 This repository exports portable agent skills. Keep the root limited to package
 metadata, public documentation, and the installer.
 
