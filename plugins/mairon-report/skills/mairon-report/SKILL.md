@@ -12,13 +12,15 @@ Generate the hourly project scorecard, dev-velocity recap, constraint audit, and
 - Inspect active `cmux` workspaces above `------ P1 - skill/ext` (`release`, `disk`, `payments`, `world`, `2d`, `pet`, `signed out`) via read-only screen tails (`cmux read-screen --surface <id> --lines 25`). Never type into worker surfaces above P1 during a report pass.
 - **Pre-post PR merge-state re-read (mandatory):** Immediately before posting, re-read live `state`/`mergedAt` of every PR listed in the scorecard and `Needs Review` block so no already-merged PR is reported as open.
 
-## 2. Strict 4-State Project & Worker Scorecard
+## 2. Four Active-State Project & Worker Scorecard
 Lead with a markdown table covering every active lane using one of the exact state labels:
 - **`DONE`** — include commit SHA, PR URL, or live proof.
 - **`ON TRACK`** — include explicit PT completion ETA. Never label a PR or lane `ON TRACK` while it has any open independent `BLOCKED`, `CHANGES_REQUESTED`, or failing required CI checks.
 - **`QUEUED`** — name the next seat and PT ETA.
 - **`OFF TRACK`** — include exact verified blocker (failing checks, `BLOCKED`/`CHANGES_REQUESTED`, stalled surface, or design question) and owner.
-- **`PAUSED (by design)`** — for Claude Duet (leave untouched).
+
+`PAUSED (by design)` is the sole exception for Claude Duet, which must be left
+untouched. It is not an active-state label.
 
 Lanes to cover: WorldAI Portrait Gen, WorldAI Backend Staging Cert, iOS 1.0.11, WorldAI Payments, WorldAI Living World, Winglet (`ai_pet`), PlayAlong (`play-along`), `worldai_2d` IsoCore & IsoBattler, Fleet Harness (`jleechan-skills`, `mairon`, policy PRs), and Claude Duet.
 
@@ -39,8 +41,8 @@ Lanes to cover: WorldAI Portrait Gen, WorldAI Backend Staging Cert, iOS 1.0.11, 
 End every report with a `Needs Review` section listing every open PR awaiting review (`Stage 5`, `CHANGES_REQUESTED`, or fresh green push), every approved green unmerged PR, and every green draft idle >30m formatted as:
 `- <repo>#<PR> (<short head SHA>) -> <gate needed> -> <named reviewer/owner> -> <PT ETA or expired status>`
 
-For any expired ETA, state whether it was met and route corrective action to `coord` (or flag directly for Jeffrey if it requires his own words or approval).
+For any expired ETA, state whether it was met and route corrective action to `coord` (or flag directly for the operator when it requires their own words or approval).
 
 ## 6. Coordinator Handoff / Execution Notes
 - When run by Grok Main (low-quota supervisor mode): delegate the hourly Tailscale heartbeat (`jlc-mini`, `dot-secondary`, `jlc-wa`, `Instinct`, `Muse`, `Gemini Agent`, plus Mac/Ubuntu door connectivity) and off-track steers to Mac `cmux` P0 `coord` in a single combined message.
-- When run by Mac `cmux` P0 `coord` (hourly): run the hourly Tailscale heartbeat + report pass directly, surface any blockers requiring Jeffrey's decision, and steer stalled/off-track seats or PRs.
+- When run by Mac `cmux` P0 `coord` (hourly): run the hourly Tailscale heartbeat + report pass directly, surface any blockers requiring the operator's decision, and steer stalled/off-track seats or PRs.
