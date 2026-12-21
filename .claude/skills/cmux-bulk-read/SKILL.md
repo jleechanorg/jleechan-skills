@@ -17,7 +17,7 @@ the private audit artifacts. For screen reads use only
 Never send input, move focus, reorder, create or close surfaces, terminate
 processes or change a worktree or remote during an audit.
 
-## 1. Resolve the requested scope
+## Step 0 — Resolve the requested scope
 
 Use `cmux workspace list --json`. Resolve each name uniquely. Stop on
 ambiguity. Above and below use smaller and larger sidebar `index` values.
@@ -26,20 +26,22 @@ the refs one per line in `scope.txt` in the private capture directory.
 The collector inventories the fleet. Filter its rows to those workspace
 refs before reading or assigning any terminal history.
 
-## 2. Capture two samples
+## Step 1 — Capture two samples
 
 Use the [collector](../cmux-bulk-steer/scripts/scan.py) in a fresh private
 directory under the host's scratch policy. Set OUT_DIR to that directory,
 SCAN to the installed collector path and GH_REPO to the primary owner/repo.
 
 ```bash
-python3 "${SCAN:?}" --out-dir "${OUT_DIR:?}/first" --readonly &&
+python3 "${SCAN:?}" --out-dir "${OUT_DIR:?}/first" --readonly >/dev/null &&
 sleep 20 &&
-GH_REPO="${GH_REPO:?}" python3 "$SCAN" --out-dir "$OUT_DIR" --readonly --with-gh
+GH_REPO="${GH_REPO:?}" python3 "$SCAN" --out-dir "$OUT_DIR" --readonly --with-gh >/dev/null
 ```
 
-Check both exit codes and `mode=readonly` in both manifests. If the second
-manifest lacks `gh_prs_file`, restore repository context and repeat.
+Suppress the collector's unfiltered terminal previews. Check the command
+chain succeeded and both manifests record `mode=readonly`. If the second
+manifest lacks `gh_prs_file`, check repository context and API availability.
+Repeat after recovery. Until then report ownership as unverified.
 Check each additional repository separately before declaring ownership.
 For each assessment pass on the exact scope and read-only rules, the
 original goals, full-read requirements, labels and report fields below.
@@ -52,9 +54,12 @@ screen means WORKING. Exclude closed surfaces.
 If total words exceed the 10,000-word capture or available history extends
 beyond it, collect both full samples again 20–30 seconds apart using
 `capture-pane` with at least 1,500 lines or the deepest available history.
-Mark unreadable surfaces UNVERIFIED. Report surface, word and line counts.
+For alternate-screen pi, verify the session identity and read its complete
+matching transcript at each sample. A pane alone cannot recover missing
+transcript history. Mark unreadable or ambiguous surfaces UNVERIFIED.
+Report surface, word and line counts.
 
-## 3. Assess all captured work
+## Step 2 — Assess all captured work
 
 Split by line count across up to ten disjoint subagents within resource
 limits. Give large surfaces their own shard. Start independent shards
@@ -114,9 +119,12 @@ state, mergeability and checks for each PR. Distinguish related work from
 duplicate writers. Include the original-goal ledger, last substantive
 activity and up to three short, safe quotes with line numbers per surface.
 
-## 4. Report findings only
+## Step 3 — Report findings only
 
-Group by finding, using narrow cards headed by workspace name and surface title. Include task/PR, class and gate evidence, off-track reason and a proposed steer or “none”. For duplicate owners, name the canonical owner and evidence for standing down the duplicate. Never send the proposed steer. Close with scope, resolved titles, scale, shard/subagent count, capture directory and readonly mode.
+Group findings in narrow cards headed by workspace and surface name.
+Aim for 65 characters per line. Include task, class, evidence, reason
+and proposed action or none. Identify the verified owner of duplicates.
+Report scope, titles, scale, shard count, capture directory and audit mode.
 
 For later steering, obtain fresh authorization and repeat capture.
 No action follows from this report alone.

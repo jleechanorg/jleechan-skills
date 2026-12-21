@@ -33,13 +33,13 @@ name and keep the dependent gate open. Continue independent work.
 ## Phase 1 — Capture
 
 Resolve the requested scope and take both samples following
-[the capture procedure](../cmux-bulk-read/SKILL.md#2-capture-two-samples).
+[the capture procedure](../cmux-bulk-read/SKILL.md#step-1--capture-two-samples).
 Keep assessment read-only until the ownership map is complete. The capture
 mode describes the collector, never permission to send.
 
 ## Phase 2 — Assess and reconcile
 
-Use [full-buffer assessment](../cmux-bulk-read/SKILL.md#3-assess-all-captured-work)
+Use [full-buffer assessment](../cmux-bulk-read/SKILL.md#step-2--assess-all-captured-work)
 on each shard. Read the history before the tail. Identify the CLI before
 interpreting the prompt. For pi, inspect the session transcript and live
 pane together. Never classify by regex or keywords. Each status needs
@@ -49,8 +49,8 @@ current evidence, including the original goals and verified PR state.
 
 A quota banner can be quoted, scrolled away or older than a reset.
 Check for activity after it and a growing timer. Corroborate a static
-screen with CPU, transcript growth and a live provider meter or authorized
-probe. Missing CPU or unreadable evidence means UNVERIFIED. A healthy
+screen with CPU, transcript growth and current read-only quota evidence.
+Missing CPU or unreadable evidence means UNVERIFIED. A healthy
 meter or subsequent activity defeats a stale quota claim. Report a
 verified current wall and reset time without repeatedly trying the route.
 
@@ -129,9 +129,10 @@ Example for a branch owner:
 > Resolve the conflicts on your PR, run the focused checks, push the
 > verified fix to your branch and report the new head.
 
-A deployment hold covers production. Keep authorized PR previews, dev
-and staging available unless the operator or governing rules explicitly
-include them.
+Apply the operator's definition of deployment. When it means production,
+keep authorized PR previews, dev and staging available. Honor a direct
+stop on staging, previews or all environments as stated. Without a scoped
+definition, do not narrow an unrestricted stop.
 
 For a blocker, apply the [coordinator authority check](../harness-engineering/SKILL.md)
 to the exact operation and target. Preserve credential, quota, review,
@@ -167,5 +168,5 @@ Edit the repository first. Compare each installed file with the pinned
 baseline before editing, including `scripts/scan.py`. Check the peer too
 when LINUX_REMOTE_HOST is configured. Stop on unexplained drift and report
 it. Preserve local changes and backups. Stage only the reviewed paths.
-After installation verify SHA-256 for both files against the commit on
-every configured host.
+After installation verify the guide and its scripts against the committed
+SHA-256 digests on each configured host.
