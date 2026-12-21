@@ -15,8 +15,8 @@ or surface on the live desktop requires operator consent. Always pass
 
 ## Resolve the target
 
-Locate named workspaces in the complete tree before matching a pane and
-terminal title. For relative requests, prefer the caller's workspace. Focus
+Run `cmux tree --all` without a workspace filter. Match a named workspace
+before its pane and terminal title. For relative requests, prefer the caller's workspace. Focus
 is a discovery fallback, never an implicit destination. Confirm identity
 by cwd, branch and conversation. Stop if the target remains ambiguous.
 
@@ -82,6 +82,7 @@ is uncertain, report delivery as unverified and keep focus unchanged.
 ### Echo-back proof
 
 Report workspace and surface by name, time, a safe message excerpt,
-the matching response and submission status. Distinguish queued input,
+the matching response and submission status. Attribute worker statements
+to the worker, keeping them separate from operator instructions. Distinguish queued input,
 a new turn, the first task-specific action and a completed result.
 For goal commands verify the requested goal state too.

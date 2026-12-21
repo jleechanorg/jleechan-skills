@@ -51,9 +51,9 @@ in `working_surfaces.txt` and `closed_surfaces.txt`. Confirm disappearance
 against inventory. A missing sample alone means UNVERIFIED. A changed
 screen means WORKING. Exclude closed surfaces.
 
-If total words exceed the 10,000-word capture or available history extends
-beyond it, collect both full samples again 20–30 seconds apart using
-`capture-pane` with at least 1,500 lines or the deepest available history.
+If the collector omitted history, recapture both full samples 20–30 seconds
+apart with `capture-pane` at the deepest available scrollback. Never shorten
+a previous capture. If history is still incomplete, mark it UNVERIFIED.
 For alternate-screen pi, verify the session identity and read its complete
 matching transcript at each sample. A pane alone cannot recover missing
 transcript history. Mark unreadable or ambiguous surfaces UNVERIFIED.
