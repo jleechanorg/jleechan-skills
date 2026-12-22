@@ -82,7 +82,7 @@ Prefer the current host when it has task-specific headroom. For a host-specific
 blocker, measure the alternate host and use /lm for Mac-to-Linux or /mac-mirror
 for Linux-to-Mac portable work when that route is eligible; verify the worker's
 actual start on the intended PR SHA. Apply the existing safe-retry limit and
-avoid blind retries and tight polling. Record an exact blocker, owner,
+never spin on assignments, polls or sleeps. Record an exact blocker, owner,
 next action, and real resumption trigger when work cannot start. A wait or
 failure on one PR does not gate intake of independent PRs.
 

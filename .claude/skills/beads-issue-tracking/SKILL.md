@@ -27,7 +27,7 @@ Use `br close`, not `br update --status closed`; the update command rejects term
 - `beads.db` is the primary working store; keep all mutations via `br`.
 - `.beads/issues.jsonl` is the version-controlled interchange/export. Do not edit it directly; inspect via `br`, except for bounded read-only forensic inspection of a backed-up copy when `br` fails on malformed interchange (preserve records, secrets excluded, no raw rewrite).
 - Default to creating a bead for sourced follow-up work, regressions, flaky behavior, harness gaps, cross-session debt, and review leftovers.
-- Do not create one for an unsourced idea or a trivial sub-two-minute fix already in flight.
+- Skip unsourced ideas and trivial sub-two-minute fixes already in flight outside a PR workflow. Every accepted [PR task](../pr-lifecycle/review-records.md#execution-record) uses a Bead.
 - Include provenance in `--description`; close with `--reason`; reopen a failed fix with `br reopen <id>`.
 - Reference the bead ID in related commits and PR artifacts.
 

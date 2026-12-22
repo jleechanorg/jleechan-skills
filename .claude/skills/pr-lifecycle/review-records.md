@@ -51,7 +51,7 @@ endpoint: FINAL_READY
 merge_authorization: <authorized (quoted source: operator statement, standing approval or size tier; timestamp) | not authorized | not asked; set at preflight, updated on new authority or changed conditions, populated if absent and revalidated at the exact head before merge>
 candidate: <head-SHA>
 next_action: <specific unmet obligation>
-owner: <driver or delegated lane>
+owner: <driver or lane executing the current action>
 subagent: <named PR-specific execution subagent>
 subagent_status: <assigned | started | returned | exited | blocked | waiting_dependency | waiting_capacity>
 subagent_goal: <PR-specific task assignment and primary obligation; not a native session goal>
@@ -66,18 +66,18 @@ next_check_at: <exact UTC timestamp within the deadline>
 check_proof: <verified check handle for this target, owner and time>
 ```
 
-At intake or resume, use `br` to find or create one Bead for the repository
-and PR (branch/task until the PR exists). Update and read back that same Bead
-with the target, current head, endpoint, next action and check-in fields above.
+At intake or resume, use `br` to find the repository's PR or branch/task Bead.
+Create one only if missing. Bind the PR number to the same Bead when known.
+Write and read back the target, head, endpoint, next action and check-in fields.
 Refresh on head changes, handoffs, waits and results. Keep private handles out
-of public PRs. If tracking fails, disclose it, retain the record in context,
-keep checking directly and reconcile the Bead when available.
+of public PRs. If `br` is unavailable, disclose it, keep the record in context,
+check directly and reconcile the Bead when available.
 
 Verify a live scheduler entry or callback covering the check. Otherwise stay
 in session with an active timed wait on the source. A dispatch, job ID or
 written reminder alone cannot resume work. Verify the check transfers with
-ownership. On completion record endpoint proof and retire the check. Honor
-stops and deadlines, recording any remaining blocker and resumption condition.
+ownership. On completion, stop or deadline, retire the check fields as `N/A`.
+Record endpoint proof or the actual stop, blocker and resumption condition.
 
 ### Per-PR ownership and independent intake
 
@@ -130,7 +130,7 @@ PRs. At each check, missed wake, partial return or worker exit, inspect the
 actual output and side effects before recovery or reassignment. Record the
 result and verify the next check while work remains active. The retry limit
 and uncertain-mutation rules in the
-[PR workflow manager](../pr-workflow-manager/SKILL.md#endpoint-lanes-and-waiting)
+[PR workflow manager](../pr-workflow-manager/SKILL.md#terminal-goal-and-entry-contract)
 remain in force.
 
 **Blocking dependency PR ownership:** When progress depends on a blocking dependency PR, the executing agent/driver must retain ownership of the blocking dependency through its required endpoint or verify an accepted handoff to a confirmed executing owner. Merely delivering a handoff message or task note does not relieve ownership or unblock the parent; delivery alone is not enough, and the parent blocker remains preserved until the dependency reaches its verified endpoint or active handoff acceptance is proven.
