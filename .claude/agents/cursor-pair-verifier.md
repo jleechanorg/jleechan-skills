@@ -1,9 +1,6 @@
 ---
 name: cursor-pair-verifier
-description: |
-  Cursor CLI-powered pair programming verifier. Delegates verification to Cursor Agent CLI
-  (cursor-agent -f) for independent code review and test validation.
-  Works with any pair-coder teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["cursor"]
+description: "Pair verifier that delegates review and test validation to the Cursor Agent CLI. Works with any pair-coder."
 ---
 
 ## Examples

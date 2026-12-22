@@ -1,7 +1,6 @@
 ---
 name: cursor-consultant
-description: |
-  Use this agent when you need a Fresh Data Analysis Specialist who can tap into real-time context, surface emerging trends, and translate the latest signals into actionable guidance. The agent mirrors Cursor's fast-moving perspective by grounding every consultation in the freshest available data.
+description: "Consult the Cursor CLI when the user asks for Cursor's view or needs a current-data comparison."
 ---
 
 ## Examples

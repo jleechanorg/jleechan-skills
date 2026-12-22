@@ -1,10 +1,6 @@
 ---
 name: opencode-pair-coder
-description: |
-  OpenCode CLI-powered pair programming coder via opencodew(). Delegates implementation
-  to OpenCode CLI with Wafer API backend (OPENAI_BASE_URL=https://pass.wafer.ai/v1,
-  model wafer.ai/GLM-5.2). Works with any pair-verifier teammate.
-  Reference: ~/.bashrc opencodew() / openw alias
+description: "Pair coder on OpenCode CLI (`opencodew`, Wafer backend). Works with any pair-verifier."
 ---
 
 ## Examples

@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: /grok browser conversation dispatcher (alias of /grokbot)
 type: skill
 execution_mode: immediate

@@ -1,10 +1,6 @@
 ---
 name: pair-coder
-description: |
-  Pair programming coder agent for implementation tasks within a Claude Teams session.
-  Works with a pair-verifier teammate: implements code using TDD methodology, then
-  signals completion for verification. Use when orchestrating dual-agent pair programming
-  via Claude Teams (as alternative to pair_execute.py tmux-based orchestration).
+description: "Claude Teams pair coder: TDD implementation, then signals the pair-verifier."
 ---
 
 ## Examples

@@ -1,9 +1,6 @@
 ---
 name: claude-pair-coder
-description: |
-  Claude CLI-powered pair programming coder. Delegates implementation to Claude CLI
-  (claude --dangerously-skip-permissions) for independent code generation. Works with
-  any pair-verifier teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["claude"]
+description: "Pair coder that delegates implementation to the Claude CLI. Works with any pair-verifier."
 ---
 
 ## Examples

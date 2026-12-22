@@ -1,7 +1,6 @@
 ---
 name: grok-consultant
-description: |
-  Use this agent when you need a contrarian, unconventional analysis perspective that challenges assumptions and provides direct, practical insights. This agent simulates Grok-style analysis using available AI consultation tools.
+description: "Contrarian second opinion from Grok when the user asks for Grok or a challenge to assumptions."
 ---
 
 ## Examples

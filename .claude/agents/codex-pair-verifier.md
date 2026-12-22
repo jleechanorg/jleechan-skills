@@ -1,9 +1,6 @@
 ---
 name: codex-pair-verifier
-description: |
-  Codex CLI-powered pair programming verifier. Delegates verification to Codex CLI
-  (codex exec --yolo --skip-git-repo-check) for independent code review and test validation.
-  Works with any pair-coder teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["codex"]
+description: "Pair verifier that delegates review and test validation to the Codex CLI. Works with any pair-coder."
 ---
 
 ## Examples

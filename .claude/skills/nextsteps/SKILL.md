@@ -1,6 +1,6 @@
 ---
 name: nextsteps
-description: "Situational assessment and roadmap sync after a work block. Default mode reads ONLY beads (`br`) and `~/roadmap` (lean: independent nextsteps markdown doc + beads update + roadmap activity + ~/roadmap learnings log). `--full` preserves the legacy all-source behavior (adds Claude auto-memory writes, mem0 sync, and GitHub Issue creation). Prefers editing existing roadmap docs over creating new files."
+description: "Situational assessment and roadmap sync after a work block. Default reads ONLY beads (br) and ~/roadmap and updates both, preferring existing docs; --full adds other sources, Claude auto-memory, mem0 sync and GitHub Issues."
 ---
 
 # /nextsteps — Situational Assessment & Roadmap Update

@@ -5,13 +5,13 @@ description: Browser-based multi-model advice and review using ChatGPT, Gemini, 
 
 # /web-advice — Multi-Model Browser Review
 
-`/web-advice` queries independent web LLMs (ChatGPT, Gemini, and Perplexity when available) through their web UIs in an authorized, task-owned browser context, then synthesizes their advice. It can review or advise on any user-supplied subject: code and PRs, designs, documents, plans, decisions, research questions, UX, and operational proposals. This is **different from `/advice`**, which collects two independent reviewer votes (normally the Codex and Opus CLIs, with Dot, Hermes, web-advice and static-reviewer fallbacks), with /research nonvoting.
+`/web-advice` queries independent web LLMs (ChatGPT, Gemini, and Perplexity when available) through their web UIs in an authorized, task-owned browser context, then synthesizes their advice. It can review or advise on any user-supplied subject: code and PRs, designs, documents, plans, decisions, research questions, UX, and operational proposals. This is **different from `/advice`**, which collects independent reviewer votes under its own [selection and quorum rules](../advice/SKILL.md#2-select-independent-reviewers).
 
 | Skill | Mechanism | When to use |
 |---|---|---|
-| `/advice` | In-session: Codex + Opus CLI votes (/research nonvoting) | Architectural reasoning, ZFC reviews, code-path analysis |
+| `/advice` | Independent reviewer votes per the advice skill | Architectural reasoning, ZFC reviews, code-path analysis |
 | `/web-advice` | Browser: ChatGPT + Gemini + Perplexity Web; Aside in background mode on an agent-owned profile for the logged-in vendor sites; isolated headless otherwise | Independent external multi-model advice or review; visual/video context; web-search grounding |
-| `/er` | In-session: evidence-standards skill | Evidence bundle integrity (4-gate checksum/SHA/real-services) |
+| `/er` | In-session: evidence-review skill | Evidence verdict against evidence-standards |
 
 ## Real-Browser Transport Contract: Runtime-Specific
 
@@ -92,7 +92,7 @@ Use the evidence appropriate to the subject: current diff and tests for a PR, th
 
 ### Step 0b — Verify evidence only when it is part of the request
 
-Run the `/er` 4-gate check **only when an evidence bundle or production claim is in scope**—for example, when the advice must assess real-service proof or decide whether a bundle supports a production conclusion.
+Run the `/er` check **only when an evidence bundle or production claim is in scope**—for example, when the advice must assess real-service proof or decide whether a bundle supports a production conclusion.
 
 Require an applicable `/er` verdict, retaining the original tested/reviewed SHAs and a reasoned candidate-delta assessment. Invoke `/er <bundle path or PR>` only for missing or affected coverage, not solely to restamp a changed SHA. Do not
 replace `/er` with a partial checksum, file-existence, or metadata check: those
@@ -105,17 +105,15 @@ If that verification fails, fail closed for the evidence or production claim: do
 For code, patch, and PR reviews, you **MUST** generate and upload the complete lossless review packet:
 1. **Raw Git Diff**: Exact unified diff against base branch (`git diff origin/main...HEAD > raw_git_diff.patch` or `build_review_packets.py`).
 2. **Full Changed Files**: Complete source files at HEAD for every touched file (`full_changed_files.txt` or `build_review_packets.py` output).
-3. **Full Evidence Manifest**: Test results, telemetry logs, or evidence bundles when applicable.
+3. **Full Evidence Manifest and artifacts**: When applicable, attach test transcripts, telemetry logs, screenshot PNGs/GIFs, DOM measurement files (`readout.json`) and `/es` evidence bundles (`.hermes-tasks/*-evidence.md`). Never substitute a diff summary or omit visual/runtime artifacts when claiming evidence-backed review.
 
 > [!CAUTION]
 > **Private Repository Anti-Guesswork Invariant**:
 > Never submit a bare PR URL or a 5-line summary for private repositories. Web models operate in external sandboxes without repository credentials, receive HTTP 404, and will fail or fabricate assumptions. You **MUST attach or upload the raw diff patch and full source files** so the models perform genuine line-by-line AST and concurrency analysis.
 
 **Packet size budget (per seat).** Full-file packets for PRs touching very
-large modules fail on Gemini and Perplexity web uploads. Observed 2026-10-04:
-a 779 KB `full_changed_files.txt` (two 236–394 KB modules) got Gemini's
-generic "I'm having a hard time fulfilling your request" and a Perplexity
-upload failure, while ChatGPT read it. Keep each Gemini/Perplexity seat at or
+large modules fail on Gemini and Perplexity web uploads (observed at 779 KB,
+2026-10-04, while ChatGPT read it). Keep each Gemini/Perplexity seat at or
 under ~300 KB total. When the full packet exceeds that, attach to those seats
 a function-context packet instead of the whole-file dump, and disclose the
 substitution in the synthesis:
@@ -297,18 +295,7 @@ collect findings before batching fixes. The vendor submissions below remain
 sequential; full-change coverage, upload, authentication, and quorum rules are
 unchanged.
 
-> [!IMPORTANT]
-> **Mandatory Code & Evidence Artifact Attachment Pattern (Zero Truncation / Full Grounding)**:
-> For any PR or code review, you MUST attach:
-> 1. `raw_git_diff.patch`: Exact unified diff of the PR against base branch.
-> 2. `full_changed_files.txt`: Complete source text for all changed files at HEAD,
->    or the disclosed function-context and supporting packets specified by the
->    per-seat size budget above. Account for every changed file in coverage.
-> 3. **All Evidence Artifacts**: Visual screenshot PNGs/GIFs (from test output / unlisted gist URLs per /es), DOM measurement files (`readout.json`), test execution transcripts, and `/es` evidence bundles (`.hermes-tasks/*-evidence.md`).
-> Never substitute an inlined diff summary or omit visual/runtime artifacts when claiming evidence-backed review.
->
-> **Aside Session Staging Rule**:
-> For `aside repl` / `aside-mcp`, files MUST be staged inside the active Aside session directory (`pwd`, e.g. `path.join(pwd, 'pr<N>', filename)`). Aside strictly rejects paths outside the session directory (`escapes the session directory`). Copy all packet files and evidence artifacts into `path.join(pwd, ...)` before calling `setInputFiles`.
+Attach the Step 0c packet (diff, changed files or the disclosed budgeted packets, and all evidence artifacts), staged inside the Aside session directory as described in Step 2b.
 
 **Illustrative Playwright pattern:** inspect the current provider's composer
 and attachment-chip DOM first, configure its provider name, and replace the selector below. This template
@@ -576,17 +563,7 @@ is rejected, or the composer does not render every exact packet filename.
 
 ### Stale evidence (verification FAIL)
 
-Symptom: `metadata.json:git_provenance.git_head` ≠ PR HEAD `headRefOid`
-**and** the actual delta from the tested SHA touches a claim the evidence backs
-(per the `evidence-standards` Staleness Tolerance test; path category alone never
-decides). A SHA move whose delta leaves every tested claim, assertion, and driver
-intact is not stale: re-affirm at the new SHA and record both SHAs and the delta.
-
-Recovery:
-1. Mark the evidence or production claim unverified; do not use it to support a recommendation.
-2. Update the bundle's claim/delta index; regenerate the affected proof, retaining artifacts whose validity is established with their original tested SHAs and timestamps. If impact cannot be bounded, keep potentially affected claims unverified and broaden review/testing until coverage is established; do not assume the unexamined remainder is unaffected.
-3. Obtain affected `/er` review before making the unsupported conclusion; reuse unaffected independent coverage by the canonical reasoned applicability assessment.
-4. Continue or repeat the broader advice only if that is useful after the evidence is fresh.
+A moved HEAD alone is not staleness. Apply the [evidence-standards staleness test](../evidence-standards/SKILL.md). When the delta invalidates a claim, mark it unverified, regenerate the affected proof, and obtain affected `/er` review before relying on it.
 
 ---
 
@@ -598,24 +575,10 @@ Recovery:
 
 ---
 
-## Token Budget
-
-| Step | Tokens |
-|---|---|
-| Pre-flight + prompt build | ~2K |
-| Browser session | ~5K (state management) |
-| Per-model response | ~2-3K |
-| Synthesis | ~500 |
-| **Total** | **~13K** vs ~50-100K for full advisor() |
-
-**~85-90% fewer tokens** than `advisor()` while still getting 3-model adversarial coverage.
-
----
-
 ## Reference
 
 - Provenance: artifact `~/roadmap/2026-08-01-web-advice-and-evidence-review-guide.md` (Antigravity Genesis Coder, 2026-08-01)
-- 4-gate pre-flight: `~/.claude/skills/evidence-standards/SKILL.md`
+- Evidence standards: `~/.claude/skills/evidence-standards/SKILL.md`
 - Browser ownership and authentication: [browser-control](../browser-control/SKILL.md)
 - Browser automation examples: `references/browser-transports.md` (isolated
   headless by default; Aside in background mode on an agent-owned profile)

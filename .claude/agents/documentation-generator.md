@@ -1,6 +1,6 @@
 ---
 name: documentation-generator
-description: Specialized agent for comprehensive technical documentation generation. Expert in creating API docs, user guides, architectural documentation, and code documentation with professional quality and completeness.
+description: "Write API docs, user guides, architecture and code documentation."
 tools: Read, Write, Edit, MultiEdit, Grep, Glob, WebFetch, Context7
 ---
 

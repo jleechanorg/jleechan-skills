@@ -166,6 +166,7 @@ if [[ -f verification_report.json ]]; then
 fi
 ```
 
+- A dirty GREEN capture (working tree dirty during the run that produced the artifact) requires an explicit exception with rationale in `verification_report.json`.
 - Missing and not claimed → record "verification_report.json absent / not applicable"; no verdict ceiling by itself.
 - Missing but claimed → **INCONCLUSIVE** for that verifier claim until the report is supplied.
 - `PASS` → proceed
@@ -236,7 +237,7 @@ Apply the reproducibility requirements for the evidence class in `evidence-stand
 
 Directions may live in the PR, a checked-in document, an access-controlled evidence receipt or an authorized gist. Link them and ensure the intended reviewer can access them; this check does not authorize external publication.
 
-**Failure mode**: instructions that only say "see the repo" or "run the tests", without exact commands and expected results → PARTIAL.
+**Failure mode**: instructions that only say "see the repo" or "run the tests", without exact commands and expected results, or directions the reviewer cannot access → PARTIAL, even if evidence files were committed.
 
 ### 7. Anti-Fabrication & Telemetry Verification (Bead rev-wghca)
 
@@ -255,7 +256,7 @@ Directions may live in the PR, a checked-in document, an access-controlled evide
 - [ ] **Branch-Scoping**: A "verified N occurrences" / "verified present" claim must NAME the branch checked, and where a bead names a target PR it must check THAT PR's branch. **Containment is not implementation**: `git branch -r --contains <sha>` proves a commit sits on a branch, not that the change was made; a real failure reported a decision "done" three times on containment evidence while the target phrase was still in the file → **FAIL**.
 - [ ] **Token-Count Provenance**: Token counts come from the API's own usage metadata, never a chars/4 estimate; that error inflated three consecutive reports by ~45% (measured: 5.69 chars/token, not 4) → **FAIL**.
 - [ ] **Resolved-Model Provenance (Bead rev-64uf8)**: Evidence making a model-dependent claim (cache hit rate, latency, output quality, defect rate) MUST record the RESOLVED model name read from the API response metadata, never the intended model, a constant's name or a config comment. Naming no resolved model, or only the intended one, is **PARTIAL** at best for any model-dependent claim.
-- [ ] **Stale-Base Model Drift**: A measurement run from a feature branch inherits THAT BRANCH's constants, not production's; a stale base is a config-drift vector, the same class of error as "A/B control must be the deployed config, never 'off'" (bead rev-9piwk.2). Real instance: a cache measurement ran on a branch 10 commits behind `origin/main`, missing PR #8590's revert, so `DEFAULT_GEMINI_MODEL` silently fell back to `gemini-3.5-flash-lite` instead of production's `gemini-3-flash-preview`. The measured 72.6% hit rate was reported accurately; the defect was labelling that model the production default, so a non-production number stood in for production behavior (the production model measured 91% on the same prefix, and flash-lite carries a 62x near-verbatim repeat rate — bead rev-ldn6q). Caught only because the resolved model was logged and diffable against `origin/main` → **FAIL** if the resolved model isn't recorded and cross-checked against the target branch.
+- [ ] **Stale-Base Model Drift**: A measurement run from a feature branch inherits THAT BRANCH's constants, not production's; a stale base is a config-drift vector ("A/B control must be the deployed config, never 'off'", bead rev-9piwk.2; a branch 10 commits behind `origin/main` silently measured a fallback model as the production default, bead rev-ldn6q) → **FAIL** if the resolved model isn't recorded and cross-checked against the target branch.
 - [ ] **Self-Check Before Publishing**: The reporting agent runs Gates A–G against its OWN output before publishing, not only as a reviewer step afterward. Gate F (GREEN payload shape) would have caught the worst artifact-read-back violation above.
 
 **Telemetry query discipline.** Read the active repository's telemetry schema
@@ -370,9 +371,6 @@ Produce output in this format:
 
 - **Self-referencing claims**: `evidence.md` cites itself instead of raw artifacts → WEAK
 - **Circular provenance**: the bypass gate reads the reference file it's supposed to match against → artifact INVALID, overall FAIL
-- **Reproduction directions missing or inaccessible**: no accessible link or inline directions meeting section 6 → PARTIAL, even if evidence files were committed.
-- **Inline media the reviewer cannot open**: e.g. a private-repo release asset GitHub won't proxy, or an `untagged-*` release link → **INCONCLUSIVE** when it is the claim's decisive raw proof; **PARTIAL** only for a missing supplemental format after the raw claim evidence was inspected (see check 5).
-- **Required media inaccessible**: mark the claim **INCONCLUSIVE** when the inaccessible artifact is decisive raw proof; use **PARTIAL** only for a supplemental format when the claim's raw evidence has already been inspected. An inspected contradiction or acceptance violation remains **FAIL**. Verify access rather than inferring failure from the attachment method.
 - **Static screenshot offered as required flow video**: it does not show before/action/after behavior → FAIL for that flow claim.
 - **`echo "PASS"` in terminal video instead of real test runner output**: hard block → FAIL
 - **Pre/post git SHA mismatch** in terminal video: test was run against a different commit than claimed → FAIL
@@ -408,8 +406,3 @@ input takes precedence over PARTIAL or INCONCLUSIVE in the other.
 **Normalization constraint:** A harness may normalize `WARN` to `PASS` only when all mandatory proof, required artifacts, and claim coverage are fully verified (i.e., the warning is strictly advisory/non-blocking and all mandatory checks pass). A normalization label can NEVER establish `PASS` while mandatory proof or required claim coverage is missing; in such cases the verdict remains capped at `PARTIAL` or `FAIL` under the applicable mandatory check in sections 1–4. An optional `verification_report.json` warning is non-blocking unless it identifies a gap in required claims, required proof, or evidence integrity. Under no circumstance may a harness or reviewer promote missing mandatory proof to PASS.
 
 **Proves vs does NOT prove reconfirmation is mandatory.** For every claim, the final report restates what the evidence proves and does NOT prove, even when both passes PASS.
-
-## Historical Lessons (keep the bar high)
-
-- **2026-04-11 PR #6161**: GIFs hosted on private `your-project.com` release returned 404. Moved to a public release. → Added mandatory check 5 (now deferring to evidence-standards hosting rules, with GCS as the default host).
-- **Pre-existing**: dirty GREEN captures (working tree dirty during the run that produced the artifact) require explicit exception in `verification_report.json` with rationale; a WARN/PARTIAL report affects the verdict when it identifies an issue with required claims, required proof, or evidence integrity under check 2.

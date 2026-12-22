@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: /grokb browser conversation dispatcher
 type: skill
 execution_mode: immediate

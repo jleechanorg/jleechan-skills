@@ -44,7 +44,7 @@ Return the verdicts and findings to the caller. These reviews stop here, without
 4. **Triage and adapt in a bounded loop.**
    - If **every critic returns `APPROVE`** on the current SHA and real verification is green, exit the loop and proceed to step 5.
    - If **every critic returns `APPROVE`** but any real check fails, treat the failure as a blocker: fix the failing check, commit on the working branch (pushing only when repo rules or the user call for it; never push to `main` during the loop), and re-run verification on the new SHA before exiting the loop.
-   - If **any critic returns `REVISE`**, fix only the concrete blockers (do not churn approved areas or gold-plate non-blocking nits). Commit on the working branch (pushing only when repo rules or the user call for it; never push to `main` during the loop), then **re-run real verification** (tests, builds, or metrics) against the new SHA.
+   - If **any critic returns `REVISE`**, fix only the concrete blockers (do not churn approved areas or gold-plate non-blocking nits). Commit on the working branch (pushing only when repo rules or the user call for it; never push to `main` during the loop), then re-run the checks the fix affects against the new SHA. Run the full verification once on the final SHA.
    - Re-dispatch **all** critics in parallel on the new SHA with fresh evidence (blind to each other's verdicts). Approvals on an earlier SHA do not satisfy the exit condition.
    - Honor any round, time, or cost budget the user states; otherwise cap at 3 rounds. At the budget, stop and report each critic's last verdict with its SHA, the unresolved blockers, and the evidence. Do not report the target as approved. If a blocker persists or critics conflict on a product trade-off, pause and surface the exact trade-off to the user instead of oscillating.
 
@@ -57,6 +57,6 @@ Return the verdicts and findings to the caller. These reviews stop here, without
 
 - **No rubber-stamping:** Instruct critics to be genuinely adversarial and reject dead features, broken invariants, misleading UI, or broken end-to-end workflows even when tests pass.
 - **Keep critics isolated and read-only:** A critic that edits the branch stops being independent and muddies the loop.
-- **Evidence beats prose:** Re-running tests after every fix catches silent regressions (like type/compile errors or broken metrics) before critics re-review.
+- **Evidence beats prose:** Critics judge real output from the current SHA, not the fix description.
 - **Avoid infinite churn:** Non-blocking nits go into a short follow-up list; only real blockers force another iteration round.
 - **Respect repo guardrails:** Keep single-branch isolation, avoid touching unrelated files, and never claim verification succeeded until tool output confirms it.

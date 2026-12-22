@@ -1,9 +1,6 @@
 ---
 name: cursor-pair-coder
-description: |
-  Cursor CLI-powered pair programming coder. Delegates implementation to Cursor Agent CLI
-  (cursor-agent -f) for independent code generation. Works with any pair-verifier
-  teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["cursor"]
+description: "Pair coder that delegates implementation to the Cursor Agent CLI. Works with any pair-verifier."
 ---
 
 ## Examples

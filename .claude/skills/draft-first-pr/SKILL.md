@@ -3,6 +3,7 @@ name: draft-first-pr
 description: Compatibility entry point for the canonical pr-lifecycle skill.
 metadata:
   type: policy
+disable-model-invocation: true
 ---
 
 # Draft-first PR compatibility entry point

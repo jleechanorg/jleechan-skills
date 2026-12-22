@@ -1,6 +1,6 @@
 ---
 name: goalexec-processor
-description: Independent goal processing agent for /converge context optimization. Separates goal definition from main workflow to reduce context consumption.
+description: "Alias of goal-processor."
 tools: Read, Write, Edit, MultiEdit, Grep
 ---
 

@@ -27,6 +27,9 @@ lanes, expand scope, or provision paid resources without existing authority.
 
 ## Every 20 minutes, with an hourly rollup
 
+This section applies only to runs longer than 20 minutes. Shorter runs need no
+interval reports; the final completion report is enough.
+
 Record the active workflow start time and next report deadline. During active
 work, send a milestone update at elapsed 20, 40, 60 minutes, then every 20
 minutes thereafter. At 60, 120, 180 minutes, and each later hour, combine that

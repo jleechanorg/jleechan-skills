@@ -1,7 +1,6 @@
 ---
 name: codex-consultant
-description: |
-  Use this agent when the user asks to consult with Codex for code analysis, explanation, or insights. This agent is particularly useful when you need deep code understanding, architectural analysis, or when the user explicitly mentions wanting to 'consult with codex' or 'ask codex about' specific files or code patterns.
+description: "Consult the Codex CLI for code analysis or insight when the user asks to consult or ask Codex."
 ---
 
 ## Examples

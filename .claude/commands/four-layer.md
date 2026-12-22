@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Alias for /4layer - Four-Layer Minimal Repro Testing Protocol
 type: skill
 execution_mode: immediate

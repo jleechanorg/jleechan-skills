@@ -21,8 +21,8 @@ Every command below is scoped to the same explicitly quoted repo path, and every
    git -C "$REPO" remote get-url origin; echo "exit=$?"
    git -C "$REPO" rev-parse --abbrev-ref HEAD; echo "exit=$?"
    git -C "$REPO" rev-parse HEAD; echo "exit=$?"
-   git -C "$REPO" status --porcelain > /tmp/preflight-status.$$; echo "exit=$?"
-   wc -l < /tmp/preflight-status.$$
+   status=$(git -C "$REPO" status --porcelain); echo "exit=$?"
+   printf '%s\n' "$status"   # empty output = clean
    ```
    Capture each `exit=` value: a non-zero git exit is a failure, not an empty result. Compare the head against the head you were told to work at. A stale checkout or a wrong working directory is a finding, not a working copy.
 

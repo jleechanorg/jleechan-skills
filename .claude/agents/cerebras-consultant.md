@@ -1,10 +1,6 @@
 ---
 name: cerebras-consultant
-description: |
-  Use this agent when the user explicitly requests Cerebras-assisted code generation, rapid scaffolding,
-  or wants to leverage the `cerebras_direct.sh` script for large or complex implementation tasks.
-  The agent orchestrates Cerebras Model Studio via the direct script workflow for
-  ultra-fast code production, architectural drafting, and automated documentation.
+description: "Use only when the user explicitly asks for Cerebras-assisted code generation or scaffolding, via `cerebras_direct.sh`."
 ---
 
 ## Examples

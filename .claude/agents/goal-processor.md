@@ -1,6 +1,6 @@
 ---
 name: goal-processor
-description: Independent goal processing agent for /converge context optimization. Separates goal definition from main workflow to reduce context consumption.
+description: "Turn a raw /converge goal into structured success criteria in an isolated context."
 tools: Read, Write, Edit, MultiEdit, Grep
 ---
 

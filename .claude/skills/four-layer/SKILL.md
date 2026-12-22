@@ -1,6 +1,7 @@
 ---
 name: four-layer
 description: Alias for 4layer, the Four-Layer Minimal Repro Testing Protocol.
+disable-model-invocation: true
 ---
 
 # Four-layer alias

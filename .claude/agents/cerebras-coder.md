@@ -1,6 +1,6 @@
 ---
 name: cerebras-coder
-description: Specialized agent for large-scale code generation using Cerebras infrastructure. Expert in creating complete implementations, complex algorithms, and multi-file project structures with high quality and performance.
+description: "Large-scale code generation on Cerebras infrastructure, including multi-file implementations."
 tools: Read, Write, Edit, MultiEdit, Bash, Grep, Glob, Context7, Gemini
 ---
 

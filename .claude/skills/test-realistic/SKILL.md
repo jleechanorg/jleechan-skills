@@ -1,6 +1,6 @@
 ---
 name: test-realistic
-description: Project-agnostic realistic-user-testing skill. Converts any target (freeform text prompt, PR # or branch diff, commit SHA, or a project's own doc-target class) into a model-authored player scenario, dispatches a REAL multi-persona browser+LLM player swarm (via a per-project dispatch command), and verifies captured turns against a real anti-false-green coverage judgment. Requires a per-project .test-realistic.toml config contract -- this skill itself contains zero project names, ports, or paths. Use for /test-realistic, realistic end-to-end user testing, or building a coverage-judge-backed real-browser test harness for a new project.
+description: "Realistic-user testing for any project with a .test-realistic.toml: turns a prompt, PR, branch diff, SHA or doc target into a player scenario, runs a real multi-persona browser+LLM swarm and judges captured turns for anti-false-green coverage. Use for /test-realistic, realistic end-to-end user testing, or building such a harness."
 ---
 
 # /test-realistic (generalized)
@@ -101,7 +101,7 @@ coverage-judge model call diagnosing the same problem indirectly.
 
 ## Workflow
 
-### Step 1: Unit-test gate (always run first, zero model calls, zero network)
+### Step 1: Harness unit tests (when the harness scripts changed or on first use on a host; zero model calls, zero network)
 ```bash
 python3 -m pytest "${CLAUDE_HOME:-$HOME/.claude}/skills/test-realistic/tests" -q
 ```

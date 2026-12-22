@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Alias for /superpowers-quick — autonomous idea-to-design-spec-and-plan workflow, ending in a required /advice review
 type: skill
 execution_mode: immediate

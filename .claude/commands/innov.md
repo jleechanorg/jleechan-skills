@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Alias for /extended-library:innovate - Single smartest innovative addition to the current plan
 type: skill
 execution_mode: immediate

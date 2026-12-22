@@ -1,6 +1,6 @@
 ---
 name: humanizer
-description: Use when editing or reviewing prose to remove AI-writing tells — em-dash overuse, rule-of-three padding, "delve"/"tapestry"/"pivotal" vocabulary, sycophantic openers, knowledge-cutoff hedging, fragmented headers. Also use on your own output before publishing release notes, PR descriptions, docs, or essays. Also enforces directive-style edits (burstiness, lead-with-impact, problem→solution, no em dashes, no fabricated specificity).
+description: "Use when editing or reviewing prose to remove AI-writing tells (em-dash overuse, rule-of-three padding, \"delve\"/\"pivotal\" vocabulary, sycophantic openers, hedging), and on your own release notes, PR descriptions, docs or essays before publishing."
 license: MIT
 ---
 

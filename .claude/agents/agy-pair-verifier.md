@@ -1,9 +1,6 @@
 ---
 name: agy-pair-verifier
-description: >-
-  agy CLI-powered pair programming verifier. Adversarially reproduces test
-  results and verifies claims via the agy CLI with explicit gemini-helium-high,
-  full tool execution, and fresh project context.
+description: "Adversarial pair verifier via the agy CLI (gemini-helium-high)."
 ---
 
 ## Examples

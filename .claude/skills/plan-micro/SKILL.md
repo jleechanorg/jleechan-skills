@@ -1,6 +1,6 @@
 ---
 name: plan-micro
-description: Create or revise an executable engineering plan by writing one full Ironclad contract for the overall objective, decomposing it into TDD micro-beads, and writing a full Ironclad contract for every bead, then refreshing the hand-off with /nextsteps. Use for /plan-micro, granular planning, or work needing integration-first TDD pairs and independently verifiable evidence. Plan only; do not implement or activate session state.
+description: "Plan-only (/plan-micro): write an Ironclad contract for the objective, decompose it into integration-first TDD micro-beads each with its own Ironclad contract and verifiable evidence, then refresh the hand-off with /nextsteps. Do not implement or activate session state."
 ---
 
 # Plan micro
