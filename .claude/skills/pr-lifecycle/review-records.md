@@ -59,9 +59,25 @@ subagent_started_at: <UTC time of first observed scoped action or verified live 
 job_handle: <actual handle when asynchronous, or N/A when synchronous/not-yet-started>
 wake_condition: <verified callback / poll / resume mechanism>
 blocker: <only if no executable authorized action remains>
+bead: <task ID>
+next_owner: <one owner of next_action, default driver>
+check_owner: <who will inspect the result, default driver>
+next_check_at: <exact UTC timestamp within the deadline>
+check_proof: <verified check handle for this target, owner and time>
 ```
 
-An actual handle (or `N/A` when synchronous or not yet started) plus a verified callback, polling, or resume mechanism must exist. A written wake condition alone does not schedule or execute resumption; ending a turn at "review requested" or "job submitted" without an active handle and verified resumption mechanism is forbidden.
+At intake or resume, use `br` to find or create one Bead for the repository
+and PR (branch/task until the PR exists). Update and read back that same Bead
+with the target, current head, endpoint, next action and check-in fields above.
+Refresh on head changes, handoffs, waits and results. Keep private handles out
+of public PRs. If tracking fails, disclose it, retain the record in context,
+keep checking directly and reconcile the Bead when available.
+
+Verify a live scheduler entry or callback covering the check. Otherwise stay
+in session with an active timed wait on the source. A dispatch, job ID or
+written reminder alone cannot resume work. Verify the check transfers with
+ownership. On completion record endpoint proof and retire the check. Honor
+stops and deadlines, recording any remaining blocker and resumption condition.
 
 ### Per-PR ownership and independent intake
 
@@ -110,11 +126,10 @@ explicit in its record. One of the following must be observed:
 An open PR with no observed execution, verified dependency/device wait, measured
 capacity wait, or specific driver-owned recovery is an uncovered actionable
 obligation. The driver starts or safely reassigns it without blocking unrelated
-PRs. For any wait, a written wake condition alone is not a handle. Record the
-actual job/result handle, callback or scheduled check, responsible result
-owner, and due time when applicable. At the due time, inspect the handle once;
-if it failed or its wake was missed, update the record and recover without a
-polling or sleep loop. The retry limit and uncertain-mutation rules in the
+PRs. At each check, missed wake, partial return or worker exit, inspect the
+actual output and side effects before recovery or reassignment. Record the
+result and verify the next check while work remains active. The retry limit
+and uncertain-mutation rules in the
 [PR workflow manager](../pr-workflow-manager/SKILL.md#endpoint-lanes-and-waiting)
 remain in force.
 
