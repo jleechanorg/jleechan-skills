@@ -51,7 +51,7 @@ endpoint: FINAL_READY
 merge_authorization: <authorized (quoted source: operator statement, standing approval or size tier; timestamp) | not authorized | not asked; set at preflight, updated on new authority or changed conditions, populated if absent and revalidated at the exact head before merge>
 candidate: <head-SHA>
 next_action: <specific unmet obligation>
-owner: <driver or delegated lane>
+owner: <driver or lane executing the current action>
 subagent: <named PR-specific execution subagent>
 subagent_status: <assigned | started | returned | exited | blocked | waiting_dependency | waiting_capacity>
 subagent_goal: <PR-specific task assignment and primary obligation; not a native session goal>
@@ -59,9 +59,27 @@ subagent_started_at: <UTC time of first observed scoped action or verified live 
 job_handle: <actual handle when asynchronous, or N/A when synchronous/not-yet-started>
 wake_condition: <verified callback / poll / resume mechanism>
 blocker: <only if no executable authorized action remains>
+bead: <task ID>
+next_owner: <one owner of next_action, default driver>
+check_owner: <who will inspect the result, default driver>
+next_check_at: <exact UTC timestamp within the deadline>
+check_proof: <verified check handle for this target, owner and time>
 ```
 
-An actual handle (or `N/A` when synchronous or not yet started) plus a verified callback, polling, or resume mechanism must exist. A written wake condition alone does not schedule or execute resumption; ending a turn at "review requested" or "job submitted" without an active handle and verified resumption mechanism is forbidden.
+At intake or resume, use `br` to match the task and repository, not just the
+branch or PR. Create a Bead only if missing. Bind the branch and later the PR
+number to that same Bead. Keep distinct tasks on a shared PR separate.
+Write and read back the target, head, endpoint, next action and check-in fields.
+Refresh on head changes, handoffs, waits and results. Keep private handles out
+of public PRs. If `br` is unavailable, disclose it, keep the record in context,
+check directly and reconcile the Bead when available.
+
+Verify a live scheduler entry or callback covering the check. Otherwise stay
+in session with an active timed wait on the source. A dispatch, job ID or
+written reminder alone cannot resume work. Verify the check transfers with
+ownership. On completion, stop or deadline, keep the Bead ID and mark
+`check_owner`, `next_check_at` and `check_proof` as `N/A`. Record endpoint
+proof or the actual stop, blocker and resumption condition.
 
 ### Per-PR ownership and independent intake
 
@@ -110,12 +128,11 @@ explicit in its record. One of the following must be observed:
 An open PR with no observed execution, verified dependency/device wait, measured
 capacity wait, or specific driver-owned recovery is an uncovered actionable
 obligation. The driver starts or safely reassigns it without blocking unrelated
-PRs. For any wait, a written wake condition alone is not a handle. Record the
-actual job/result handle, callback or scheduled check, responsible result
-owner, and due time when applicable. At the due time, inspect the handle once;
-if it failed or its wake was missed, update the record and recover without a
-polling or sleep loop. The retry limit and uncertain-mutation rules in the
-[PR workflow manager](../pr-workflow-manager/SKILL.md#endpoint-lanes-and-waiting)
+PRs. At each check, missed wake, partial return or worker exit, inspect the
+actual output and side effects before recovery or reassignment. Record the
+result and verify the next check while work remains active. The retry limit
+and uncertain-mutation rules in the
+[PR workflow manager](../pr-workflow-manager/SKILL.md#terminal-goal-and-entry-contract)
 remain in force.
 
 **Blocking dependency PR ownership:** When progress depends on a blocking dependency PR, the executing agent/driver must retain ownership of the blocking dependency through its required endpoint or verify an accepted handoff to a confirmed executing owner. Merely delivering a handoff message or task note does not relieve ownership or unblock the parent; delivery alone is not enough, and the parent blocker remains preserved until the dependency reaches its verified endpoint or active handoff acceptance is proven.
