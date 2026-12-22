@@ -64,6 +64,7 @@ Routine changes: one targeted run for what changed, then one full run at the end
 **Regression tests (TDD Red-Green):**
 ```
 ✅ Write → Run (MUST FAIL without the fix) → Fix → Run (pass)
+✅ Test added after the fix: Run (pass) → Revert fix → Run (MUST FAIL) → Restore → Run (pass)
 ❌ "I've written a regression test" (without red-green verification)
 ```
 
