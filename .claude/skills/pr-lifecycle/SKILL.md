@@ -11,7 +11,9 @@ This is the self-contained generic lifecycle contract. [PR Workflow Manager](../
 
 ## Codex review dispatch
 
-Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. Codex defaults to at most six review rounds per PR; each round must account for its applicable seats across stages, and its explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications. Claude and agy keep the existing routes.
+For `/pr` workflow review dispatch across drivers, **prefer cloud reviewers over local CLI reviewers**: the standard capacity pool is **3 Dots**, **3 Gemini assistant agents** via **Gemini Agent** (`https://gemini.google.com/agent`, NOT plain Gemini chat; e.g., configured slots `G1`/`u0`, `G2`/`u2`, `G3`/`u4`), and **Instinct** (7 routes total). `/wa` (`/web-advice`) is removed from `/pr` workflow routing and defaults (the standalone `web-advice` skill remains separate).
+
+Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. All `/pr` review workflows default to at most **6 review rounds per PR**, extendable by explicit request in **blocks of 6 each time** (for example, 6 → 12 → 18); **at 12 total review rounds, require running `/harness`** ([harness-engineering](../harness-engineering/SKILL.md)) to diagnose why the PR is taking so long and whether mistake patterns are failing to be fixed or generalized. Each round must account for its applicable seats across stages, and an explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications.
 
 Before a candidate's first review dispatch, apply the access-smoke rule in [advice's candidate checks](../advice/reviewer-selection.md#candidate-checks-fan-out-and-fallback). The same rule applies to each driver and selected seat across PR workflows and stage driving.
 
@@ -109,7 +111,7 @@ Undrafting starts `/ready`; it does not establish readiness. Invoke `ready` for 
 
 ## Retained review integrations
 
-Resolve and read `../advice/SKILL.md` or `../web-advice/SKILL.md`. If absent, report `UNAVAILABLE` and keep dependent gates open; never invent a replacement runner or self-certify approvals.
+Resolve and read `../advice/SKILL.md`. If absent, report `UNAVAILABLE` and keep dependent gates open; never invent a replacement runner or self-certify approvals. (`/wa` / `/web-advice` is removed from `/pr` workflow routing; the standalone `web-advice` skill remains separate.)
 
 ## Default PR route — `/prw`
 
