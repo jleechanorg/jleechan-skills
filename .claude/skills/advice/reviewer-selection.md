@@ -24,7 +24,7 @@ sharing an account or model with another reviewer does not disqualify a seat (se
 
 | Tier | Available reviewers | Admission and counting |
 |---|---|---|
-| 1 — preferred | Authorized CLI seats including configured extras, Dot accounts, Gemini Agents and Instinct | Check the live roster. A pool of three Dots, two Gemini Agents and Instinct provides six possible routes. Apply [Identity](#identity) to actual reviews. At most one Dot and one Instinct vote may count. They may pair when independently eligible. |
+| 1 — preferred | Authorized CLI seats including configured extras, Dot accounts, Gemini Agents and Instinct | Check the live roster. A pool of three Dots, three Gemini assistant agents (Gemini Agent at `https://gemini.google.com/agent`, NOT plain Gemini chat; e.g., slots `G1`/`u0`, `G2`/`u2`, `G3`/`u4`) and Instinct provides seven possible routes. Apply [Identity](#identity) to actual reviews. At most one Dot and one Instinct vote may count. They may pair when independently eligible. |
 | 2 — fallback | Native static subagents; Hermes or Hermes-PC | Static subagents collectively count as at most one vote; Hermes instances collectively count as at most one distinct vote. Each counted vote must independently cover the entire scope. |
 | 3 — last fallback | Existing authorized authenticated web chats through /web-advice | Use only after earlier-tier candidates cannot fill the remaining quorum. Preserve packet, upload, account-attestation and receipt rules. |
 
@@ -192,7 +192,7 @@ identities from the machine-local profile before selecting them.
 **Authorization is machine-local.** These routes send PR content off the machine, so this portable skill grants
 nothing by itself. A route is authorized only when `ADVICE_OUTSIDE_ROUTES` lists it (comma-separated `dot,gemini-agent,hermes,web`)
 in that machine's `~/.bashrc`, or the current task explicitly authorizes it. That opt-in is the standing authorization
-required by pr-lifecycle's optional-`/wa` rule and `/hermes`'s disclosure rule. Unlisted routes without task authorization are `UNAVAILABLE —
+required for standalone `/web-advice` and `/hermes`'s disclosure rule (`/wa` is removed from `/pr` workflow routing). Unlisted routes without task authorization are `UNAVAILABLE —
 disclosure not authorized`, as are routes restricted by the user, task or repository, or content holding secrets. (The
 repository owner opted in on 2026-11-04: "when all cli reviewers out of quota ... it should try to use /wa and ask
 hermes hermes pc and the dots in dot coordination for a review".)
