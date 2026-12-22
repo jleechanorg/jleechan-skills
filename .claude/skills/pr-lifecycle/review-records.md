@@ -66,8 +66,9 @@ next_check_at: <exact UTC timestamp within the deadline>
 check_proof: <verified check handle for this target, owner and time>
 ```
 
-At intake or resume, use `br` to find the repository's PR or branch/task Bead.
-Create one only if missing. Bind the PR number to the same Bead when known.
+At intake or resume, use `br` to match the task and repository, not just the
+branch or PR. Create a Bead only if missing. Bind the branch and later the PR
+number to that same Bead. Keep distinct tasks on a shared PR separate.
 Write and read back the target, head, endpoint, next action and check-in fields.
 Refresh on head changes, handoffs, waits and results. Keep private handles out
 of public PRs. If `br` is unavailable, disclose it, keep the record in context,
@@ -76,8 +77,9 @@ check directly and reconcile the Bead when available.
 Verify a live scheduler entry or callback covering the check. Otherwise stay
 in session with an active timed wait on the source. A dispatch, job ID or
 written reminder alone cannot resume work. Verify the check transfers with
-ownership. On completion, stop or deadline, retire the check fields as `N/A`.
-Record endpoint proof or the actual stop, blocker and resumption condition.
+ownership. On completion, stop or deadline, keep the Bead ID and mark
+`check_owner`, `next_check_at` and `check_proof` as `N/A`. Record endpoint
+proof or the actual stop, blocker and resumption condition.
 
 ### Per-PR ownership and independent intake
 
