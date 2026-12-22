@@ -24,7 +24,7 @@ sharing an account or model with another reviewer does not disqualify a seat (se
 
 | Tier | Available reviewers | Admission and counting |
 |---|---|---|
-| 1 — preferred | Available authorized CLI seats, including configured extra CLIs; authorized ChatGPT Dot accounts; the Instinct peer (`/instinct`) | Prefer different eligible CLI/model identities. CLI, Dot and Instinct are alternatives in the same tier; no brand or mixture is mandatory. Count at most one Dot vote and at most one Instinct vote. Dots and Instinct are two distinct reviewer classes, so a Dot vote and an Instinct vote may combine into a two-reviewer quorum. |
+| 1 — preferred | Authorized CLI seats including configured extras, Dot accounts, Gemini Agents and Instinct | Check the live roster. A pool of three Dots, two Gemini Agents and Instinct provides six possible routes. Apply [Identity](#identity) to actual reviews. At most one Dot and one Instinct vote may count. They may pair when independently eligible. |
 | 2 — fallback | Native static subagents; Hermes or Hermes-PC | Static subagents collectively count as at most one vote; Hermes instances collectively count as at most one distinct vote. Each counted vote must independently cover the entire scope. |
 | 3 — last fallback | Existing authorized authenticated web chats through /web-advice | Use only after earlier-tier candidates cannot fill the remaining quorum. Preserve packet, upload, account-attestation and receipt rules. |
 
@@ -89,19 +89,18 @@ when `ADVICE_OUTSIDE_ROUTES` lists it or the current task explicitly authorizes 
    `ADVICE_EXTRA_CLIS` entry.
 2. **The same seats on every other configured host.** A shared account's quota makes the seat unavailable there
    too; a different account does not.
-3. **Dot**, when authorized: each configured account in rotation order that is not mid-task for another owner,
-   until one returns a verdict or the Dot deadline passes.
-4. **Instinct**, when its own skill authorizes it and attests its account identity. It may pair with a Dot
-   vote for both votes when both are independently eligible (see the reviewer quorum policy in SKILL.md).
-5. **One native static reviewer**, and **Hermes**, when authorized, at `ADVICE_HERMES_CHANNEL` or the conversation
+3. **Dot**, when authorized: rotate through configured accounts until one eligible verdict or the Dot route deadline, whichever comes first. Preserve other owners’ active work.
+4. **Gemini Agents**, when authorized: check each configured account independently. Record busy, unavailable or excluded candidates and rotate without disturbing active work. Stop when the quorum is filled or the applicable deadline expires. Count only qualified cold reviews under [Identity](#identity).
+5. **Instinct**, when its own skill authorizes it and attests its account identity. Its vote may pair with one Dot vote when both are independently eligible (see the reviewer quorum policy in SKILL.md).
+6. **One native static reviewer**, and **Hermes**, when authorized, at `ADVICE_HERMES_CHANNEL` or the conversation
    /hermes resolves.
-6. **Web chats** through /web-advice, when authorized: one provider at a time, each on a signed-in profile with
+7. **Web chats** through /web-advice, when authorized: one provider at a time, each on a signed-in profile with
    an empty composer.
 
 For a multi-seat PR source route governed by
 [the audited cold substitution](../pr-lifecycle/final-approval.md#source-votes-when-external-lanes-are-blocked),
-hold the native static seat in item 5 until all applicable external lanes,
-including web in item 6, are exhausted as that rule defines. Keep the other
+hold the native static seat in item 6 until all applicable external lanes,
+including web in item 7, are exhausted as that rule defines. Keep the other
 seats in their ordinary order. The held static seat is not a viable earlier
 tier for purposes of admitting web. It never authorizes disclosure: record
 an unapproved web route as unavailable with its authorization boundary, and
@@ -191,7 +190,7 @@ identities from the machine-local profile before selecting them.
 ### Outside-route authorization and transports
 
 **Authorization is machine-local.** These routes send PR content off the machine, so this portable skill grants
-nothing by itself. A route is authorized only when `ADVICE_OUTSIDE_ROUTES` lists it (comma-separated `dot,hermes,web`)
+nothing by itself. A route is authorized only when `ADVICE_OUTSIDE_ROUTES` lists it (comma-separated `dot,gemini-agent,hermes,web`)
 in that machine's `~/.bashrc`, or the current task explicitly authorizes it. That opt-in is the standing authorization
 required by pr-lifecycle's optional-`/wa` rule and `/hermes`'s disclosure rule. Unlisted routes without task authorization are `UNAVAILABLE —
 disclosure not authorized`, as are routes restricted by the user, task or repository, or content holding secrets. (The
@@ -209,9 +208,12 @@ After one eligible Dot vote, do not request another Dot to fill a second vote.
 
 | Route | Transport and scope |
 |---|---|
+| Gemini Agent (tier 1) | Use only the host-installed `gemini-agent` skill with an explicitly authorized `gemini-agent` route, a machine-local account binding and the agent's dedicated authenticated browser profile. Require `isolation: remote`, revision review only. A regular Gemini web chat remains tier 3 under `web` and cannot substitute for an Agent. |
 | Dot (tier 1) | Use the host-installed [dot](../dot/SKILL.md#account-rotation-on-limits-mandatory) interactive transport and configured rotation. The advice caller selects each `--account <name>` with `DOT_ROTATE_ON_LIMIT=0` and owns attempts/readback; `isolation: remote`, revision review only. The scheduled dot-coordinator sends reminders, not review requests. |
 | Hermes or Hermes-PC (tier 2) | Use the host-installed /hermes Slack-only transport, coordinator ask and `isolation: remote`, revision review only. Resolve the configured eligible instance; another instance may replace a failed/unavailable one, not add a second Hermes vote. Use an available authorized machine-local `ADVICE_HERMES_CHANNEL` destination, otherwise the conversation /hermes resolves. |
 | Web (tier 3) | Use host-installed [web-advice](../web-advice/SKILL.md); `isolation: packet` for revisions, `none` for documents. Record the authenticated provider/account from the session as `attested.account`. |
+
+For Gemini Agent, verify identity, an empty composer, a fresh cold context and access to both revisions. If the skill, binding, isolation or access is missing, record `UNAVAILABLE` and rotate. Never transfer credentials or create a new login for review. Use the same §3 route deadline across accounts, starting with the first send. Record each attempt, read back the exact submission and reviewer response in that session, then apply the §4 and §5 coverage, verdict and receipt rules. Stop at quorum or deadline. An Activity card alone does not prove review.
 
 Missing transports are UNAVAILABLE with the exact blocker; never substitute a forbidden transport. A reply
 counts only with full-scope COVERAGE and the exact SHA-bound VERDICT read back at its source, not an
@@ -241,6 +243,7 @@ obligation. Review votes never replace missing substantive evidence.
 - A vote belongs to a separate cold review, not to an account or model. Two seats on the same account or model
   each count only when each ran as its own fresh cold context with full coverage, without author/orchestrator
   history or another reviewer's findings. A retry, alias or wrapper of one seat for the same scope counts once.
+  For Gemini Agents the same cold-context rule applies with no additional class cap. Separate logins alone prove nothing.
   The class caps remain: static reviewers collectively at most one vote, Hermes collectively at most one,
   Dot at most one and Instinct at most one. Dots and Instinct are two distinct reviewer classes, so a
   Dot vote and an Instinct vote may combine into a two-reviewer quorum.
