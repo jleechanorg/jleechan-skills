@@ -19,7 +19,7 @@ Claiming work is complete without verification is dishonesty, not efficiency.
 NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE
 ```
 
-Fresh means the command ran after the last change that could affect the claim. Cite that run; do not re-run a passing check while its inputs are unchanged.
+Fresh means the command ran after the last change that could affect the claim. Cite that run; do not re-run a passing check while its inputs are unchanged. Remote state such as CI, mergeability or a deployed preview is an input too.
 
 ## The Gate Function
 

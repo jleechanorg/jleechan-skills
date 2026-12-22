@@ -122,7 +122,7 @@ Pick the ONE end-state the agent must provably reach, drawing on Phase 2's histo
 
 Write the goal to `.converge/goal.md` in the session's cwd (the path `/harness` reads). Use the template at `templates/goal-spec.md` — copy it and fill in every field. **All fields are mandatory; `<TBD>` is a fail.**
 
-The template defines the sections: Outcome and proof artifact, Scope, Hard constraints, Evidence required, Green-CI definition, Quality bar, Dispatch routing, Definition of Done, Pitfalls, Prior context and Hand-off.
+The template defines the sections: Outcome and proof artifact, Scope, Hard constraints, Evidence required, Green-CI definition, Quality bar, Dispatch routing, Definition of Done, Pitfalls, Prior context and Hand-off. In the Quality bar, name every gate that `pr-lifecycle` requires for the change, including the Ponytail lane of `code-standards` and a full-diff independent review where they apply.
 
 ### Phase 5 — Quality scaffold the spec (mandatory self-check)
 
