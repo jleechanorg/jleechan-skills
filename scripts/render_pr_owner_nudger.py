@@ -29,9 +29,17 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--apply", action="store_true", help="enable dispatch in the unit")
+    parser.add_argument("--mode", choices=("nudger", "stage5-scan"), default="nudger",
+                        help="run PR owner nudger (default) or zero-LLM Stage 5 scanner")
+    parser.add_argument("--auto-merge", action="store_true",
+                        help="with --mode stage5-scan --apply, opt in to auto-merging AUTO_MERGE_ELIGIBLE PRs")
     parser.add_argument("--name", default=DEFAULT_NAME,
                         help="unit/label name, for a second lane with its own config and state")
     args = parser.parse_args()
+    if args.auto_merge and args.mode != "stage5-scan":
+        parser.error("--auto-merge requires --mode stage5-scan")
+    if args.auto_merge and not args.apply:
+        parser.error("--auto-merge requires --apply")
     try:
         label, _ = lane_targets(args.name)
     except ValueError as exc:
@@ -47,8 +55,12 @@ def main():
             job = plistlib.load(template)
         job["Label"] = label
         job["ProgramArguments"].extend([str(wrapper), "--config", str(config)])
+        if args.mode == "stage5-scan":
+            job["ProgramArguments"].append("--stage5-scan")
         if args.apply:
             job["ProgramArguments"].append("--apply")
+        if args.auto_merge:
+            job["ProgramArguments"].append("--auto-merge")
         for key in ("StandardOutPath", "StandardErrorPath"):
             job[key] = job[key].replace("@HOME@", str(Path.home())).replace(DEFAULT_NAME, name)
         with (args.output / filename).open("wb") as output:
@@ -58,10 +70,17 @@ def main():
     for suffix in ("service", "timer"):
         filename = f"{DEFAULT_NAME}.{suffix}"
         template = (ROOT / "systemd" / f"{filename}.template").read_text()
+        flags = []
+        if args.mode == "stage5-scan":
+            flags.append("--stage5-scan")
+        if args.apply:
+            flags.append("--apply")
+        if args.auto_merge:
+            flags.append("--auto-merge")
         job = template.replace(DEFAULT_NAME, name).format(
             wrapper=quote_systemd_path(wrapper),
             config=quote_systemd_path(config),
-            apply=" --apply" if args.apply else "",
+            apply=(" " + " ".join(flags)) if flags else "",
         )
         (args.output / f"{name}.{suffix}").write_text(job)
 

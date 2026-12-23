@@ -1178,7 +1178,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--apply", action="store_true", help="Dispatch when configuration is enabled")
+    parser.add_argument("--stage5-scan", action="store_true",
+                        help="Run the zero-LLM PR Stage 5 scanner mode instead of owner nudging")
+    parser.add_argument("--auto-merge", action="store_true",
+                        help="With --stage5-scan --apply, opt in to auto-merging AUTO_MERGE_ELIGIBLE PRs")
     args = parser.parse_args(argv)
+    if args.auto_merge and not args.stage5_scan:
+        parser.error("--auto-merge requires --stage5-scan")
+    if args.stage5_scan:
+        import pr_stage5_scanner
+        scan_argv = ["--config", str(args.config)]
+        if args.apply:
+            scan_argv.append("--apply")
+        if args.auto_merge:
+            scan_argv.append("--auto-merge")
+        return pr_stage5_scanner.main(scan_argv)
     try:
         config = json.loads(args.config.read_text())
         if args.apply and config.get("enabled") is not True:
