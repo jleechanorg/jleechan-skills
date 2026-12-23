@@ -19,6 +19,10 @@ import pr_stage5_scanner as scanner  # noqa: E402
 
 HEAD_SHA = "a" * 40
 NEW_SHA = "b" * 40
+NOW_EPOCH = 1_766_509_200.0  # 2025-12-23T17:00:00Z
+OLD_COMMIT_ISO = "2025-12-23T16:40:00Z"  # 20 min before NOW_EPOCH
+RECENT_COMMIT_ISO = "2025-12-23T16:50:00Z"  # 10 min before NOW_EPOCH
+EXACT_15M_COMMIT_ISO = "2025-12-23T16:45:00Z"  # exactly 15 min before NOW_EPOCH
 
 
 def _stage5_body(head_sha=HEAD_SHA, extra=""):
@@ -48,11 +52,23 @@ def _pr_node(
     checks=None,
     files_truncated=False,
     labels_truncated=False,
+    committed_date=OLD_COMMIT_ISO,
 ):
     if files is None:
         files = [{"path": "src/app.py", "additions": 20, "deletions": 10}]
     if checks is None:
         checks = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    commit_obj = {
+        "oid": head_sha,
+        "statusCheckRollup": {
+            "contexts": {
+                "pageInfo": {"hasNextPage": False},
+                "nodes": checks,
+            }
+        },
+    }
+    if committed_date is not None:
+        commit_obj["committedDate"] = committed_date
     return {
         "number": number,
         "title": title,
@@ -74,21 +90,7 @@ def _pr_node(
             "nodes": files,
             "pageInfo": {"hasNextPage": files_truncated},
         },
-        "commits": {
-            "nodes": [
-                {
-                    "commit": {
-                        "oid": head_sha,
-                        "statusCheckRollup": {
-                            "contexts": {
-                                "pageInfo": {"hasNextPage": False},
-                                "nodes": checks,
-                            }
-                        },
-                    }
-                }
-            ]
-        },
+        "commits": {"nodes": [{"commit": commit_obj}]},
     }
 
 
@@ -102,12 +104,48 @@ def _fail_proc(returncode=1, stderr="boom"):
 
 class ClassificationTest(unittest.TestCase):
     def test_needs_cloud_review_when_stage5_missing(self):
-        node = _pr_node(body="No stage block yet", labels=("stage:4-review",))
-        finding = scanner.classify_pr("jleechanorg/demo", node)
+        node = _pr_node(body="No stage block yet", labels=("stage:4-review",), committed_date=EXACT_15M_COMMIT_ISO)
+        finding = scanner.classify_pr("jleechanorg/demo", node, now=NOW_EPOCH)
         self.assertEqual(finding["classification"], scanner.NEEDS_CLOUD_REVIEW)
         self.assertEqual(finding["reason"], "missing_stage5_review_receipt")
         self.assertEqual(finding["prod_lines"], 30)
+        self.assertEqual(finding["idle_seconds"], 900.0)
         self.assertFalse(finding["non_prod_only"])
+
+    def test_waiting_grace_under_15m_then_needs_cloud_review(self):
+        recent = _pr_node(body="No stage block yet", labels=("stage:4-review",), committed_date=RECENT_COMMIT_ISO)
+        finding = scanner.classify_pr("jleechanorg/demo", recent, now=NOW_EPOCH)
+        self.assertEqual(finding["classification"], scanner.WAITING_GRACE)
+        self.assertEqual(finding["reason"], "review_idle_grace_window")
+        self.assertEqual(finding["idle_seconds"], 600.0)
+        self.assertNotIn(scanner.WAITING_GRACE, scanner.ACTIONABLE_CLASSES)
+
+        # At exact threshold (15 min) it promotes to NEEDS_CLOUD_REVIEW.
+        exact = _pr_node(body="No stage block yet", labels=("stage:4-review",), committed_date=EXACT_15M_COMMIT_ISO)
+        promoted = scanner.classify_pr("jleechanorg/demo", exact, now=NOW_EPOCH)
+        self.assertEqual(promoted["classification"], scanner.NEEDS_CLOUD_REVIEW)
+        self.assertEqual(promoted["reason"], "missing_stage5_review_receipt")
+
+        # Configurable shorter review_idle_minutes promotes immediately.
+        custom = scanner.classify_pr("jleechanorg/demo", recent, now=NOW_EPOCH, review_idle_minutes=5)
+        self.assertEqual(custom["classification"], scanner.NEEDS_CLOUD_REVIEW)
+
+        # review_idle_minutes=0 disables the grace window even for fresh commits.
+        disabled = scanner.classify_pr("jleechanorg/demo", recent, now=NOW_EPOCH, review_idle_minutes=0)
+        self.assertEqual(disabled["classification"], scanner.NEEDS_CLOUD_REVIEW)
+
+    def test_missing_commit_timestamp_fails_safe_to_needs_cloud_review(self):
+        node = _pr_node(body="No stage block yet", labels=("stage:4-review",), committed_date=None)
+        finding = scanner.classify_pr("jleechanorg/demo", node, now=NOW_EPOCH)
+        self.assertEqual(finding["classification"], scanner.NEEDS_CLOUD_REVIEW)
+        self.assertEqual(finding["reason"], "missing_stage5_review_receipt_commit_time_unavailable")
+        self.assertIsNone(finding["last_commit_at"])
+
+    def test_invalid_review_idle_minutes_rejected(self):
+        node = _pr_node(body="No stage block yet")
+        for bad in (-1, float("nan"), float("inf"), True, "15"):
+            with self.assertRaises(ValueError):
+                scanner.classify_pr("jleechanorg/demo", node, now=NOW_EPOCH, review_idle_minutes=bad)
 
     def test_auto_merge_eligible_docs_ci_tests_logging_only(self):
         node = _pr_node(
@@ -317,7 +355,21 @@ class TransportAndDedupTest(unittest.TestCase):
         sent = []
         fake_which = lambda name: f"/usr/bin/{name}"
         send_fn = lambda t, tgt, msg: (sent.append((t, tgt, msg)) or True)
-        node_v1 = _pr_node(body="missing receipt", labels=("stage:4-review",))
+        node_v1 = _pr_node(body="missing receipt", labels=("stage:4-review",), committed_date=EXACT_15M_COMMIT_ISO)
+
+        # Before 15-min grace expires, run_scan emits skipped WAITING_GRACE and sends nothing.
+        grace = scanner.run_scan(
+            self._base_config(review_idle_minutes=15),
+            apply=True,
+            fetch_fn=lambda _r: [node_v1],
+            send_fn=send_fn,
+            platform_name="linux",
+            which=fake_which,
+            now_fn=lambda: NOW_EPOCH - 60.0,
+        )
+        self.assertEqual(len(sent), 0)
+        self.assertEqual(grace[0]["classification"], scanner.WAITING_GRACE)
+        self.assertEqual(grace[0]["action"], "skipped")
 
         first = scanner.run_scan(
             self._base_config(),
@@ -326,7 +378,7 @@ class TransportAndDedupTest(unittest.TestCase):
             send_fn=send_fn,
             platform_name="linux",
             which=fake_which,
-            now_fn=lambda: 1000.0,
+            now_fn=lambda: NOW_EPOCH,
         )
         self.assertEqual(len(sent), 1)
         self.assertEqual(first[0]["action"], "notified")
@@ -348,7 +400,7 @@ class TransportAndDedupTest(unittest.TestCase):
         ).hexdigest()
         self.assertEqual(first[0]["fingerprint"], expected_fp)
 
-        # Unchanged second tick is suppressed.
+        # Unchanged second tick is suppressed even though idle_seconds grew.
         second = scanner.run_scan(
             self._base_config(),
             apply=True,
@@ -356,7 +408,7 @@ class TransportAndDedupTest(unittest.TestCase):
             send_fn=send_fn,
             platform_name="linux",
             which=fake_which,
-            now_fn=lambda: 1600.0,
+            now_fn=lambda: NOW_EPOCH + 600.0,
         )
         self.assertEqual(len(sent), 1)
         self.assertEqual(second[0]["action"], "unchanged")
@@ -371,7 +423,7 @@ class TransportAndDedupTest(unittest.TestCase):
             send_fn=send_fn,
             platform_name="linux",
             which=fake_which,
-            now_fn=lambda: 2200.0,
+            now_fn=lambda: NOW_EPOCH + 1200.0,
         )
         self.assertEqual(len(sent), 2)
         self.assertEqual(third[0]["action"], "notified")
@@ -386,7 +438,7 @@ class TransportAndDedupTest(unittest.TestCase):
             send_fn=send_fn,
             platform_name="linux",
             which=fake_which,
-            now_fn=lambda: 2800.0,
+            now_fn=lambda: NOW_EPOCH + 1800.0,
         )
         self.assertEqual(len(sent), 3)
         self.assertEqual(fourth[0]["action"], "notified")

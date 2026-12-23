@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,7 @@ if _SCRIPTS_DIR not in sys.path:
 from pr_owner_nudger import _ci_states, pr_status, repo_slug  # noqa: E402
 
 NEEDS_CLOUD_REVIEW = "NEEDS_CLOUD_REVIEW"
+WAITING_GRACE = "WAITING_GRACE"
 AUTO_MERGE_ELIGIBLE = "AUTO_MERGE_ELIGIBLE"
 NEEDS_HUMAN = "NEEDS_HUMAN"
 SKIPPED_DRAFT = "SKIPPED_DRAFT"
@@ -37,6 +39,7 @@ NOT_READY = "NOT_READY"
 
 ACTIONABLE_CLASSES = frozenset({NEEDS_CLOUD_REVIEW, AUTO_MERGE_ELIGIBLE, NEEDS_HUMAN})
 PROD_LINE_THRESHOLD = 150
+DEFAULT_REVIEW_IDLE_MINUTES = 15
 ALLOWED_MERGE_METHODS = frozenset({"squash", "merge", "rebase"})
 
 HOLD_LABELS = frozenset({
@@ -122,6 +125,8 @@ query($owner: String!, $repo: String!, $cursor: String) {
           nodes {
             commit {
               oid
+              committedDate
+              authoredDate
               statusCheckRollup {
                 contexts(first: 100) {
                   pageInfo { hasNextPage }
@@ -274,8 +279,43 @@ def compute_fingerprint(finding: Dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def classify_pr(repo: str, node: Dict[str, Any]) -> Dict[str, Any]:
+def validate_review_idle_minutes(value: Any) -> float:
+    """Validate non-negative finite review_idle_minutes config value."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError("review_idle_minutes must be a non-negative finite number")
+    return float(value)
+
+
+def _last_commit_epoch(node: Dict[str, Any]) -> Optional[float]:
+    """Return Unix epoch of the latest head commit (committedDate, else authoredDate)."""
+    commits = ((node.get("commits") or {}).get("nodes") or [])
+    if not commits:
+        return None
+    commit = (commits[-1] or {}).get("commit") or {}
+    if commit.get("oid") != node.get("headRefOid"):
+        return None
+    raw = commit.get("committedDate") or commit.get("authoredDate")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def classify_pr(
+    repo: str,
+    node: Dict[str, Any],
+    *,
+    now: Optional[float] = None,
+    review_idle_minutes: float = DEFAULT_REVIEW_IDLE_MINUTES,
+) -> Dict[str, Any]:
     """Deterministically classify a GitHub GraphQL pullRequest node."""
+    idle_minutes = validate_review_idle_minutes(review_idle_minutes)
+    current_time = time.time() if now is None else now
     slug = repo_slug(repo)
     number = int(node["number"])
     head_sha = str(node.get("headRefOid") or "")
@@ -283,6 +323,8 @@ def classify_pr(repo: str, node: Dict[str, Any]) -> Dict[str, Any]:
     url = str(node.get("url") or f"https://github.com/{slug}/pull/{number}")
     ci_status = ci_status_from_node(node)
     prod_lines, non_prod_only, diff_error = compute_diff_stats(node)
+    last_commit_at = _last_commit_epoch(node)
+    idle_seconds = round(current_time - last_commit_at, 1) if last_commit_at is not None else None
 
     def result(classification: str, reason: str) -> Dict[str, Any]:
         finding = {
@@ -297,6 +339,9 @@ def classify_pr(repo: str, node: Dict[str, Any]) -> Dict[str, Any]:
             "review_decision": node.get("reviewDecision"),
             "prod_lines": prod_lines,
             "non_prod_only": non_prod_only,
+            "last_commit_at": last_commit_at,
+            "idle_seconds": idle_seconds,
+            "review_idle_minutes": idle_minutes,
             "classification": classification,
             "reason": reason,
         }
@@ -329,6 +374,12 @@ def classify_pr(repo: str, node: Dict[str, Any]) -> Dict[str, Any]:
 
     stage5_passed = pr_status(_to_rest_pr(node)) == "final_ready"
     if not stage5_passed:
+        idle_threshold_seconds = idle_minutes * 60.0
+        if idle_threshold_seconds > 0:
+            if last_commit_at is None:
+                return result(NEEDS_CLOUD_REVIEW, "missing_stage5_review_receipt_commit_time_unavailable")
+            if current_time - last_commit_at < idle_threshold_seconds:
+                return result(WAITING_GRACE, "review_idle_grace_window")
         return result(NEEDS_CLOUD_REVIEW, "missing_stage5_review_receipt")
 
     eligible_reason = "docs_ci_tests_logging_only" if non_prod_only else "prod_lines_le_150"
@@ -586,6 +637,9 @@ def run_scan(
         return [{"status": "disabled"}]
 
     allow_merge = auto_merge and apply and config.get("auto_merge") is not False
+    review_idle_minutes = validate_review_idle_minutes(
+        config.get("review_idle_minutes", DEFAULT_REVIEW_IDLE_MINUTES)
+    )
     merge_method = str(config.get("merge_method") or "squash")
     if merge_method not in ALLOWED_MERGE_METHODS:
         raise ValueError(f"Unsupported merge_method: {merge_method}")
@@ -621,7 +675,7 @@ def run_scan(
 
             active_numbers: Set[int] = set()
             for node in pr_nodes:
-                finding = classify_pr(repo, node)
+                finding = classify_pr(repo, node, now=now, review_idle_minutes=review_idle_minutes)
                 cls = finding["classification"]
                 if cls not in ACTIONABLE_CLASSES:
                     results.append({**finding, "action": "skipped", "notified": False, "deduped": False})

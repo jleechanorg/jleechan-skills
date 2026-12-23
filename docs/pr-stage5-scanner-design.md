@@ -36,9 +36,14 @@ Each open PR is fetched via a single paginated GitHub GraphQL query (`pullReques
    - Non-production paths: docs (`docs/`, `*.md`, `*.mdx`, `*.rst`, `*.adoc`, `*.txt`, `README*`, `CHANGELOG*`, `CONTRIBUTING*`, `LICENSE*`, `NOTICE*`), CI (`.github/`, `.circleci/`, `.gitlab-ci*`, `.buildkite/`), tests (`tests/`, `test/`, `__tests__/`, `spec/`, `e2e/`, `integration_tests/`, `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`), and logging (`logs/`, `logging/`, `*.log`).
    - `prod_lines = sum(additions + deletions for f in files if not is_non_prod_path(f.path))`.
    - `prod_lines > 150` -> `NEEDS_HUMAN`.
-5. **Stage 5 receipt gate:**
-   - Missing Stage 5 `FINAL_READY` receipt (`pr_status(pr) != "final_ready"`) -> `NEEDS_CLOUD_REVIEW`.
+5. **Stage 5 receipt & idle grace gate:**
+   - If Stage 5 `FINAL_READY` receipt is missing (`pr_status(pr) != "final_ready"`):
+     - If `review_idle_minutes > 0` (default **`15`**) and `now - last_commit_time < review_idle_minutes * 60` (using head commit `committedDate`, falling back to `authoredDate`) -> `WAITING_GRACE` (silent; avoids dispatching reviews during rapid push-fix bursts).
+     - If `last_commit_time` is missing or unparseable -> fail safe to `NEEDS_CLOUD_REVIEW` (`reason: missing_stage5_review_receipt_commit_time_unavailable`) so no green PR sits forgotten.
+     - Otherwise (`now - last_commit_time >= review_idle_minutes * 60`, or `review_idle_minutes == 0`) -> `NEEDS_CLOUD_REVIEW`.
    - Otherwise -> `AUTO_MERGE_ELIGIBLE` (reason `docs_ci_tests_logging_only` if all files are non-production, else `prod_lines_le_150`).
+
+Note: `last_commit_at` and `idle_seconds` are emitted for observability only and are intentionally excluded from the SHA-256 dedup fingerprint so unchanged PRs never re-ping across ticks.
 
 ## Coordinator Target Resolution
 
@@ -49,6 +54,7 @@ Because `launchd` and `systemd` timers do not inherit the launching terminal's e
   "enabled": true,
   "state_dir": "~/.local/state/pr-owner-nudger-stage5",
   "repos": ["jleechanorg/jleechan-skills"],
+  "review_idle_minutes": 15,
   "auto_merge": false,
   "merge_method": "squash",
   "coordinator": {
