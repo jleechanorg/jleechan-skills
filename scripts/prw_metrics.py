@@ -432,7 +432,7 @@ def collect(repos, cutoff, runner):
         cutoff = parse_iso_utc(cutoff)
     since = format_iso_utc(cutoff - timedelta(days=14))
     records, health = {}, {}
-    for repo in repos:
+    for repo in dict.fromkeys(repos):
         state = {"pages": 0}
         health[repo] = {"ok": True, "pages": 0, "truncated_prs": [], "error": None}
         searches = (
