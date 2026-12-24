@@ -612,6 +612,8 @@ def _measure_attempts(record, cutoff):
         if not start <= opened < cutoff:
             continue
         closed = parse_iso_utc(att["closed_at"]) if att["closed_at"] else None
+        if closed is not None and closed < opened:
+            continue
         if closed is None or closed >= cutoff:
             yield att["kind"], "open", None
         elif att["closed_reason"] == "review":
