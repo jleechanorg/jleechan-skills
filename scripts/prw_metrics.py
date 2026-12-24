@@ -292,7 +292,13 @@ def replay_runner(input_dir):
 
 
 def _actor(node):
-    return (node or {}).get("login"), (node or {}).get("__typename")
+    if not isinstance(node, dict):
+        return None, None
+    login, kind = node.get("login"), node.get("__typename")
+    return (
+        login if isinstance(login, str) else None,
+        kind if isinstance(kind, str) else None,
+    )
 
 
 def _event(item):
