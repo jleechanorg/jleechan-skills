@@ -28,7 +28,7 @@ APIs, CLI models, Aside inference (`aside exec`, `aside "..."` NL agent),
 subagents, and WebSearch/WebFetch synthesis are BANNED substitutes — see the HARD-FAIL CONTRACT in SKILL.md.
 **Distinct from:** `/advice` (in-session Codex + Opus CLI votes, `/research` nonvoting
 — see `~/.claude/skills/advice/SKILL.md`) and `/er` (evidence-standards
-4-gate check — see `~/.claude/skills/evidence-review/SKILL.md`). `/web-advice`
+evidence review — see `~/.claude/skills/evidence-review/SKILL.md`). `/web-advice`
 is for an independent multi-model *browser* adversarial pass, not in-session
 reasoning and not evidence-bundle integrity checking.
 **Evals:** `evals/web_advice_evals.md` (skillify item 5, including happy-path,

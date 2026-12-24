@@ -27,6 +27,7 @@
   - Bullet list of command names only (proof-before-claim rule)
   - "Key output observed: dependency install completed" (fabrication pattern)
   - Green Gate exit-0 claim without independent current-head CI and mergeability proof
+  - `<60s` completion claim on a multi-step I/O task (proof-before-claim)
 
 ## Green-CI definition (specific to this repo)
 - Required workflows (gate names from `gh run list --workflow`):
@@ -38,7 +39,7 @@
 - Failure on a gate = iterate the fix, push to PR head branch (pr-ci-fix-autopush rule: push without being asked), re-check. Do NOT report "fixed" until the new head SHA shows the gate green.
 
 ## Quality bar (adversarial gates this repo uses)
-Select the applicable checks from the repository instructions and user request:
+Select the applicable checks from the repository instructions and user request; user-required, high-risk/security and real-proof gates always apply:
 - **/es** — Evidence Standards (both ~/.claude/skills/evidence-standards/SKILL.md AND .claude/skills/evidence-standards/SKILL.md if the repo has one)
 - **/er** — Evidence Review (adversarial, independent reviewer)
 - **code-standards**, when required by this repository:
