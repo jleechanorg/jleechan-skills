@@ -39,7 +39,7 @@ Record each row as **PASS**, **REROUTED** (works through a named alternate route
 | Remote host returns a busy or 503 response | Executor contention | Retry immediately, then record the result |
 | No display on the coding runner | Capture limitation | Local headless browser where the claim allows it; otherwise post the rendered-proof script for a graphical host |
 | Bundled recorder or browser binary missing, or its download is refused | Tool gap | Use an installed browser plus the system media encoder; decode the result |
-| Review bot skips drafts or is rate-limited | Channel limitation | Route to two independent non-author seats and record their receipts |
+| Review bot skips drafts or is rate-limited | Channel limitation | Route to the required number of independent non-author seats (two, or one under the non-production rule) and record their receipts |
 | Headless engine repro already shows the defect | Proof gap, not a coding blocker | Fix now; collect rendered proof afterward with the posted script |
 | Shell git cannot read credentials | Path limitation | Use the authenticated connector and read back |
 | Environment revision changed mid-day | Drift | Re-read health or build info and re-pin before the next run |
@@ -52,7 +52,7 @@ A reroute must keep proving the same claim, or explicitly narrow the claim. Neve
 
 Write one matrix per repo in the execution record or on the PR:
 
-`Repo | Reviewers (seat, model, receipt for each of 2) | Runtime/server | Test data | Capture (decoded) | Git write/readback | Status per row`
+`Repo | Reviewers (seat, model, receipt for each required seat) | Runtime/server | Test data | Capture (decoded) | Git write/readback | Status per row`
 
 Then list what broke, how it was fixed or rerouted, and anything that truly needs the operator.
 
