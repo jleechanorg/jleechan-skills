@@ -230,6 +230,18 @@ class RegistryTests(OfflineTestCase):
                 with self.assertRaises(RegistryError):
                     Registry([value])
 
+    def test_ordinary_words_containing_sk_are_not_credentials(self):
+        # Review finding on #1039: "task-bot" contains "sk-" but is not a token.
+        accepted = entry(sender=replace(entry().sender, credential_ref="secretref:task-bot"),
+                         owner="disk-team")
+        self.assertEqual(len(Registry([accepted]).entries()), 1)
+        for value in ("sk-synthetic0000", "x sk-synthetic0000"):
+            with self.subTest(value=value):
+                with self.assertRaises(RegistryError):
+                    Registry([entry(owner=value)])
+                with self.assertRaises(RegistryError):
+                    Registry([entry(sender=replace(entry().sender, credential_ref=value))])
+
     def test_decisions_never_echo_credential_reference(self):
         registry = Registry([entry()])
         decision = registry.authorize("synthetic-bugs-cc", Purpose.BUG_CC, observed(), NOW,

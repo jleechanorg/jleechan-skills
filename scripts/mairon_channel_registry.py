@@ -25,7 +25,9 @@ _CONVERSATION_ID = re.compile(r"[CG][A-Z0-9]{2,20}")
 _BOT_ID = re.compile(r"[BU][A-Z0-9]{2,20}")
 _ROUTE_ID = re.compile(r"[a-z0-9][a-z0-9-]{1,63}")
 _CREDENTIAL_REF = re.compile(r"secretref:[a-z0-9][a-z0-9-]{0,63}")
-_SECRET_SHAPES = re.compile(r"(xox[a-z]-|xapp-|ghp_|gho_|sk-|bearer\s)", re.IGNORECASE)
+# "sk-" counts only at the start of a token, so words such as "task-bot" or
+# "Disk-full" are not mistaken for a secret key.
+_SECRET_SHAPES = re.compile(r"(xox[a-z]-|xapp-|ghp_|gho_|(?<![A-Za-z0-9])sk-|bearer\s)", re.IGNORECASE)
 
 
 class RegistryError(ValueError):

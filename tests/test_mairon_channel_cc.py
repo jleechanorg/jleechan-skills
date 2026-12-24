@@ -245,6 +245,14 @@ class CcPlanningTests(OfflineTestCase):
         unsafe = self.plan(queue_item(attachments=[media(1, filename="../../etc/passwd")]))
         self.assertEqual(unsafe.intent.attachments[0].filename, "attachment-1")
 
+    def test_ordinary_words_containing_sk_are_not_held_as_sensitive(self):
+        # Review finding on #1039: "Disk-full" contains "sk-" but is not a token.
+        plan = self.plan(queue_item(summary="Synthetic bug: Disk-full error on save."))
+        self.assertEqual(plan.status, PlanStatus.STAGED, plan.hold)
+        for summary in ("Synthetic bug with sk-synthetic0000 pasted", "sk-synthetic0000"):
+            with self.subTest(summary=summary):
+                self.assertEqual(self.plan(queue_item(summary=summary)).hold, CcHold.SENSITIVE)
+
     def test_invalid_queue_item_is_held_not_raised_into_send(self):
         for item in (queue_item(id="not-a-uuid"), queue_item(attachments="x"), {"id": REQUEST_ID}):
             with self.subTest(item=item):
@@ -434,6 +442,43 @@ class CcDeliveryTests(OfflineTestCase):
         receipt = self.dispatch(plan, Registry([route(version=2, state=RouteState.REVOKED)]))
         self.assertEqual(receipt.hold, cc.DeliveryHold.ROUTE_NOT_AUTHORIZED)
         self.assertEqual(len(self.stub.calls), calls)
+
+    def test_route_narrowed_between_preview_and_claim_holds_before_any_call(self):
+        # Review finding on #1039: the claim-time check must re-apply the current
+        # attachment and content limits, not only destination, audience and sender.
+        plan = self.plan()
+        policy = route().attachments
+        narrowed = {
+            "attachment classes": route(version=2, attachments=replace(
+                policy, classes=frozenset({AttachmentClass.IMAGE}))),
+            "attachment size": route(version=2, attachments=replace(policy, max_bytes=500)),
+            "attachment count": route(version=2, attachments=replace(policy, max_count=1)),
+            "content class": route(version=2, content_classes=frozenset({"feature_request"})),
+        }
+        dispatcher = cc.CcDispatcher(self.state, self.stub)
+        for label, entry in narrowed.items():
+            with self.subTest(narrowed=label):
+                receipt = dispatcher.dispatch(plan, Registry([entry]), observed(), NOW)
+                self.assertEqual(receipt.status, cc.DeliveryStatus.HELD)
+                self.assertEqual(receipt.hold, cc.DeliveryHold.APPROVAL_INVALIDATED)
+        self.assertEqual(self.stub.calls, [])
+        self.assertIsNone(dispatcher.status(plan.intent.key))
+        # A revision that keeps the same limits still delivers.
+        same = Registry([route(version=2, verified_at=NOW - 10)])
+        self.assertEqual(dispatcher.dispatch(plan, same, observed(), NOW).status,
+                         cc.DeliveryStatus.DELIVERED)
+
+    def test_receipt_with_a_long_attachment_id_replays(self):
+        # Review finding on #1039: replay read only the first 64 KiB of the receipt.
+        item = queue_item(attachments=[media(1, id="a" * 70000)])
+        plan = self.plan(item=item)
+        self.assertEqual(plan.status, PlanStatus.STAGED, plan.hold)
+        first = self.dispatch(plan)
+        self.assertEqual(first.status, cc.DeliveryStatus.DELIVERED)
+        again = self.dispatch(plan)
+        self.assertEqual(again.status, cc.DeliveryStatus.DELIVERED)
+        self.assertEqual(again.parent_ts, first.parent_ts)
+        self.assertEqual(len(self.effects()), 2)
 
     def test_payload_change_for_linked_destination_is_not_resent(self):
         self.dispatch()

@@ -31,7 +31,9 @@ from scripts.mairon_channel_registry import (
 MAX_SUMMARY = 500
 SUPPORTED_FILE_TYPES = frozenset({"application/pdf", "text/plain", "application/json"})
 _SAFE_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,120}")
-_SECRET_SHAPES = re.compile(r"(xox[a-z]-|xapp-|ghp_|gho_|sk-|bearer\s|secretref:)", re.IGNORECASE)
+# "sk-" counts only at the start of a token, as in the registry.
+_SECRET_SHAPES = re.compile(r"(xox[a-z]-|xapp-|ghp_|gho_|(?<![A-Za-z0-9])sk-|bearer\s|secretref:)",
+                            re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _KEY_NAMESPACE = uuid.UUID("0b8f7c62-55a1-4c55-9d43-0c7f3e1f2a11")
 
@@ -180,6 +182,7 @@ class CcIntent:
     summary: str
     attachments: tuple
     payload_digest: str
+    content_class: str
 
     @property
     def key(self) -> str:
@@ -328,7 +331,8 @@ def plan_cc(item: Mapping, rules: Iterable[CcRule], registry: Registry, observat
         request.request_id, entry.route_id, entry.workspace_id, entry.conversation_id,
         entry.version, rule.rule_id, rule.version, rule.purpose, entry.audience,
         entry.sender.bot_user_id, summary, staged,
-        payload_digest(request.request_id, entry.workspace_id, entry.conversation_id, summary, staged))
+        payload_digest(request.request_id, entry.workspace_id, entry.conversation_id, summary, staged),
+        request.content_class)
     status = PlanStatus.STAGED if mode is CcMode.FIXTURE else PlanStatus.OBSERVED
     return result(status, intent=intent, **route)
 
@@ -568,7 +572,7 @@ class CcDispatcher:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError("unsafe cc receipt")
-            record = json.loads(stream.read(65536))
+            record = json.load(stream)
         states = {s.value for s in PartState}
         if (not isinstance(record, dict) or set(record) != _RECORD_KEYS or record["version"] != 1
                 or record["key"] != key or not isinstance(record["parts"], list)
@@ -636,9 +640,17 @@ class CcDispatcher:
             return DeliveryReceipt(DeliveryStatus.HELD, intent.key,
                                    DeliveryHold.ROUTE_NOT_AUTHORIZED, decision.reason)
         entry = decision.entry
+        policy = entry.attachments
+        # The route may have been narrowed since the plan was made: re-apply its current
+        # content and attachment limits before any stub call. A revision that keeps the
+        # same limits does not hold.
         if (entry.destination != (intent.workspace_id, intent.conversation_id)
                 or entry.audience != intent.audience
-                or entry.sender.bot_user_id != intent.sender_bot_id):
+                or entry.sender.bot_user_id != intent.sender_bot_id
+                or intent.content_class not in entry.content_classes
+                or len(intent.attachments) > policy.max_count
+                or any(a.attachment_class not in policy.classes or a.size_bytes > policy.max_bytes
+                       for a in intent.attachments)):
             return DeliveryReceipt(DeliveryStatus.HELD, intent.key, DeliveryHold.APPROVAL_INVALIDATED)
         return None
 
