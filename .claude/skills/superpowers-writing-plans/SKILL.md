@@ -96,7 +96,7 @@ git commit -m "feat: add specific feature"
 - Exact commands with expected output
 - Reference relevant skills with @ syntax
 - DRY, YAGNI, TDD, frequent commits
-- Each task runs its own targeted tests once; the full suite runs once at the end, unless the change is risky (such as a migration)
+- Each task keeps its RED run before the implementation and its GREEN run after it. Beyond those, do not re-run passing targeted tests; run the full suite once at the end, unless the change is risky (such as a migration)
 
 ## Execution Handoff
 
@@ -110,7 +110,7 @@ present their tradeoffs after preparing the concrete plan:
 
 **1. Subagent-Driven (this session)** - I dispatch fresh subagent per task, review between tasks, fast iteration
 
-**2. Parallel Session (separate)** - Open new session with executing-plans, batch execution with checkpoints
+**2. Parallel Session (separate)** - Open a new session on the saved plan, batch execution with checkpoints
 
 Ask only when that unresolved choice affects the authorized work.
 
