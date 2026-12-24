@@ -221,7 +221,7 @@ If a finding would belong to one of those lanes, name the lane and hand off rath
 
 ## Short-circuit Clauses
 
-- **Docs-only / test-only / dependency-bump PR**: Return **N/A — out of scope for code-quality** in the first line. Do not enumerate metrics or imports for these PRs. (Costs zero tokens and prevents noise.)
+- **Docs-only / test-only / dependency-bump PR**: Return **N/A — out of scope for code-quality metrics** in the first line and do not enumerate metrics or imports. Still report any security anti-pattern (dynamic execution, injection, hard-coded secret).
 - **Diff ≤ 10 changed lines and no production behavior touched**: Use Short variant. If you would produce zero findings, say so explicitly rather than padding.
 
 ## Variant Operational Sharpness
@@ -237,15 +237,15 @@ These constraints make the Short and Long variants operationally distinct so mod
 
 ### Long variant — hard rules
 
-- **Required headings, in order**: `Overview`, `Strengths`, `Issues by severity`, `Suggested refactors`.
+- **Headings**: use the Output Format above exactly.
 - **Scope discipline**: changed files + their direct callers only. A full-codebase scan is **opt-in** (`--full-scan` or explicit user request). Default to changed files to avoid context-window saturation on large PRs.
 - **Refactor suggestions must include a code snippet** (a few lines is enough) — Iron Law.
-- **"Issues by severity" must be grouped**: Critical / High / Medium / Nice-to-have. Do not interleave.
+- **Prioritized Action Items must be grouped** by severity: Critical / High, Medium, Nice-to-have. Do not interleave.
 
 If a model returns a Short variant that contains Long-variant headings (or vice versa), treat that as a structural violation and re-emit in the correct shape.
 
 ## Cross-references
 
-- `.claude/skills/code-standards/SKILL.md` — dispatches `code-quality` alongside `/zfc`, the optional product leveling check, `/root-cause-first`, and `/thermo`
+- `.claude/skills/code-standards/SKILL.md` — the separate four-lane standards review
 - `.claude/skills/root-cause-first/SKILL.md` — for fixes, not for code-quality findings
 - `.claude/skills/evidence-standards/SKILL.md` — required for `$PROJECT_ROOT/` production PRs (this skill is supporting evidence, not primary)

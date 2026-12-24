@@ -1,6 +1,6 @@
 ---
 name: learn
-description: Capture durable learnings from failures, corrections, repeated mistakes, successful recovery patterns, or direct /learn requests. Use whenever the user invokes /learn, asks to save/remember/capture a lesson, or when a workflow failure should become reusable process knowledge. Always persist to Claude memory, optional mem0, the roadmap log (ROADMAP_DIR), beads, and wiki-ingest (WIKI_ROOT).
+description: "Capture durable learnings from failures, corrections, repeated mistakes or successful recoveries. Use for /learn or any \"save/remember this lesson\". Persists to Claude memory, optional mem0, the roadmap log, beads and wiki-ingest."
 ---
 
 # Learn
@@ -143,10 +143,6 @@ never writes anything, and prints the failing assertion. If it fails report `mem
 message>`; otherwise report `mem0 available` and save only the actual learning.
 **Never block learning capture on a mem0 error** — it is an optional target;
 continue to the remaining persistence steps regardless of outcome.
-
-Reference incident: 2026-06-24 — old SKILL.md probed `OPENAI_API_KEY` and
-falsely reported "mem0 unavailable" for ~2 months after the Ollama/Groq switch
-in PR #7178 / bead `rev-1cmaj` (2026-05-24).
 
 ### 4. Append the roadmap learning log
 

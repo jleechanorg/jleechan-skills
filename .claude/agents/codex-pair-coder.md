@@ -1,9 +1,6 @@
 ---
 name: codex-pair-coder
-description: |
-  Codex CLI-powered pair programming coder. Delegates implementation to Codex CLI
-  (codex exec --yolo) for independent code generation. Works with any pair-verifier
-  teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["codex"]
+description: "Pair coder that delegates implementation to the Codex CLI. Works with any pair-verifier."
 ---
 
 ## Examples

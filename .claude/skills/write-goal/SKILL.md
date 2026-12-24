@@ -1,7 +1,7 @@
 ---
 name: write-goal
 version: 1.1.0
-description: "Write an outcome-driven goal spec that drives agents toward verifiable outcomes — solid evidence, green-CI PRs, high code quality. Pulls context from the last 30 days of coding-CLI convos (/history) and cross-session memory (/ms) so the goal is grounded in real past failures, not invented acceptance criteria. Output is a .converge/goal.md ready to feed /harness or /a (finish-the-job). Grounded in a 30-day audit of 6,433 Hermes + 18,773 Codex sessions (2026-06-28)."
+description: "Write an outcome-driven goal spec (.converge/goal.md for /harness or /a) with verifiable evidence, green-CI PRs and quality criteria, grounded in the last 30 days of /history and /ms rather than invented criteria. Use for /write-goal <topic>, 'write a goal spec for X' or 'design a goal with evidence'."
 when_to_use: "Use when the user types /write-goal <topic>, asks to 'write a goal spec for X', 'draft a goal for X', 'design a goal with evidence', or wants a goal doc that will actually drive agents to a green-PR outcome instead of stalling halfway."
 tags: [goal, spec, evidence, green-pr, code-quality, outcome-driven, history, memory]
 triggers:
@@ -20,16 +20,13 @@ related_skills:
   - always-pr-never-local-edit
   - evidence-standards
   - pr-green-definition
-  - session-history-search
+  - history-search
   - memory-search
   - code-standards
   - ponytail
   - zero-framework-cognition
   - root-cause-first
   - harness
-changelog:
-  - 1.1.0 (2026-06-28): Actually ran /history + /ms against 6,433 Hermes sessions + 18,773 Codex threads + Claude Code JSONL. Added "Ground truth" section with real pattern counts (Skeptic QA 3,305 threads, Green CI 1,014 threads, /harness only 1 session in 30d). Added Phase 2.5 (/repro for bug-shaped goals). Added audit-grounded goal shapes (verify-completion, meta-goal, design/evaluate). Added 8 design decisions grounded in verbatim user goals from last month. Added mem0 memory findings.
-  - 1.0.0 (2026-06-28): Initial skill — mines last 30d of coding-CLI convos + memory, writes a structured outcome-driven goal spec wired for evidence/green-CI/quality. Output compatible with /harness and /finish-the-job.
 ---
 
 # write-goal
@@ -43,13 +40,7 @@ The shared catalog preserves host-installed `/advice` and `/web-advice` integrat
 
 ## Why this skill exists
 
-Three failure modes that keep recurring in the user's last month of coding-CLI sessions (May 22 → June 28, 2026):
-
-1. **Vague goal → vague outcome.** Goal written as "fix the cold-start bug" produces an investigation summary, not a merged PR. No verifiable end-state is named up front, so the agent ships a write-up and stops.
-2. **No evidence contract.** Goal says "make it work" but never says which evidence layer counts. Agent posts a green claim without verifying current-head CI green and no merge conflicts — `gh pr checks` alone can report stale passes or miss merge conflicts.
-3. **No project-specific quality bar.** Goal omits the repo's own adversarial gates (for example, ZFC, an applicable repository-specific policy, root-cause-first, /es, /er). The agent thinks lint + unit tests are "done" and the user has to redo the work in a follow-up PR.
-
-**The fix:** mine the last 30 days of coding-CLI convos + memory for the real failure shape and the real success shape on this codebase, then write a goal spec that encodes the specific evidence artifacts, CI gates, and quality checks the agent must produce. The goal becomes a contract the agent can drive itself against — `/harness`, `/a`, `/finish` all consume it.
+Goals fail when no verifiable end-state is named, no evidence contract says what counts, or the repo's own quality bar is missing. Mine history and memory for the real failure and success shapes, then write a contract the agent can drive itself against (`/harness`, `/a`, `/finish`).
 
 ## When to load this skill
 
@@ -100,7 +91,7 @@ Pull the user's actual coding history so the goal is grounded. Run two parallel 
 
 ### Phase 2.5 — Bug-shaped goals: run /repro first (if applicable)
 
-From the 30-day audit: 319 of 6,433 Hermes sessions were test/repro sessions. When the goal is bug-shaped ("X isn't working", "Y is broken", "Z is failing"), add a "/repro step before Phase 3:
+When the goal is bug-shaped ("X isn't working", "Y is broken", "Z is failing"), add a `/repro` step before Phase 3:
 
 - Load the `repro` skill (or the product plugin's repro skill, if one is installed for this repository)
 - Reproduce the bug FIRST — get the actual error/failure output — Before writing the goal doc
@@ -112,7 +103,7 @@ From the 30-day audit: 319 of 6,433 Hermes sessions were test/repro sessions. Wh
 
 Pick the ONE end-state the agent must provably reach, drawing on Phase 2's history:
 
-**Additional goal shapes from the audit** (map to the existing 4 states):
+**Additional goal shapes** (map to the existing 4 states):
 - *"Did X merge?"* / *"Is X finished?"* → `local-state-verified` (verify with `gh pr view` / `git log`, not a new PR)
 - *"Design/evaluate a plan for X"* → `dry-run-on-machine` (the design doc IS the artifact; the user will execute if they approve)
 - *"Fix the harness/skill behavior"* → `green-pr-merged` if a code fix is needed, `local-state-verified` if only a config/skill file changed
@@ -129,96 +120,13 @@ Pick the ONE end-state the agent must provably reach, drawing on Phase 2's histo
 
 ### Phase 4 — Write the goal spec (the deliverable)
 
-Write the goal to `.converge/goal.md` in the session's cwd (the path `/harness` reads). Use the template at `templates/goal-spec.md` — copy it and fill in every field. **All fields are mandatory; `<TBD>` is a fail.** The template contents:
+Write the goal to `.converge/goal.md` in the session's cwd (the path `/harness` reads). Use the template at `templates/goal-spec.md` — copy it and fill in every field. **All fields are mandatory; `<TBD>` is a fail.**
 
-```markdown
-# Goal: <topic>
-
-## Outcome (verifiable, single end-state)
-<ONE of: green-pr-merged | pr-open-green | local-state-verified | dry-run-on-machine>
-
-### Proof artifact
-<exact artifact the agent must produce at completion — e.g. "PR #N on $GITHUB_REPOSITORY merged after current-head /green, applicable final /er and /advice, and separate merge authorization; matching evidence for the claimed behavior">
-
-## Scope
-- Repo(s): <owner/repo>
-- Files / surfaces: <paths or feature areas>
-- Out of scope: <what the agent must NOT touch — protects against scope creep>
-
-## Hard constraints (non-negotiable)
-- <each constraint the user named or that's encoded in memory — e.g. "no parallel PRs; push onto existing PR's head branch if one exists", "centralize new strings in frontend_constants.ts", "no ANTHROPIC_API_KEY in ai_universe backend", "use nvm Node 22, never Homebrew node">
-
-## Evidence required
-- Layer: choose the **lowest sufficient layer** for the actual claims and boundaries using `evidence-standards`, `/4layer`, and `testing-layers`; retain commands, results, and tested SHA. Bounded deterministic unit proof cannot establish model compliance, auth, persistence races, or browser behavior; size alone never selects or waives a layer.
-- Artifacts:
-  - <e.g. "real callstack log showing the fix path is hit, mock only at external API boundaries">
-  - <e.g. "browser screenshot of the user-facing surface after deploy">
-  - <e.g. "/er verdict URL from evidence review">
-- Forbidden:
-  - Bullet list of command names only (proof-before-claim rule)
-  - "Key output observed: dependency install completed" (fabrication pattern)
-  - Green claim without verifying current-head CI green and no merge conflicts (env-preferences rule)
-  - `<60s` completion claim on a multi-step I/O task (proof-before-claim)
-
-## Green-CI definition (specific to this repo)
-- Canonical /green 2-gate definition (current-head SHA):
-  - Gate 1: CI green — every CI check at HEAD passes (`statusCheckRollup` 0 non-success checks, excluding advisory `Green Gate` and `Cursor Bugbot` only)
-  - Gate 2: No merge conflicts — `mergeable == MERGEABLE`
-- Green Gate workflow logs are advisory only and are not aggregate `/green` proof.
-- CodeRabbit/Bugbot and review feedback remain optional advisory checks and do not block `/green`.
-- Failure on CI or merge conflicts = iterate the fix, push to PR head branch (pr-ci-fix-autopush rule: push without being asked), re-check. Do NOT report "fixed" until the new head SHA shows both gates PASS.
-
-## Quality bar (adversarial gates this repo uses)
-Run the applicable gates at completion (from /harness). Applicability and timing follow `pr-lifecycle` § Coding lifecycle; user-required, high-risk/security, and real-proof gates always apply:
-- **/es** — Evidence Standards (both ~/.claude/skills/evidence-standards/SKILL.md AND .claude/skills/evidence-standards/SKILL.md if the repo has one)
-- **/er** — Evidence Review (adversarial, independent reviewer): an applicable draft-phase gate and explicit final closing review per `pr-lifecycle`, separate from `/green`; apply the owner's required final `/advice` sequence as well.
-- **/code_standards** — four canonical lanes, applied with the repository's documented applicability:
-  - Ponytail — reuse established pipelines and remove dead paths before adding code
-  - ZFC (zero-framework cognition) — no keyword routing, no regex intent detection, no hand-tuned scoring
-  - Repository-local ZFC specialization — follow the companion declared by the active repository when it applies; otherwise mark not applicable
-  - root-cause-first — prompt/schema fixes tried before backend protection; document why if backend enforcement is added
-  - Record each lane's verdict and concrete file/line evidence; do not collapse these into a generic quality-pass statement.
-- **Independent Agent Review** — full-diff code review by an isolated subagent
-- All applicable gates PASS = DONE. Any FAIL = fix & loop with a changed approach. No cycle- or repeated-score count stops work; stop only at the autonomy deadline or a genuine human dependency (exact blocker + resumption trigger).
-
-## Dispatch routing
-- Inline if: single tool call OR tight sequence with no fork, <10 lines changed
-- For multi-step code, record the existing authorized owner and its scoped worktree; this goal does not launch workers.
-- `/harness` if: user wants the full 4-gate adversarial loop to wave the goal in
-- `/a` (finish-the-job) if: user wants hands-off single-task drive to the end-state
-- Stay within the assigned authoring/execution boundary; report a handoff blocker rather than selecting a new runner.
-
-## Definition of Done
-At the end, the agent's final reply MUST contain (finish-the-job Phase 4):
-1. End-state declaration: "✅ Done: <green PR #N merged> | <PR #N open + green, awaiting your review> | <local state X verified> | <dry-run output captured>"
-2. Proof artifact: PR URL as markdown hyperlink `[#<N>](https://github.com/<owner>/<repo>/pull/<N>)` — never bare `#N` (pr-hyperlink rule)
-3. Mid-stream judgment calls: every decision the agent made instead of asking, with one-line rationale
-4. NO follow-up question — "want me to X?" is a violation
-
-## Pitfalls (mined from history — Phase 2)
-- <pitfall 1 — e.g. "PR mergeability flipped to CONFLICTING after main branch updated — re-verify mergeable status at current HEAD">
-- <pitfall 2 — e.g. "merge conflicts on <large_module>.py recur because it is a very large file — always pull --rebase before push">
-- <pitfall 3 — e.g. "Quick `looks green` false positive — must verify current-head statusCheckRollup, not `gh pr checks` conclusion">
-- <pitfall 4 — e.g. "Unit tests pass but the claimed service boundary fails — bounded unit proof cannot establish an unexercised integration">
-
-## Prior context (Phase 2 output summary)
-- History searches: <count> sessions matched "<topic>" in last 30 days
-- Memory searches: <count> matching entries (beads + hermes)
-- Key findings:
-  - <finding 1 — e.g. "PR #7832 hit the same file in May 23 session; same fix shape applies">
-  - <finding 2>
-- If no prior context: state explicitly "No prior CLI sessions or memory matched; first run on this topic."
-- If Phase 2 was skipped per the applicability rule: state "Phase 2 skipped — small low-risk change" instead of counts.
-
-## Hand-off
-- Goal file written to: `.converge/goal.md` (this file)
-- To execute: use the assigned authorized owner and existing scoped verification route.
-- This goal spec is consumable by finish-the-job and harness — both read `.converge/goal.md`
-```
+The template defines the sections: Outcome and proof artifact, Scope, Hard constraints, Evidence required, Green-CI definition, Quality bar, Dispatch routing, Definition of Done, Pitfalls, Prior context and Hand-off. In the Quality bar, name every gate that `pr-lifecycle` requires for the change, including the Ponytail lane of `code-standards` and a full-diff independent review where they apply.
 
 ### Phase 5 — Quality scaffold the spec (mandatory self-check)
 
-Before declaring the goal written, run these gates on your own draft:
+Before declaring the goal written, check your draft once against these gates:
 
 1. **Outcome verifiability** — is the "Outcome" line ONE of the four named end-states, with a concrete artifact? If it says "improve" / "address" / "investigate" / "explore" — rewrite it. Those are activities, not outcomes.
 2. **Evidence specificity** — does "Evidence required" name the actual artifact (file:line, PR URL, screenshot path, log excerpt), not a category ("tests", "logs")?
@@ -252,117 +160,6 @@ Post a single reply containing:
 - ❌ **`gh pr checks` as green proof** — env-preferences: `gh pr checks` can report stale passes; must verify current-head `statusCheckRollup` (CI green) and `mergeable == MERGEABLE` (no conflicts).
 - ❌ **Goal with no owner or handoff boundary** — identify the incumbent, proof route, and owner-only decisions.
 - ❌ **Goal with no "no follow-up question" in DoD** — finish-the-job's contract requires the agent drive to conclusion. A goal that allows "want me to X?" mid-stream reproduces the silent-stop pattern.
-- ❌ **Skipping Phase 2 mining on a goal it applies to** — without history+memory grounding the goal is generic; the third failure mode (vague goal → vague outcome) recurs. **Specific failure mode (2026-06-28):** substituting `session_search` (a different tool that searches message summaries) for actual `/history` queries against the SQLite databases. `session_search` does NOT query `state.db` or `state_5.sqlite` — it has different scope and returns different results. Phase 2 MUST use `session-history-search` to query the actual session stores with the SQL patterns documented in that skill.
+- ❌ **Skipping Phase 2 mining on a goal it applies to** — without history+memory grounding the goal is generic; the third failure mode (vague goal → vague outcome) recurs. Do not substitute `session_search` (it searches message summaries) for `/history`: it does NOT query `state.db` or `state_5.sqlite` — it has different scope and returns different results. Phase 2 MUST use `history-search` to query the actual session stores.
 - ❌ **Writing project-specific workflow names into the skill itself** — the SKILL.md stays general; the workflow names live in the generated `.converge/goal.md`. The skill is reusable across repos.
 - ❌ **Bare `#N` PR references** — pr-hyperlink rule: every PR number in the goal doc itself and in the final reply must be a markdown hyperlink.
-
-## Verification (the skill works when…)
-
-- ✅ Generated `.converge/goal.md` has all template fields filled (no `<TBD>`)
-- ✅ Outcome line is one of the four named end-states with a concrete proof artifact
-- ✅ At least one Pitfalls entry cites a real Phase 2 finding (session id, date, or memory key)
-- ✅ Green-CI definition either lists real workflow names from history OR explicitly says "first run"
-- ✅ DoD section contains "NO follow-up question" verbatim
-- ✅ Final reply paths use the `file://` absolute-path scheme for the goal doc
-- ✅ A future session invoking `/harness` or `/a` against the goal produces a green-PR-merged (or other end-state) outcome without needing a mid-stream clarifying question
-
-## Related skills — load order when this fires
-
-1. `session-history-search` (Phase 2A — `/history` invocation)
-2. `memory-search` (Phase 2B — `/ms` invocation)
-3. `finish-the-job` (the end-state contract the goal spec plugs into)
-4. `drive-pr-to-green` (Phase 3 green-pr-merged outcome shape)
-5. `evidence-standards` (Phase 4 evidence-requirements section — load to know what counts as evidence)
-6. `pr-green-definition` (Phase 4 green-CI section — canonical 2-gate PR green definition: CI green + no merge conflicts)
-7. `ponytail` (Phase 4 quality bar — referenced by /code_standards)
-8. `root-cause-first` (Phase 4 quality bar — referenced by /code_standards)
-9. `harness` (Phase 6 hand-off — if user picks `/harness`)
-
-## Ground truth — 30-day history audit (2026-06-28)
-
-Ran `/history` + `/ms` against all three session stores on 2026-06-28 before designing this skill. **These are the real findings that shaped the skill design.**
-
-### Data volume mined
-
-| Source | Sessions (30d) | Coding-related |
-|---|---|---|
-| Hermes (`state.db`) | 6,433 | 1,036 (title-match coding terms) |
-| Codex (`state_5.sqlite`) | ~3,500+ (150-240/day) | 18,773 total threads |
-| Claude Code (`~/.claude/projects/`) | 20+ (JSONL files) | All coding |
-
-### Pattern frequency (actual counts)
-
-**Hermes sessions by title keyword:**
-- Slack/infra/testing: 717 sessions (ack plugins, delivery verification, E2E monitors)
-- PR/green/merge: 402 sessions
-- Test/repro: 319 sessions
-- Fix/bug: 122 sessions
-- Skill/skillify: 36 sessions
-- Level-up/ZFC: 24 sessions
-- Deploy/CI: 17 sessions
-- Evidence/review: 14 sessions
-- Harness/goal: **1 session** (underused — this skill exists to fix that)
-
-**Codex threads by first-user-message pattern:**
-- Skeptic QA Agent (adversarial review): **3,305 threads** — dominant pattern
-- Green CI verification: **1,014 threads**
-- ZFC audit: 147 threads
-- Evidence review (`/er`): 89 threads
-- Fix-gate iterations: 11 threads
-- Read-only live review: 6 threads
-- Cold plan review: 7 threads
-
-### Representative goal shapes from real sessions (paraphrased)
-
-Goal-shaped first messages, filtered from cron/test/ping noise, paraphrased
-with project details removed:
-
-1. *"Make or find the PR that makes <tool> the default, and confirm it merged"* — outcome: PR found/created, verified merged
-2. *"Did this PR truly merge, and is <file> on origin/main?"* — verification goal, needs proof not activity
-3. *"Run it end to end and confirm <tool> is the default"* — autonomous drive request
-4. *"Why aren't these PRs /green?"* — frustration with CI blocking, needs 2-gate green fix
-5. *"Run /repro — <feature> isn't working for other users"* — bug repro + fix
-6. *"Design and evaluate a plan to migrate <state blob> to <new model>"* — design/evaluate goal, not a PR
-7. *"Review this evidence using /er and /advice — how do we increase parallelism?"* — evidence review + meta question
-8. *"Look at the test and CI failures and merge conflicts across all PRs in the last 48 hours"* — triage/babysit goal
-9. *"Clean up merge conflicts and /green the PR"* — drive-to-green goal
-10. *"Don't do the task, do the meta task: read this thread, see why the agent misunderstood /green, and run /harness"* — meta-goal: fix the harness behavior, not just the bug
-11. *"Is this finished? Let's do 1-4"* — verification + drive forward
-
-### Memory findings
-
-Memory search may surface operator preferences (for example "values solid
-evidence and green CI" or "prefers to see options before acting"). Treat them as
-hints for the goal's constraints; the finish-the-job contract still overrides a
-preference to stop and present options during execution.
-
-### Design decisions grounded in the audit
-
-1. **Goal shapes must include "verify completion"** — goal #2 ("did this PR merge?") and #11 ("Is this finished?") are verification goals, not code goals. The existing 4-state contract handles this via `local-state-verified` but the skill should explicitly call it out.
-
-2. **Meta-goals are real** — goal #10 ("Dont do the task do the meta task") is a harness-fix, not a code-fix. The skill must handle meta-goal shapes (fix the harness/skill/agent behavior, not the code).
-
-3. **Evidence review is the dominant adversarial pattern** (3,305 Codex threads). The skill must wire evidence deeply — not just "run tests" but route to the actual Skeptic QA Agent + /er pipeline the user already uses.
-
-4. **Green verification is a top-3 activity** (1,014 Codex threads). The skill must encode the canonical 2-gate green procedure (current-head CI green via `statusCheckRollup` + no merge conflicts via `mergeable`, with review feedback treated as advisory).
-
-5. **/harness is severely underused** (1 session in 30 days). This skill should make it easy to produce goal specs that feed `/harness`, increasing harness adoption.
-
-6. **Repro/testing patterns are common** (319 sessions). The skill should know when a goal needs `/repro` as a Phase-1 step (bug-shaped goals, not feature-shaped).
-
-7. **Design/evaluate goals are valid** — goal #6 ("design/evaluate a plan") doesn't produce a PR. The skill must support `dry-run-on-machine` as a valid outcome for architecture/design goals.
-
-8. **The user's actual phrasing is casual and outcome-oriented** — not formal ("fix the thing", "did this merge?", "why aren't these green"). The skill must accept informal phrasing and translate to the structured contract.
-
-## Worked example — 2026-06-28 (this session)
-
-User invoked `/write-goal` after a month of recurring CI/deploy issues that never shipped.
-
-- **Phase 1 intake:** topic = "fix the auto-deploy precompute OOM", outcome_shape = `green-pr-merged`, scope = `$GITHUB_REPOSITORY` (embed pipeline), hard_constraints = "no parallel PRs; if PR #7880 is open, push onto its head branch".
-- **Phase 2 mining:** `/history "precompute OOM"` returned 3 Slack sessions + 1 CLI session; `/ms "embed batch size"` surfaced two recipe docs under `${HERMES_HOME:-$HOME/.hermes}/skills/<project>/references/`. Findings: prior sessions diagnosed + wrote a fix recipe but never pushed to main; deploy has been failing 80+ days.
-- **Phase 3:** outcome_shape = `green-pr-merged` (the recipe is a destructive change to `_embed_texts`; user wants it on main, not a worktree dry-run).
-- **Phase 4:** goal doc names the exact EMBED_BATCH_SIZE change, the deploy.sh exit-137 detection, the current-head CI requirements, and the prior-failure pitfalls (recipe written twice, never pushed).
-- **Phase 5:** quality scaffold passes — outcome is verifiable, evidence is Layer 2 (real callstack on embed path), gates named from history, pitfalls cite session ids.
-- **Phase 6:** share the goal and evidence with the designated owner; no worker is launched.
-
-The goal became the input for the `/harness` (or `/a`) loop that finally drove the fix to a merged PR — closing a long-running "diagnosis written, fix never shipped" failure.

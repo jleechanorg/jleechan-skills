@@ -135,32 +135,6 @@ def test_<bug_or_behavior_description>(self):
 pytest tests/test_<component>_*.py -v
 ```
 
-## Key Principles
-
-**1. Test Real Failure Modes**
-- Look at recent bug fixes for patterns
-- Tests should have caught those bugs if they existed earlier
-
-**2. Use Semantic Assertions**
-- `assert_no_modal_active()` > `assert state["flag"] is None`
-- Makes tests self-documenting
-- Easier to maintain
-
-**3. Declarative Test Scenarios**
-- Dataclass scenarios over imperative test code
-- Easy to add new scenarios
-- Clear what's being tested
-
-**4. Integration Over Unit**
-- Test via public APIs, not internal functions
-- Catches real interaction bugs
-- More realistic test coverage
-
-**5. Design for Extensibility**
-- Start focused, design base class for easy expansion
-- Document where property-based tests could add value
-- YAGNI but stay prepared
-
 ## Example: Modal State Management Tests
 
 **Context**: Modal routing system with character creation, level-up, and campaign upgrade modals.
@@ -181,68 +155,6 @@ pytest tests/test_<component>_*.py -v
 - `test_modal_state_lifecycle.py`: 11 state transition tests
 - `test_modal_integration.py`: 11 cross-modal and consistency tests
 
-## After Creating Tests
+## When NOT to use
 
-**Documentation:**
-- Commit tests with clear message referencing bugs caught
-- Update test documentation with patterns and lessons
-- Link to design beads or tickets
-
-**Maintenance:**
-- Run tests in CI
-- Keep tests updated as system evolves
-- Add new scenarios when new bugs are discovered
-
-## Common Patterns
-
-**State Transition Pattern:**
-```python
-def test_state_clears_stale_flags():
-    """When condition X triggers, stale flags Y should be removed."""
-    # initial_state with stale flags
-    # action that triggers new condition
-    # verify flags removed (not just set False)
-```
-
-**Cross-Component Pattern:**
-```python
-def test_component_exit_cleans_all_flags():
-    """Exiting component A clears flags from ALL components."""
-    # initial_state with mixed flags
-    # exit action
-    # verify ALL component flags cleared
-```
-
-**Consistency Pattern:**
-```python
-def test_decision_points_agree():
-    """Decision point A and B must use identical logic."""
-    # state that could be ambiguous
-    # check both decision points
-    # verify they agree on outcome
-```
-
-## Meta-Advice
-
-**When to use this skill:**
-- After fixing multiple related bugs
-- When adding complex stateful features
-- When refactoring critical system components
-- When tests are missing for problem areas
-
-**When NOT to use:**
-- Simple, well-tested features
-- Components with no state management
-- Systems that already have comprehensive tests
-
-**Success metrics:**
-- Tests catch real bugs when code is reverted
-- New bugs in this area are caught by existing tests
-- Test suite is maintainable and well-documented
-- Team uses tests as documentation
-
-## Integration with Other Skills
-
-- Use test-driven development for test-first implementation
-- Ask for an independent review of test coverage.
-- Apply clean code architecture to ensure testable design
+Simple, well-tested or stateless components, and systems that already have comprehensive tests.

@@ -1,6 +1,6 @@
 ---
 name: performance-optimizer
-description: Specialized agent for comprehensive performance analysis and optimization. Expert in algorithmic complexity, database optimization, caching strategies, and system-level performance tuning across all major platforms.
+description: "Performance analysis and optimization: algorithms, databases, caching, system tuning."
 tools: Read, Write, Edit, MultiEdit, Bash, Grep, Glob
 ---
 

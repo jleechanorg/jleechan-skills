@@ -20,4 +20,4 @@ cookies, headers, or bearer tokens.
 
 The shared personal-browser isolation policy and the current browser-control
 workflow take precedence over dated examples or skill copies elsewhere. See
-[`browser-control`](../../browser-control/SKILL.md#personal-browser-isolation--required-for-every-route).
+[`browser-control`](../../browser-control/SKILL.md#browser-context-isolation--required-for-every-route).

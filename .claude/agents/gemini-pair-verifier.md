@@ -1,9 +1,6 @@
 ---
 name: gemini-pair-verifier
-description: |
-  Gemini CLI-powered pair programming verifier. Delegates verification to Gemini CLI
-  (gemini -m ${GEMINI_MODEL:-gemini-helium-medium} --yolo) for independent code review and test validation.
-  Works with any pair-coder teammate. (Gemini Model Invariant: Never use Gemini 3.1 Pro or older Pro models; always use Gemini Helium or later). Reference: orchestration/task_dispatcher.py CLI_PROFILES["gemini"]
+description: "Pair verifier that delegates review and test validation to the Gemini CLI (Gemini Helium or later only, never Pro). Works with any pair-coder."
 ---
 
 ## Examples

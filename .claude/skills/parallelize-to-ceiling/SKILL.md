@@ -1,6 +1,6 @@
 ---
 name: parallelize-to-ceiling
-description: Use when designing, debugging, reviewing, or scripting any work that has independent items (rows, files, tests, migrations, jobs, agent lanes, API sweeps, builds). Slash command `/parallel`. Enforces a single rule — the speed ceiling is the workload's real resource bound, not an arbitrary worker count and not "one at a time" — and supplies a decision procedure, a resource-bound table, isolation invariants, and failure modes. Trigger phrases include "parallelize", "scale up", "make this faster", "shard this", "use all the machines", "why is it serial", "it's running one at a time", "speed ceiling", "resource bound", "concurrency ceiling".
+description: "Use when designing, debugging, reviewing or scripting work with independent items (files, tests, rows, jobs, agent lanes, API sweeps, builds), or for /parallel: \"parallelize\", \"make this faster\", \"shard this\", \"why is it running one at a time\", \"concurrency ceiling\". The speed ceiling is the real resource bound, not an arbitrary worker count."
 ---
 
 # Parallelize to Ceiling
@@ -14,13 +14,12 @@ For ANY work with independent items, the speed ceiling is the workload's
 capacity — NOT an arbitrary worker count and NOT "one at a time."
 
 When N independent items fit within the current host's measured task-specific
-capacity, run **all N at once on that host**. Prefer the current host when it is
-eligible and has headroom. Add another eligible machine/container only when the
-current host cannot safely admit the work under the host-specific rules in
-`references/host-load-balancing.md`, or another measured constraint makes it
-ineligible; a remote host having more idle CPU by itself is not a reason to
-transfer. Use already available, authorized capacity by default; greater demand
-does not authorize provisioning or additional spend.
+capacity, run **all N at once on that host**. Add another eligible
+machine/container only when the current host cannot safely admit the work under
+the host-specific rules in `references/host-load-balancing.md`, or another
+measured constraint makes it ineligible; a remote host having more idle CPU by
+itself is not a reason to transfer. Use already available, authorized capacity
+by default; greater demand does not authorize provisioning or additional spend.
 
 Apply higher-priority shared routing gates before choosing a host. In
 particular, below 25% Mac CPU idle, a well-scoped coding task follows the
@@ -56,8 +55,8 @@ read-only review lane. Say so in the lane's prompt. **Single integration PR rule
 
 Read and apply `${CLAUDE_HOME:-$HOME/.claude}/skills/parallelize-to-ceiling/references/timeline-milestones.md`
 on every invocation. Always include a timeline, maximize useful independent
-lanes within the measured resource ceiling, and report milestones every
-20 minutes with an hourly rollup during active work. Preserve this command's
+lanes within the measured resource ceiling. For runs longer than 20 minutes,
+report milestones every 20 minutes with an hourly rollup during active work. Preserve this command's
 planning, handoff, and execution authorization boundaries.
 
 ## The decision procedure
@@ -76,21 +75,11 @@ for existing cmux Cloud capacity, follow
    heavy (self-saturates a machine: many cores, large memory, or long
    runtime). Measure with a quick probe; don't guess.
 3. **Pick the parallelism unit.**
-   - **Current-host-first for host selection.** Keep work on the current host
-     when it is eligible and has task-specific headroom. Do not move work just
-     because another host has more idle CPU. Within the current host, run light
-     items to measured machine concurrency (cores / per-item cores); heavy
-     items get a machine where they will not contend with another self-saturating
-     workload.
-   - **Shard across hosts when needed.** Split independent items across other
-     suitable, already available and authorized hosts only when the current
-     host's measured workload-specific admission rule refuses the next lane,
-     or another measured constraint makes the current host ineligible. A
-     comparative idle-CPU ranking alone is not a reason to transfer.
-4. **Scale across eligible capacity.** Use current-host headroom first, then
-   eligible remote capacity when the current host cannot safely admit the work.
-   If the ideal needs more capacity than is available, report that gap; do not
-   provision machines or incur new spend without separate authorization.
+   Host selection follows Core law: current host first. Run light items to
+   measured machine concurrency (cores / per-item cores); heavy items get a
+   machine where they will not contend with another self-saturating workload.
+4. **Report capacity gaps.** If the ideal needs more capacity than is
+   available, report that gap rather than provisioning.
 5. **Prove the concurrency** by sampling live CPU idle and process/container
    counts, not by trusting the flag or load average. A passed `--max-workers N`
    that yields
@@ -120,9 +109,7 @@ never the worker flag. Full numbers and the heavy/light split:
 - **The passed-flag mirage.** `--max-workers 4` passed but 1 worker running
   (a hidden lock / saturated resource / serial driver). Measure live.
 - **Ignoring eligible capacity.** Underfilling the current host when independent
-  work fits more workers there — measure the bound and use its safe capacity
-  first; add remote capacity only when that bound is full or another measured
-  constraint excludes the current host.
+  work fits more workers there — measure the bound and use it.
 - **Broad-parallel without isolation.** Parallel writers sharing a mutable
   file/db → the real failure is the shared state, not the parallelism. Give
   each worker a disjoint workspace/output; single-writer for any merged
@@ -185,9 +172,7 @@ commands: [`references/specialist-commands.md`](references/specialist-commands.m
    that finish inside their own turn; the top-level session owns longer jobs.
 6. **Cap concurrent pytest lanes** in gRPC-loaded repos (macOS
    fork-unsafety: "multi-threaded process forked" SIGTRAP storms). 2-3
-   lanes max per host unless measured safe; fill the current host's safe
-   capacity first, then shard across machines only when that bound is full or
-   another measured constraint makes the current host ineligible.
+   lanes max per host unless measured safe; host selection follows Core law.
 7. **Watch delegate RSS.** A CLI delegate above ~2-3GB RSS is itself a
    heavy item — one per machine, per the resource-bound table.
 
@@ -293,13 +278,8 @@ The pair template's `FALLBACK` line ([`references/specialist-commands.md`](refer
 
 1. Start with the AGY pair as the primary implementation and verification lanes.
 2. After a concrete AGY lane failure, retry the same bounded lane with a Codex
-   subagent using `gpt-6-luna`. If Luna is unavailable or concretely fails, or
-   the task requires more capability, retry it with a Codex subagent using
-   `gpt-6.1-terra`. Only if Terra is unavailable, concretely fails, or lacks
-   required capability, use a Codex subagent with `gpt-6.3-astra` as the final
-   fallback. Advance only after a concrete failure, unavailability, or
-   demonstrated capability gap at the preceding tier; preserve the same
-   bounded scope and verification requirements. Never use 5.6 models.
+   subagent in the order given in Codex model routing below, preserving the same
+   bounded scope and verification requirements.
 3. Use `claudem` or an own cheap agent only when the ordered Codex route is
    unavailable; preserve the same bounded scope and verification requirements.
 
@@ -344,7 +324,7 @@ only as the final fallback after Terra is unavailable, concretely fails, or
 lacks required capability. Record the specific reason for each escalation and
 retry the same bounded lane with the next explicit model. Explicit model
 requests remain authoritative; this routing rule does not grant review,
-approval, or merge authority. Never use 5.6 models.
+approval, or merge authority. Never use GPT-5.6 models.
 
 ## One-line form (for config files)
 
@@ -363,12 +343,7 @@ Run this in order; stop at the first that explains it:
    and inspect live RSS. Load average alone is not a saturation verdict.
 4. **Is the per-item bound actually IO/network?** Workers/machine can go high
    (10s); the ceiling is rate limits, not cores.
-5. **Are you using eligible capacity?** Fill the current host's safe measured
-   capacity first. Route remaining independent work to another suitable,
-   already available and authorized host only when that bound is full or
-   another measured constraint excludes the current host; do not transfer just
-   because another host has more idle CPU. Additional provisioning or spend
-   needs separate authorization.
+5. **Are you using eligible capacity?** Apply the Core law host-selection rule.
 
 ## Model-tier routing and delegation defaults — source of truth
 
@@ -389,8 +364,7 @@ there to a pointer 2026-09-06; this section is the full policy).
     Gemini Helium tiers per the Gemini Model Invariant below; exact flag and
     `Model:` values are in [`references/specialist-commands.md`](references/specialist-commands.md#gemini-flash-lane-flags).
   - Codex: spawn a `gpt-6-luna` subagent when available; escalation and
-    fallback follow the Codex model routing section above (it is the single
-    owner of that order). Never use 5.6 models.
+    fallback follow the Codex model routing section above.
   - Claude: `haiku` subagent.
 - Simple task-driving, polling, and mechanical sweeps: the available Gemini Helium (`Model: "Gemini Helium (Medium)"` / `--model gemini-helium-medium`), Luna, or
   haiku/mini tier.
@@ -450,8 +424,7 @@ there to a pointer 2026-09-06; this section is the full policy).
   wherever the pair template is used.
 - Delegate coding (edits, new files, generated code) to `/s` (sidekick) or a
   subagent when the track is independent and large enough to earn its own
-  context. Work you can finish in a handful of tool calls, do in the root
-  session — delegating it costs more than it saves. This exception applies to
+  context. Precedence item 2 (handful of tool calls stays in root) applies to
   checks and follow-through too when the handoff costs more than the work.
 
 Teammate/subagent stall detection (transcript-proof liveness) is owned by

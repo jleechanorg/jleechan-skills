@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: /r command dispatcher
 type: skill
 execution_mode: immediate

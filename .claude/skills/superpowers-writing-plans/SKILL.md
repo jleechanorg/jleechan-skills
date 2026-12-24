@@ -36,7 +36,7 @@ path and a local file link derived from this host's user home directory.
 ```markdown
 # [Feature Name] Implementation Plan
 
-> **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+> **For Claude:** Implement this plan task-by-task.
 
 **Goal:** [One sentence describing what this builds]
 
@@ -96,6 +96,7 @@ git commit -m "feat: add specific feature"
 - Exact commands with expected output
 - Reference relevant skills with @ syntax
 - DRY, YAGNI, TDD, frequent commits
+- Each task keeps its RED run before the implementation and its GREEN run after it. After that, re-run its targeted tests only when a later change could affect them; run the full suite once at the end, unless the change is risky (such as a migration)
 
 ## Execution Handoff
 
@@ -109,15 +110,14 @@ present their tradeoffs after preparing the concrete plan:
 
 **1. Subagent-Driven (this session)** - I dispatch fresh subagent per task, review between tasks, fast iteration
 
-**2. Parallel Session (separate)** - Open new session with executing-plans, batch execution with checkpoints
+**2. Parallel Session (separate)** - Open a new session on the saved plan, batch execution with checkpoints
 
 Ask only when that unresolved choice affects the authorized work.
 
 **If Subagent-Driven chosen:**
-- **REQUIRED SUB-SKILL:** Use superpowers:subagent-driven-development
 - Stay in this session
 - Fresh subagent per task + code review
 
 **If Parallel Session chosen:**
 - Guide them to open new session in worktree
-- **REQUIRED SUB-SKILL:** New session uses superpowers:executing-plans
+- The new session implements the plan task-by-task

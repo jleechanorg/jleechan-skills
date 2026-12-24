@@ -1,6 +1,6 @@
 ---
 name: long-runner
-description: Generic agent for medium and long-running tasks (>5 minutes). Executes independently, writes detailed results to files, and provides concise summaries to minimize context usage.
+description: "Medium and long tasks (>5 minutes): writes details to files, returns a short summary."
 ---
 
 # Long-Runner Agent Profile

@@ -1,9 +1,6 @@
 ---
 name: pair-verifier
-description: |
-  Pair programming verifier agent for code review and test validation within a Claude Teams session.
-  Works with a pair-coder teammate: waits for implementation completion signal, then verifies
-  code quality, test coverage, and correctness.
+description: "Claude Teams pair verifier: reviews code and validates tests after the pair-coder signals."
 ---
 
 ## Examples

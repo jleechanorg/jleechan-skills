@@ -1,9 +1,6 @@
 ---
 name: claude-pair-verifier
-description: |
-  Claude CLI-powered pair programming verifier. Delegates verification to Claude CLI
-  (claude --dangerously-skip-permissions) for independent code review and test validation.
-  Works with any pair-coder teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["claude"]
+description: "Pair verifier that delegates review and test validation to the Claude CLI. Works with any pair-coder."
 ---
 
 ## Examples

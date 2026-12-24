@@ -1,9 +1,6 @@
 ---
 name: anti-gravity-pair-coder
-description: |
-  Anti Gravity CLI-powered pair programming coder. Delegates implementation to
-  the agy CLI with --dangerously-skip-permissions for independent code
-  generation. Works with any pair-verifier teammate.
+description: "Pair coder via the Anti Gravity (agy) CLI. Works with any pair-verifier."
 ---
 
 ## Examples

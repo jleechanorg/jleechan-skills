@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Alias for /parallel — parallelize independent work to its real resource ceiling
 type: skill
 execution_mode: immediate

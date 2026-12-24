@@ -449,12 +449,10 @@ If a PR is open for `$BRANCH`, pushes update its head automatically. Otherwise p
 
 ## Caveats
 
-- Committed-state-only mirror — see "What this carries over" above.
-- Source repo must live under `$HOME` (see Setup) — step 1 fails loudly rather than silently mirroring to the wrong place. The target-side checkout and agent output land under the target's configured Scratch root; existing `$HOME/mirror` paths are not reused or modified.
-- Tool-owned auth, transcripts, and tmux state remain in their normal HOME locations; generated agent output and disposable test files use the Scratch output path reported by `READY`/`RESUMED`.
-- Step 4 launches the calling CLI (`$AGENT_CLI`, resolved in step 1 — `pi`/`claude`/`codex`/`agy`) as the session's command with `$CONTEXT` passed as its argv (not typed via `send-keys`), but only on a freshly created session. Never assume a `RESUMED` session is idle just because this skill didn't launch anything into it.
+- Tool-owned auth, transcripts, and tmux state remain in their normal HOME locations; generated agent output and disposable test files use the Scratch output path reported by `READY`/`RESUMED`. Existing `$HOME/mirror` paths are not reused or modified.
+- Never assume a `RESUMED` session is idle just because this skill didn't launch anything into it.
 - macOS SSH keychain may prompt on first connection; `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` caches it.
-- A bare host alias is typically LAN-only; off-LAN, target the Tailscale IP + explicit `-i` per Tier 2 — and make sure step 4 actually uses the resolved `$SSH_ARGS`/`$SSH_TARGET`, not a re-hardcoded alias.
-- Never pass unencoded user-controlled values (repo path, branch name, remote URL) as literal SSH command arguments — base64-encode first (see step 4).
-- Tier 3 hands off to a *different* agent/process with no shared context — see the debugging priority above before assuming it's broken vs. just needing a genuinely human-originated test or a missing permission grant.
+- Off-LAN, step 4 must use the resolved `$SSH_ARGS`/`$SSH_TARGET`, not a re-hardcoded alias.
+- Never pass unencoded user-controlled values (repo path, branch name, remote URL) as literal SSH command arguments (see step 4).
 - If your remote origin URL embeds a credential (HTTPS + PAT), that credential gets written to the target machine's `.git/config` in cleartext the first time this clones there — prefer an SSH remote or an external credential helper.
+- Tier 3 hands off to a different agent with no shared context: give complete instructions, and check the [Tier 3 caveats](../cross-machine-ssh-tier/SKILL.md#tier-3-caveats) before assuming it is broken.

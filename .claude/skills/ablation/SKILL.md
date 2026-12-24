@@ -1,6 +1,6 @@
 ---
 name: ablation
-description: Use when diagnosing a bug in LLM/model behavior, or any stochastic system, where the cause is disputed or theorized rather than measured. Slash commands `/ablation` and `/abal`. Enforces the rule that you manipulate the REAL captured input and replay it through the REAL production path, one variable at a time, with a verbatim control arm run first to establish the base rate. Trigger phrases include "ablation", "ablate", "what actually causes", "is X the trigger", "prove the root cause", "A/B the payload", "does removing X fix it", "why does the model do this", "test the hypothesis", "root cause is disputed".
+description: "Use (/ablation, /abal) when the cause of an LLM or other stochastic system's behavior is disputed or theorized rather than measured: replay the REAL captured input through the REAL production path, one variable at a time, verbatim control first. Triggers: \"ablate\", \"what actually causes\", \"is X the trigger\", \"prove the root cause\", \"does removing X fix it\", \"why does the model do this\"."
 ---
 
 # Ablation — measure the cause, don't theorize it

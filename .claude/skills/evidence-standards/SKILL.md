@@ -75,7 +75,7 @@ Hard rules:
 - For a model-behavior bug, prefer replaying **real captured production input through the real path** (`~/.claude/skills/ablation/SKILL.md`) over synthesizing new prompts. Synthetic prompts test the schema; captured payloads test the bug.
 - Forensics on already-captured data (logs, BigQuery, Firestore) is usually cheaper AND closer to the symptom than any new generation campaign. Cost it first.
 
-Recurrence log: violated 2026-08-16 (research fanout instead of ablation), 2026-08-18 (ranked a 4-6% lever while a 58% one sat unranked), and 2026-09-07 (360 real Gemini calls proving schema conformance while the reported ~75% memory miss went unmeasured; a zero-LLM-call forensics pass the same day found the two real root causes).
+Recurrence: violated 2026-08-16, 2026-08-18 and 2026-09-07 (360 real Gemini calls proved schema conformance while the reported ~75% memory miss went unmeasured).
 
 ## Derived-artifact rule: a number in prose must exist in an artifact
 
@@ -86,7 +86,7 @@ A computed figure (p-value, denominator, interval, rate) stated in a README, PR 
 - **Then run it and confirm it reproduces the published number.** A committed function that disagrees with the README looks reproducible and is wrong, which is worse than none.
 - Recompute every headline figure from the raw rows, not from your own summary, before publishing.
 
-Observed 2026-09-07: a bundle claimed `fisher_exact_greater()` "reproduces both values" while the committed filter used a different cohort (n=70 vs n=50) and returned different p-values, and claimed `summary.json` "now carries the data" while that file's hash was unchanged. Review caught both, not self-check.
+Observed 2026-09-07: a bundle claimed a committed function reproduced its p-values (it used a different cohort) and that `summary.json` changed (its hash had not). Review caught both, not self-check.
 
 ## Core principle: raw req/resp > unit tests > nothing
 
@@ -280,22 +280,7 @@ and [pr-lifecycle](../pr-lifecycle/SKILL.md) are the maintained sources.
 
 ## UI/media proof
 
-For UI claims, use a real running server rendering real backend responses and
-follow [ui-video-evidence](../ui-video-evidence/SKILL.md) plus the lifecycle's
-visual gate. Mocks, DOM injection and hand-crafted browser data can support unit
-claims but never prove UI integration. Unless an explicit lifecycle exception
-applies, capture comparable BEFORE/AFTER implementations; use desktop 1440×900
-and mobile 375×812 coverage where applicable. Interaction, navigation, streaming,
-animation, transition, loading and timing claims require captioned video; a simple static visual may
-use matched captioned screenshots with the reason recorded.
-
-Bind each capture to the served app/build SHA, capture-driver revision, dirty
-diff/hash, exact commands, original UTC time, environment and raw artifact
-paths/hashes. Preserve raw media and map every derivative to its source hash and
-transformation command. A candidate pre/post journey is not a pre-change
-baseline; if no applicable baseline can safely be captured (or, for a non-fix
-claim, recovered), record
-`BEFORE: WITHHELD — <reason>` and withhold the comparison claim.
+Follow § Strict UI Evidence Invariant and § UI changes require a genuine implementation BEFORE/AFTER comparison (real server, capture bindings, derivative provenance, `BEFORE: WITHHELD`), plus [ui-video-evidence](../ui-video-evidence/SKILL.md) and the lifecycle's visual gate. Mocks can support unit claims but never prove UI integration. Unless an explicit lifecycle exception applies, use desktop 1440×900 and mobile 375×812 coverage where applicable. Interaction, navigation, streaming, animation, transition, loading and timing claims require captioned video; a simple static visual may use matched captioned screenshots with the reason recorded.
 
 Published screenshots must render inline (not text-only links); use width `450`
 for desktop and `360` for mobile comparison tables (`800` for a side-by-side
@@ -319,7 +304,7 @@ gist/comment.
 
 This is the **user-scope (global)** `/es` policy. For complete evidence standards, always read both this skill and the relevant repo-level file:
 
-1. **Master policy** — `~/.claude/CLAUDE.md` § "Evidence — match proof to the claim" and § Unit proof and claim boundaries above. Use the current claim-based rule, not obsolete blanket production/size-only exceptions. Preserve UI-video and risk-specific requirements; the repo overlay names its triggers.
+1. **Claim boundaries** — § Unit proof and claim boundaries above. Use the current claim-based rule, not obsolete blanket production/size-only exceptions. Preserve UI-video and risk-specific requirements; the repo overlay names its triggers.
 2. **Repo-level /es** — most repos mirror this skill at `<repo>/.claude/skills/evidence-standards/SKILL.md` (or, in repos that keep it flat, `evidence-standards.md` under `<repo>/.claude/skills/`) with project-specific extensions (e.g. `your-project.com` has dice-claim, campaign-isolation, BigQuery and Gemini specifics). **Always read both** and apply the [scoped precedence rule](../pr-lifecycle/SKILL.md#precedence-and-scope); repository domain proof does not override the shared lifecycle.
 3. **Companion files in this directory** — `bundle-anatomy.md` (bundle structure, JSONL shapes, integrity rules), `tmux-video-evidence.md` (tmux/asciinema recording), `ui-video-evidence.md` (browser/UI video).
 

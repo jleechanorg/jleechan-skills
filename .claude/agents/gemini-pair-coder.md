@@ -1,9 +1,6 @@
 ---
 name: gemini-pair-coder
-description: |
-  Gemini CLI-powered pair programming coder. Delegates implementation to Gemini CLI
-  (gemini -m ${GEMINI_MODEL:-gemini-helium-medium} --yolo) for independent code generation. Works with
-  any pair-verifier teammate. (Gemini Model Invariant: Never use Gemini 3.1 Pro or older Pro models; always use Gemini Helium or later). Reference: orchestration/task_dispatcher.py CLI_PROFILES["gemini"]
+description: "Pair coder that delegates implementation to the Gemini CLI (Gemini Helium or later only, never Pro). Works with any pair-verifier."
 ---
 
 ## Examples

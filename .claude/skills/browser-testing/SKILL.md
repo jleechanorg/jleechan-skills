@@ -5,7 +5,7 @@ description: "Use when testing localhost URLs or web UIs. Default: isolated head
 
 # Browser testing — isolated headless default
 
-Before choosing a tool, apply [browser-control's personal browser isolation contract](../browser-control/SKILL.md#personal-browser-isolation--required-for-every-route). Use isolated headless Playwright Chromium by default. Aside is usable in background mode on an agent-owned profile (aside-browser-default § Background mode). A visible test request does not permit a personal browser or app activation.
+Before choosing a tool, apply [browser-control's personal browser isolation contract](../browser-control/SKILL.md#browser-context-isolation--required-for-every-route). Use isolated headless Playwright Chromium by default. Aside is usable in background mode on an agent-owned profile (aside-browser-default § Background mode). A visible test request does not permit a personal browser or app activation.
 
 **Aside (conditional):** Use the **Aside browser** CLI or `mcp__aside-mcp__*` only in background mode on an agent-owned profile ([aside-browser-default § Background mode](../aside-browser-default/SKILL.md#background-mode)); never activate it. Default testing remains isolated headless Playwright:
 

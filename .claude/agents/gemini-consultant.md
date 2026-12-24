@@ -1,7 +1,6 @@
 ---
 name: gemini-consultant
-description: |
-  Use this agent when the user explicitly asks to consult Gemini, seek external AI guidance, or needs a second opinion on technical decisions.
+description: "Consult Gemini when the user explicitly asks for Gemini or a second opinion on a technical decision."
 ---
 
 ## Examples

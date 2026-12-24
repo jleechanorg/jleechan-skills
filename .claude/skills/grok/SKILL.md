@@ -1,6 +1,7 @@
 ---
 name: grok
 description: Alias for the canonical grokbot browser conversation workflow; /grok talks to the Grok bot the same way /dot talks to Dot.
+disable-model-invocation: true
 ---
 
 Read and follow [grokbot](../grokbot/SKILL.md) completely and apply it to the request.

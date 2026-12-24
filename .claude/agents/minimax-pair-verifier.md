@@ -1,9 +1,6 @@
 ---
 name: minimax-pair-verifier
-description: |
-  MiniMax-powered pair programming verifier. Delegates verification to Claude CLI
-  with MiniMax API backend (ANTHROPIC_BASE_URL=https://api.minimax.io/anthropic).
-  Works with any pair-coder teammate. Reference: orchestration/task_dispatcher.py CLI_PROFILES["minimax"]
+description: "Pair verifier on the Claude CLI with the MiniMax API backend. Works with any pair-coder."
 ---
 
 ## Examples

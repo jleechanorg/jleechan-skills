@@ -1,9 +1,6 @@
 ---
 name: agy-pair-coder
-description: >-
-  agy CLI-powered pair programming coder. Delegates implementation to the agy
-  CLI with explicit gemini-helium-high, full tool execution, and fresh project
-  context. Works with any pair-verifier teammate.
+description: "Pair coder via the agy CLI (gemini-helium-high). Works with any pair-verifier."
 ---
 
 ## Examples

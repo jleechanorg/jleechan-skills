@@ -1,17 +1,6 @@
 ---
 name: ci-queue-trim
-description: >
-  Audit and trim queued GitHub Actions CI workflow runs whose head SHA is
-  proven obsolete. PR association comes from
-  `actions/runs/{id}.pull_requests` (the only authoritative pointer);
-  branch names that collide between forks MUST NOT cross-bind runs to a
-  PR. Event semantics split pull_request from pull_request_target (the
-  latter uses base-side SHA, so a tip advance is NOT a supersede signal)
-  and merge_group / unknown events skip the generic stale-head comparison.
-  Per-item re-validation right before each `gh run cancel` catches
-  concurrent state advances. Workflow importance is decided by an explicit
-  configured allowlist (empty by default), never by fuzzy
-  substring heuristics.
+description: "Audit and trim queued GitHub Actions runs whose head SHA is proven obsolete. Use to trim a backed-up CI queue. Binds runs to PRs only through the run's pull_requests field (never branch name), re-validates each run right before cancel, and ranks workflow importance only from an explicit allowlist."
 type: skill
 scope: global
 owner: $USER
