@@ -96,7 +96,7 @@ git commit -m "feat: add specific feature"
 - Exact commands with expected output
 - Reference relevant skills with @ syntax
 - DRY, YAGNI, TDD, frequent commits
-- Each task keeps its RED run before the implementation and its GREEN run after it. Beyond those, do not re-run passing targeted tests; run the full suite once at the end, unless the change is risky (such as a migration)
+- Each task keeps its RED run before the implementation and its GREEN run after it. After that, re-run its targeted tests only when a later change could affect them; run the full suite once at the end, unless the change is risky (such as a migration)
 
 ## Execution Handoff
 
