@@ -299,8 +299,12 @@ def _event(item):
     """Normalize one timeline node into an event dict, or None for an unusable node."""
     kind = item.get("__typename")
     if kind == "PullRequestCommit":
-        commit = item.get("commit") or {}
-        at, who = commit.get("committedDate"), (commit.get("author") or {}).get("user")
+        commit = item.get("commit")
+        if not isinstance(commit, dict):
+            return None
+        at = commit.get("committedDate")
+        author = commit.get("author")
+        who = author.get("user") if isinstance(author, dict) else None
         etype = "commit"
     elif kind in _EVENT_KINDS:
         etype, at_field, who_field = _EVENT_KINDS[kind]
