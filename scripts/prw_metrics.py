@@ -102,6 +102,7 @@ publish also takes keyword-only path (default the dashboard README) and commit m
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -992,6 +993,8 @@ def _git(cwd, *args):
     try:
         timeout = float(os.environ.get("PRW_METRICS_GIT_TIMEOUT_SEC") or 120)
     except ValueError:
+        timeout = 120
+    if not math.isfinite(timeout) or timeout <= 0:
         timeout = 120
     try:
         return subprocess.run(["git", *_IDENTITY, *args], cwd=cwd, capture_output=True, text=True, env=env,
