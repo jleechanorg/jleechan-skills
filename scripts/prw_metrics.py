@@ -375,7 +375,10 @@ def _record(repo, node):
         "merged_at": node["mergedAt"],
         "closed_at": node["closedAt"],
         "is_draft": node["isDraft"],
-        "labels": [n["name"] for n in node["labels"]["nodes"]],
+        "labels": [
+            label["name"] for label in node["labels"]["nodes"]
+            if isinstance(label, dict) and isinstance(label.get("name"), str)
+        ],
         "status": parse_operational_title(node["title"]),
         "timeline_complete": not node["timelineItems"]["pageInfo"]["hasNextPage"],
         "events": events,
