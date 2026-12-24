@@ -1,6 +1,6 @@
 ---
 name: document-standards
-description: Project-agnostic review or revision of prose documents (roadmap docs, reports, status docs, handoffs, Google Docs, HTML) for truth, economy, readability, structure, and output correctness — optimized for human reading. Adapts /code-standards' five-lane pattern to documents. Dispatched by the /document-standards command.
+description: Minimize, deduplicate, and structurally tighten prose documents (roadmap docs, reports, status docs, handoffs, Google Docs, HTML) for truth, economy, structure, and surface operability. Pairs with /humanizer for non-tech, zero-context human readability. Dispatched by the /document-standards (/ds) command.
 revision_marker: DOCUMENT_STANDARDS_COMMAND_V1
 ---
 
@@ -26,17 +26,14 @@ real, full pass when installed; substitute an equivalent if you have one.
 | Skill | Use |
 |-------|-----|
 | Ponytail | Economy lane — deletion-first ladder, adapted to prose |
+| Humanizer | Human readability for non-tech, zero-context audiences + AI-tell removal (companion pass) |
 | Thermo-nuclear code quality | Pattern source for the doc-audit rubric in lane 4 |
-| Writer | Prose-level AI-tell, voice, and rhythm rules (optional polish pass) |
 | gdocs-access | Google Docs tool order and edit-in-place rules |
 | pr-description-sections | Pointer to the shared PR-description owner and target-repository template |
 
 ## Core goals
 
-Make the author's actual message clear, useful and readable without changing its
-meaning or strength. Preserve their latest edits, concrete experience and voice;
-ground factual claims in evidence; remove repetition and invented objections
-rather than essential context; and verify the requested output and its real status.
+**Primary role:** Minimize and clean up redundant, bloated, or structurally scattered information while preserving truth and the author's intent. Ground every claim in evidence, give each fact one canonical home, offload raw walls (defensive note blocks, long scripts, methodology dumps) out of the main narrative, and verify clean rendering on the target surface. For non-tech/zero-context human prose and AI-tell removal, run `/humanizer` as the companion pass.
 
 ## Author intent before review
 
@@ -169,6 +166,14 @@ a prepared body cannot establish live `READY` or `FINAL_READY`.
    - **Every sentence earns its place through meaning or the author's voice.**
      Cut setup, reassurance, artifact commentary, and repeated limitations when
      they add neither. Do not demand sterile fact-only prose from a personal post.
+   - **Offload inline walls to standalone links or appendices.** Never paste
+     50-line shell scripts, dense pricing/telemetry note walls, or uncalibrated
+     side-experiments into the main narrative or under a headline table. Move
+     long reproducible scripts to standalone linked files (e.g. Drive/repo
+     `.sh` files) and move accounting/statistical machinery to an appendix.
+   - **Separate measurement from negotiation.** Keep commercial pricing
+     negotiation, discount asks, and uncalibrated stress tests out of technical
+     Executive Summaries so readers align on facts before debating terms.
    - **Editorial additions require approval.** Apply the caveat approval gate
      above before adding any reader-facing caveat, qualifier, disclaimer, or
      honesty qualifier. Keep working verification notes outside the draft.
@@ -181,6 +186,14 @@ a prepared body cannot establish live `READY` or `FINAL_READY`.
    - Heading hierarchy is consistent; tables carry dense parallel data, prose
      carries narrative — not the reverse. Dense is the goal; bloated is the
      defect.
+   - **Reader utility & no mechanical filler:** Every number, table row, and
+     column must tell the reader something they actually care about. Never
+     manufacture meaningless aggregates or dummy cells just to fill out a
+     table or template (for example, adding a `Total` row that sums or
+     averages incompatible columns when a single summary note underneath
+     the table is what the reader needs). Keep internal plumbing (raw run
+     IDs, hashes, internal slugs, low-level debug tokens) out of top-level
+     summaries and put them in appendices.
    - One voice, one tense (present for current state).
    - **PR descriptions**: when the target is a PR description (or the repo's
      `.github/pull_request_template.md`), include a **User Story** in the
@@ -200,9 +213,10 @@ a prepared body cannot establish live `READY` or `FINAL_READY`.
      story doc should be added. See `~/.codex/AGENTS.md` § PR descriptions
      (canonical owner) for the shared structure, and the target repository's
      instructions and template for local requirements.
-   - **Run the AI-tell sub-pass** (catalogue and discriminator below) over the
-     doc's own prose. This is a required part of lane 3, not optional polish.
-     The `writer` skill's lexicon and rhythm rules, if installed, extend it.
+   - **Run `/humanizer` for human readability & AI-tell cleanup.** Keep `/ds`
+     focused on structure, truth, and economy; delegate non-tech/zero-context
+     wording, jargon removal, and AI-tell scrubbing to
+     `../humanizer/SKILL.md`.
 4. **Thermo-style document audit** — the strict structural pass, adapted from
    the thermo rubric (the code-standards lane-4 analog). The rubric below is
    the load-bearing content; run it in full, never a from-memory summary. This
@@ -240,8 +254,10 @@ a prepared body cannot establish live `READY` or `FINAL_READY`.
    - Surface-render check: before delivery, open the doc in its target surface
      (rendered Markdown, HTML, or Google Doc) and check for escaping artifacts
      (literal `\n`, vertical tabs, eaten line-continuations), broken tables,
-     and unclickable links. In rich-text editors, verify actual hyperlink
-     elements, not merely URL-looking text or a saved copy in another tab.
+     half-formatted table rows (reset/apply bolding across every cell in a row
+     after re-ranking), and unclickable links. In rich-text editors, verify
+     actual hyperlink elements, not merely URL-looking text or a saved copy in
+     another tab.
    - Place evidence immediately after the paragraph it supports where the surface
      permits, not as an image pile before the introduction. Otherwise use the
      nearest supported attachment, caption, or alt-text association and verify
@@ -267,79 +283,13 @@ a prepared body cannot establish live `READY` or `FINAL_READY`.
      must distinguish local edits, published artifacts and installed copies.
      A publication claim requires a successful push and a verified artifact URL.
 
-## AI-tell sub-pass (runs inside lane 3)
+## Prose humanization (companion skill)
 
-LLM-drafted prose converges on a small set of constructions that *sound*
-authoritative while carrying no information. Scan for the catalogue below, then
-apply the discriminator to every hit. The goal is to delete hollow instances —
-**not** to ban contrast, parallelism, emphasis, or em dashes as forms.
-
-### Discriminator — run before flagging anything
-
-A hit is a **defect** only if it fails all three tests:
-
-1. **Deletion test** — cut the phrase or clause. If the paragraph loses no
-   fact, number, constraint, or decision, it was filler.
-2. **Referent test** — for contrastive/negation forms, does the rejected half
-   name a position someone actually holds, or a thing the doc actually does
-   elsewhere? A rejected half nobody proposed is a strawman built to
-   manufacture profundity.
-3. **Evidence test** — is the assertion backed within one sentence by a
-   number, artifact, source, or falsifiable consequence? Lane 1 asks whether a
-   claim is *true*; this asks whether its rhetorical packaging is *earned*.
-
-A hit passing any one test is **fine** — record it as checked-and-cleared, do
-not rewrite it. `X, not Y` where Y is a real alternative that was actually on
-the table, stating a falsifiable distinction, is good writing. So is a
-three-item list whose three items are genuinely the three items. So is an em
-dash setting off a real aside. False-positive churn on legitimate prose is a
-worse failure than missing one tic.
-
-**Exempt from this pass entirely:** verbatim quotations from humans,
-transcripts, chat logs, cited speech, and any block the doc marks
-"preserve verbatim". Never rewrite someone's actual words to fix a tic.
-
-### Catalogue
-
-| Pattern | Example form | Why it's a red flag |
-|---|---|---|
-| Negative parallelism | "not just X, it's Y" / "X, not Y" / "X rather than Y" | Manufactures a reveal; the rejected half is often a strawman nobody proposed |
-| Staged negation | "Not X. Not Y. Just Z." | Artificial tension; the narrowing is decorative, not logical |
-| Self-posed question | "The result? A rewrite." | Answers a question no reader asked, for unearned drama |
-| False-suspense transition | "Here's the thing" / "here's the kicker" / "the truth is" | Promises payoff before an unremarkable line |
-| Throat-clearing opener | "In today's fast-paced world" / "in the ever-evolving landscape of" | Pure preamble; carries zero information about the subject |
-| Empty transition | "it's important to note" / "it's worth noting" / "notably" | Announces a point instead of connecting it to the prior argument |
-| Signposted conclusion | "in conclusion" / "at the end of the day" / "ultimately" | Restates rather than concludes; readers can see the end |
-| Invitation framing | "let's dive into" / "let's break this down" / "imagine a world where" | Pedagogical hand-holding; assumes the reader needs escorting |
-| Copula dodge | "serves as" / "stands as" / "represents" / "marks a" instead of "is" | Inflates a plain statement into ceremony |
-| Significance inflation | "pivotal" / "transformative" / "game-changer" / "groundbreaking" / "revolutionize" | Asserts importance the evidence has not established |
-| Magic adverbs | "quietly" / "fundamentally" / "remarkably" / "deeply" | Borrowed intensity; delete and the sentence is unchanged |
-| AI-vocabulary density | delve, leverage, robust, seamless, cutting-edge, harness, unlock, elevate, tapestry, realm, landscape, underscore, crucial | Individually harmless, collectively diagnostic; each usually has a plainer word |
-| Rule-of-three padding | "robust, scalable, and efficient" | Third item added for cadence, not content; check each item earns its slot |
-| Anaphora run | three+ consecutive sentences opening identically | Rhythm substituting for argument |
-| Participle tack-on | "…, underscoring its role in X" | Smuggles an unattributed opinion onto a factual clause |
-| False range | "from prototypes to policy" | Endpoints are not on any real spectrum; it's a list wearing a scale |
-| Vague attribution | "experts agree" / "industry reports show" / "studies suggest" | Unnamed source; lane 1 requires a re-derivable citation |
-| Invented concept label | "the supervision paradox" / "the acceleration trap" | Coined compound sounds analytical but is never defined or tested |
-| Concessive formula | "Despite its challenges, X remains…" | Raises an objection only to dismiss it on schedule, unexamined |
-| Grandiose stakes | framing a routine change as industry-defining | Scale claim with no measurement behind it |
-| Em-dash addiction | dashes as the default connector throughout | Every clause reads as a dramatic aside; vary the punctuation |
-| Bold-first bullets | every list item opening with a bolded lead-in | Documentation tic; fine occasionally, a tell when it's every item |
-| One-point dilution | the same argument restated in three framings | Length without added information (overlaps the economy lane) |
-| Artifact meta-commentary | "here's the arc" / "what follows is" / "in this section" / "this doc covers" / "let's look at" | Describes the container instead of its contents; the reader can see the structure |
-| Preemptive reassurance | "no prior context needed" / "don't worry about the details" / "simply" / "just" / "easy to see" | Tells the audience how to feel instead of telling them something; usually defends against an objection nobody raised |
-| Slot-filled subhead | a subtitle/deck/kicker that only restates its own heading or the visible items beneath it | Written because a template slot existed, not because there was a second thing to say |
-| Self-certifying quality | "rigorous" / "carefully" / "thoroughly" / "properly" applied to one's own work | Asserts the standard instead of showing the evidence that meets it |
-| Discretionary qualifier addition | "self-reported" / "not a productivity measurement" / defensive scope denials | Requires the specific user approval in the caveat approval gate; preserve author-supplied facts and unconditional reporting duties |
-
-### Output for this sub-pass
-
-Report each finding as: **exact quote** → **which test(s) it failed** →
-**concrete rewrite**. Emit high-conviction findings only, per lane 4's
-output-expectations rule — a flood of cosmetic nits is itself a failure mode.
-Keep checked-and-cleared patterns in the review record; summarize only meaningful
-findings in the reader-facing response. Do not append the audit machinery to the
-revised document.
+`/ds` owns **truth, economy, deduplication, and structure**. Do not duplicate
+prose-level AI-tell catalogues here; run `../humanizer/SKILL.md` (`/humanizer`)
+for non-tech, zero-context audience readability, jargon removal, plain-English
+rewrites, and AI-tell removal. Exempt verbatim human quotations, transcripts,
+and cited speech from prose rewriting.
 
 ## Workflow
 
@@ -370,14 +320,13 @@ When invoked as `/document-standards <target>`:
 | Truth & contract | PASS/FAIL/N-A | | |
 | Economy (ponytail) | PASS/FAIL/N-A | | |
 | Readability & structure | PASS/FAIL/N-A | | |
-| ↳ AI-tell sub-pass | PASS/FAIL/N-A | | |
+| ↳ Humanizer companion | PASS/FAIL/N-A | | |
 | Thermo-style doc audit | PASS/FAIL/N-A | | |
 | Output & operability | PASS/FAIL/N-A | | |
 
 State that the thermo-style rubric ran in full (lane 4). Append a **Cut
-candidates** list (economy lane's output requirement), an **AI-tell findings**
-list (quote → failed test → rewrite, plus patterns checked and cleared) and,
-for multi-surface docs, a **Surface sync status** note.
+candidates** list (economy lane's output requirement) and, for multi-surface
+docs, a **Surface sync status** note.
 
 ## Smoke-test mode
 
