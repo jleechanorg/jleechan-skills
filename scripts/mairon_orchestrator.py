@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import fcntl
 import hashlib
 import hmac
 import json
@@ -56,6 +57,9 @@ TASK_ID_STATES = ("accepted", "running", "succeeded", "failed", "interrupted", "
 OUTPUT_TAIL = 4000
 
 LANE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+PROTOCOL_VERSION = 1
+MODES = ("service", "fixture")
+REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 MAX_BODY = 45 * 1024 * 1024
 MAX_TEXT = 12000
 # Owner request: support up to 20 attachments; this is the per-message ceiling.
@@ -144,6 +148,17 @@ class UnsupportedAttachment(AdapterError):
     pass
 
 
+def installed_revision(manifest):
+    """The source revision an install manifest pins, or "unknown"."""
+    if manifest is None:
+        return "unknown"
+    try:
+        value = json.loads(Path(manifest).read_text(encoding="utf-8")).get("revision")
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
+    return value if isinstance(value, str) and REVISION.fullmatch(value) else "unknown"
+
+
 def repository_identity(repo):
     info = repo.stat()
     identity = {"path": str(repo), "device": info.st_dev, "inode": info.st_ino}
@@ -188,6 +203,44 @@ def repository_identity(repo):
         marker_value.update({"device": marker_info.st_dev, "inode": marker_info.st_ino})
         identity["git_marker"] = marker_value
     return identity
+
+
+def state_directory(state_file):
+    state_file = Path(state_file)
+    return state_file.parent / ("." + state_file.name + ".orchestrator")
+
+
+def acquire_owner_lock(state_file):
+    """Take the exclusive, owner-only process lock for one ledger, or refuse.
+
+    Returns the open lock descriptor; closing it (or process exit) releases it.
+    """
+    directory = state_directory(state_file)
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    except OSError as exc:
+        raise AdapterError("orchestrator state directory is unavailable") from exc
+    if directory.is_symlink() or directory.stat().st_uid != os.getuid():
+        raise AdapterError("orchestrator state directory is unsafe")
+    os.chmod(directory, 0o700)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(directory / "owner.lock", flags, 0o600)
+    except OSError as exc:
+        raise AdapterError("orchestrator owner lock is unsafe") from exc
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode):
+            raise AdapterError("orchestrator owner lock is unsafe")
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        os.close(fd)
+        raise AdapterError("orchestrator state is owned by another process") from exc
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 class Ledger:
@@ -385,9 +438,18 @@ class Orchestrator:
         dispatch=True,
         engine="codex",
         clock=time.time,
+        mode="service",
+        revision="unknown",
     ):
         if engine not in ENGINES:
             raise AdapterError("engine is invalid")
+        if mode not in MODES:
+            raise AdapterError("mode is invalid")
+        # Startup metadata for health; never taken from a request.
+        self.mode = mode
+        self.revision = (
+            revision if isinstance(revision, str) and REVISION.fullmatch(revision) else "unknown"
+        )
         self.engine = engine
         self.clock = clock
         self.state_file = Path(state_file)
@@ -426,9 +488,7 @@ class Orchestrator:
             raise AdapterError("configured engine executable is unavailable")
         self.codex = resolved
         self.image_supported = False
-        state_dir = self.state_file.parent / (
-            "." + self.state_file.name + ".orchestrator"
-        )
+        state_dir = state_directory(self.state_file)
         self.ledger = Ledger(state_dir, scope, clock)
         self.jobs = queue.Queue()
         self.dispatch = dispatch
@@ -455,6 +515,16 @@ class Orchestrator:
 
     def response(self, item):
         return {key: item[key] for key in ("id", "text", "state", "reply", "lane")}
+
+    def health(self):
+        """Process liveness only: no engine, latch, queue or replay side effects."""
+        return {
+            "ok": True,
+            "lane": self.lane,
+            "protocol": PROTOCOL_VERSION,
+            "revision": self.revision,
+            "mode": self.mode,
+        }
 
     def recheck_expired_latch(self):
         """Clear a usage-limit latch whose reset time has passed, after a login recheck."""
@@ -1162,6 +1232,13 @@ def create_handler(orchestrator):
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                if op == "health":
+                    lane = body.get("lane")
+                    if not isinstance(lane, str) or not LANE.fullmatch(lane):
+                        raise ValueError
+                    if lane != orchestrator.lane:
+                        return self.respond(409, {"error": "lane mismatch"})
+                    return self.respond(200, orchestrator.health())
                 if op == "ping":
                     if body.get("lane", orchestrator.lane) != orchestrator.lane:
                         return self.respond(409, {"error": "lane mismatch"})
@@ -1245,6 +1322,35 @@ def create_handler(orchestrator):
     return Handler
 
 
+def serve(state_file, port, build, ready=None):
+    """Run one ledger owner: lock, listen on loopback, then load, start workers and serve.
+
+    The lock is taken before any ledger state is read, and the socket is bound and
+    listening before the ledger is loaded, a latch is cleared or work is replayed.
+    Listening (not only binding) matters: with SO_REUSEADDR two sockets can bind the
+    same port, and only the first to listen keeps it. A second owner or a busy port
+    therefore exits without touching the ledger. Connections that arrive before the
+    handler is installed wait in the backlog until serve_forever starts.
+    """
+    lock = acquire_owner_lock(state_file)
+    server = None
+    try:
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", port), BaseHTTPRequestHandler, bind_and_activate=False
+        )
+        server.server_bind()
+        server.server_activate()
+        orchestrator = build()
+        server.RequestHandlerClass = create_handler(orchestrator)
+        if ready is not None:
+            ready(server)
+        server.serve_forever()
+    finally:
+        if server is not None:
+            server.server_close()
+        os.close(lock)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1271,28 +1377,39 @@ def main(argv=None):
         action="store_true",
         help="recheck login, clear the persisted unavailable latch, and exit",
     )
+    parser.add_argument(
+        "--install-manifest",
+        type=Path,
+        default=None,
+        help="install manifest whose revision health reports (default: unknown)",
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    try:
-        orchestrator = Orchestrator(
+    def build(dispatch=True):
+        return Orchestrator(
             args.state,
             args.lane,
             args.repo,
             args.codex or args.engine,
-            dispatch=not args.clear_unavailable,
+            dispatch=dispatch,
             engine=args.engine,
+            revision=installed_revision(args.install_manifest),
         )
+
+    try:
         if args.clear_unavailable:
-            if not orchestrator.clear_unavailable(requeue=False):
-                parser.exit(
-                    1,
-                    "mairon_orchestrator: Codex login recheck failed; lane remains unavailable\n",
-                )
+            lock = acquire_owner_lock(args.state)
+            try:
+                if not build(dispatch=False).clear_unavailable(requeue=False):
+                    parser.exit(
+                        1,
+                        "mairon_orchestrator: Codex login recheck failed; lane remains unavailable\n",
+                    )
+            finally:
+                os.close(lock)
             return 0
-        ThreadingHTTPServer(
-            ("127.0.0.1", args.port), create_handler(orchestrator)
-        ).serve_forever()
+        serve(args.state, args.port, build)
     except (OSError, AdapterError) as exc:
         parser.exit(1, f"mairon_orchestrator: {exc}\n")
 
