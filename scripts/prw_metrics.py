@@ -469,7 +469,7 @@ def _count(v):
 def _valid_session(s):
     try:
         return (isinstance(s, dict) and all(k in s for k in _SESSION_KEYS)
-                and isinstance(s["tool"], str) and isinstance(s["session_id"], str)
+                and all(isinstance(s[k], str) and s[k].strip() for k in ("tool", "session_id"))
                 and all(s.get(k) is None or isinstance(s[k], str) for k in ("repo", "branch"))
                 and _count(s["active_sec"]) and isinstance(s["models"], dict)
                 and all(isinstance(m, dict) and all(_count(m.get(t)) for t in _TOKENS) for m in s["models"].values())
