@@ -307,7 +307,11 @@ def _event(item):
         at, who = item.get(at_field), item.get(who_field)
     else:
         return None
-    if not at:
+    if not isinstance(at, str) or not at.strip():
+        return None
+    try:
+        parse_iso_utc(at)
+    except (ValueError, OverflowError):
         return None
     actor, actor_type = _actor(who)
     event = {"type": etype, "at": at, "actor": actor, "actor_type": actor_type}
