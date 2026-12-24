@@ -125,7 +125,7 @@ def parse_iso_utc(text):
 
 def format_iso_utc(moment):
     """Format an aware datetime as YYYY-MM-DDTHH:MM:SSZ."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds").removesuffix("+00:00") + "Z"
 
 
 def format_duration(seconds):
