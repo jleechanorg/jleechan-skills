@@ -134,3 +134,7 @@ After the PR head moves, an authorized managed checkout on the same repository
 and branch can receive a catch-up reminder through its saved owner. The owner
 verifies the head and updates a clean checkout by fast-forward before working
 on the next PR obligation. A stale checkout cannot start a fresh owner.
+
+## Optional zero-LLM Stage 5 scanner mode
+
+The same `launchd` and `systemd` templates can run a 10-minute zero-LLM PR Stage 5 scanner (`scripts/pr_stage5_scanner.py`) by passing `--mode stage5-scan` to `scripts/render_pr_owner_nudger.py` (with `--apply` to send SHA-256-deduped notifications to the configured `cmux` surface on macOS or `tmux` target on headless Linux; `--auto-merge` stays strictly opt-in). See [docs/pr-stage5-scanner-design.md](pr-stage5-scanner-design.md) for classification rules, config schema, and copy-paste commands.
