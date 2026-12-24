@@ -42,7 +42,7 @@ After the other closing gates pass, assign a separate, fresh, packet-only
 adversarial [static reviewer](../static-review/SKILL.md). It cannot be the
 author, driver, any counted source reviewer, or the producer or counted
 reviewer of applicable evidence/visual approval. The final reviewer is not
-another source vote and does not replace an existing independent visual seat.
+another source vote and does not replace an existing independent visual seat. One exception: under the [non-production one-reviewer rule](review-routing.md#review-obligations-by-changed-claim-and-risk), the single counted source reviewer may also be the final reviewer (never the author or driver), returning the source verdict and the closing stamp in one receipt at the same head.
 Reserve it within the candidate's active round and applicable assignment and round budgets; do not close the round merely because earlier seats returned. Expose an
 insufficient budget as a blocker, not an implicit extra seat. Use the existing
 lifecycle attempt deadline, or the user's narrower limit.

@@ -15,7 +15,7 @@ Record each row as **PASS**, **REROUTED** (works through a named alternate route
 
 1. **Identity and pins.** Record the repo, branch, exact head and base, and which writer owns the lane. A stale checkout or a second writer is a finding.
 
-2. **Two independent AI reviewers.** Name two reviewer seats or models that did **not** author the change, and show each one live with an actual review result or a successful live probe at the current head. Record seat, model, and receipt for each.
+2. **Two independent AI reviewers** (one where the [non-production one-reviewer rule](../pr-lifecycle/review-routing.md#review-obligations-by-changed-claim-and-risk) applies). Name the reviewer seats or models that did **not** author the change, and show each one live with an actual review result or a successful live probe at the current head. Record seat, model, and receipt for each.
    - Independent internal reviewer seats on different models count when each reviews work it did not write.
    - Hosted review bots (for example a PR review app) are a bonus channel, not a requirement. They may skip drafts, rate-limit, or hide remaining quota; that does not fail the row when two independent seats are live.
    - Two probes that share one review channel or one model are one reviewer, not two.
