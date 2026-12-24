@@ -563,7 +563,7 @@ is rejected, or the composer does not render every exact packet filename.
 
 ### Stale evidence (verification FAIL)
 
-A moved HEAD alone is not staleness. Apply the [evidence-standards staleness test](../evidence-standards/SKILL.md). When the delta invalidates a claim, mark it unverified, regenerate the affected proof, and obtain affected `/er` review before relying on it.
+A moved HEAD alone is not staleness. Apply the [evidence-standards staleness test](../evidence-standards/SKILL.md). When the delta invalidates a claim, mark it unverified, regenerate the affected proof, and obtain affected `/er` review before relying on it. If impact cannot be bounded, keep potentially affected claims unverified and broaden review and testing; do not assume the unexamined remainder is unaffected.
 
 ---
 

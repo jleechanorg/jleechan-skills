@@ -1,6 +1,6 @@
 ---
 name: code-quality
-description: Metric-driven PR code quality review (Short variant for small PRs, Long variant for important/architectural/AI-generated PRs). Cyclomatic / cognitive complexity, duplication, coupling/cohesion, package metrics, code smells, lightweight security patterns, AI-import verification gap. Cite file:line evidence and refactor advice. Used by /code-standards and the /code-quality slash command.
+description: Metric-driven PR code quality review (Short variant for small PRs, Long variant for important/architectural/AI-generated PRs). Cyclomatic / cognitive complexity, duplication, coupling/cohesion, package metrics, code smells, lightweight security patterns, AI-import verification gap. Cite file:line evidence and refactor advice. Used by the /code-quality slash command.
 ---
 
 # Code Quality Analysis
