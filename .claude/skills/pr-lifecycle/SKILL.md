@@ -123,7 +123,7 @@ Explore → outcome spec → TDD (failing test first) → unit/integration tests
 
 **Step 0 — pre-coding preflight.** Before writing any code, confirm that the PR can later be reviewed, run, and proved:
 
-1. **Two independent AI reviewers**, each reachable, authenticated and not quota-exhausted.
+1. **Two independent AI reviewers** (one where the [non-production one-reviewer rule](review-routing.md#review-obligations-by-changed-claim-and-risk) applies), each reachable, authenticated and not quota-exhausted.
 2. **Runtime, server, and evidence-gathering permissions**, including test-account/data access, the capture host and git/artifact writes. If the change itself creates the server or service, check the host, runtime and permissions needed to start it, then smoke-test it once it exists.
 3. **Proof-capture smoke test** on any PR that will need visual, UI, or runtime proof: a sample capture is produced and readable.
 
