@@ -369,6 +369,9 @@ def main(argv=None):
     if start is None or end is None:
         print("invalid --since/--until", file=sys.stderr)
         return 2
+    if start >= end:
+        print("--since must be earlier than --until", file=sys.stderr)
+        return 2
     machine = args.machine or default_machine()
     feed = collect(fmt_ts(start), fmt_ts(end), args.claude_root or TOOLS["claude"][0](),
                    args.codex_root or TOOLS["codex"][0](), args.idle_gap_sec, machine)
