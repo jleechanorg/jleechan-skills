@@ -403,6 +403,7 @@ def _complete_timeline(node, runner):
 def _search_pages(repo, search, runner, state):
     """Yield every PR node for one search query, following pageInfo; counts pages in state."""
     cursor, read, expected = None, 0, 0
+    seen_cursors = set()
     while True:
         args = ["-f", "query=" + _QUERY, "-f", "search=" + search]
         if cursor:
@@ -421,7 +422,11 @@ def _search_pages(repo, search, runner, state):
             if read < expected:  # GitHub search caps results at 1000; never present a capped read as complete
                 raise RuntimeError("search truncated: read %d of %d" % (read, expected))
             return
-        cursor = result["pageInfo"]["endCursor"]
+        next_cursor = result["pageInfo"].get("endCursor")
+        if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+            raise RuntimeError("search cursor did not advance; partial results retained")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
 
 
 def collect(repos, cutoff, runner):
