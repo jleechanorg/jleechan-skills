@@ -43,8 +43,9 @@ def load(source):
 
     # A wrong type must fail closed: a denylist string would otherwise iterate as letters.
     profiles = data.get("profiles") if isinstance(data, dict) else None
+    default = data.get("default_profile") if isinstance(data, dict) else None
     problems = []
-    if not isinstance(profiles, dict) or data.get("default_profile") not in profiles:
+    if not isinstance(profiles, dict) or not isinstance(default, str) or default not in profiles:
         problems.append("profiles/default_profile")
     else:
         for name, spec in profiles.items():
@@ -59,7 +60,7 @@ def load(source):
     if not string_list(excluded) or not excluded:
         problems.append("closure_excluded (required non-empty list of names)")
     if problems:
-        raise ProfileError(f"Malformed install profiles {path}: {', '.join(problems)} must be a list of names")
+        raise ProfileError(f"Malformed install profiles {path}: invalid {', '.join(problems)}")
     return data
 
 
