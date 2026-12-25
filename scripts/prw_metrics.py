@@ -274,8 +274,18 @@ def replay_runner(input_dir):
     query's pages. Calling past the last page raises.
     """
     pages = []
-    for path in sorted(Path(input_dir).glob("*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+    directory = Path(input_dir)
+    if not directory.is_dir():
+        raise ValueError("replay input is not a directory")
+    try:
+        candidates = sorted(p for p in directory.iterdir() if p.name.endswith(".json"))
+    except OSError as exc:
+        raise ValueError("cannot list replay input directory") from exc
+    for path in candidates:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"cannot read replay page {path.name!r} as UTF-8 JSON") from exc
         if isinstance(doc, dict) and isinstance(doc.get("data"), dict) and "search" in doc["data"]:
             pages.append(doc)
     served = iter(pages)
@@ -1117,7 +1127,11 @@ def main(argv=None):
         print("publish requested but no roadmap remote configured (--roadmap-remote)", file=sys.stderr)
         return 2
     cutoff = format_iso_utc(parse_iso_utc(args.cutoff) if args.cutoff else datetime.now(timezone.utc))
-    runner = replay_runner(args.input_dir) if args.input_dir else gh_runner
+    try:
+        runner = replay_runner(args.input_dir) if args.input_dir else gh_runner
+    except ValueError as exc:
+        print(f"invalid replay input: {exc}", file=sys.stderr)
+        return 2
     records, health = collect(repos, cutoff, runner)
     extra = {}
     if args.usage_feed or args.usage_remote:
