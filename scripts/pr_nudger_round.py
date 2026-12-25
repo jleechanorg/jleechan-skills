@@ -287,8 +287,12 @@ def retry_now(args):
     state = Path(state_dir).expanduser() / "receipts.sqlite3" if state_dir else None
     if state and state.is_file():
         with sqlite3.connect(state) as db:
-            db.execute("UPDATE target SET next_due=? WHERE repo=? AND number=?",
-                       (time.time(), args.repo, args.pr))
+            updated = db.execute(
+                "UPDATE target SET next_due=? WHERE repo=? AND number=?",
+                (time.time(), args.repo, args.pr),
+            )
+            if updated.rowcount == 0:
+                sys.exit(f"{args.repo}#{args.pr} has no stored retry target")
     elif not args.kick:
         sys.exit("retry-now needs the config's state_dir with a receipts.sqlite3 from an earlier tick")
     if args.kick:
