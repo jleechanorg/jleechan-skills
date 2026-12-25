@@ -208,7 +208,10 @@ def _github_payload(output, budget, bucket="core"):
     if not separator or not lines.startswith("HTTP/"):
         return json.loads(output)
     headers = dict(line.split(": ", 1) for line in lines.splitlines()[1:] if ": " in line)
-    code = int(lines.splitlines()[0].split()[1])
+    status = lines.splitlines()[0].split()
+    if len(status) < 2 or not re.fullmatch(r"[1-5][0-9]{2}", status[1]):
+        raise ValueError("GitHub response status is incomplete or invalid")
+    code = int(status[1])
     limited = code in (403, 429)
     until = _rate_reset(headers, body if limited else "", budget.now)
     if not until and code == 429:
