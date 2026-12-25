@@ -36,7 +36,7 @@ struct ThreadItemRow: View {
                 ThreadMedia(
                     lane: "instinct",
                     itemGUID: item.guid,
-                    attachments: item.attachments.map { ChatMedia(id: $0.id, kind: $0.kind) }
+                    attachments: item.attachments.map(ChatMedia.init(threadAttachment:))
                 )
                 .frame(maxWidth: 260, alignment: item.fromMe ? .trailing : .leading)
             }
