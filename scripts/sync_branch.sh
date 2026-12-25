@@ -109,8 +109,9 @@ info_message "Performing 'git pull' for '$LOCAL_BRANCH'..."
 if git pull; then
     info_message "'git pull' completed successfully."
 else
-    echo "Warning: 'git pull' encountered issues. You might need to resolve conflicts manually."
-    echo "Please check the output above for details."
+    sync_status=$?
+    echo "Error: git pull failed; leaving '$LOCAL_BRANCH' checked out for inspection. Nothing was pushed." >&2
+    exit "$sync_status"
 fi
 
 info_message "Performing 'git push' for '$LOCAL_BRANCH' to its specified upstream '$REMOTE_NAME/$REMOTE_BRANCH'..."
@@ -120,8 +121,9 @@ info_message "Performing 'git push' for '$LOCAL_BRANCH' to its specified upstrea
 if git push "$REMOTE_NAME" "$LOCAL_BRANCH":"$REMOTE_BRANCH"; then
     info_message "'git push' completed successfully."
 else
-    echo "Warning: 'git push' encountered issues. Your local changes might not have been pushed."
-    echo "Please check the output above for details."
+    sync_status=$?
+    echo "Error: git push failed; leaving '$LOCAL_BRANCH' checked out for inspection." >&2
+    exit "$sync_status"
 fi
 
 echo ""
