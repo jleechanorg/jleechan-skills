@@ -40,8 +40,8 @@ def main():
 
     config = args.config.expanduser().absolute()
     wrapper = ROOT / "scripts" / "run_pr_owner_nudger.sh"
-    args.output.mkdir(parents=True, exist_ok=True)
     if args.scheduler == "launchd":
+        args.output.mkdir(parents=True, exist_ok=True)
         filename = f"{label}.plist"
         with (ROOT / "launchd" / f"org.prw.{DEFAULT_NAME}.plist.template").open("rb") as template:
             job = plistlib.load(template)
@@ -55,15 +55,21 @@ def main():
             plistlib.dump(job, output)
         return
 
+    rendered = {}
     for suffix in ("service", "timer"):
-        filename = f"{DEFAULT_NAME}.{suffix}"
-        template = (ROOT / "systemd" / f"{filename}.template").read_text()
-        job = template.replace(DEFAULT_NAME, name).format(
-            wrapper=quote_systemd_path(wrapper),
-            config=quote_systemd_path(config),
-            apply=" --apply" if args.apply else "",
-        )
-        (args.output / f"{name}.{suffix}").write_text(job)
+        source = ROOT / "systemd" / f"{DEFAULT_NAME}.{suffix}.template"
+        try:
+            template = source.read_text(encoding="utf-8")
+            rendered[suffix] = template.replace(DEFAULT_NAME, name).format(
+                wrapper=quote_systemd_path(wrapper),
+                config=quote_systemd_path(config),
+                apply=" --apply" if args.apply else "",
+            )
+        except (OSError, ValueError, KeyError, IndexError) as exc:
+            parser.error(f"cannot render {source.name}: {exc}")
+    args.output.mkdir(parents=True, exist_ok=True)
+    for suffix, job in rendered.items():
+        (args.output / f"{name}.{suffix}").write_text(job, encoding="utf-8")
 
 
 if __name__ == "__main__":
