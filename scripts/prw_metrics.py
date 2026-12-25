@@ -571,8 +571,14 @@ def _window_of(merged_at, cutoff):
 
 
 def _stage_number(label):
-    head = label.split(":", 1)[1].split("-", 1)[0]
-    return int(head) if head.isdigit() else 99
+    prefix, _, suffix = label.partition(":")
+    head, _, _ = suffix.partition("-")
+    if prefix != "stage" or not (head.isascii() and head.isdecimal()):
+        return 99
+    try:
+        return int(head)
+    except ValueError:
+        return 99
 
 
 def _stage_intervals(record, cutoff):
