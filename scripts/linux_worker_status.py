@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -97,7 +98,17 @@ def main():
     parser.add_argument("sessions", nargs="+", help="exact tmux session names")
     args = parser.parse_args()
     fmt = "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}"
-    panes = subprocess.check_output(["tmux", "list-panes", "-a", "-F", fmt], text=True)
+    try:
+        panes = subprocess.check_output(
+            ["tmux", "list-panes", "-a", "-F", fmt], text=True,
+            stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        print("error: tmux executable not found", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as error:
+        print(f"error: tmux pane listing failed (exit {error.returncode})", file=sys.stderr)
+        return 2
     missing = set(args.sessions)
     failed = False
     for line in panes.splitlines():
