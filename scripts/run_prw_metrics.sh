@@ -10,10 +10,26 @@ mkdir -p "$STATE_DIR"
 
 # Kernel-held advisory lock: released automatically when this process exits.
 exec 9>>"$STATE_DIR/run.lock"
-if ! python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
-  echo "$(date -u +%FT%TZ) another prw-metrics run holds the lock; exiting"
-  exit 0
-fi
+lock_status=0
+python3 - <<'PYLOCK' || lock_status=$?
+import fcntl
+
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit(75)
+PYLOCK
+case "$lock_status" in
+  0) ;;
+  75)
+    echo "$(date -u +%FT%TZ) another prw-metrics run holds the lock; exiting"
+    exit 0
+    ;;
+  *)
+    echo "$(date -u +%FT%TZ) prw-metrics lock probe failed (exit $lock_status)" >&2
+    exit "$lock_status"
+    ;;
+esac
 
 echo "$(date -u +%FT%TZ) prw-metrics start"
 status=0
