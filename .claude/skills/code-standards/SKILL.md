@@ -66,6 +66,11 @@ current diff/PR):
 6. **Do not skip a lane** outside the explicit `smoke-test` mode below. A
    lane whose row allows `N-A` may report it only with a one-line reason in
    the Evidence column.
+7. **Publish when the scope is a PR.** A chat reply or PR comment does not
+   complete the review record. The agent that posts the verdict publishes the
+   receipt gist and links it in the PR body, under
+   [publication and receipt integrity](../pr-lifecycle/review-records.md#publication-and-receipt-integrity)
+   and its exempt routes and disclosure limits.
 
 ## Report format
 
