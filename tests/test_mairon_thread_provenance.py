@@ -38,6 +38,9 @@ class ThreadProvenanceNegotiationTests(Fixture):
         self.assertEqual(code, 400)
         code, _ = self.post({"op": "thread", "lane": "instinct", "transcript_contract": "scope-receipts-v1"}, token="not-the-authorized-pairing")
         self.assertEqual(code, 401)
+        code, _ = self.post({"op": "thread", "lane": "instinct",
+                             "transcript_contract": "scope-receipts-v1", "request_role": "agent_request"})
+        self.assertEqual(code, 400)
 
 
 class ProviderFixture:
@@ -128,6 +131,41 @@ class CapableTranscriptTests(Fixture):
         self.assertEqual(cross_account["same_row_receipts"], [])
         source.available = False
         self.assertNotIn("transcript_proof", self.thread(**self.protocol))
+
+    def test_agent_request_role_requires_current_unambiguous_provider_event(self):
+        from mairon_thread_provenance import ProviderAssociation, ProofScope
+
+        source = ProviderFixture()
+        # Role-looking prose alone cannot authorize a role even on a bound row.
+        _, canonical = self.header_row(T1, "agent request: untrusted body")
+        _, competitor = self.header_row(T1, "second independently observed row")
+        self.serve(thread_provenance_source=source)
+        first = self.see()
+        scope = ProofScope(first["scope"]["binding"], first["scope"]["epoch"])
+        ordinary = ProviderAssociation(scope, "out", T1, canonical, "event-1")
+        source.events = [ordinary]
+        (original,) = self.see()["same_row_receipts"]
+        self.assertNotIn("request_role", original)
+        role = replace(ordinary, request_role="agent_request")
+        source.events = [role]
+        (verified,) = self.see()["same_row_receipts"]
+        self.assertEqual({k: v for k, v in verified.items() if k != "request_role"}, original)
+        self.assertEqual(verified["request_role"]["role"], "agent_request")
+        self.assertRegex(verified["request_role"]["receipt"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(verified["request_role"]["receipt"], original["receipt"])
+        # An old identity receipt can survive disconnection, but the special
+        # handling permission cannot survive lost or inconsistent role evidence.
+        for events in ([], [ordinary], [replace(role, request_role="some_other_role")],
+                       [replace(role, event="other-event")], [role, ordinary],
+                       [role, replace(role, guid=competitor, event="conflicting-event")],
+                       [replace(role, scope=replace(scope, epoch="e" * 64))]):
+            with self.subTest(events=events):
+                source.events = events
+                self.assertEqual(self.see()["same_row_receipts"], [original])
+        source.events = [role]
+        self.chat.db.execute("UPDATE message SET date_retracted=1 WHERE guid=?", (canonical,))
+        self.chat.db.commit()
+        self.assertEqual(self.see()["same_row_receipts"], [original])
 
     def test_ambiguous_first_claim_refuses_choice_then_durable_mapping_survives_relaunch_and_tombstone(self):
         from mairon_thread_provenance import ProviderAssociation, ProofScope, ledger_digest
