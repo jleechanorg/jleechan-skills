@@ -1,0 +1,1199 @@
+{
+  "builtTestProducts" : [
+    {
+      "binaryPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.xctest/Contents/MacOS/MaironPackageTests",
+      "packagePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon",
+      "productName" : "MaironPackageTests"
+    }
+  ],
+  "copyCommands" : {
+
+  },
+  "explicitTargetDependencyImportCheckingMode" : {
+    "none" : {
+
+    }
+  },
+  "generatedSourceTargetSet" : [
+
+  ],
+  "pluginDescriptions" : [
+
+  ],
+  "swiftCommands" : {
+    "C.MaironCore-arm64-apple-macosx-debug.module" : {
+      "executable" : "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/sources",
+      "importPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Attention.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ChatLinks.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Conversation.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctChat.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctClient.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/LiveReviews.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/MorningBrief.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ReviewQueue.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ThreadStore.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "MaironCore",
+      "moduleOutputPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCore.swiftmodule",
+      "objects" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Attention.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ChatLinks.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Conversation.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctChat.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctClient.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/LiveReviews.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/MorningBrief.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ReviewQueue.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ThreadStore.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "arm64-apple-macosx14.0",
+        "-incremental",
+        "-enable-batch-mode",
+        "-serialize-diagnostics",
+        "-index-store-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j14",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-module-cache-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-emit-objc-header",
+        "-emit-objc-header-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/include/MaironCore-Swift.h",
+        "-swift-version",
+        "5",
+        "-plugin-path",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+        "-sdk",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-F",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "mairon"
+      ],
+      "outputFileMapPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Attention.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ChatLinks.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Conversation.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctChat.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctClient.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/LiveReviews.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/MorningBrief.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ReviewQueue.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ThreadStore.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCore.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Attention.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ChatLinks.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Conversation.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctChat.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctClient.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/LiveReviews.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/MorningBrief.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ReviewQueue.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ThreadStore.swift"
+      ],
+      "tempsPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build",
+      "wholeModuleOptimization" : false
+    },
+    "C.MaironCoreTests-arm64-apple-macosx-debug.module" : {
+      "executable" : "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/sources",
+      "importPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/AttentionTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ChatLinksTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ConversationTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/InstinctChatTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/LiveReviewTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/MorningBriefTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ReviewQueueTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ThreadStoreTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCore.swiftmodule"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "MaironCoreTests",
+      "moduleOutputPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCoreTests.swiftmodule",
+      "objects" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "arm64-apple-macosx14.0",
+        "-incremental",
+        "-enable-batch-mode",
+        "-serialize-diagnostics",
+        "-index-store-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-Xfrontend",
+        "-enable-cross-import-overlays",
+        "-j14",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-module-cache-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-swift-version",
+        "5",
+        "-plugin-path",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+        "-sdk",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-F",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "mairon"
+      ],
+      "outputFileMapPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCoreTests.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/AttentionTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ChatLinksTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ConversationTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/InstinctChatTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/LiveReviewTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/MorningBriefTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ReviewQueueTests.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ThreadStoreTests.swift"
+      ],
+      "tempsPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build",
+      "wholeModuleOptimization" : false
+    },
+    "C.MaironDesktop-arm64-apple-macosx-debug.module" : {
+      "executable" : "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/sources",
+      "importPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/AttachmentComposer.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/LaneThreads.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/MaironApp.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadItemRow.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadMedia.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCore.swiftmodule"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/sources"
+        }
+      ],
+      "isLibrary" : false,
+      "moduleName" : "MaironDesktop",
+      "moduleOutputPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironDesktop.swiftmodule",
+      "objects" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.swift.o",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "arm64-apple-macosx14.0",
+        "-incremental",
+        "-enable-batch-mode",
+        "-serialize-diagnostics",
+        "-index-store-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j14",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-module-cache-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-Xfrontend",
+        "-entry-point-function-name",
+        "-Xfrontend",
+        "MaironDesktop_main",
+        "-swift-version",
+        "5",
+        "-plugin-path",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+        "-sdk",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-F",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "mairon"
+      ],
+      "outputFileMapPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironDesktop.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/AttachmentComposer.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/LaneThreads.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/MaironApp.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadItemRow.swift",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadMedia.swift"
+      ],
+      "tempsPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build",
+      "wholeModuleOptimization" : false
+    },
+    "C.MaironPackageTests-arm64-apple-macosx-debug.module" : {
+      "executable" : "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/sources",
+      "importPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironCoreTests.swiftmodule"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "MaironPackageTests",
+      "moduleOutputPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironPackageTests.swiftmodule",
+      "objects" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/runner.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "arm64-apple-macosx14.0",
+        "-incremental",
+        "-enable-batch-mode",
+        "-serialize-diagnostics",
+        "-index-store-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-Xfrontend",
+        "-enable-cross-import-overlays",
+        "-j14",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+        "-module-cache-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-emit-objc-header",
+        "-emit-objc-header-path",
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/include/MaironPackageTests-Swift.h",
+        "-plugin-path",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+        "-sdk",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-F",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "mairon"
+      ],
+      "outputFileMapPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/runner.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules/MaironPackageTests.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift"
+      ],
+      "tempsPath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build",
+      "wholeModuleOptimization" : false
+    }
+  },
+  "swiftFrontendCommands" : {
+
+  },
+  "swiftTargetScanArgs" : {
+    "MaironCore" : [
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "MaironCore",
+      "-package-name",
+      "mairon",
+      "-c",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Attention.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ChatLinks.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Conversation.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctChat.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctClient.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/LiveReviews.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/MorningBrief.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ReviewQueue.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ThreadStore.swift",
+      "-I",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "-target",
+      "arm64-apple-macosx14.0",
+      "-incremental",
+      "-enable-batch-mode",
+      "-serialize-diagnostics",
+      "-index-store-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j14",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-module-cache-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-emit-objc-header",
+      "-emit-objc-header-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/include/MaironCore-Swift.h",
+      "-swift-version",
+      "5",
+      "-plugin-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+      "-sdk",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-F",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "mairon",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ],
+    "MaironCoreTests" : [
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "MaironCoreTests",
+      "-package-name",
+      "mairon",
+      "-c",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/AttentionTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ChatLinksTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ConversationTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/InstinctChatTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/LiveReviewTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/MorningBriefTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ReviewQueueTests.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ThreadStoreTests.swift",
+      "-I",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "-target",
+      "arm64-apple-macosx14.0",
+      "-incremental",
+      "-enable-batch-mode",
+      "-serialize-diagnostics",
+      "-index-store-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-Xfrontend",
+      "-enable-cross-import-overlays",
+      "-j14",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-module-cache-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-swift-version",
+      "5",
+      "-plugin-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+      "-sdk",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-F",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "mairon",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ],
+    "MaironDesktop" : [
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "MaironDesktop",
+      "-package-name",
+      "mairon",
+      "-c",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/AttachmentComposer.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/LaneThreads.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/MaironApp.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadItemRow.swift",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadMedia.swift",
+      "-I",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "-target",
+      "arm64-apple-macosx14.0",
+      "-incremental",
+      "-enable-batch-mode",
+      "-serialize-diagnostics",
+      "-index-store-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j14",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-module-cache-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-Xfrontend",
+      "-entry-point-function-name",
+      "-Xfrontend",
+      "MaironDesktop_main",
+      "-swift-version",
+      "5",
+      "-plugin-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+      "-sdk",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-F",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "mairon",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ],
+    "MaironPackageTests" : [
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "MaironPackageTests",
+      "-package-name",
+      "mairon",
+      "-c",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift",
+      "-I",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/Modules",
+      "-target",
+      "arm64-apple-macosx14.0",
+      "-incremental",
+      "-enable-batch-mode",
+      "-serialize-diagnostics",
+      "-index-store-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-Xfrontend",
+      "-enable-cross-import-overlays",
+      "-j14",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+      "-module-cache-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-emit-objc-header",
+      "-emit-objc-header-path",
+      "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/include/MaironPackageTests-Swift.h",
+      "-plugin-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing",
+      "-sdk",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-F",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "mairon",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ]
+  },
+  "targetDependencyMap" : {
+    "MaironCore" : [
+
+    ],
+    "MaironCoreTests" : [
+      "MaironCore"
+    ],
+    "MaironDesktop" : [
+      "MaironCore"
+    ],
+    "MaironPackageTests" : [
+      "MaironCoreTests",
+      "MaironCore"
+    ]
+  },
+  "testDiscoveryCommands" : {
+
+  },
+  "testEntryPointCommands" : {
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift" : {
+      "inputs" : [
+
+      ],
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift"
+        }
+      ]
+    }
+  },
+  "traitConfiguration" : {
+    "default" : {
+
+    }
+  },
+  "writeCommands" : {
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Attention.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ChatLinks.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/Conversation.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctChat.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/InstinctClient.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/LiveReviews.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/MorningBrief.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ReviewQueue.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/MaironCore/ThreadStore.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/sources"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/AttentionTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ChatLinksTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ConversationTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/InstinctChatTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/LiveReviewTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/MorningBriefTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ReviewQueueTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ThreadStoreTests.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/sources"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop-entitlement.plist" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<entitlement-plist>"
+        },
+        {
+          "kind" : "virtual",
+          "name" : "<com.apple.security.get-task-allow>"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop-entitlement.plist"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/AttachmentComposer.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/LaneThreads.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/MaironApp.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadItemRow.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadMedia.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/sources"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.product/Objects.LinkFileList" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<link-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Attention.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ChatLinks.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Conversation.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctChat.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctClient.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/LiveReviews.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/MorningBrief.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ReviewQueue.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ThreadStore.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.swift.o"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.product/Objects.LinkFileList"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.derived/runner.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/sources"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.product/Objects.LinkFileList" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<link-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Attention.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ChatLinks.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/Conversation.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctChat.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/InstinctClient.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/LiveReviews.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/MorningBrief.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ReviewQueue.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCore.build/ThreadStore.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.build/runner.swift.o"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironPackageTests.product/Objects.LinkFileList"
+    },
+    "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt" : {
+      "alwaysOutOfDate" : true,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<swift-get-version>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Applications/Xcode-26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+        }
+      ],
+      "outputFilePath" : "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/swift-version--112E4EF74740DA65.txt"
+    }
+  }
+}

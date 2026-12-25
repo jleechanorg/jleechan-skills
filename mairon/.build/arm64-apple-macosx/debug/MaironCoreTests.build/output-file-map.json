@@ -1,0 +1,61 @@
+{
+  "": {
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/primary.swiftdeps"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/AttentionTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/AttentionTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ChatLinksTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ChatLinksTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ConversationTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ConversationTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/InstinctChatTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/InstinctChatTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/LiveReviewTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/LiveReviewTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/MorningBriefTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/MorningBriefTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ReviewQueueTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ReviewQueueTests.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Tests/MaironCoreTests/ThreadStoreTests.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironCoreTests.build/ThreadStoreTests.dia"
+  }
+}

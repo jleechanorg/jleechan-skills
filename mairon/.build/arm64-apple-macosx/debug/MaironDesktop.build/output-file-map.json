@@ -1,0 +1,40 @@
+{
+  "": {
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/primary.swiftdeps"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/AttachmentComposer.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/AttachmentComposer.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/LaneThreads.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/LaneThreads.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/MaironApp.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/MaironApp.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadItemRow.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadItemRow.dia"
+  },
+  "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/Sources/Mairon/ThreadMedia.swift": {
+    "dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.d",
+    "object": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.swift.o",
+    "swiftmodule": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia~partial.swiftmodule",
+    "swift-dependencies": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.swiftdeps",
+    "diagnostics": "/Users/jleechan/.worktrees/jleechan-skills/browser-shortcuts-reconcile-2016/mairon/.build/arm64-apple-macosx/debug/MaironDesktop.build/ThreadMedia.dia"
+  }
+}
