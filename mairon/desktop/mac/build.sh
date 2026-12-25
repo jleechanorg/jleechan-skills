@@ -8,10 +8,11 @@ APP="$DESKTOP_DIR/build/Mairon.app"
 CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
 SERVER="$DESKTOP_DIR/server.py"
+TRACE="$(cd "$MAIRON_DIR/.." && pwd)/scripts/mairon_send_trace.py"
 DIST="$DESKTOP_DIR/dist"
 PORTRAIT="$MAIRON_DIR/Assets.xcassets/AppIcon.appiconset/Icon.png"
 
-for required in "$SERVER" "$DIST" "$PORTRAIT" "$SCRIPT_DIR/Mairon.swift"; do
+for required in "$SERVER" "$TRACE" "$DIST" "$PORTRAIT" "$SCRIPT_DIR/Mairon.swift"; do
   if [[ ! -e "$required" ]]; then
     echo "Missing required desktop bundle input: $required" >&2
     exit 1
@@ -26,6 +27,7 @@ command -v codesign >/dev/null || { echo "codesign is required" >&2; exit 1; }
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$RESOURCES"
 cp "$SERVER" "$RESOURCES/server.py"
+cp "$TRACE" "$RESOURCES/mairon_send_trace.py"
 cp -R "$DIST" "$RESOURCES/dist"
 
 ICON_WORK="$(mktemp -d "${TMPDIR:-/tmp}/mairon-icon.XXXXXX")"

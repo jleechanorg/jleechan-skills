@@ -992,6 +992,15 @@ export default function Chat({ icon }: { icon: string }) {
       setSendError("Couldn’t save the draft. Nothing was sent.");
       return;
     }
+    if (lane.id === THREAD_LANE && !hasUpload && !quote) {
+      // Bypass the proxy so an enqueue remains attributable even if fetch stalls.
+      const host = window as Window & { webkit?: { messageHandlers?: {
+        maironSendTrace?: { postMessage(value: { turnID: string; createdAtMs: number }): void };
+      } } };
+      try {
+        host.webkit?.messageHandlers?.maironSendTrace?.postMessage({ turnID: turn.id, createdAtMs: turn.createdAt });
+      } catch { /* Diagnostics must not affect dispatch. */ }
+    }
     const previewUrls = laneUploads.map((item) => item.preview);
     if (previewUrls.some(Boolean)) outgoingImages.current.set(turn.id, previewUrls);
     turnsRef.current = queued;

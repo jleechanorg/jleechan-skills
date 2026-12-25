@@ -331,6 +331,18 @@ class Destinations:
         )
 
 
+def desktop_trace(phase, identifier):
+    # Older service bundles can keep running before the trace module is deployed.
+    try:
+        from .mairon_send_trace import record
+    except ImportError:
+        try:
+            from mairon_send_trace import record
+        except ImportError:
+            return
+    record(Path.home() / '.local/state/mairon/send-trace', phase, identifier)
+
+
 class Store:
     def __init__(self, state: Path):
         self.state = state
@@ -339,6 +351,7 @@ class Store:
         self.locks = weakref.WeakValueDictionary()
         self.changed = threading.Condition(self.lock)
         self.listeners = []
+        self.send_trace = lambda phase, identifier: None
 
     def wait_for_reply(self, key, seconds):
         with self.changed:
@@ -913,6 +926,8 @@ def reconcile_replies(store, imsg, *, indexed_only=False, full=False, database=N
             item = ledger.get(key)
             if item and accept_reply(item, reply):
                 store.commit(key, ledger)
+                if not item.get("upload") and not item.get("reply_to"):
+                    store.send_trace("reply_received", identifier)
                 count += 1
     return count
 
@@ -990,7 +1005,12 @@ def create_handler(
     thread_clock=time.monotonic,
     schedule=None,
     thread_provenance_source=None,
+    send_trace=None,
+    outbox_enabled=False,
 ):
+    # Explicit opt-in only. The installed service does not select this draft.
+    if type(outbox_enabled) is not bool:
+        raise ValueError("desktop outbox setting must be boolean")
     # Stock imsg does not attest exact associations. This slice supplies a
     # separate contract exercised only with an explicitly isolated transport.
     proof = None
@@ -1003,6 +1023,15 @@ def create_handler(
             from mairon_thread_provenance import TranscriptProof
         proof = TranscriptProof(state, bearer, thread_provenance_source)
     store = Store(state)
+    if send_trace is not None:
+        store.send_trace = send_trace
+    trace_mailbox = None
+    if outbox_enabled and send_trace is not None:
+        try:
+            from .mairon_send_trace import TraceMailbox
+        except ImportError:
+            from mairon_send_trace import TraceMailbox
+        trace_mailbox = TraceMailbox(send_trace)
     schedule = schedule or PollSchedule()
     imsg = Imessage(peer, executable=executable, run=runner, attachment_root=attachment_root)
     destinations = Destinations(state)
@@ -1114,6 +1143,71 @@ def create_handler(
         return hmac.digest(
             bearer.encode(), json.dumps(identity, sort_keys=True).encode(), "sha256"
         ).hex()
+
+    def desktop_outbox():
+        # Never import or initialize the SQLite store unless explicitly enabled.
+        try:
+            from .mairon_desktop_outbox import DesktopOutbox
+        except ImportError:
+            from mairon_desktop_outbox import DesktopOutbox
+        return DesktopOutbox(
+            state / "desktop-outbox", trace_offer=trace_mailbox.offer if trace_mailbox else None,
+        )
+
+    def legacy_owns_turn(identifier):
+        # Store.read() migrates old keys as a side effect; the draft must not.
+        try:
+            ledger = json.loads(store.path.read_text())
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError) as exc:
+            raise BridgeError("chat state is unreadable") from exc
+        if not isinstance(ledger, dict):
+            raise BridgeError("chat state is invalid")
+        if "instinct:" + identifier in ledger:
+            return True
+        for key in ledger:
+            try:
+                if str(uuid.UUID(key)) == identifier:
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def outbox_response(body):
+        if not outbox_enabled:
+            return 404, {"error": "outbox_disabled"}
+        try:
+            from .mairon_desktop_outbox import OutboxConflict, Turn, read_receipt, request_key
+        except ImportError:
+            from mairon_desktop_outbox import OutboxConflict, Turn, read_receipt, request_key
+        enqueue = body["op"] == "app_outbox_enqueue"
+        identifier, revision = request_key(body, enqueue=enqueue)
+        bound = {"lane": "instinct", "id": identifier, "revision": revision}
+        current_revision = lane_revision(destinations.lane("instinct"))
+        if not hmac.compare_digest(revision, current_revision):
+            return 409, {**bound, "error": "destination_changed", "retry": "status_only"}
+        key = "instinct:" + identifier
+        with store.turn_lock(key):
+            try:
+                if enqueue:
+                    if trace_mailbox is not None:
+                        trace_mailbox.offer("relay_entry", identifier)
+                    if legacy_owns_turn(identifier):
+                        return 409, {**bound, "error": "legacy_turn_exists"}
+                    result = desktop_outbox().enqueue(Turn(identifier, revision, body["text"]))
+                else:
+                    result = read_receipt(state / "desktop-outbox", identifier, revision)
+                    if result is None:
+                        return 404, {**bound, "state": "unknown", "retry": "status_only"}
+            except OutboxConflict:
+                return 409, {**bound, "error": "id_conflict"}
+            except (OSError, sqlite3.Error, BridgeError):
+                return 503, {**bound, "state": "uncertain", "retry": "status_only"}
+            return (202 if enqueue else 200), {
+                **bound, "state": result["state"], "reason": result["reason"],
+                "retry": "status_only",
+            }
 
     def lane_status(lane_id):
         lane = destinations.lane(lane_id)
@@ -1341,7 +1435,12 @@ def create_handler(
                 if not isinstance(body, dict):
                     raise TypeError
                 op = body.get("op")
+                if op in ("app_outbox_enqueue", "app_outbox_status"):
+                    return self.respond(*outbox_response(body))
                 app_send = op == "app_send"
+                if (op in ("send", "app_send") and body.get("lane", "instinct") == "instinct"
+                        and not any(key in body for key in ("attachment", "attachments", "reply_to"))):
+                    store.send_trace("relay_entry", body.get("id"))
                 if app_send:
                     if (set(body) - {"op", "lane", "revision", "id", "text", "reply_to"}
                             or body.get("lane") != "instinct" or not isinstance(body.get("revision"), str)
@@ -1515,6 +1614,14 @@ def create_handler(
                     if wait:
                         store.wait_for_reply(turn_key, wait / 1000)
                 with store.turn_lock(turn_key):
+                    if (outbox_enabled and lane_id == "instinct" and op == "send"
+                            and (state / "desktop-outbox" / "outbox.sqlite3").exists()):
+                        try:
+                            reserved = desktop_outbox().has_id(identifier)
+                        except (OSError, sqlite3.Error):
+                            return self.respond(503, {"error": "outbox_state_unavailable"})
+                        if reserved:
+                            return self.respond(409, {"error": "outbox_turn_exists"})
                     ledger = store.snapshot()
                     item = ledger.get(turn_key)
                     if item and item.get("app_history") and op == "status":
@@ -1848,6 +1955,9 @@ def create_handler(
                         )
                         stamp(item, "dispatch")
                         store.commit(turn_key, ledger)
+                        traced = not uploads and not reply_to
+                        if traced:
+                            store.send_trace("messages_dispatch", identifier)
                         try:
                             if uploads:
                                 with private_file(state, uploads[0]) as path:
@@ -1855,6 +1965,8 @@ def create_handler(
                             else:
                                 imsg.send(outgoing, chat)
                             stamp(item, "accepted")
+                            if traced:
+                                store.send_trace("messages_accepted", identifier)
                             item["state"] = "pending"
                             ledger[turn_key] = item
                             store.commit(turn_key, ledger)
@@ -1876,6 +1988,8 @@ def create_handler(
                                 item["lane"] = lane_id
                                 ledger[turn_key] = item
                                 store.commit(turn_key, ledger)
+                                if not item.get("upload") and not item.get("reply_to"):
+                                    store.send_trace("reply_received", identifier)
                         return self.respond(200, send_receipt(item, lane, item.get("app_history") is True))
                 return self.respond(400, {"error": "invalid operation"})
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -1905,7 +2019,12 @@ def create_handler(
                 return self.respond(503, {"error": "chat destination is unavailable"})
 
     Handler.watch_replies = staticmethod(watch_replies)
-    Handler.stop_watcher = staticmethod(schedule.stop)
+    def stop_watcher():
+        schedule.stop()
+        if trace_mailbox is not None:
+            trace_mailbox.close()
+
+    Handler.stop_watcher = staticmethod(stop_watcher if trace_mailbox is not None else schedule.stop)
     return Handler
 
 
@@ -1926,7 +2045,7 @@ def main():
         if len(bearer) < 32:
             raise BridgeError("credential is invalid")
         Handler = create_handler(
-            args.state, bearer, peer, executable=args.imsg, background=True
+            args.state, bearer, peer, executable=args.imsg, background=True, send_trace=desktop_trace
         )
         # Keep chat secrets and peer identity bound to this Mac.
         with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
