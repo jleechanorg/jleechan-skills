@@ -76,7 +76,7 @@ pub fn request(dir: &Path, input: Value) -> Result<Value, String> {
     Ok(result)
 }
 
-fn transact(dir: &Path, input: Value) -> Result<Value, String> {
+fn transact(dir: &Path, mut input: Value) -> Result<Value, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let lock_path = dir.join("queue.lock");
     let lock = OpenOptions::new()
@@ -87,6 +87,7 @@ fn transact(dir: &Path, input: Value) -> Result<Value, String> {
         .open(lock_path)
         .map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
+    crate::decision_binding::resolve(dir, &mut input)?;
     let path = dir.join("queue.json");
     let mut db = if path.exists() {
         let mut b = Vec::new();
@@ -100,6 +101,11 @@ fn transact(dir: &Path, input: Value) -> Result<Value, String> {
     let mut changed = false;
     let op = input["op"].as_str().ok_or_else(|| err("op required"))?;
     let result = match op {
+        "decision-intake" | "decision-list" | "decision-answer" | "decision-source-readback" => {
+            let (result, mutated) = crate::decision::apply(&mut db, &input, now())?;
+            changed = mutated;
+            result
+        }
         "submit" => {
             let id = input["id"]
                 .as_str()
