@@ -2,7 +2,7 @@ import Foundation
 
 /// A device-local index of normalized incoming replies and authoritative review snapshots.
 /// It does not read the transcript, request permissions or deliver alerts.
-public struct Attention: Codable {
+public struct Attention: Codable, Sendable {
     public struct Reply: Decodable {
         public let route: String
         public let guid: String?
@@ -20,7 +20,7 @@ public struct Attention: Codable {
         public let actionable: Bool
     }
 
-    private struct Seen: Codable {
+    private struct Seen: Codable, Sendable {
         var unread: Bool
         var retracted: Bool
     }
@@ -34,6 +34,12 @@ public struct Attention: Codable {
     private var seenDecisions: Set<String> = []
 
     public init() {}
+
+    // An unbound reducer may be stored only when it has never observed data.
+    func canPersist(for scope: String) -> Bool {
+        self.scope == scope || (self.scope.isEmpty && !seededReplies && !seededDecisions
+            && replies.isEmpty && aliases.isEmpty && decisions.isEmpty && seenDecisions.isEmpty)
+    }
 
     private static func key(_ parts: String...) -> String {
         parts.map { "\($0.utf8.count):\($0)" }.joined()
