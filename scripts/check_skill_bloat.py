@@ -20,7 +20,10 @@ SKILL_GLOBS = (
 )
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
 MODEL_META_KEYS = frozenset({"model", "model_version", "model-version"})
-EMPTY_META_VALUES = frozenset({"", "null", "none", "~", "tbd", "unknown"})
+MODEL_PROVIDERS = frozenset({"google", "anthropic", "openai"})
+MODEL_PIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}\Z")
+SECRET_PREFIXES = ("sk-", "aiza", "ya29", "ghp_", "github_pat_", "bearer")
+EMPTY_META_VALUES = frozenset({"", "null", "none", "~", "tbd", "unknown", "latest", "default", "auto", "true", "false"})
 KV_LINE_RE = re.compile(r"^([ \t]*)([A-Za-z0-9_-]+)\s*:(.*)$")
 
 
@@ -28,26 +31,63 @@ def count_lines(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
 
 
+def _clean_scalar(raw_value: str) -> str:
+    value = raw_value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1].strip()
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
+
+
+def _is_valid_model_pin(value: str) -> bool:
+    low = value.lower()
+    if low in EMPTY_META_VALUES or not MODEL_PIN_RE.fullmatch(value):
+        return False
+    if low.startswith(SECRET_PREFIXES):
+        return False
+    return re.split(r"[:/@]", low)[-1] not in EMPTY_META_VALUES
+
+
+def _has_valid_flow_map(raw_value: str) -> bool:
+    if not (raw_value.startswith("{") and raw_value.endswith("}")):
+        return False
+    for entry in raw_value[1:-1].split(","):
+        key, sep, version = entry.partition(":")
+        if sep and _clean_scalar(key).lower() in MODEL_PROVIDERS and _is_valid_model_pin(_clean_scalar(version)):
+            return True
+    return False
+
+
 def has_model_version_meta(text: str) -> bool:
-    """Return True if YAML frontmatter declares a non-empty model or model-version field."""
+    """Return True if frontmatter declares a valid model_last_eval map or legacy model-version key."""
     match = FRONTMATTER_RE.match(text)
     if not match:
         return False
     in_metadata = False
+    eval_indent: int | None = None
     for line in match.group(1).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
         kv = KV_LINE_RE.match(line)
         if not kv:
             continue
-        indent, key, raw_value = kv.group(1), kv.group(2).lower(), kv.group(3)
-        if not indent:
+        indent_len, key, raw_value = len(kv.group(1)), kv.group(2).lower(), kv.group(3)
+        value = _clean_scalar(raw_value)
+        if indent_len == 0:
             in_metadata = key == "metadata"
-            if key in MODEL_META_KEYS:
-                value = raw_value.strip().strip("\"'").lower()
-                if value not in EMPTY_META_VALUES:
-                    return True
-        elif in_metadata and key in MODEL_META_KEYS:
-            value = raw_value.strip().strip("\"'").lower()
-            if value not in EMPTY_META_VALUES:
+            eval_indent = None
+        elif eval_indent is not None and indent_len <= eval_indent:
+            eval_indent = None
+        if eval_indent is not None and indent_len > eval_indent:
+            if key in MODEL_PROVIDERS and _is_valid_model_pin(value):
+                return True
+            continue
+        if key == "model_last_eval" and (indent_len == 0 or in_metadata):
+            if _has_valid_flow_map(value):
+                return True
+            if not value:
+                eval_indent = indent_len
+        elif key in MODEL_META_KEYS and (indent_len == 0 or in_metadata):
+            if _is_valid_model_pin(value):
                 return True
     return False
 

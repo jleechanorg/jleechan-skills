@@ -198,5 +198,102 @@ class TestCheckSkillBloat(unittest.TestCase):
         self.assertIn("OK: 290 SKILL.md files checked (30 grandfathered", result.stdout)
 
 
+    def test_model_last_eval_block_and_flow_maps_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_skill_text(
+                root,
+                "portable/skills/block/SKILL.md",
+                (
+                    "---\n"
+                    "name: block\n"
+                    "model_last_eval:\n"
+                    "  google: gemini-2.5-pro\n"
+                    "  anthropic: claude-sonnet-4-5\n"
+                    "  openai: gpt-5\n"
+                    "---\n# Block\n"
+                ),
+            )
+            _write_skill_text(
+                root,
+                "portable/skills/flow/SKILL.md",
+                (
+                    "---\n"
+                    "name: flow\n"
+                    "model_last_eval: {google: gemini-2.5-pro, openai: gpt-5}\n"
+                    "---\n# Flow\n"
+                ),
+            )
+            _write_skill_text(
+                root,
+                "shared/aliases/nested-eval/SKILL.md",
+                (
+                    "---\n"
+                    "name: nested-eval\n"
+                    "metadata:\n"
+                    "  model_last_eval:\n"
+                    "    anthropic: claude-sonnet-4-5\n"
+                    "---\n# Nested Eval\n"
+                ),
+            )
+            _write_skill_text(
+                root,
+                "portable/skills/commented-valid/SKILL.md",
+                "---\nname: commented-valid\nmodel_version: gemini-2.5-pro # pinned\n---\n# Valid\n",
+            )
+            baseline = _write_baseline(root / "baseline.json", {})
+
+            result = _run_check(root, baseline, extra_args=["--warn-missing-model-meta"])
+
+            self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+            self.assertEqual(result.stderr, "")
+
+    def test_invalid_model_meta_comment_aliases_secrets_and_unknown_provider_warn_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            invalid_cases = {
+                "portable/skills/commented-null/SKILL.md": (
+                    "---\nname: commented-null\nmodel_version: null # TODO\n---\n# Null\n"
+                ),
+                "portable/skills/alias-latest/SKILL.md": (
+                    "---\nname: alias-latest\nmodel: latest\n---\n# Latest\n"
+                ),
+                "portable/skills/alias-default/SKILL.md": (
+                    "---\nname: alias-default\nmodel: default\n---\n# Default\n"
+                ),
+                "portable/skills/alias-auto/SKILL.md": (
+                    "---\nname: alias-auto\nmodel: auto\n---\n# Auto\n"
+                ),
+                "portable/skills/suffix-latest/SKILL.md": (
+                    "---\nname: suffix-latest\nmodel_last_eval:\n  openai: gpt-5:latest\n---\n# Suffix\n"
+                ),
+                "portable/skills/suffix-slash/SKILL.md": (
+                    "---\nname: suffix-slash\nmodel_last_eval: {google: google/default}\n---\n# Slash\n"
+                ),
+                "portable/skills/secret-sk/SKILL.md": (
+                    "---\nname: secret-sk\nmodel: sk-example-placeholder\n---\n# Secret\n"
+                ),
+                "portable/skills/secret-ghp/SKILL.md": (
+                    "---\nname: secret-ghp\nmodel: ghp_exampleplaceholder\n---\n# Secret\n"
+                ),
+                "portable/skills/unknown-provider/SKILL.md": (
+                    "---\nname: unknown-provider\nmodel_last_eval:\n  acme: acme-1\n---\n# Unknown\n"
+                ),
+                "portable/skills/no-frontmatter/SKILL.md": "# No Frontmatter\n",
+            }
+            for rel, content in invalid_cases.items():
+                _write_skill_text(root, rel, content)
+            baseline = _write_baseline(root / "baseline.json", {})
+
+            result = _run_check(root, baseline, extra_args=["--warn-missing-model-meta"])
+
+            self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+            self.assertIn(
+                f"WARN: {len(invalid_cases)} SKILL.md file(s) missing model-version metadata:",
+                result.stderr,
+            )
+            for rel in invalid_cases:
+                self.assertIn(rel, result.stderr)
+
 if __name__ == "__main__":
     unittest.main()
