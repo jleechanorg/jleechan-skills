@@ -5,17 +5,61 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 DEFAULT_MAX_LINES = 300
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = DEFAULT_ROOT / "tests" / "fixtures" / "skill_bloat_baseline.json"
-SKILL_GLOBS = (".claude/skills/**/SKILL.md", "plugins/*/skills/**/SKILL.md")
+SKILL_GLOBS = (
+    ".claude/skills/**/SKILL.md",
+    "plugins/*/skills/**/SKILL.md",
+    "portable/skills/**/SKILL.md",
+    "shared/**/SKILL.md",
+)
+FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
+MODEL_META_KEYS = frozenset({"model", "model_version", "model-version"})
+EMPTY_META_VALUES = frozenset({"", "null", "none", "~", "tbd", "unknown"})
+KV_LINE_RE = re.compile(r"^([ \t]*)([A-Za-z0-9_-]+)\s*:(.*)$")
 
 
 def count_lines(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
+
+
+def has_model_version_meta(text: str) -> bool:
+    """Return True if YAML frontmatter declares a non-empty model or model-version field."""
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        return False
+    in_metadata = False
+    for line in match.group(1).splitlines():
+        kv = KV_LINE_RE.match(line)
+        if not kv:
+            continue
+        indent, key, raw_value = kv.group(1), kv.group(2).lower(), kv.group(3)
+        if not indent:
+            in_metadata = key == "metadata"
+            if key in MODEL_META_KEYS:
+                value = raw_value.strip().strip("\"'").lower()
+                if value not in EMPTY_META_VALUES:
+                    return True
+        elif in_metadata and key in MODEL_META_KEYS:
+            value = raw_value.strip().strip("\"'").lower()
+            if value not in EMPTY_META_VALUES:
+                return True
+    return False
+
+
+def find_missing_model_meta(root: Path, files: list[Path] | None = None) -> list[str]:
+    """Return relative POSIX paths of SKILL.md files lacking model-version metadata."""
+    targets = files if files is not None else find_skill_files(root)
+    missing: list[str] = []
+    for path in targets:
+        if not has_model_version_meta(path.read_text(encoding="utf-8")):
+            missing.append(path.relative_to(root).as_posix())
+    return missing
 
 
 def find_skill_files(root: Path) -> list[Path]:
@@ -69,6 +113,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline allowlist JSON path")
     parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES, help="Max allowed lines for new skills")
     parser.add_argument("--write-baseline", action="store_true", help="Write current >max-lines counts to --baseline")
+    parser.add_argument(
+        "--warn-missing-model-meta",
+        action="store_true",
+        help="Emit warning-only report for SKILL.md files missing model-version metadata (never fails CI)",
+    )
     return parser.parse_args(argv)
 
 
@@ -90,7 +139,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error loading baseline: {exc}", file=sys.stderr)
         return 2
 
+    files = find_skill_files(root)
     scanned, violations = check_skills(root, baseline, args.max_lines)
+
+    if args.warn_missing_model_meta:
+        missing = find_missing_model_meta(root, files)
+        if missing:
+            print(
+                f"WARN: {len(missing)} SKILL.md file(s) missing model-version metadata:",
+                file=sys.stderr,
+            )
+            for rel in missing:
+                print(f"  - {rel}", file=sys.stderr)
+
     if violations:
         print(f"FAIL: {len(violations)} SKILL.md bloat violation(s) across {scanned} files:")
         for line in violations:
