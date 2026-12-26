@@ -134,7 +134,7 @@ For independent confirmation, use a separate read-only agent or an authorized ve
 
 For an authorized unattended run, assign one surviving monitor per task or a shared fleet monitor. Verify it can inspect the destination and deliver a scoped follow-up. Record its last observed check, next wake, deadline and delivery route alongside the owner. Check actual pickup after a nudge. A monitor on a sleeping source cannot cover the fleet.
 
-At each check compare deliverables with the previous snapshot. Distinguish completed assignments from unfinished parent goals. Route the next concrete action to the sole owner. If progress still fails after a targeted follow-up, diagnose delivery, access, scope or ownership and recover directly through the destination skill. Confirm release before reassignment. On return, report what changed during the interval, remaining gates and any unexplained gaps. Attribute parent turns, background jobs and peer work separately.
+At each check compare deliverables with the previous snapshot. Apply the [parent outcome check](../linux-remote/SKILL.md#lightweight-caller-remote-execution-owner) to distinguish completed assignments from unfinished goals. Route the next concrete action to the sole owner. If progress still fails after a targeted follow-up, diagnose delivery, access, scope or ownership and recover directly through the destination skill. Confirm release before reassignment. On return, report what changed during the interval, remaining gates and any unexplained gaps. Attribute parent turns, background jobs and peer work separately.
 
 ## Phase 4 — `/nextsteps` publication and offline verdict
 
