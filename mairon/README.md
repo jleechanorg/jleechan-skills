@@ -400,3 +400,43 @@ claims using a temporary directory and stub transports. It never opens Slack,
 Messages, a live credential store, or a host connection. Advisory route loss cannot
 send, and an uncertain claim remains pinned across restart. This is not a real
 fallback route or proof that a Slack identity, channel or live relay is enabled.
+
+### Offline Slack cc fixture for channel registrations
+
+Run these from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -p test_mairon_channel_registry.py -k RegistryTests
+python3 -m unittest discover -s tests -p test_mairon_channel_cc.py -k CcPlanningTests
+python3 -m unittest discover -s tests -p test_mairon_channel_cc.py -k CcDeliveryTests
+```
+
+`scripts/mairon_channel_registry.py` validates versioned route entries that bind
+immutable workspace, channel and sender IDs to an allowed purpose, audience and
+attachment authority. A route can be used only when it is active, explicitly
+enabled, owner-configured and matched by a fresh observation. Aliases are labels
+for display, and entries hold credential references, never values.
+`scripts/mairon_channel_cc.py` plans an optional typed cc for a primary request
+without changing the request. It holds the whole copy for mixed, ambiguous or
+sensitive requests and if any attachment fails its check. The default mode is
+observe-only.
+Only `CcMode.FIXTURE` can deliver, and only into `SlackStub`, an in-memory fake
+workspace that accepts synthetic IDs such as `T0SYNTH`/`C0BUGS`:
+
+```python
+import tempfile
+from scripts.mairon_channel_cc import CcDispatcher, CcMode, plan_cc, SlackStub
+# registry, observation, rule and queue_item: build these from the fixtures in
+# tests/test_mairon_channel_cc.py (route(), observed(), BUG_RULE, queue_item()).
+plan = plan_cc(queue_item, (rule,), registry, observation, now, mode=CcMode.FIXTURE)
+state = tempfile.mkdtemp()  # created owner-only (0700)
+stub = SlackStub([("T0SYNTH", "C0BUGS")])
+receipt = CcDispatcher(state, stub).dispatch(plan, registry, observation, now)
+```
+
+The dispatcher keeps a durable claim for each request and destination. It
+records the parent and every file's effect state, and it reconciles uncertain
+parts only in the exact known thread. It re-posts a known absent file only when
+called with `retry_absent=True`. A partial or unsettled result is never done.
+These fixtures open no network connection, read no credentials and do not
+register, enable or prove a real channel, bot or cc route.
