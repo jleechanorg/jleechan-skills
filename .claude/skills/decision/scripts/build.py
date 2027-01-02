@@ -60,6 +60,8 @@ STYLE = """  :root[data-theme="dark"] {
   .meta.warn { color: var(--yellow); border-color: var(--yellow); }
   .meta.bad { color: var(--red); border-color: var(--red); }
   .tldr { margin: 5px 0 8px; font-size: 15px; }
+  .context { margin: 4px 0 9px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+  .context p { margin: 4px 0; }
   .diff { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font-size: 13.5px; margin: 7px 0 9px; }
   .diff div + div { margin-top: 4px; }
   .q-media { margin: 8px 0; }
@@ -314,6 +316,14 @@ def _render_question(q: dict, seen_qids: set[str], seen_custom: set[str]) -> str
         for b in q.get("badges", [])
     )
     tldr = f'  <p class="tldr"><strong>TL;DR:</strong> {_esc(q["tldr"])}</p>\n' if q.get("tldr") else ""
+    ctx_val = q.get("context")
+    if isinstance(ctx_val, list):
+        ctx_inner = "\n".join(f"    <p>{_esc(str(p))}</p>" for p in ctx_val if str(p).strip())
+        context_html = f'  <div class="context">\n{ctx_inner}\n  </div>\n' if ctx_inner else ""
+    elif isinstance(ctx_val, str) and ctx_val.strip():
+        context_html = f'  <div class="context">\n    <p>{_esc(ctx_val)}</p>\n  </div>\n'
+    else:
+        context_html = ""
     diff_html = ""
     if isinstance(q.get("diff"), dict):
         rows = []
@@ -366,7 +376,7 @@ def _render_question(q: dict, seen_qids: set[str], seen_custom: set[str]) -> str
         f'<section class="q" data-qid="{_esc(qid)}" data-title="{_esc(q["title"])}">\n'
         f"  <h2>{heading}</h2>\n"
         f'  <div class="badges">\n{badges}\n  </div>\n'
-        f"{tldr}{diff_html}"
+        f"{tldr}{context_html}{diff_html}"
         + ("\n".join(media_blocks) + "\n" if media_blocks else "")
         + f'  <div class="opts">\n' + "\n".join(opts) + "\n  </div>\n"
         + note_block

@@ -62,6 +62,18 @@ class TestDecisionBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.verify_sheet(broken)
 
+    def test_renders_zero_context_block(self):
+        spec = self._spec()
+        spec["questions"][0]["context"] = [
+            "What happened: turn failed.",
+            "Who is affected: <all players>.",
+        ]
+        doc = build.render_sheet(spec, "ctx-test")
+        build.verify_sheet(doc)
+        self.assertIn('class="context"', doc)
+        self.assertIn("What happened: turn failed.", doc)
+        self.assertIn("&lt;all players&gt;", doc)
+
     def test_cli_never_overwrites(self):
         import tempfile
 
