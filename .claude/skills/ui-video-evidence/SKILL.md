@@ -60,6 +60,9 @@ experience or the action's absence in the matching state.
 
 ## Recording Options
 
+### Step 0: 30-second beat-list & copy check (before 1080p render)
+Confirm exact timestamps, required core-loop shots, and exact on-screen UI copy against the spec in a quick low-res pass or beat outline before running a full 1080p render + SFX pass.
+
 ### Option 1: Scoped headless driver (Aside / Playwright) — DEFAULT
 Follow `../browser-testing/SKILL.md`: drive the browser headlessly
 via Aside CLI/`aside-mcp` or headless Playwright, log the navigated URL/route to
