@@ -357,6 +357,7 @@ Produce output in this format:
 - [x] Required or claimed terminal media: <verified artifacts, or N/A with reason>
 - [ ] Required or claimed browser media: <verified artifacts, or concrete missing artifact and verdict>
 - [x] Linked reproduction directions: <location with exact SHA, dependencies, commands, and expected results>
+- [ ] LLM thinking/cap changes (if applicable): ≥1 real tool-phase turn verified with `finish_reason != "length"` (or N/A)
 
 ### Violations
 1. <specific evidence item that fails>
